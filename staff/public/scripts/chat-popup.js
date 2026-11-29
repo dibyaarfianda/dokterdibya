@@ -16,6 +16,11 @@ import { ROLE_IDS } from './role-constants.js';
 
   const CHAT_HISTORY_POLL_INTERVAL_MS = 15000;
   const CHAT_HISTORY_ERROR_BACKOFF_MS = 30000;
+  const CHAT_HISTORY_PAGE_SIZE = 100;
+  const CHAT_HISTORY_TOP_THRESHOLD_PX = 60;
+  const CHAT_READING_OLDER_PX = 150;
+  // How close a saved message must be to my unsaved copy to be the same message.
+  const CHAT_SENT_MATCH_WINDOW_MS = 30000;
   const CHAT_NOTIFICATION_VOLUME_KEY = 'staff_team_chat_notification_volume_v1';
   let chatNotificationVolume = 100;
   try {
@@ -208,6 +213,7 @@ import { ROLE_IDS } from './role-constants.js';
 
   var chatScrollFrameId = null;
   var chatScrollSettleTimerId = null;
+  var chatReadingOlder = false; // Scrolled away from the latest message
 
   function scrollChatToLatest() {
     var messagesEl = document.getElementById('chat-messages');
@@ -234,6 +240,13 @@ import { ROLE_IDS } from './role-constants.js';
       chatScrollSettleTimerId = null;
       scrollChatToLatest();
     }, 180);
+  }
+
+  function cancelChatScrollToLatest() {
+    if (chatScrollFrameId !== null) window.cancelAnimationFrame(chatScrollFrameId);
+    if (chatScrollSettleTimerId !== null) window.clearTimeout(chatScrollSettleTimerId);
+    chatScrollFrameId = null;
+    chatScrollSettleTimerId = null;
   }
 
   // Layout is shared by the early UI and the authenticated UI on every screen.
@@ -458,7 +471,8 @@ import { ROLE_IDS } from './role-constants.js';
       return;
     }
     applyMobileFullScreen(cont);
-    scheduleChatScrollToLatest();
+    // Keyboard and viewport changes must not pull the reader out of older messages.
+    if (!chatReadingOlder) scheduleChatScrollToLatest();
   }
 
   function queueChatLayoutSync() {
@@ -1313,7 +1327,13 @@ import { ROLE_IDS } from './role-constants.js';
         let socketWaitTimer = null;
         let socketWaitAttempts = 0;
         let historyPollRegistered = false;
-        let historyPollInFlight = false;
+        let historySyncInFlight = false;
+        let historySyncQueued = false;
+        let historyLoaded = false;
+        let historySyncedThroughId = 0;
+        let hasOlderHistory = false;
+        let olderHistoryLoading = false;
+        let lastHistoryScrollTop = 0;
 
         function clearSocketWaitTimer() {
           if (socketWaitTimer) {
@@ -1354,8 +1374,9 @@ import { ROLE_IDS } from './role-constants.js';
 
   let isHistoryLoading = false;
   let lastSender = null; // Track last message sender for avatar grouping
-  const renderedMessageIds = new Set();
-  const pendingSentMessages = new Map();
+  const savedMessages = new Map(); // Saved messages by numeric id: the source for every redraw
+  const localMessages = []; // Displayed messages that have no server id (yet)
+  let newestRenderedId = 0;
   const userPhotoCache = new Map();
   const userRoleCache = new Map(); // Cache role_id for badge colors
 
@@ -1373,27 +1394,44 @@ import { ROLE_IDS } from './role-constants.js';
             return String(value == null ? '' : value).trim();
           }
 
-          function rememberPendingSentMessage(text) {
-            var key = normalizeChatTextForMatch(text);
-            if (!key) return;
-            pendingSentMessages.set(key, Date.now());
+          function getMessageId(value) {
+            const id = Number(value);
+            return Number.isSafeInteger(id) && id > 0 ? id : null;
           }
 
-          function consumePendingSentEcho(data) {
-            var key = normalizeChatTextForMatch(data && data.message);
-            if (!key || !pendingSentMessages.has(key)) return false;
+          function toChatEntry(msg) {
+            const id = getMessageId(msg.id);
+            if (savedMessages.has(id)) return savedMessages.get(id);
+            return {
+              id,
+              text: msg.message,
+              type: isOwnChatMessage(msg) ? 'sent' : 'received',
+              timestamp: msg.created_at,
+              userName: msg.user_name,
+              userPhoto: msg.user_photo,
+              userId: msg.user_id,
+              roleId: msg.role_id
+            };
+          }
 
-            var sentAt = pendingSentMessages.get(key);
-            if (Date.now() - sentAt > 30000) {
-              pendingSentMessages.delete(key);
-              return false;
-            }
+          // My message is shown before it is saved. Its echo, the history and the
+          // send response can each bring the saved copy, in any order: give the
+          // displayed message its id instead of showing it twice.
+          function adoptLocalMessage(entry) {
+            if (!entry.id || entry.type !== 'sent') return false;
+            const key = normalizeChatTextForMatch(entry.text);
+            const savedAt = entry.timestamp ? new Date(entry.timestamp).getTime() : NaN;
+            const index = localMessages.findIndex((local) => local.sentAt
+              && normalizeChatTextForMatch(local.text) === key
+              && (Date.now() - local.sentAt <= CHAT_SENT_MATCH_WINDOW_MS
+                || Math.abs(savedAt - local.sentAt) <= CHAT_SENT_MATCH_WINDOW_MS));
+            if (index === -1) return false;
 
-            pendingSentMessages.delete(key);
-            if (data && data.id) {
-              renderedMessageIds.add(String(data.id));
-            }
-            console.log('[ChatPopup] Skipping socket echo for recently sent local message:', data);
+            const local = localMessages.splice(index, 1)[0];
+            local.id = entry.id;
+            local.timestamp = entry.timestamp || local.timestamp;
+            savedMessages.set(local.id, local);
+            newestRenderedId = Math.max(newestRenderedId, local.id);
             return true;
           }
 
@@ -1493,18 +1531,8 @@ import { ROLE_IDS } from './role-constants.js';
           function handleRealtimeChatMessage(data) {
             console.log('[ChatPopup] 📨 Received chat:message:', data);
             console.log('[ChatPopup] My user.id:', user.id, 'Message user_id:', data.user_id);
-            if (data && data.id && renderedMessageIds.has(String(data.id))) {
-              console.log('[ChatPopup] Skipping duplicate message id:', data.id);
-              return;
-            }
-
-            if (consumePendingSentEcho(data)) {
-              return;
-            }
-
-            var messageType = isOwnChatMessage(data) ? 'sent' : 'received';
-            console.log('[ChatPopup] Adding realtime message:', messageType);
-            addMessage(data.message, messageType, data.created_at, data.user_name, data.user_photo, data.user_id, data.role_id, data.id);
+            if (!data) return;
+            addChatEntries([toChatEntry(data)]);
           }
 
           function bindRealtimeSocket(socket) {
@@ -1555,8 +1583,26 @@ import { ROLE_IDS } from './role-constants.js';
             scheduleRealtimeSocketRetry();
           }
 
+        // Socket events sent while this device was offline are never replayed,
+        // so every return to the chat re-checks the saved history.
+        function recoverMissedMessages() {
+          syncChatHistory({ queue: true }).catch(function (error) {
+            console.warn('[ChatPopup] Chat history sync failed:', error?.message || error);
+          });
+        }
+        window.addEventListener('realtime:socket-connected', recoverMissedMessages);
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') recoverMissedMessages();
+        });
+        messagesContainer.addEventListener('scroll', handleHistoryScroll);
+
         // Load chat history
-        await loadChatHistory();
+        await syncChatHistory().catch(function (error) {
+          console.error('Error loading chat history:', error);
+          if (!savedMessages.size && !localMessages.length) {
+            messagesContainer.innerHTML = '<div class="text-center text-muted p-3">Gagal memuat riwayat chat</div>';
+          }
+        });
         startChatHistoryPolling();
 
     // Toggle function - exposed globally for WebView onclick compatibility
@@ -1566,6 +1612,9 @@ import { ROLE_IDS } from './role-constants.js';
         chatBadge.style.display = 'none';
         chatBadge.textContent = '0';
         markMessagesAsRead();
+        chatReadingOlder = false;
+        lastHistoryScrollTop = 0;
+        recoverMissedMessages();
         scheduleChatScrollToLatest();
         setTimeout(() => {
           if (!chatPanelOpen) return;
@@ -1608,8 +1657,18 @@ import { ROLE_IDS } from './role-constants.js';
       const userRoleId = curUser.role_id || null;
 
       // Show immediately
-      rememberPendingSentMessage(message);
-      addMessage(message, 'sent', null, curUser.name || curUser.email, userPhoto, curUser.id || curUser.uid, userRoleId);
+      const localMessage = {
+        id: null,
+        text: message,
+        type: 'sent',
+        timestamp: new Date().toISOString(),
+        sentAt: Date.now(),
+        userName: curUser.name || curUser.email,
+        userPhoto,
+        userId: curUser.id || curUser.uid,
+        roleId: userRoleId
+      };
+      addChatEntries([localMessage]);
       if (sendAudio && typeof sendAudio.play === 'function') {
         try {
           sendAudio.currentTime = 0;
@@ -1641,10 +1700,11 @@ import { ROLE_IDS } from './role-constants.js';
         if (response.ok) {
             const result = await response.json();
             console.log('[ChatPopup] Message sent successfully:', result);
-            if (result && result.data && result.data.id) {
-              renderedMessageIds.add(String(result.data.id));
+            if (result && result.data && getMessageId(result.data.id)) {
+              addChatEntries([toChatEntry(result.data)]);
             }
         } else {
+            localMessage.sentAt = null; // Never saved: must not absorb a later message
             const error = await response.json().catch(() => ({}));
             console.error('[ChatPopup] Failed to send chat message:', response.status, error);
         }
@@ -1667,80 +1727,108 @@ import { ROLE_IDS } from './role-constants.js';
       }, 180);
     });
 
-        // Load chat history
-    async function loadChatHistory() {
-      isHistoryLoading = true;
-            try {
-                const token = await getChatToken();
-                if (!token) {
-                  throw new Error('Token auth tidak ditemukan');
-                }
-                const response = await fetch(`${API_ORIGIN}/api/chat/messages`, {
-                    headers: {
-                        'Authorization': `Bearer ${token}`
-                    }
-                });
-
-                if (response.ok) {
-                    const result = await response.json();
-                    if (result.success && result.data) {
-                        messagesContainer.innerHTML = '';
-                        resetChatState(); // Reset block tracking
-            result.data.forEach(msg => {
-              const type = isOwnChatMessage(msg) ? 'sent' : 'received';
-              addMessage(msg.message, type, msg.created_at, msg.user_name, msg.user_photo, msg.user_id, msg.role_id, msg.id);
-                        });
-            scheduleChatScrollToLatest();
-          }
+    async function fetchChatHistory(params, signal) {
+      const token = await getChatToken();
+      if (!token) {
+        throw new Error('Token auth tidak ditemukan');
+      }
+      const response = await fetch(`${API_ORIGIN}/api/chat/messages?limit=${CHAT_HISTORY_PAGE_SIZE}${params}&_t=${Date.now()}`, {
+        signal,
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Cache-Control': 'no-cache'
         }
-      } catch (error) {
-                console.error('Error loading chat history:', error);
-                messagesContainer.innerHTML = '<div class="text-center text-muted p-3">Gagal memuat riwayat chat</div>';
-      } finally {
-        isHistoryLoading = false;
-        scheduleChatScrollToLatest();
-            }
-        }
+      });
+      if (!response.ok) {
+        throw new Error(`Chat history HTTP ${response.status}`);
+      }
+      const result = await response.json();
+      if (!result.success || !Array.isArray(result.data)) {
+        throw new Error('Chat history response is invalid');
+      }
+      return result.data.filter((msg) => msg && getMessageId(msg.id)).map(toChatEntry);
+    }
 
-        async function pollChatHistoryForNewMessages(context) {
-          if (historyPollInFlight || isHistoryLoading) return;
-          if (boundSocket && boundSocket.connected) return;
-          historyPollInFlight = true;
+    // Merge the newest saved messages into the chat. A request already running
+    // may predate a reconnect, so queued calls run once more after it.
+    async function syncChatHistory({ signal, queue = false } = {}) {
+      if (historySyncInFlight) {
+        if (queue) historySyncQueued = true;
+        return;
+      }
+      historySyncInFlight = true;
+      const firstLoad = !historyLoaded;
+      isHistoryLoading = firstLoad;
 
       try {
-        const token = await getChatToken();
-        if (!token) return;
+        const entries = await fetchChatHistory('', signal);
+        const fullPage = entries.length >= CHAT_HISTORY_PAGE_SIZE;
+        const oldestId = entries.length ? entries[0].id : 0;
+        let redraw = firstLoad;
 
-            const response = await fetch(`${API_ORIGIN}/api/chat/messages?limit=100&_t=${Date.now()}`, {
-              signal: context && context.signal,
-              headers: {
-            'Authorization': `Bearer ${token}`,
-            'Cache-Control': 'no-cache'
-          }
-        });
+        if (firstLoad) {
+          hasOlderHistory = fullPage;
+        } else if (fullPage && oldestId > historySyncedThroughId) {
+          // The page does not reach what we had: drop the older part so that
+          // scrolling up loads it again without a gap.
+          savedMessages.forEach((_, id) => {
+            if (id < oldestId) savedMessages.delete(id);
+          });
+          hasOlderHistory = true;
+          redraw = true;
+        }
 
-            if (!response.ok) {
-              throw new Error(`Chat history HTTP ${response.status}`);
-            }
-
-            const result = await response.json();
-            if (!result.success || !Array.isArray(result.data)) return;
-
-            result.data.forEach((msg) => {
-          if (!msg || !msg.id || renderedMessageIds.has(String(msg.id))) {
-            return;
-          }
-
-          const type = isOwnChatMessage(msg) ? 'sent' : 'received';
-          addMessage(msg.message, type, msg.created_at, msg.user_name, msg.user_photo, msg.user_id, msg.role_id, msg.id);
-        });
-          } catch (error) {
-            if (error?.name === 'AbortError') throw error;
-            console.warn('[ChatPopup] Chat history polling failed:', error?.message || error);
-            throw error;
-          } finally {
-        historyPollInFlight = false;
+        historyLoaded = true;
+        if (entries.length) {
+          historySyncedThroughId = Math.max(historySyncedThroughId, entries[entries.length - 1].id);
+        }
+        addChatEntries(entries, { silent: firstLoad, redraw });
+      } finally {
+        historySyncInFlight = false;
+        if (firstLoad) {
+          isHistoryLoading = false;
+          scheduleChatScrollToLatest();
+        }
+        if (historySyncQueued) {
+          historySyncQueued = false;
+          recoverMissedMessages();
+        }
       }
+    }
+
+    async function loadOlderChatHistory() {
+      const oldestId = Math.min(...savedMessages.keys());
+      if (olderHistoryLoading || !Number.isFinite(oldestId)) return;
+      olderHistoryLoading = true;
+
+      try {
+        const entries = await fetchChatHistory(`&before_id=${oldestId}`);
+        // A sync may have replaced the older part while this request ran.
+        if (Math.min(...savedMessages.keys()) !== oldestId) return;
+        hasOlderHistory = entries.length >= CHAT_HISTORY_PAGE_SIZE;
+        const previousHeight = messagesContainer.scrollHeight;
+        const previousTop = messagesContainer.scrollTop;
+        addChatEntries(entries, { silent: true, redraw: true });
+        messagesContainer.scrollTop = previousTop + (messagesContainer.scrollHeight - previousHeight);
+        lastHistoryScrollTop = messagesContainer.scrollTop;
+      } catch (error) {
+        console.warn('[ChatPopup] Loading older messages failed:', error?.message || error);
+      } finally {
+        olderHistoryLoading = false;
+      }
+    }
+
+    // Only an upward scroll loads older messages, not the jump to the latest one.
+    function handleHistoryScroll() {
+      const top = messagesContainer.scrollTop;
+      const movedUp = top < lastHistoryScrollTop;
+      lastHistoryScrollTop = top;
+      chatReadingOlder = messagesContainer.scrollHeight - top - messagesContainer.clientHeight > CHAT_READING_OLDER_PX;
+      if (movedUp && chatReadingOlder) cancelChatScrollToLatest();
+      if (!movedUp || top > CHAT_HISTORY_TOP_THRESHOLD_PX) return;
+      if (!chatPanelOpen || !hasOlderHistory) return;
+      if (messagesContainer.scrollHeight <= messagesContainer.clientHeight) return;
+      loadOlderChatHistory();
     }
 
         function startChatHistoryPolling() {
@@ -1751,8 +1839,10 @@ import { ROLE_IDS } from './role-constants.js';
             backoff: CHAT_HISTORY_ERROR_BACKOFF_MS,
             // Safari may report a polling socket as connected while its long
             // poll is suspended. Keep a lightweight reconciliation poll on iOS.
-            when: function () { return IS_IOS_DEVICE || !(boundSocket && boundSocket.connected); },
-            run: pollChatHistoryForNewMessages
+            when: function () {
+              return !historyLoaded || IS_IOS_DEVICE || !(boundSocket && boundSocket.connected);
+            },
+            run: function (context) { return syncChatHistory({ signal: context && context.signal }); }
           });
           var reconcileChatHistory = function () { window.staffPollingCoordinator?.reconcile(); };
           window.addEventListener('realtime:socket-connected', reconcileChatHistory);
@@ -1761,12 +1851,46 @@ import { ROLE_IDS } from './role-constants.js';
 
     // Add message with avatar support
     function addMessage(text, type, timestamp = null, userName = null, userPhoto = null, userId = null, roleId = null, messageId = null) {
-      if (messageId && renderedMessageIds.has(String(messageId))) {
-        return;
+      addChatEntries([{
+        id: getMessageId(messageId),
+        text,
+        type,
+        timestamp: timestamp || new Date().toISOString(),
+        userName,
+        userPhoto,
+        userId,
+        roleId
+      }]);
+    }
+
+    // Store new messages, then append them, or redraw when they belong
+    // before a message that is already displayed.
+    function addChatEntries(entries, { silent = false, redraw = false } = {}) {
+      const added = entries.filter((entry) => {
+        if (!entry.id) {
+          localMessages.push(entry);
+          return true;
+        }
+        if (savedMessages.has(entry.id) || adoptLocalMessage(entry)) return false;
+        savedMessages.set(entry.id, entry);
+        return true;
+      });
+
+      if (redraw || added.some((entry) => entry.id && entry.id < newestRenderedId)) {
+        messagesContainer.innerHTML = '';
+        resetChatState();
+        Array.from(savedMessages.values()).sort((a, b) => a.id - b.id).forEach(renderChatEntry);
+        localMessages.forEach(renderChatEntry);
+      } else {
+        added.forEach(renderChatEntry);
       }
-      if (messageId) {
-        renderedMessageIds.add(String(messageId));
-      }
+
+      if (!silent) added.forEach(notifyChatEntry);
+    }
+
+    function renderChatEntry(entry) {
+      const { id, text, type, timestamp, userName, userPhoto, userId, roleId } = entry;
+      if (id) newestRenderedId = Math.max(newestRenderedId, id);
 
       const time = timestamp
         ? DibyaDateTime.time(new Date(timestamp), { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' })
@@ -1821,6 +1945,9 @@ import { ROLE_IDS } from './role-constants.js';
       </div>`;
 
       messagesContainer.insertAdjacentHTML('beforeend', messageHTML);
+    }
+
+    function notifyChatEntry({ type, timestamp }) {
       if (isHistoryLoading) return;
       scheduleChatScrollToLatest();
 
@@ -1845,10 +1972,10 @@ import { ROLE_IDS } from './role-constants.js';
       }
     }
     
-    // Reset last sender when loading history
+    // Reset rendering state before a full redraw
     function resetChatState() {
       lastSender = null;
-      renderedMessageIds.clear();
+      newestRenderedId = 0;
     }
 
     // Escape HTML
@@ -1890,7 +2017,10 @@ import { ROLE_IDS } from './role-constants.js';
                     
                     // Clear messages from UI
                     messagesContainer.innerHTML = '';
-                    lastSender = null;
+                    savedMessages.clear();
+                    localMessages.length = 0;
+                    hasOlderHistory = false;
+                    resetChatState();
                     
                     alert(`✅ Chat logs berhasil dihapus!\n\nTotal pesan: ${data.data.deletedCount}`);
                     

@@ -7,7 +7,7 @@ const roles = fs.readFileSync(path.resolve(__dirname, '../../../public/scripts/r
 const source = roles + '\n' + fs.readFileSync(path.resolve(__dirname, '../../../public/scripts/chat-popup.js'), 'utf8')
     .replace(/^import \{ ROLE_IDS \} from '[^']+';\r?\n/, '');
 
-function fixture({ width = 400, height = 800, stored = new Map(), storageFails = false, clinic = false, reduced = false, authenticated = false, shellZoom = 1, ios = false, audioContext } = {}) {
+function fixture({ width = 400, height = 800, stored = new Map(), storageFails = false, clinic = false, reduced = false, authenticated = false, shellZoom = 1, ios = false, audioContext, fetchImpl, socket, polling } = {}) {
     const elements = new Map();
     let releaseHistory;
     const history = new Promise(resolve => { releaseHistory = () => resolve({ ok: true, json: async () => ({ success: true, data: [] }) }); });
@@ -74,11 +74,17 @@ function fixture({ width = 400, height = 800, stored = new Map(), storageFails =
     const doc = { ...target(), readyState: 'complete', body: element('body'), head: element('head'),
         documentElement: element('html'), getElementById(id) { return elements.get(id) || null; },
         querySelector(selector) { return selector === '.chat-badge' ? elements.get('chat-badge') : null; },
-        createElement(tag) { return element(tag); } };
+        createElement(tag) {
+            const el = element(tag);
+            // escapeHtml reads innerHTML back after setting textContent.
+            if (tag === 'div') Object.defineProperty(el, 'innerHTML', { get() { return el.textContent; }, set() {} });
+            return el;
+        } };
     doc.activeElement = doc.body;
     if (authenticated) {
         win.auth = { currentUser: { id: 'fixture', name: 'Fixture Staff', role: 'staff' } };
-        win.socket = { connected: true, on() {}, off() {}, emit() {} };
+        win.socket = socket || { connected: true, on() {}, off() {}, emit() {} };
+        win.staffPollingCoordinator = polling;
     }
     if (clinic) doc.body.classList.add('mobile-app-mode', 'sunday-clinic-embedded-active');
     const container = element('chat-popup-container');
@@ -86,6 +92,8 @@ function fixture({ width = 400, height = 800, stored = new Map(), storageFails =
     for (const id of ['chat-toggle-btn', 'chat-box', 'chat-badge', 'chat-close-btn', 'chat-clear-btn', 'chat-input', 'chat-send-btn', 'chat-messages', 'online-names', 'chat-notification-volume', 'chat-notification-volume-value', 'chat-incoming-sound', 'chat-send-sound']) {
         container.appendChild(element(id));
     }
+    Object.assign(elements.get('chat-messages'), { innerHTML: '', scrollTop: 0, scrollHeight: 0, clientHeight: 300,
+        insertAdjacentHTML(_, html) { this.innerHTML += html; } });
     elements.get('chat-incoming-sound').volume = 1;
     elements.get('chat-incoming-sound').play = jest.fn(() => Promise.resolve());
     elements.get('chat-send-sound').volume = 1;
@@ -94,7 +102,7 @@ function fixture({ width = 400, height = 800, stored = new Map(), storageFails =
     elements.get('chat-box').setAttribute('aria-modal', 'true');
     vm.runInNewContext(source, { DibyaDateTime: require('../../../../public/scripts/date-time-format'), window: win, document: doc, navigator: { userAgent: ios ? 'iPhone' : '', platform: '', maxTouchPoints: 0 },
         console, MutationObserver: class { observe() {} }, requestAnimationFrame: win.requestAnimationFrame,
-        localStorage: win.localStorage, fetch: () => history,
+        localStorage: win.localStorage, fetch: fetchImpl || (() => history),
         setTimeout, clearTimeout, atob: value => Buffer.from(value, 'base64').toString() });
     return { win, doc, elements, stored, container, releaseHistory, button: elements.get('chat-toggle-btn'), box: elements.get('chat-box') };
 }
@@ -389,4 +397,228 @@ test('opening while history loads keeps one open state after the authenticated h
     f.win.closeChatPopup();
     jest.advanceTimersByTime(250);
     expect(f.container.classList.contains('chat-is-open')).toBe(false);
+});
+
+// ---------- History completeness ----------
+
+const COLLEAGUE = { user_id: 'colleague', user_name: 'Colleague', user_photo: null, role_id: 2 };
+const row = (id, message = `m${id}`, extra = {}) => ({ id, message, created_at: '2026-11-29T02:00:00.000Z', ...COLLEAGUE, ...extra });
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => row(from + i));
+
+function chatServer(initial) {
+    const server = { rows: initial, urls: [], fail: false, sends: [] };
+    server.fetch = async (url, options = {}) => {
+        if (options.method === 'POST') {
+            return new Promise(resolve => server.sends.push(data => resolve({ ok: true, json: async () => ({ success: true, data }) })));
+        }
+        server.urls.push(url);
+        if (server.fail) return { ok: false, status: 503, json: async () => ({}) };
+        const query = new URL(url, 'https://fixture.test').searchParams;
+        const before = Number(query.get('before_id')) || Infinity;
+        const data = server.rows.filter(item => item.id < before).slice(-100);
+        return { ok: true, json: async () => ({ success: true, data }) };
+    };
+    return server;
+}
+
+function chatSocket() {
+    const handlers = {};
+    return { connected: true, on(name, fn) { handlers[name] = fn; }, off() {}, emit() {}, receive(data) { handlers['chat:message'](data); } };
+}
+
+const flush = async () => { for (let i = 0; i < 80; i++) await Promise.resolve(); };
+const shown = f => [...f.elements.get('chat-messages').innerHTML.matchAll(/class="chat-text"[^>]*>([^<]*)</g)].map(match => match[1]);
+
+async function openChat(server) {
+    const socket = chatSocket();
+    const jobs = {};
+    const polling = { register(key, job) { jobs[key] = job; }, reconcile() {} };
+    const f = fixture({ authenticated: true, fetchImpl: server.fetch, socket, polling });
+    await flush();
+    return { f, socket, jobs };
+}
+
+test('messages missed while disconnected appear after reconnecting, in order', async () => {
+    const server = chatServer([row(1), row(2)]);
+    const { f, socket } = await openChat(server);
+    expect(shown(f)).toEqual(['m1', 'm2']);
+    server.rows = range(1, 5);
+    socket.receive(row(5));
+    f.win.fire('realtime:socket-connected');
+    await flush();
+    expect(shown(f)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    expect(f.elements.get('chat-badge').textContent).toBe(3);
+});
+
+test('a reconnect during another history request still runs its own check', async () => {
+    const server = chatServer([row(1)]);
+    const { f } = await openChat(server);
+    const calls = server.urls.length;
+    f.win.fire('realtime:socket-connected');
+    f.win.fire('realtime:socket-connected');
+    await flush();
+    expect(server.urls.length).toBe(calls + 2);
+});
+
+test('returning to the page or opening chat also recovers missed messages', async () => {
+    const server = chatServer([row(1)]);
+    const { f } = await openChat(server);
+    server.rows = range(1, 2);
+    f.doc.visibilityState = 'visible';
+    f.doc.fire('visibilitychange');
+    await flush();
+    expect(shown(f)).toEqual(['m1', 'm2']);
+    server.rows = range(1, 3);
+    f.win.toggleChatPopup();
+    await flush();
+    expect(shown(f)).toEqual(['m1', 'm2', 'm3']);
+});
+
+test('the background check runs even when an iPhone socket still reports connected', async () => {
+    const server = chatServer([row(1)]);
+    const { f, jobs } = await openChat(server);
+    server.rows = range(1, 2);
+    await jobs['global-chat-history'].run({});
+    expect(shown(f)).toEqual(['m1', 'm2']);
+});
+
+test('a failed first load is retried silently while the socket is connected', async () => {
+    const server = chatServer([row(1), row(2)]);
+    server.fail = true;
+    const { f, jobs } = await openChat(server);
+    expect(f.elements.get('chat-messages').innerHTML).toContain('Gagal memuat riwayat chat');
+    expect(jobs['global-chat-history'].when()).toBe(true);
+    server.fail = false;
+    await jobs['global-chat-history'].run({});
+    expect(shown(f)).toEqual(['m1', 'm2']);
+    expect(f.elements.get('chat-messages').innerHTML).not.toContain('Gagal memuat');
+    expect(f.elements.get('chat-incoming-sound').play).not.toHaveBeenCalled();
+    expect(jobs['global-chat-history'].when()).toBe(false);
+});
+
+test('a colleague sending the same text as me is still shown', async () => {
+    const server = chatServer([row(1)]);
+    const { f, socket } = await openChat(server);
+    f.elements.get('chat-input').value = 'ok';
+    f.elements.get('chat-send-btn').fire('click');
+    await flush();
+    socket.receive(row(2, 'ok'));
+    expect(shown(f)).toEqual(['m1', 'ok', 'ok']);
+});
+
+test('my message appears once whether its echo, history or send response arrives first', async () => {
+    const server = chatServer([row(1)]);
+    const { f, socket } = await openChat(server);
+    const mine = id => row(id, 'ok', { user_id: 'fixture', user_name: 'Fixture Staff', created_at: new Date().toISOString() });
+    const send = async () => {
+        f.elements.get('chat-input').value = 'ok';
+        f.elements.get('chat-send-btn').fire('click');
+        await flush();
+    };
+    await send();
+    socket.receive(mine(2));
+    server.sends.shift()(mine(2));
+    await flush();
+    expect(shown(f)).toEqual(['m1', 'ok']);
+
+    await send();
+    server.rows = [row(1), mine(2), mine(3)];
+    f.win.fire('realtime:socket-connected');
+    await flush();
+    server.sends.shift()(mine(3));
+    socket.receive(mine(3));
+    await flush();
+    expect(shown(f)).toEqual(['m1', 'ok', 'ok']);
+
+    await send();
+    server.sends.shift()(mine(4));
+    await flush();
+    socket.receive(mine(4));
+    expect(shown(f)).toEqual(['m1', 'ok', 'ok', 'ok']);
+});
+
+test('scrolling to the top loads older messages and keeps the reading position', async () => {
+    const server = chatServer(range(1, 150));
+    const { f } = await openChat(server);
+    const messages = f.elements.get('chat-messages');
+    expect(shown(f)).toHaveLength(100);
+    expect(shown(f)[0]).toBe('m51');
+    f.win.toggleChatPopup();
+    await flush();
+    jest.advanceTimersByTime(500);
+    Object.defineProperty(messages, 'scrollHeight', { get() { return shown(f).length * 20; } });
+    messages.scrollTop = 500;
+    messages.fire('scroll');
+    messages.scrollTop = 10;
+    messages.fire('scroll');
+    await flush();
+    expect(server.urls[server.urls.length - 1]).toContain('before_id=51');
+    expect(shown(f)).toEqual(range(1, 150).map(item => item.message));
+    expect(messages.scrollTop).toBe(1010);
+    const calls = server.urls.length;
+    messages.scrollTop = 5;
+    messages.fire('scroll');
+    await flush();
+    expect(server.urls.length).toBe(calls);
+    expect(f.elements.get('chat-incoming-sound').play).not.toHaveBeenCalled();
+});
+
+test('more than 100 missed messages leave no hidden gap', async () => {
+    const server = chatServer(range(1, 10));
+    const { f, socket } = await openChat(server);
+    server.rows = range(1, 250);
+    socket.receive(row(250));
+    f.win.fire('realtime:socket-connected');
+    await flush();
+    expect(shown(f)).toEqual(range(151, 250).map(item => item.message));
+    f.win.toggleChatPopup();
+    await flush();
+    const messages = f.elements.get('chat-messages');
+    messages.scrollHeight = 2000;
+    for (let i = 0; i < 2; i++) {
+        messages.scrollTop = 500;
+        messages.fire('scroll');
+        messages.scrollTop = 0;
+        messages.fire('scroll');
+        await flush();
+    }
+    expect(shown(f)).toEqual(range(1, 250).map(item => item.message));
+});
+
+test('a viewport change keeps the place while reading older messages, and follows the latest otherwise', async () => {
+    const { f } = await openChat(chatServer(range(1, 20)));
+    const messages = f.elements.get('chat-messages');
+    messages.scrollHeight = 2000;
+    f.win.toggleChatPopup();
+    await flush();
+    jest.advanceTimersByTime(1000);
+    messages.scrollTop = 700;
+    messages.fire('scroll');
+    f.win.visualViewport.fire('resize');
+    jest.advanceTimersByTime(1000);
+    expect(messages.scrollTop).toBe(700);
+    messages.scrollTop = 1700;
+    messages.fire('scroll');
+    f.win.visualViewport.fire('resize');
+    jest.advanceTimersByTime(1000);
+    expect(messages.scrollTop).toBe(2000);
+});
+
+test('scrolling up cancels a pending jump to the latest message', async () => {
+    const { f } = await openChat(chatServer(range(1, 20)));
+    const messages = f.elements.get('chat-messages');
+    messages.scrollHeight = 2000;
+    f.win.toggleChatPopup();
+    await flush();
+    jest.advanceTimersByTime(1000);
+    messages.scrollTop = 1700;
+    messages.fire('scroll');
+    f.win.visualViewport.fire('resize');
+    jest.advanceTimersByTime(2);
+    messages.scrollTop = 1700;
+    f.win.visualViewport.fire('resize');
+    messages.scrollTop = 600;
+    messages.fire('scroll');
+    jest.advanceTimersByTime(1000);
+    expect(messages.scrollTop).toBe(600);
 });

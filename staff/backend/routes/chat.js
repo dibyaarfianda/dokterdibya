@@ -7,11 +7,26 @@ const db = require('../db');
 const { validateChatMessage } = require('../middleware/validation');
 const { verifyToken } = require('../middleware/auth');
 
+const DEFAULT_HISTORY_LIMIT = 100;
+const MAX_HISTORY_LIMIT = 200;
+
 // GET /api/chat/messages - Get recent chat messages
+// Pass before_id to get the messages older than that id
 // All authenticated users have access to chat (no specific permission required)
 router.get('/api/chat/messages', verifyToken, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+
+    let beforeId = null;
+    if (req.query.before_id !== undefined) {
+        beforeId = Number(req.query.before_id);
+        if (!Number.isSafeInteger(beforeId) || beforeId < 1) {
+            return res.status(400).json({ success: false, message: 'before_id tidak valid' });
+        }
+    }
+
     try {
-        const limit = parseInt(req.query.limit) || 100;
+        const requestedLimit = parseInt(req.query.limit, 10);
+        const limit = requestedLimit > 0 ? Math.min(requestedLimit, MAX_HISTORY_LIMIT) : DEFAULT_HISTORY_LIMIT;
         // JOIN with users table only for name and role_id (not photo_url - it's a LONGTEXT with base64 data)
         const [rows] = await db.query(
             `SELECT
@@ -24,9 +39,10 @@ router.get('/api/chat/messages', verifyToken, async (req, res) => {
                 cm.timestamp as created_at
             FROM chat_messages cm
             LEFT JOIN users u ON cm.user_id = u.new_id
-            ORDER BY cm.timestamp DESC
+            ${beforeId ? 'WHERE cm.id < ?' : ''}
+            ORDER BY cm.id DESC
             LIMIT ?`,
-            [limit]
+            beforeId ? [beforeId, limit] : [limit]
         );
 
         // Reverse to show oldest first
