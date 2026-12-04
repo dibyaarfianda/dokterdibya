@@ -136,7 +136,7 @@ describe('patient checkup prepay routes', () => {
             const service = {
                 getBillPayAvailability: jest.fn().mockResolvedValue({ available: true, mode: 'live' }),
                 getBillForPatient: jest.fn().mockResolvedValue(bill),
-                paymentMethodList: jest.fn().mockReturnValue(methods)
+                billPaymentMethodList: jest.fn().mockReturnValue(methods)
             };
             const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/bill/DRD1700?patient_id=P9999').set('x-test-patient', 'P0001');
             expect(res.status).toBe(200);
@@ -149,7 +149,7 @@ describe('patient checkup prepay routes', () => {
             const service = {
                 getBillPayAvailability: jest.fn().mockResolvedValue({ available: false, mode: 'live', reason: 'bill_pay_not_open_yet' }),
                 getBillForPatient: jest.fn(),
-                paymentMethodList: jest.fn().mockReturnValue(methods)
+                billPaymentMethodList: jest.fn().mockReturnValue(methods)
             };
             const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/bill/DRD1700').set('x-test-patient', 'P0001');
             expect(res.status).toBe(200);
@@ -161,7 +161,7 @@ describe('patient checkup prepay routes', () => {
             const service = {
                 getBillPayAvailability: jest.fn().mockResolvedValue({ available: true, mode: 'live' }),
                 getBillForPatient: jest.fn().mockRejectedValue(new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404)),
-                paymentMethodList: jest.fn().mockReturnValue(methods)
+                billPaymentMethodList: jest.fn().mockReturnValue(methods)
             };
             const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/bill/DRD0001').set('x-test-patient', 'P0002');
             expect(res.status).toBe(404);

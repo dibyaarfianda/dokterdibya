@@ -907,6 +907,19 @@ describe('clinic bill VA (tagihan klinik)', () => {
         expect(ctx.fake.state.orders).toHaveLength(0);
     });
 
+    test('bills are paid by VA only: QRIS is never offered or accepted, even when enabled', async () => {
+        const ctx = billSetup({ methods: { ...BILL_METHODS, qris: { code: 'SP', type: 'qris', label: 'QRIS' } } });
+        expect(ctx.service.paymentMethodList().map(method => method.key)).toContain('qris');
+        const billMethods = ctx.service.billPaymentMethodList();
+        expect(billMethods.map(method => method.key)).not.toContain('qris');
+        expect(billMethods.length).toBeGreaterThan(0);
+        expect(billMethods.every(method => method.type === 'va')).toBe(true);
+        await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'qris' }))
+            .rejects.toMatchObject({ code: 'INVALID_METHOD', status: 400 });
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+
     test('a gateway refusal marks the inserted order failed (502)', async () => {
         const ctx = billSetup();
         ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 100000 }];

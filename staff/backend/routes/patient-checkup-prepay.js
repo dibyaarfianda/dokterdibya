@@ -176,7 +176,7 @@ function createPatientCheckupPrepayRouter({
                 return res.json({ success: true, available: false, bill: null, methods: [] });
             }
             const bill = await prepay().getBillForPatient(req.patient.id, req.params.mrId);
-            res.json({ success: true, available: true, bill, methods: prepay().paymentMethodList() });
+            res.json({ success: true, available: true, bill, methods: prepay().billPaymentMethodList() });
         } catch (error) {
             fail(res, error, 'Gagal memuat tagihan');
         }

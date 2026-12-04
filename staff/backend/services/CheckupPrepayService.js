@@ -150,6 +150,12 @@ function createCheckupPrepayService({
         return Object.entries(enabledMethods()).map(([key, method]) => ({ key, label: method.label, type: method.type }));
     }
 
+    // Klinik Privat bills are paid by VA only (Boss decision 2026-12-05): the bill page copy and the
+    // clinic-paid fee assume a flat VA fee, so QRIS stays off here even once it is enabled at Duitku.
+    function billPaymentMethodList() {
+        return paymentMethodList().filter(method => method.type === 'va');
+    }
+
     // `category` is the prepay product code (constants/checkupPrepayProducts.js), e.g. 'obstetri' or
     // 'obstetri_usg4d'; the field keeps its old name so existing clients and links stay valid.
     async function createOrder({ patient, category, paymentMethod }) {
@@ -543,7 +549,8 @@ function createCheckupPrepayService({
      * to the callback. The pending cap is shared with packages and top-ups, counted under the patient row lock.
      */
     async function createBillOrder({ patient, mrId, paymentMethod }) {
-        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        const enabled = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        const method = enabled && enabled.type === 'va' ? enabled : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
 
         const availability = await getBillPayAvailability(patient.id);
@@ -696,7 +703,8 @@ function createCheckupPrepayService({
         createBillOrder,
         getOrderForPatient,
         getStatus,
-        paymentMethodList
+        paymentMethodList,
+        billPaymentMethodList
     };
 }
 
