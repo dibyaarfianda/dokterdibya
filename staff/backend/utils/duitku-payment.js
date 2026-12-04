@@ -60,6 +60,7 @@ function readConfig() {
         isProduction,
         inquiryUrl: `${host}/webapi/api/merchant/v2/inquiry`,
         statusUrl: `${host}/webapi/api/merchant/transactionStatus`,
+        paymentMethodUrl: `${host}/webapi/api/merchant/paymentmethod/getpaymentmethod`,
         callbackUrl: process.env.DUITKU_CALLBACK_URL || DEFAULT_CALLBACK_URL,
         returnUrl: process.env.DUITKU_RETURN_URL || DEFAULT_RETURN_URL
     };
@@ -255,6 +256,54 @@ async function checkTransaction(orderRef) {
     };
 }
 
+function formatLocalDateTime(date) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+        `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+/**
+ * Ask Duitku for the fee of every payment method at one amount (Get Payment Method).
+ * signature = HMAC_SHA256(merchantCode + amount + datetime, apiKey); datetime is server local time.
+ * @param {number} amount - integer IDR
+ * @returns {Promise<Object<string, number>>} e.g. { I1: 3000, M2: 4000 }
+ */
+async function getPaymentFees(amount) {
+    requireConfigured();
+    const config = readConfig();
+    const datetime = formatLocalDateTime(new Date());
+    const payload = {
+        merchantcode: config.merchantCode,
+        amount,
+        datetime,
+        signature: hmacHex(`${config.merchantCode}${amount}${datetime}`, config.apiKey)
+    };
+
+    let data;
+    try {
+        const response = await axios.post(config.paymentMethodUrl, payload, {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: REQUEST_TIMEOUT_MS
+        });
+        data = response.data || {};
+    } catch (error) {
+        logger.error('[Duitku] Get payment fees request failed', { amount, status: error.response && error.response.status, message: describeError(error) });
+        throw new Error(describeError(error));
+    }
+
+    if (String(data.responseCode) !== '00') {
+        logger.error('[Duitku] Get payment fees rejected', { amount, responseCode: data.responseCode, message: data.Message || data.responseMessage });
+        throw new Error(data.Message || data.responseMessage || 'Duitku menolak permintaan biaya pembayaran');
+    }
+
+    const fees = {};
+    for (const item of Array.isArray(data.paymentFee) ? data.paymentFee : []) {
+        const fee = Number(item && item.totalFee);
+        if (item && item.paymentMethod && Number.isFinite(fee)) fees[item.paymentMethod] = fee;
+    }
+    return fees;
+}
+
 module.exports = {
     MIN_AMOUNT_IDR,
     PAYMENT_METHODS,
@@ -266,5 +315,6 @@ module.exports = {
     signCheck,
     verifyCallbackSignature,
     createTransaction,
-    checkTransaction
+    checkTransaction,
+    getPaymentFees
 };

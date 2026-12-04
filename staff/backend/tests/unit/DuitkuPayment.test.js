@@ -226,4 +226,31 @@ describe('payment methods offered to patients', () => {
         expect(Object.keys(client.enabledPaymentMethods())).toEqual(['qris', 'va_bni', 'va_bri', 'va_mandiri']);
         delete process.env.DUITKU_DISABLED_METHODS;
     });
+
+    test('getPaymentFees posts the signed request to the active host and maps totalFee by method', async () => {
+        const { client, axios } = loadClient();
+        axios.post.mockResolvedValue({ data: { responseCode: '00', paymentFee: [
+            { paymentMethod: 'I1', totalFee: '3000' },
+            { paymentMethod: 'M2', totalFee: 4000 }
+        ] } });
+
+        const fees = await client.getPaymentFees(100000);
+
+        expect(fees).toEqual({ I1: 3000, M2: 4000 });
+        const [url, body] = axios.post.mock.calls[0];
+        expect(url.startsWith('https://sandbox.duitku.com/')).toBe(true);
+        expect(url.endsWith('/paymentmethod/getpaymentmethod')).toBe(true);
+        expect(body.merchantcode).toBe(MERCHANT);
+        expect(body.amount).toBe(100000);
+        expect(body.datetime).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+        expect(body.signature).toBe(hmac(`${MERCHANT}100000${body.datetime}`));
+    });
+
+    test('getPaymentFees throws on a non-00 answer and on a request error', async () => {
+        const { client, axios } = loadClient();
+        axios.post.mockResolvedValueOnce({ data: { responseCode: '99', Message: 'bad' } });
+        await expect(client.getPaymentFees(100000)).rejects.toThrow();
+        axios.post.mockRejectedValueOnce(new Error('socket hang up'));
+        await expect(client.getPaymentFees(100000)).rejects.toThrow('socket hang up');
+    });
 });
