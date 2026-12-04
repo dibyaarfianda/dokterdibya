@@ -16,7 +16,13 @@ const METHOD_LABELS = {
     va_bni: 'VA BNI',
     va_bri: 'VA BRI',
     va_mandiri: 'VA Mandiri',
-    va_bca: 'VA BCA'
+    va_bca: 'VA BCA',
+    va_bsi: 'VA BSI',
+    va_cimb: 'VA CIMB Niaga',
+    va_permata: 'VA Permata',
+    va_danamon: 'VA Danamon',
+    va_maybank: 'VA Maybank',
+    va_atm_bersama: 'ATM Bersama'
 };
 
 let socketBound = null;

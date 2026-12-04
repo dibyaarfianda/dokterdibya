@@ -63,6 +63,7 @@ function toPublicOrder(order, methods) {
         payment_method: order.payment_method,
         method_label: method.label || order.payment_method,
         method_type: method.type || null,
+        method_interbank: method.interbank || null,
         status: order.status,
         va_number: order.va_number || null,
         qr_string: order.qr_string || null,

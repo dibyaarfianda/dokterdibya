@@ -363,6 +363,18 @@ describe('disabled payment methods (DUITKU_DISABLED_METHODS)', () => {
         const status = await ctx.service.getStatus(PATIENT.id);
         expect(status.orders[0]).toMatchObject({ payment_method: 'qris', method_label: 'QRIS', method_type: 'qris' });
     });
+
+    test('an ATM Bersama order tells the portal to show interbank steps; other VA orders do not', async () => {
+        const ATM_BERSAMA = { code: 'A1', type: 'va', label: 'ATM Bersama (bank lain)', interbank: { code: '016', bank: 'Maybank' } };
+        const ctx = setup({ methods: { ...PAYMENT_METHODS, va_atm_bersama: ATM_BERSAMA } });
+        const order = await ctx.service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'va_atm_bersama' });
+        expect(order).toMatchObject({ payment_method: 'va_atm_bersama', method_type: 'va', method_interbank: { code: '016', bank: 'Maybank' } });
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ methodCode: 'A1' }));
+        const status = await ctx.service.getStatus(PATIENT.id);
+        expect(status.orders[0].method_interbank).toEqual({ code: '016', bank: 'Maybank' });
+        const bni = await setup().service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'va_bni' });
+        expect(bni.method_interbank).toBeNull();
+    });
 });
 
 describe('getStatus: available saldo and the Saldo Deposit menu (Tahap 3)', () => {

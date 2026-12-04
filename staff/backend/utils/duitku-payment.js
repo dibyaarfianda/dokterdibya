@@ -33,7 +33,16 @@ const PAYMENT_METHODS = Object.freeze({
     va_bni: { code: 'I1', type: 'va', label: 'VA BNI' },
     va_bri: { code: 'BR', type: 'va', label: 'VA BRI' },
     va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' },
-    va_bca: { code: 'BC', type: 'va', label: 'VA BCA' }
+    va_bca: { code: 'BC', type: 'va', label: 'VA BCA' },
+    // Added 2026-12-05 (codes from docs.duitku.com/api/id and the production Get Payment Method list).
+    va_bsi: { code: 'BV', type: 'va', label: 'VA BSI' },
+    va_cimb: { code: 'B1', type: 'va', label: 'VA CIMB Niaga' },
+    va_permata: { code: 'BT', type: 'va', label: 'VA Permata' },
+    va_danamon: { code: 'DM', type: 'va', label: 'VA Danamon' },
+    va_maybank: { code: 'VA', type: 'va', label: 'VA Maybank' },
+    // ATM Bersama: patients of any other bank pay by interbank transfer to Maybank (bank code 016)
+    // followed by the VA number (Duitku hosted page, 2026-12-05).
+    va_atm_bersama: { code: 'A1', type: 'va', label: 'ATM Bersama (bank lain)', interbank: { code: '016', bank: 'Maybank' } }
 });
 
 /**

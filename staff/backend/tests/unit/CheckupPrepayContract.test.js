@@ -217,6 +217,19 @@ describe('sisiwanita.id home page (Duitku review requirements)', () => {
 });
 
 describe('unavailable package on the payment page', () => {
+    test.each([['checkup-prepay.js'], ['patient-premium.js']])('%s shows interbank steps for ATM Bersama, with escaped bank values', file => {
+        const source = read('public', 'scripts', file);
+        const start = source.indexOf('function instructionsFor(order)');
+        const body = source.slice(start, source.indexOf('function renderPayment()'));
+        expect(body).toContain('var interbank = order.method_interbank;');
+        expect(body).toContain('transfer antarbank (ke bank lain), bank tujuan');
+        expect(body).toContain('escapeHtml(interbank.bank)');
+        expect(body).toContain('escapeHtml(interbank.code)');
+        expect(body).not.toMatch(/\+ interbank\.(bank|code) \+/);
+        const render = source.slice(source.indexOf('function renderPayment()'));
+        expect(render).toContain("<span class=\"pm-label\">' + escapeHtml(vaTitle) + '</span>'");
+    });
+
     test('checkup-prepay.js shows "Paket tidak tersedia" with a link home and handles PACKAGE_UNAVAILABLE', () => {
         const source = read('public', 'scripts', 'checkup-prepay.js');
         expect(source).toContain('Paket tidak tersedia');
@@ -469,7 +482,7 @@ describe('patient asset version', () => {
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
                 const full = path.join(dir, entry.name);
                 if (entry.isDirectory()) walk(full);
-                else if (/\.(html|js|css|webmanifest|json)$/.test(entry.name) && fs.readFileSync(full, 'utf8').includes('20261205isi1')) stale.push(full);
+                else if (/\.(html|js|css|webmanifest|json)$/.test(entry.name) && fs.readFileSync(full, 'utf8').includes('20261205tagihan1')) stale.push(full);
             }
         };
         walk(publicDir);

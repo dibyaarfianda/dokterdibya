@@ -17,7 +17,7 @@
 
     var root = document.getElementById('prepay-app');
     var heroStatus = document.getElementById('prepay-hero-status');
-    var QR_LIBRARY_URL = '/scripts/vendor/qrcode-1.5.4.min.js?v=20261205tagihan1';
+    var QR_LIBRARY_URL = '/scripts/vendor/qrcode-1.5.4.min.js?v=20261205bank1';
     var CATEGORY_PATTERN = /^[a-z0-9_]{2,40}$/;
     var ORDER_PATTERN = /^DPK-[0-9a-f-]{36}$/i;
     var POLL_FAST_MS = 3000;
@@ -655,6 +655,14 @@
                 '<li>Pilih bayar dengan scan QR, lalu scan kode di atas.</li>' +
                 '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + ', lalu konfirmasi.</li></ol>';
         }
+        var interbank = order.method_interbank;
+        if (interbank) {
+            // ATM Bersama: any bank pays by interbank transfer to the VA at the target bank.
+            return '<ol class="pm-steps"><li>Buka aplikasi mobile banking atau ATM bank Anda.</li>' +
+                '<li>Pilih transfer antarbank (ke bank lain), bank tujuan ' + escapeHtml(interbank.bank) + ' (kode ' + escapeHtml(interbank.code) + ').</li>' +
+                '<li>Masukkan nomor di atas sebagai rekening tujuan. Di menu ATM Bersama, ketik ' + escapeHtml(interbank.code) + ' lalu nomor tersebut.</li>' +
+                '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + ', lalu konfirmasi. Bank Anda dapat mengenakan biaya transfer antarbank.</li></ol>';
+        }
         return '<ol class="pm-steps"><li>Buka aplikasi mobile banking atau ATM ' + escapeHtml(order.method_label.replace('VA ', '')) + '.</li>' +
             '<li>Pilih transfer ke virtual account, lalu masukkan nomor di atas.</li>' +
             '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + ', lalu konfirmasi.</li></ol>';
@@ -666,7 +674,10 @@
         if (order.method_type === 'qris') {
             target = '<div class="pm-qr" id="pm-qr-holder"><p class="pm-note">Menyiapkan kode QR...</p></div>';
         } else {
-            target = '<div class="pm-va"><span class="pm-label">Nomor virtual account ' + escapeHtml(order.method_label.replace('VA ', '')) + '</span>' +
+            var vaTitle = order.method_interbank
+                ? 'Nomor virtual account (transfer ke ' + order.method_interbank.bank + ', kode bank ' + order.method_interbank.code + ')'
+                : 'Nomor virtual account ' + order.method_label.replace('VA ', '');
+            target = '<div class="pm-va"><span class="pm-label">' + escapeHtml(vaTitle) + '</span>' +
                 '<strong id="pm-va-number">' + escapeHtml(order.va_number || '-') + '</strong>' +
                 '<button type="button" class="pm-btn secondary small" data-action="copy">Salin nomor</button></div>';
         }

@@ -221,10 +221,21 @@ describe('payment methods offered to patients', () => {
 
     test('DUITKU_DISABLED_METHODS hides the listed keys (spaces and case ignored), read on every call', () => {
         const { client } = loadClient({ DUITKU_DISABLED_METHODS: ' QRIS , va_bca,unknown ' });
-        expect(Object.keys(client.enabledPaymentMethods())).toEqual(['va_bni', 'va_bri', 'va_mandiri']);
+        expect(Object.keys(client.enabledPaymentMethods())).toEqual(['va_bni', 'va_bri', 'va_mandiri', 'va_bsi', 'va_cimb', 'va_permata', 'va_danamon', 'va_maybank', 'va_atm_bersama']);
         process.env.DUITKU_DISABLED_METHODS = 'va_bca';
-        expect(Object.keys(client.enabledPaymentMethods())).toEqual(['qris', 'va_bni', 'va_bri', 'va_mandiri']);
+        expect(Object.keys(client.enabledPaymentMethods())).toEqual(['qris', 'va_bni', 'va_bri', 'va_mandiri', 'va_bsi', 'va_cimb', 'va_permata', 'va_danamon', 'va_maybank', 'va_atm_bersama']);
         delete process.env.DUITKU_DISABLED_METHODS;
+    });
+
+    test('the Dec 2026 banks map to the Duitku codes, and only ATM Bersama is an interbank transfer to Maybank 016', () => {
+        const { client } = loadClient();
+        const codes = Object.fromEntries(Object.entries(client.PAYMENT_METHODS).map(([key, m]) => [key, m.code]));
+        expect(codes).toMatchObject({ va_bsi: 'BV', va_cimb: 'B1', va_permata: 'BT', va_danamon: 'DM', va_maybank: 'VA', va_atm_bersama: 'A1' });
+        for (const [key, method] of Object.entries(client.PAYMENT_METHODS)) {
+            expect(key.length).toBeLessThanOrEqual(20); // payment_orders.payment_method VARCHAR(20)
+            if (key === 'va_atm_bersama') expect(method.interbank).toEqual({ code: '016', bank: 'Maybank' });
+            else expect(method.interbank).toBeUndefined();
+        }
     });
 
     test('getPaymentFees posts the signed request to the active host and maps totalFee by method', async () => {

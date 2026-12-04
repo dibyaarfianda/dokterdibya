@@ -93,6 +93,8 @@ function toPublicOrder(order, methods) {
         payment_method: order.payment_method,
         method_label: method.label || order.payment_method,
         method_type: method.type || null,
+        // ATM Bersama: { code, bank } of the transfer target, so the portal shows interbank steps.
+        method_interbank: method.interbank || null,
         gateway_mode: order.gateway_mode || null,
         status: order.status,
         va_number: order.va_number || null,

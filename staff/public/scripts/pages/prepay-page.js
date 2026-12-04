@@ -15,7 +15,8 @@ import { createPageRequestScope, staffApiRequest } from '../staff-api.js';
 import { escapeHtml, escapeAttribute } from '../safe-render.js';
 
 const API = '/api/staff-prepay';
-const METHOD_LABELS = { qris: 'QRIS', va_bni: 'VA BNI', va_bri: 'VA BRI', va_mandiri: 'VA Mandiri', va_bca: 'VA BCA' };
+const METHOD_LABELS = { qris: 'QRIS', va_bni: 'VA BNI', va_bri: 'VA BRI', va_mandiri: 'VA Mandiri', va_bca: 'VA BCA',
+    va_bsi: 'VA BSI', va_cimb: 'VA CIMB Niaga', va_permata: 'VA Permata', va_danamon: 'VA Danamon', va_maybank: 'VA Maybank', va_atm_bersama: 'ATM Bersama' };
 const STATUS_BADGES = {
     paid: '<span class="badge badge-success">Lunas</span>',
     pending: '<span class="badge badge-warning">Menunggu</span>',
