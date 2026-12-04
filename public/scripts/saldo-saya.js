@@ -160,6 +160,10 @@
         link.href = '/bayar-estimasi.html';
         if (link.style) link.style.textDecoration = 'none';
         parts.box.appendChild(link);
+        var topupLink = el('a', 'pm-btn secondary', 'Isi saldo');
+        topupLink.href = '/bayar-estimasi.html?isi=1';
+        if (topupLink.style) topupLink.style.textDecoration = 'none';
+        parts.box.appendChild(topupLink);
         return parts.section;
     }
 

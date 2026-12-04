@@ -17,7 +17,7 @@
 
     var root = document.getElementById('prepay-app');
     var heroStatus = document.getElementById('prepay-hero-status');
-    var QR_LIBRARY_URL = '/scripts/vendor/qrcode-1.5.4.min.js?v=20261205saldo3';
+    var QR_LIBRARY_URL = '/scripts/vendor/qrcode-1.5.4.min.js?v=20261205isi1';
     var CATEGORY_PATTERN = /^[a-z0-9_]{2,40}$/;
     var ORDER_PATTERN = /^DPK-[0-9a-f-]{36}$/i;
     var POLL_FAST_MS = 3000;
@@ -32,7 +32,15 @@
         return value && ORDER_PATTERN.test(value);
     })[0] || '';
 
+    var topupRequested = query.get('isi') === '1';
+
     var state = {
+        topup: { available: false, room_idr: 0, min_idr: 50000, step_idr: 1000, max_balance_idr: 5000000 },
+        topupMethods: [],
+        topupFeesLoaded: false,
+        topupError: '',
+        topupAmount: '',
+        topupMethod: '',
         availability: { available: false, mode: null, reason: null },
         estimates: [],
         balances: [],
@@ -315,7 +323,132 @@
             renderPackageUnavailable();
             return;
         }
+        if (topupRequested) {
+            renderTopup();
+            return;
+        }
         root.innerHTML = renderBalances() + renderPendingNotice() + renderCategories();
+    }
+
+    // ---------------------------------------------------------------- Saldo top-up (free amount)
+
+    function topupAmountValue() {
+        var digits = String(state.topupAmount || '').replace(/[^0-9]/g, '');
+        return digits ? parseInt(digits, 10) : 0;
+    }
+
+    function topupMethodFor(key) {
+        return state.topupMethods.find(function (method) { return method.key === key; }) || null;
+    }
+
+    function topupSummaryHtml() {
+        var amount = topupAmountValue();
+        var method = topupMethodFor(state.topupMethod);
+        if (!amount || !method) {
+            return '<p class="pm-note">Isi nominal dan pilih metode pembayaran untuk melihat rinciannya.</p>';
+        }
+        var fee = Number(method.fee_idr) || 0;
+        return '<div class="pm-total first"><span>' + escapeHtml('Isi saldo ') + '</span><strong>' + escapeHtml(rupiah(amount)) + '</strong></div>' +
+            '<div class="pm-total"><span>' + escapeHtml('Biaya ' + method.label) + '</span><strong>' + escapeHtml(rupiah(fee)) + '</strong></div>' +
+            '<div class="pm-total"><span>Total</span><strong>' + escapeHtml(rupiah(amount + fee)) + '</strong></div>' +
+            '<div class="pm-total"><span>Saldo yang masuk</span><strong>' + escapeHtml(rupiah(amount)) + '</strong></div>' +
+            '<p class="pm-note">Biaya pembayaran tidak dikembalikan bila saldo dicairkan.</p>';
+    }
+
+    function topupButtonHtml() {
+        var amount = topupAmountValue();
+        var method = topupMethodFor(state.topupMethod);
+        var label = state.busy ? 'Membuat pembayaran...'
+            : (amount && method ? 'Bayar ' + rupiah(amount + (Number(method.fee_idr) || 0)) : 'Bayar');
+        var disabled = state.busy || !amount || !method;
+        return '<button type="button" class="pm-btn primary" data-action="topup-checkout"' + (disabled ? ' disabled' : '') + '>' + escapeHtml(label) + '</button>';
+    }
+
+    // Typing must not rebuild the input, or the keyboard loses focus: only the summary refreshes.
+    function updateTopupSummary() {
+        var summary = document.getElementById('topup-summary');
+        if (summary) summary.innerHTML = topupSummaryHtml();
+        var action = document.getElementById('topup-action');
+        if (action) action.innerHTML = topupButtonHtml();
+    }
+
+    function renderTopup() {
+        var topup = state.topup;
+        if (!topup.available) {
+            root.innerHTML = renderPendingNotice() +
+                renderMessage('Isi saldo belum tersedia', 'Isi saldo belum dapat dilakukan saat ini. Silakan coba lagi nanti.',
+                    '<a class="pm-btn secondary" href="/saldo-saya.html">Kembali ke saldo</a>');
+            return;
+        }
+        var body;
+        if (!state.topupFeesLoaded) {
+            body = '<p class="pm-note">Memuat metode pembayaran...</p>';
+        } else if (!state.topupMethods.length) {
+            body = '<p class="pm-error" role="alert">' + escapeHtml(state.topupError || 'Metode pembayaran belum tersedia.') + '</p>' +
+                '<button type="button" class="pm-btn secondary" data-action="topup-reload">Coba lagi</button>';
+        } else {
+            var cards = state.topupMethods.map(function (method) {
+                var selected = method.key === state.topupMethod;
+                var icon = method.type === 'qris' ? 'fa-qrcode' : 'fa-building-columns';
+                return '<button type="button" class="pm-method' + (selected ? ' selected' : '') + '" data-action="topup-method" data-key="' + escapeHtml(method.key) + '" aria-pressed="' + selected + '">' +
+                    '<i class="fa-solid ' + icon + '"></i><span>' + escapeHtml(method.label) + '</span></button>';
+            }).join('');
+            var room = Number(topup.room_idr) || 0;
+            var roomNote = room < topup.max_balance_idr
+                ? '<p class="pm-note">Saldo yang masih dapat ditambahkan: ' + escapeHtml(rupiah(room)) + '.</p>'
+                : '';
+            var sandboxNote = state.availability.mode === 'sandbox'
+                ? '<p class="pm-note">Mode uji (sandbox): pembayaran ini tidak memakai uang sungguhan.</p>'
+                : '';
+            var error = state.topupError ? '<p class="pm-error" role="alert">' + escapeHtml(state.topupError) + '</p>' : '';
+            body = '<label class="pm-label" for="topup-amount">Nominal isi saldo (Rp)</label>' +
+                '<input id="topup-amount" class="pm-input" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" ' +
+                'min="' + escapeHtml(topup.min_idr) + '" step="' + escapeHtml(topup.step_idr) + '" value="' + escapeHtml(state.topupAmount) + '">' +
+                '<p class="pm-note">Minimal ' + escapeHtml(rupiah(topup.min_idr)) + ', kelipatan ' + escapeHtml(rupiah(topup.step_idr)) + '.</p>' +
+                roomNote +
+                '<h3 class="pm-label">Bayar dengan</h3><div class="pm-methods">' + cards + '</div>' +
+                '<div id="topup-summary">' + topupSummaryHtml() + '</div>' +
+                sandboxNote + error +
+                '<div id="topup-action">' + topupButtonHtml() + '</div>';
+        }
+        root.innerHTML = renderPendingNotice() + '<section class="section reveal">' +
+            '<div class="section-head"><div><div class="section-kicker">Saldo</div><h2 class="section-title">Isi saldo</h2></div></div>' +
+            '<div class="tool-panel pm-panel">' +
+            '<p class="pm-note">Isi saldo dengan nominal pilihan Anda. Saldo dipotong dari tagihan kunjungan Klinik Privat Anda dan dapat dikembalikan atas permintaan.</p>' +
+            body + '</div></section>';
+    }
+
+    async function loadTopupFees() {
+        state.topupFeesLoaded = false;
+        state.topupError = '';
+        state.topupMethods = [];
+        try {
+            var data = await api('/topup-fees');
+            state.topupMethods = data.methods || [];
+            if (!topupMethodFor(state.topupMethod)) {
+                state.topupMethod = state.topupMethods.length ? state.topupMethods[0].key : '';
+            }
+        } catch (error) {
+            state.topupError = error.message || 'Gagal memuat biaya pembayaran.';
+        }
+        state.topupFeesLoaded = true;
+    }
+
+    async function topupCheckout() {
+        var amount = topupAmountValue();
+        if (state.busy || !amount || !state.topupMethod) return;
+        state.busy = true;
+        state.topupError = '';
+        renderTopup();
+        try {
+            var data = await api('/topup-checkout', { method: 'POST', body: { amount_idr: amount, payment_method: state.topupMethod } });
+            state.busy = false;
+            showPayment(data.order);
+        } catch (error) {
+            state.busy = false;
+            state.topupError = error.message || 'Gagal membuat pembayaran. Silakan coba lagi.';
+            renderTopup();
+        }
     }
 
     function instructionsFor(order) {
@@ -342,7 +475,8 @@
         root.innerHTML = '<section class="section reveal">' +
             '<div class="section-head"><div><div class="section-kicker">' + escapeHtml(order.method_label) + '</div><h2 class="section-title">Selesaikan pembayaran</h2></div></div>' +
             '<div class="tool-panel pm-panel">' +
-            '<div class="pm-total first"><span>Estimasi ' + escapeHtml(order.category_label) + '</span><strong>' + escapeHtml(rupiah(order.amount_idr)) + '</strong></div>' +
+            '<div class="pm-total first"><span>' + escapeHtml(order.kind === 'topup' ? 'Total pembayaran' : 'Estimasi ' + order.category_label) + '</span><strong>' + escapeHtml(rupiah(order.amount_idr)) + '</strong></div>' +
+            (order.kind === 'topup' ? '<p class="pm-note">Saldo yang masuk ' + escapeHtml(rupiah(order.credit_idr)) + '. Biaya pembayaran tidak dikembalikan bila saldo dicairkan.</p>' : '') +
             target +
             '<div class="pm-countdown"><span>Selesaikan dalam</span><strong id="pm-countdown">--:--</strong></div>' +
             '<p class="pm-waiting"><i class="fa-solid fa-spinner fa-spin"></i> Menunggu pembayaran. Halaman ini diperbarui otomatis.</p>' +
@@ -358,7 +492,7 @@
         root.innerHTML = '<section class="section reveal"><div class="tool-panel pm-panel pm-done">' +
             '<span class="pm-status-icon on large"><i class="fa-solid fa-circle-check"></i></span>' +
             '<h3 class="pm-heading">Pembayaran diterima</h3>' +
-            '<p class="pm-note">Saldo ' + escapeHtml(order.saldo_label || order.category_label) + escapeHtml(sandboxSuffix(order.gateway_mode)) + ' bertambah ' + escapeHtml(rupiah(order.amount_idr)) +
+            '<p class="pm-note">Saldo ' + escapeHtml(order.saldo_label || order.category_label) + escapeHtml(sandboxSuffix(order.gateway_mode)) + ' bertambah ' + escapeHtml(rupiah(order.credit_idr != null ? order.credit_idr : order.amount_idr)) +
             '. Saldo ini dipotong dari tagihan kunjungan Klinik Privat Anda.</p>' +
             '<button type="button" class="pm-btn primary" data-action="done">Lihat saldo</button>' +
             '<button type="button" class="pm-btn secondary" data-action="home">Ke portal</button>' +
@@ -487,12 +621,13 @@
 
     // ---------------------------------------------------------------- Data
 
-    function applyStatus(data) {
-        state.availability = data.availability || { available: false, mode: null, reason: null };
-        state.estimates = data.estimates || [];
-        state.balances = data.balances || [];
-        state.orders = data.orders || [];
-        state.methods = data.payment_methods || [];
+    function applyStatus(status) {
+        state.availability = status.availability || { available: false, mode: null, reason: null };
+        state.topup = Object.assign({ available: false, room_idr: 0, min_idr: 50000, step_idr: 1000, max_balance_idr: 5000000 }, status.topup || {});
+        state.estimates = status.estimates || [];
+        state.balances = status.balances || [];
+        state.orders = status.orders || [];
+        state.methods = status.payment_methods || [];
         if (!state.methods.some(function (method) { return method.key === state.selectedMethod; })) {
             state.selectedMethod = state.methods.length ? state.methods[0].key : '';
         }
@@ -525,6 +660,9 @@
                     return;
                 }
             } catch (error) { /* show the overview instead */ }
+        }
+        if (topupRequested && state.topup.available) {
+            await loadTopupFees();
         }
         renderOverview();
     }
@@ -593,6 +731,14 @@
             renderOverview();
         } else if (action === 'checkout') {
             checkout();
+        } else if (action === 'topup-method') {
+            state.topupMethod = target.getAttribute('data-key');
+            state.topupError = '';
+            renderTopup();
+        } else if (action === 'topup-checkout') {
+            topupCheckout();
+        } else if (action === 'topup-reload') {
+            load();
         } else if (action === 'resume') {
             var ref = target.getAttribute('data-ref');
             var order = state.orders.find(function (item) { return item.order_ref === ref; });
@@ -603,12 +749,21 @@
             stopTimers();
             state.view = 'overview';
             state.order = null;
-            refreshStatus().then(renderOverview);
+            refreshStatus().then(function () {
+                if (topupRequested && state.topup.available && !state.topupMethods.length) return loadTopupFees();
+            }).then(renderOverview);
         } else if (action === 'done' || action === 'reload') {
             load();
         } else if (action === 'home') {
             window.location.href = '/patient-menu.html';
         }
+    });
+
+    root.addEventListener('input', function (event) {
+        if (!event.target || event.target.id !== 'topup-amount') return;
+        state.topupAmount = String(event.target.value || '').replace(/[^0-9]/g, '');
+        state.topupError = '';
+        updateTopupSummary();
     });
 
     document.addEventListener('visibilitychange', function () {

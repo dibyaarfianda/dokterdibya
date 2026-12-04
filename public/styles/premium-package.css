@@ -52,6 +52,8 @@ body.patient-tool-shell :is(#premium-app, #prepay-app) .pm-waiting { margin: 12p
 body.patient-tool-shell :is(#premium-app, #prepay-app) .pm-steps { margin: 16px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.6; color: var(--ink-soft); }
 body.patient-tool-shell :is(#premium-app, #prepay-app) .pm-steps li { margin-bottom: 6px; }
 
+body.patient-tool-shell :is(#premium-app, #prepay-app) .pm-input { display: block; width: 100%; box-sizing: border-box; padding: 13px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--ink); font: inherit; font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 @media (max-width: 520px) {
     body.patient-tool-shell :is(#premium-app, #prepay-app) .pm-panel { padding: 16px !important; }
     body.patient-tool-shell :is(#premium-app, #prepay-app) .pm-heading { font-size: 15px !important; }

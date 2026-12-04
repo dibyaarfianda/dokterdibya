@@ -333,3 +333,40 @@ describe('login return path and review login page', () => {
         expect(body).not.toMatch(/prepay|package/i);
     });
 });
+
+describe('free-amount saldo top-up form on the payment page', () => {
+    const source = () => read('public', 'scripts', 'checkup-prepay.js');
+
+    test('calls the top-up fee and checkout routes and opens with ?isi=1', () => {
+        const script = source();
+        expect(script).toContain("'/topup-fees'");
+        expect(script).toContain("'/topup-checkout'");
+        expect(script).toContain("query.get('isi') === '1'");
+        expect(script).toContain('status.topup');
+    });
+
+    test('shows the breakdown and the fee note verbatim', () => {
+        const script = source();
+        expect(script).toContain('Biaya pembayaran tidak dikembalikan bila saldo dicairkan.');
+        expect(script).toContain('Saldo yang masuk');
+        expect(script).toContain("'Isi saldo '");
+        expect(script).toContain("'Biaya '");
+        expect(script).toContain('inputmode="numeric"');
+    });
+
+    test('sends the amount as a JSON number and shows server messages as-is', () => {
+        const script = source();
+        expect(script).toMatch(/amount_idr: amount/);
+        expect(script).toContain("state.topupError = error.message");
+    });
+
+    test('the paid copy uses credit_idr, the bank instructions keep amount_idr', () => {
+        const script = source();
+        expect(script).toMatch(/bertambah ' \+ escapeHtml\(rupiah\(order\.credit_idr/);
+        expect(script).toMatch(/Pastikan nominal ' \+ escapeHtml\(rupiah\(order\.amount_idr\)\)/);
+    });
+
+    test('patient copy never says dompet or e-money', () => {
+        expect(source()).not.toMatch(/dompet|e-money/i);
+    });
+});
