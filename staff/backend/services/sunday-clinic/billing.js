@@ -758,6 +758,25 @@ async function postBillingByMrIdConfirm(req, res, next) {
 }
 
 async function postBillingByMrIdMarkPaid(req, res, next) {
+    try {
+        const result = await markMainBillingPaid({ mrId: req.params.mrId, user: req.user, body: req.body || {} });
+        res.status(result.status).json(result.body);
+    } catch (error) {
+        next(error);
+    }
+}
+
+const SALDO_SHORT_MESSAGE = 'Saldo pasien tidak cukup untuk melunasi tagihan.';
+const PENDING_CHANGES_MESSAGE = 'Tagihan sedang menunggu persetujuan perubahan.';
+
+/**
+ * Mark a confirmed main bill paid (cashier handler and system callers).
+ * Returns { status, body, code? }; thrown errors propagate.
+ * requireFullSaldo (system path): the live saldo must cover the whole total and the bill
+ * must have no pending changes; the cashier's expected_prepay_idr check is skipped.
+ */
+async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false }) {
+    const req = { user, body, params: { mrId } };
     const normalizedMrId = normalizeMrId(req.params.mrId);
     const { payment_method, notes } = req.body;
     let lockName = null;
@@ -773,10 +792,10 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
         );
 
         if (!billing) {
-            return res.status(404).json({
+            return { status: 404, code: 'NOT_FOUND', body: {
                 success: false,
                 message: 'Billing tidak ditemukan'
-            });
+            } };
         }
 
         // Prevent concurrent duplicate processing for the same billing.
@@ -785,10 +804,10 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
         const [[lockRow]] = await lockConnection.query('SELECT GET_LOCK(?, 5) AS acquired', [lockName]);
         lockAcquired = Number(lockRow?.acquired || 0) === 1;
         if (!lockAcquired) {
-            return res.status(409).json({
+            return { status: 409, code: 'LOCK_BUSY', body: {
                 success: false,
                 message: 'Billing sedang diproses oleh request lain. Silakan coba lagi.'
-            });
+            } };
         }
 
         // Hold the invoice row through stock deduction and the paid update.
@@ -800,24 +819,24 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
         );
 
         if (!billingLocked) {
-            return res.status(404).json({
+            return { status: 404, code: 'NOT_FOUND', body: {
                 success: false,
                 message: 'Billing tidak ditemukan'
-            });
+            } };
         }
 
         if (billingLocked.status === 'paid') {
-            return res.status(400).json({
+            return { status: 400, code: 'ALREADY_PAID', body: {
                 success: false,
                 message: 'Billing sudah dibayar'
-            });
+            } };
         }
 
         if (billingLocked.status !== 'confirmed') {
-            return res.status(400).json({
+            return { status: 400, code: 'NOT_CONFIRMED', body: {
                 success: false,
                 message: 'Billing harus dikonfirmasi terlebih dahulu sebelum pembayaran'
-            });
+            } };
         }
 
         // Live prepay saldo (bayar di muka, Tahap 2) pays this bill first. Planned under the
@@ -843,11 +862,22 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
             saldoRecord?.mr_category || null
         );
         const saldoPlanned = saldoPlan.reduce((sum, entry) => sum + entry.amount_idr, 0);
-        // The cashier must have seen exactly this amount, both ways: saldo that appeared (an old
-        // cached page sends nothing) and saldo the page showed that is gone by the click.
-        const saldoExpected = Number(req.body?.expected_prepay_idr || 0);
-        if ((saldoPlanned > 0 || saldoExpected > 0) && saldoExpected !== saldoPlanned) {
-            return res.status(409).json({ success: false, message: SALDO_CHANGED_MESSAGE });
+        if (requireFullSaldo) {
+            // System path (bill paid by VA into saldo): the saldo must pay the whole bill, and a
+            // bill waiting for change approval is never closed automatically.
+            if (saldoPlanned < (Number(billingLocked.total) || 0)) {
+                return { status: 409, code: 'SALDO_SHORT', body: { success: false, message: SALDO_SHORT_MESSAGE } };
+            }
+            if (billingLocked.pending_changes) {
+                return { status: 409, code: 'PENDING_CHANGES', body: { success: false, message: PENDING_CHANGES_MESSAGE } };
+            }
+        } else {
+            // The cashier must have seen exactly this amount, both ways: saldo that appeared (an old
+            // cached page sends nothing) and saldo the page showed that is gone by the click.
+            const saldoExpected = Number(req.body?.expected_prepay_idr || 0);
+            if ((saldoPlanned > 0 || saldoExpected > 0) && saldoExpected !== saldoPlanned) {
+                return { status: 409, code: 'SALDO_CHANGED', body: { success: false, message: SALDO_CHANGED_MESSAGE } };
+            }
         }
 
         const beforeSnapshot = await getBillingSnapshot(db, billingLocked.id);
@@ -871,10 +901,10 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
 
         const invalidObatItems = obatItemsRaw.filter(item => !item.obat_id);
         if (invalidObatItems.length > 0) {
-            return res.status(400).json({
+            return { status: 400, code: 'STOCK', body: {
                 success: false,
                 message: `Data obat tidak valid: ${invalidObatItems.map(i => i.item_name || i.item_code || 'tanpa nama').join(', ')}. Simpan ulang item obat sebelum menandai lunas.`
-            });
+            } };
         }
 
         // Aggregate required qty per obat and pre-check stock availability.
@@ -926,11 +956,11 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
             }
 
             if (insufficient.length > 0) {
-                return res.status(400).json({
+                return { status: 400, code: 'STOCK', body: {
                     success: false,
                     message: `Stok tidak cukup untuk: ${insufficient.map(i => `${i.name} (butuh ${i.required}, tersedia ${i.available})`).join('; ')}`,
                     insufficient
-                });
+                } };
             }
         }
 
@@ -988,10 +1018,10 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
                     billingId: billingLocked.id,
                     error: stockError.message
                 });
-                return res.status(500).json({
+                return { status: 500, code: 'STOCK', body: {
                     success: false,
                     message: `Gagal mengurangi stok untuk ${itemName}: ${stockError.message}`
-                });
+                } };
             }
         }
 
@@ -1017,7 +1047,7 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
             [paidBy, paidBy, normalizedMrId]
         );
         if (paidResult.affectedRows !== 1) {
-            return res.status(409).json({ success: false, message: 'Status tagihan berubah saat pembayaran diproses.' });
+            return { status: 409, code: 'STATUS_CHANGED', body: { success: false, message: 'Status tagihan berubah saat pembayaran diproses.' } };
         }
         await lockConnection.commit();
         markPaidTransactionStarted = false;
@@ -1075,11 +1105,14 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
         // Update queue status to lunas (klinik_private only - billing only exists for klinik_private)
         await updateQueueStatus(normalizedMrId, 'lunas');
 
-        // Log activity
-        await activityLogger.logFromRequest(req, activityLogger.ACTIONS.FINALIZE_VISIT,
-            `Marked billing paid for ${patientName} (MR: ${normalizedMrId}), Total: Rp ${billingLocked.total}`);
+        // Log activity (activity_logs.user_id is NOT NULL: the system actor has no user id;
+        // its trail is the billing audit row written above).
+        if (req.user?.role !== 'system') {
+            await activityLogger.logFromRequest(req, activityLogger.ACTIONS.FINALIZE_VISIT,
+                `Marked billing paid for ${patientName} (MR: ${normalizedMrId}), Total: Rp ${billingLocked.total}`);
+        }
 
-        res.json({
+        return { status: 200, body: {
             success: true,
             message: 'Pembayaran berhasil dicatat.',
             patientName,
@@ -1087,10 +1120,10 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
                 deduct_idr: saldoUsed,
                 remaining_due_idr: Math.round(((Number(billingLocked.total) || 0) - saldoUsed) * 100) / 100
             }
-        });
+        } };
     } catch (error) {
         logger.error('Failed to mark billing as paid', { error: error.message });
-        next(error);
+        throw error;
     } finally {
         if (markPaidTransactionStarted) {
             try { await lockConnection.rollback(); } catch (rollbackError) {
@@ -2916,6 +2949,7 @@ module.exports = {
     postBillingByMrIdObat,
     postBillingByMrIdConfirm,
     postBillingByMrIdMarkPaid,
+    markMainBillingPaid,
     postBillingByMrIdRequestRevision,
     getBillingRevisionsPending,
     postBillingRevisionsByIdApprove,
