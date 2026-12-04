@@ -634,6 +634,13 @@ async function postBillingByMrIdObat(req, res, next) {
     }
 }
 
+// Portal notice that a confirmed bill can be paid by VA: fire-and-forget after the commit/update.
+function notifyBillConfirmedSafely(mrId) {
+    Promise.resolve()
+        .then(() => require('../ClinicBillAutoPay').getClinicBillAutoPay().notifyBillConfirmed(mrId))
+        .catch(error => logger.warn('Bill confirmed notification failed', { mr_id: mrId, error: error && error.message }));
+}
+
 async function postBillingByMrIdConfirm(req, res, next) {
     const normalizedMrId = normalizeMrId(req.params.mrId);
     let connection;
@@ -705,6 +712,7 @@ async function postBillingByMrIdConfirm(req, res, next) {
         await connection.commit();
         connection.release();
         connection = null;
+        notifyBillConfirmedSafely(normalizedMrId);
 
         // NOTE: Stock deduction moved to payment completion endpoint
         // Stock will be deducted when billing is marked as 'paid'
@@ -2856,6 +2864,8 @@ async function postBillingByMrIdApproveChanges(req, res, next) {
                 message: 'Tidak ada perubahan yang perlu dikonfirmasi'
             });
         }
+
+        notifyBillConfirmedSafely(normalizedMrId);
 
         res.json({
             success: true,

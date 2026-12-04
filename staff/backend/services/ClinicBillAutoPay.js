@@ -36,6 +36,8 @@ async function defaultReadBillStatus(mrId) {
     return rows && rows[0] ? rows[0].status : null;
 }
 
+const formatThousands = value => String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
 function methodLabel(order) {
     const { PAYMENT_METHODS } = require('../utils/duitku-payment');
     const method = PAYMENT_METHODS[order.payment_method];
@@ -49,7 +51,10 @@ function createClinicBillAutoPay({
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
     accountingGuard = defaultAccountingGuard(),
     readBillStatus = defaultReadBillStatus,
-    normalizeMrId = require('./SundayClinicRouteHelpers').normalizeMrId
+    normalizeMrId = require('./SundayClinicRouteHelpers').normalizeMrId,
+    db = null,
+    createPatientNotification = (...args) => require('../routes/patient-notifications').createPatientNotification(...args),
+    prepay = null
 } = {}) {
     function safeBroadcast(event) {
         try {
@@ -185,7 +190,48 @@ function createClinicBillAutoPay({
         }
     }
 
-    return { handlePaidOrder };
+    /**
+     * Tells the patient in the portal that her confirmed bill can be paid by VA. Called after the
+     * confirm / approve-changes commit; never throws, so the staff response is never affected.
+     */
+    async function notifyBillConfirmed(mrId) {
+        try {
+            const database = db || require('../db');
+            const [rows] = await database.query(
+                `SELECT patient_id, total FROM sunday_clinic_billings
+                  WHERE mr_id = ? AND status = 'confirmed' LIMIT 1`,
+                [mrId]
+            );
+            const bill = rows && rows[0];
+            if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_confirmed' };
+            const service = prepay || require('./CheckupPrepayService').getCheckupPrepayService();
+            const availability = await service.getBillPayAvailability(bill.patient_id);
+            if (!availability || !availability.available) {
+                return { sent: false, reason: (availability && availability.reason) || 'not_available' };
+            }
+            const total = Math.ceil(Number(bill.total) || 0);
+            await createPatientNotification({
+                patient_id: bill.patient_id,
+                type: 'clinic_bill',
+                title: 'Tagihan Klinik Privat',
+                message: `Total Rp${formatThousands(total)}. Bayar sekarang dari portal sebelum meninggalkan klinik.`,
+                link: `/bayar-estimasi.html?tagihan=${mrId}`,
+                icon: 'fa fa-file-invoice',
+                popup_on_open: true,
+                send_push: true
+            });
+            return { sent: true };
+        } catch (error) {
+            try {
+                logger.warn('[clinic-bill-autopay] bill notification failed', { mr_id: mrId, error: error && error.message });
+            } catch (_logError) {
+                // ignore
+            }
+            return { sent: false, reason: 'error' };
+        }
+    }
+
+    return { handlePaidOrder, notifyBillConfirmed };
 }
 
 let defaultInstance = null;
