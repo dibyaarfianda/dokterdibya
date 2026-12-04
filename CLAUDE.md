@@ -1668,3 +1668,11 @@ Use the `gudang-farmasi` path for receipts; a depot path shows only that depot. 
 - Workbook has three sheets: Pengajuan Order Obat (by distributor), Pengajuan Hutang (tempo + dr. Dibya), Pengajuan Hutang Pinjaman Obat.
 - Assucryl, vaccines and Sutryl are not included. Loans use the user's list (Chromic 0 C28 from RS Kilisuci, Chromic 1 C55X from RS DKT), even where Medify differs.
 - The user signs in to Medify; Claude never types the password. Keep exported hospital files out of git.
+
+### 52. Duitku Production Go-Live (4 December 2026)
+
+- **Live since 2026-12-04 23:55 WIB:** `DUITKU_PRODUCTION=true`, `CHECKUP_PREPAY_LIVE=true`, production merchant code + API key in the VPS `.env` (backup `/root/backups/env-pre-duitku-live-20261204-235522`). Every patient can now prepay with real money.
+- **`DUITKU_DISABLED_METHODS=qris,va_bca`** (`enabledPaymentMethods()` in `utils/duitku-payment.js`, commit c641ada95): the patient list and checkout skip these keys; old orders keep their labels. Duitku onboarding email: QRIS/e-wallet need provider approval (7–14 working days); VA BCA and Indomaret are for business accounts only. When QRIS goes live, check which code the production project offers (SP vs NQ) with Get Payment Method, then remove `qris` from the env and `pm2 reload ... --update-env` (no deploy).
+- **Testing keys:** Get Payment Method on `passport.duitku.com` → `00` = key OK; `404 Merchant not found` = sandbox merchant code (DS37782) on production. Merchant code and API key are checked as a pair.
+- **Never ask the user for a screenshot of `.env`** (one leaked the Anthropic and Telegram keys on 4 Dec; user chose not to rotate them).
+- **Still open:** Boss's first small real payment test (order, live ledger row, mark-paid, closing line, refund); the "255K" home price format needs Duitku's OK first.
