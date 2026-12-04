@@ -17,7 +17,7 @@
 
     var root = document.getElementById('prepay-app');
     var heroStatus = document.getElementById('prepay-hero-status');
-    var QR_LIBRARY_URL = '/scripts/vendor/qrcode-1.5.4.min.js?v=20261205isi1';
+    var QR_LIBRARY_URL = '/scripts/vendor/qrcode-1.5.4.min.js?v=20261205tagihan1';
     var CATEGORY_PATTERN = /^[a-z0-9_]{2,40}$/;
     var ORDER_PATTERN = /^DPK-[0-9a-f-]{36}$/i;
     var POLL_FAST_MS = 3000;
@@ -25,6 +25,9 @@
     var POLL_SLOW_MS = 30000;
     var POLL_FAST_WINDOW_MS = 2 * 60 * 1000;
     var POLL_MEDIUM_WINDOW_MS = 10 * 60 * 1000;
+    var BILL_MR_PATTERN = /^[A-Za-z0-9-]{3,20}$/;
+    var BILL_WATCH_MS = 2 * 60 * 1000;
+    var BILL_WATCH_INTERVAL_MS = 5000;
 
     var query = new URLSearchParams(window.location.search);
     var requestedCategory = CATEGORY_PATTERN.test(query.get('kategori') || '') ? query.get('kategori') : '';
@@ -33,6 +36,7 @@
     })[0] || '';
 
     var topupRequested = query.get('isi') === '1';
+    var billRequested = BILL_MR_PATTERN.test(query.get('tagihan') || '') ? query.get('tagihan') : '';
 
     var state = {
         topup: { available: false, room_idr: 0, min_idr: 50000, step_idr: 1000, max_balance_idr: 5000000 },
@@ -57,7 +61,13 @@
         pollStartedAt: 0,
         checking: false,
         countdownTimer: null,
-        qrLibrary: null
+        qrLibrary: null,
+        bill: null,
+        billLoadError: '',
+        billMethods: [],
+        billMethod: '',
+        billError: '',
+        billWatchTimer: null
     };
 
     var moneyFormat = new Intl.NumberFormat('id-ID');
@@ -319,6 +329,10 @@
     }
 
     function renderOverview() {
+        if (billRequested) {
+            renderBill();
+            return;
+        }
         if (isPackageUnavailable()) {
             renderPackageUnavailable();
             return;
@@ -328,6 +342,152 @@
             return;
         }
         root.innerHTML = renderBalances() + renderPendingNotice() + renderCategories();
+    }
+
+    // ---------------------------------------------------------------- Klinik Privat bill (?tagihan=)
+
+    var BILL_REASON_COPY = {
+        paid: 'Tagihan ini sudah lunas. Terima kasih.',
+        pending_changes: 'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.',
+        covered_by_saldo: 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.',
+        below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
+        not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.'
+    };
+
+    function billPortalButton() {
+        return '<button type="button" class="pm-btn secondary" data-action="home">Ke portal</button>';
+    }
+
+    function renderBill() {
+        var bill = state.bill;
+        var head = '<div class="section-head"><div><div class="section-kicker">Klinik Privat</div><h2 class="section-title">Tagihan Klinik Privat</h2></div></div>';
+        var body;
+        if (state.billLoadError) {
+            body = '<p class="pm-error" role="alert">' + escapeHtml(state.billLoadError) + '</p>' + billPortalButton();
+        } else if (!bill) {
+            body = '<p class="pm-note" role="status">' + escapeHtml(BILL_REASON_COPY.not_available) + '</p>' + billPortalButton();
+        } else {
+            var rows = (bill.items || []).map(function (item) {
+                var qty = Number(item.quantity) || 0;
+                return '<div class="pm-total first"><span>' + escapeHtml(item.name) + (qty > 1 ? escapeHtml(' ×' + qty) : '') +
+                    '</span><strong>' + escapeHtml(rupiah(item.total_idr)) + '</strong></div>';
+            }).join('');
+            var summary = rows +
+                '<div class="pm-total"><span>Total</span><strong>' + escapeHtml(rupiah(bill.total_idr)) + '</strong></div>';
+            if (Number(bill.saldo_used_idr) > 0) {
+                summary += '<div class="pm-total"><span>Dipotong dari saldo</span><strong>' + escapeHtml(rupiah(bill.saldo_used_idr)) + '</strong></div>';
+            }
+            if (bill.va_reason !== 'paid') {
+                summary += '<div class="pm-total"><span>Sisa yang dibayar</span><strong>' + escapeHtml(rupiah(bill.amount_due_idr)) + '</strong></div>';
+            }
+            var action;
+            if (bill.va_allowed) {
+                var cards = state.billMethods.map(function (method) {
+                    var selected = method.key === state.billMethod;
+                    var icon = method.type === 'qris' ? 'fa-qrcode' : 'fa-building-columns';
+                    return '<button type="button" class="pm-method' + (selected ? ' selected' : '') + '" data-action="bill-method" data-key="' + escapeHtml(method.key) + '" aria-pressed="' + selected + '">' +
+                        '<i class="fa-solid ' + icon + '"></i><span>' + escapeHtml(method.label) + '</span></button>';
+                }).join('');
+                var sandboxNote = state.availability.mode === 'sandbox'
+                    ? '<p class="pm-note">Mode uji (sandbox): pembayaran ini tidak memakai uang sungguhan.</p>'
+                    : '';
+                var error = state.billError ? '<p class="pm-error" role="alert">' + escapeHtml(state.billError) + '</p>' : '';
+                action = '<h3 class="pm-label">Bayar dengan</h3><div class="pm-methods">' + cards + '</div>' +
+                    '<p class="pm-note">VA berlaku 3 jam. Bayar sebelum meninggalkan klinik.</p>' + sandboxNote + error +
+                    '<button type="button" class="pm-btn primary" data-action="bill-checkout"' + (state.busy || !state.billMethod ? ' disabled' : '') + '>' +
+                    (state.busy ? 'Membuat pembayaran...' : 'Bayar ' + escapeHtml(rupiah(bill.amount_due_idr))) + '</button>';
+            } else {
+                var copy = BILL_REASON_COPY[bill.va_reason] || BILL_REASON_COPY.not_available;
+                action = '<p class="pm-note" role="status">' + escapeHtml(copy) + '</p>' + billPortalButton();
+            }
+            body = summary + action;
+        }
+        root.innerHTML = '<section class="section reveal">' + head + '<div class="tool-panel pm-panel">' + body + '</div></section>';
+    }
+
+    async function loadBill() {
+        state.billLoadError = '';
+        state.billError = '';
+        try {
+            var data = await api('/bill/' + encodeURIComponent(billRequested));
+            state.bill = data.available && data.bill ? data.bill : null;
+            state.billMethods = data.methods || [];
+            if (!state.billMethods.some(function (method) { return method.key === state.billMethod; })) {
+                state.billMethod = state.billMethods.length ? state.billMethods[0].key : '';
+            }
+        } catch (error) {
+            state.bill = null;
+            state.billLoadError = error.message || 'Tagihan belum dapat dimuat.';
+        }
+    }
+
+    async function billCheckout() {
+        if (state.busy || !state.billMethod || !state.bill || !state.bill.va_allowed) return;
+        state.busy = true;
+        state.billError = '';
+        renderBill();
+        try {
+            var data = await api('/bill/' + encodeURIComponent(billRequested) + '/checkout', { method: 'POST', body: { payment_method: state.billMethod } });
+            state.busy = false;
+            showPayment(data.order);
+        } catch (error) {
+            state.busy = false;
+            var message = error.message || 'Gagal membuat pembayaran. Silakan coba lagi.';
+            if (error.status === 409) await loadBill();
+            state.billError = message;
+            renderBill();
+        }
+    }
+
+    function stopBillWatch() {
+        if (state.billWatchTimer) window.clearTimeout(state.billWatchTimer);
+        state.billWatchTimer = null;
+    }
+
+    function renderBillPaid(bill) {
+        var order = state.order;
+        var done = bill && bill.status === 'paid';
+        var extra = '';
+        if (!done && bill && Number(bill.amount_due_idr) > 0) {
+            extra = '<p class="pm-note">Pembayaran ' + escapeHtml(rupiah(order.credit_idr != null ? order.credit_idr : order.amount_idr)) +
+                ' sudah masuk ke saldo Anda. Sisa tagihan ' + escapeHtml(rupiah(bill.amount_due_idr)) + ' dapat dibayar di kasir.</p>';
+        }
+        root.innerHTML = '<section class="section reveal"><div class="tool-panel pm-panel pm-done">' +
+            '<span class="pm-status-icon on large"><i class="fa-solid fa-circle-check"></i></span>' +
+            '<h3 class="pm-heading">' + (done ? 'Tagihan lunas' : 'Pembayaran diterima') + '</h3>' +
+            '<p class="pm-note">' + escapeHtml(done ? 'Tagihan lunas. Terima kasih.' : 'Pembayaran diterima. Kasir sedang menyelesaikan tagihan Anda.') + '</p>' +
+            extra + billPortalButton() +
+            '</div></section>';
+    }
+
+    // The saldo lands first; the cashier then closes the bill. Re-read it every 5 s for up to 2 minutes.
+    function startBillWatch(mrId) {
+        stopBillWatch();
+        var startedAt = Date.now();
+        var ref = state.order && state.order.order_ref;
+        var tick = async function () {
+            state.billWatchTimer = null;
+            if (state.view !== 'paid' || !state.order || state.order.order_ref !== ref) return;
+            var bill = null;
+            try {
+                var data = await api('/bill/' + encodeURIComponent(mrId));
+                bill = data.available ? data.bill : null;
+            } catch (error) { /* keep the waiting copy */ }
+            if (state.view !== 'paid' || !state.order || state.order.order_ref !== ref) return;
+            if (bill) {
+                state.bill = bill;
+                renderBillPaid(bill);
+                if (bill.status === 'paid') return;
+            }
+            if (Date.now() - startedAt < BILL_WATCH_MS) state.billWatchTimer = window.setTimeout(tick, BILL_WATCH_INTERVAL_MS);
+        };
+        tick();
+    }
+
+    function showBillPaid() {
+        var mrId = state.order && BILL_MR_PATTERN.test(state.order.mr_id || '') ? state.order.mr_id : billRequested;
+        renderBillPaid(null);
+        if (mrId) startBillWatch(mrId);
     }
 
     // ---------------------------------------------------------------- Saldo top-up (free amount)
@@ -475,7 +635,7 @@
         root.innerHTML = '<section class="section reveal">' +
             '<div class="section-head"><div><div class="section-kicker">' + escapeHtml(order.method_label) + '</div><h2 class="section-title">Selesaikan pembayaran</h2></div></div>' +
             '<div class="tool-panel pm-panel">' +
-            '<div class="pm-total first"><span>' + escapeHtml(order.kind === 'topup' ? 'Total pembayaran' : 'Estimasi ' + order.category_label) + '</span><strong>' + escapeHtml(rupiah(order.amount_idr)) + '</strong></div>' +
+            '<div class="pm-total first"><span>' + escapeHtml(order.kind === 'topup' ? 'Total pembayaran' : (order.kind === 'clinic_bill' ? 'Sisa tagihan Klinik Privat' : 'Estimasi ' + order.category_label)) + '</span><strong>' + escapeHtml(rupiah(order.amount_idr)) + '</strong></div>' +
             (order.kind === 'topup' ? '<p class="pm-note">Saldo yang masuk ' + escapeHtml(rupiah(order.credit_idr)) + '. Biaya pembayaran tidak dikembalikan bila saldo dicairkan.</p>' : '') +
             target +
             '<div class="pm-countdown"><span>Selesaikan dalam</span><strong id="pm-countdown">--:--</strong></div>' +
@@ -489,6 +649,11 @@
 
     function renderPaid() {
         var order = state.order;
+        if (order.kind === 'clinic_bill') {
+            showBillPaid();
+            return;
+        }
+        stopBillWatch();
         root.innerHTML = '<section class="section reveal"><div class="tool-panel pm-panel pm-done">' +
             '<span class="pm-status-icon on large"><i class="fa-solid fa-circle-check"></i></span>' +
             '<h3 class="pm-heading">Pembayaran diterima</h3>' +
@@ -543,6 +708,7 @@
         if (state.countdownTimer) window.clearInterval(state.countdownTimer);
         state.pollTimer = null;
         state.countdownTimer = null;
+        stopBillWatch();
     }
 
     function nextPollDelay() {
@@ -661,7 +827,14 @@
                 }
             } catch (error) { /* show the overview instead */ }
         }
-        if (topupRequested && state.topup.available) {
+        if (billRequested) {
+            await loadBill();
+            // An open VA for this bill goes straight to its payment screen instead of creating a new one.
+            if (state.bill && state.bill.va_allowed && state.bill.open_order) {
+                showPayment(state.bill.open_order);
+                return;
+            }
+        } else if (topupRequested && state.topup.available) {
             await loadTopupFees();
         }
         renderOverview();
@@ -731,6 +904,12 @@
             renderOverview();
         } else if (action === 'checkout') {
             checkout();
+        } else if (action === 'bill-method') {
+            state.billMethod = target.getAttribute('data-key');
+            state.billError = '';
+            renderBill();
+        } else if (action === 'bill-checkout') {
+            billCheckout();
         } else if (action === 'topup-method') {
             state.topupMethod = target.getAttribute('data-key');
             state.topupError = '';
@@ -750,6 +929,7 @@
             state.view = 'overview';
             state.order = null;
             refreshStatus().then(function () {
+                if (billRequested) return loadBill();
                 if (topupRequested && state.topup.available && !state.topupMethods.length) return loadTopupFees();
             }).then(renderOverview);
         } else if (action === 'done' || action === 'reload') {

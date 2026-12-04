@@ -381,3 +381,65 @@ describe('free-amount saldo top-up form on the payment page', () => {
         expect(source()).not.toMatch(/dompet|e-money/i);
     });
 });
+
+describe('Klinik Privat bill payment mode on the payment page', () => {
+    const source = () => read('public', 'scripts', 'checkup-prepay.js');
+
+    test('opens with ?tagihan= (validated) and calls the bill read and checkout routes', () => {
+        const script = source();
+        expect(script).toContain("query.get('tagihan')");
+        expect(script).toContain('/^[A-Za-z0-9-]{3,20}$/');
+        expect(script).toContain("'/bill/' + encodeURIComponent(");
+        expect(script).toMatch(/'\/bill\/' \+ encodeURIComponent\([^)]*\) \+ '\/checkout'/);
+    });
+
+    test('shows the bill labels and the VA note verbatim', () => {
+        const script = source();
+        expect(script).toContain('Tagihan Klinik Privat');
+        expect(script).toContain('Sisa yang dibayar');
+        expect(script).toContain('Dipotong dari saldo');
+        expect(script).toContain('VA berlaku 3 jam. Bayar sebelum meninggalkan klinik.');
+    });
+
+    test.each([
+        'Tagihan ini sudah lunas. Terima kasih.',
+        'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.',
+        'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.',
+        'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
+        'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.'
+    ])('contains the va_reason copy: %s', (copy) => {
+        expect(source()).toContain(copy);
+    });
+
+    test('the paid screen re-reads the bill and shows the final and waiting copy', () => {
+        const script = source();
+        expect(script).toContain('Tagihan lunas. Terima kasih.');
+        expect(script).toContain('Pembayaran diterima. Kasir sedang menyelesaikan tagihan Anda.');
+        expect(script).toContain('sudah masuk ke saldo Anda. Sisa tagihan ');
+        expect(script).toContain('dapat dibayar di kasir.');
+        expect(script).toMatch(/BILL_WATCH_MS = 2 \* 60 \* 1000/);
+        expect(script).toMatch(/BILL_WATCH_INTERVAL_MS = 5000/);
+    });
+
+    test('keeps no-cache fetches and no vh units', () => {
+        const script = source();
+        expect(script).toContain("'_t=' + Date.now()");
+        expect(script).not.toMatch(/\d\s*vh\b/);
+    });
+});
+
+describe('patient asset version', () => {
+    test('no public file still carries the previous asset version', () => {
+        const publicDir = path.join(repoRoot, 'public');
+        const stale = [];
+        const walk = (dir) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) walk(full);
+                else if (/\.(html|js|css|webmanifest|json)$/.test(entry.name) && fs.readFileSync(full, 'utf8').includes('20261205isi1')) stale.push(full);
+            }
+        };
+        walk(publicDir);
+        expect(stale).toEqual([]);
+    });
+});
