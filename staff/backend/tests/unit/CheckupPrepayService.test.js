@@ -29,10 +29,9 @@ function estimate(overrides = {}) {
 }
 
 function fakeDb() {
-    const state = { orders: [], events: [] };
+    const state = { orders: [], events: [], log: [], liveBalances: [] };
     let nextId = 1;
-    const db = {
-        query: jest.fn(async (sqlText, params = []) => {
+    const handle = async (sqlText, params = []) => {
             const sql = sqlText.replace(/\s+/g, ' ').trim();
             if (/^SELECT \* FROM payment_orders WHERE patient_id = \? AND status = 'pending' AND expires_at > \?/.test(sql)) {
                 return [state.orders.filter(o => o.patient_id === params[0] && o.status === 'pending' && o.expires_at > params[1])];
@@ -64,15 +63,38 @@ function fakeDb() {
                 return [{}];
             }
             throw new Error(`unexpected SQL: ${sql}`);
-        })
     };
-    return { db, state };
+    // A pooled connection shares the same rows; transaction steps and its queries are logged in order.
+    const connection = {
+        query: jest.fn(async (sqlText, params) => {
+            const sql = sqlText.replace(/\s+/g, ' ').trim();
+            state.log.push(/^SELECT \* FROM payment_orders WHERE patient_id = \?/.test(sql) ? 'select_open_orders'
+                : /^INSERT INTO payment_orders/.test(sql) ? 'insert_order' : `query:${sql.slice(0, 40)}`);
+            return handle(sqlText, params);
+        }),
+        beginTransaction: jest.fn(async () => { state.log.push('begin'); }),
+        commit: jest.fn(async () => { state.log.push('commit'); }),
+        rollback: jest.fn(async () => { state.log.push('rollback'); }),
+        release: jest.fn(() => { state.log.push('release'); })
+    };
+    const db = {
+        query: jest.fn(handle),
+        getConnection: jest.fn(async () => connection)
+    };
+    return { db, state, connection };
 }
 
-function setup({ configured = true, production = false, live = false, reviewer = true, category = estimate(), ledger: ledgerOverrides = {} } = {}) {
+const TOPUP_METHODS = {
+    ...PAYMENT_METHODS,
+    va_bri: { code: 'BR', type: 'va', label: 'VA BRI' },
+    va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' }
+};
+
+function setup({ configured = true, production = false, live = false, topupLive = false, reviewer = true, category = estimate(), methods = PAYMENT_METHODS, ledger: ledgerOverrides = {} } = {}) {
     const fake = fakeDb();
     const duitku = {
-        PAYMENT_METHODS,
+        PAYMENT_METHODS: methods,
+        getPaymentFees: jest.fn(async () => ({ I1: 3000, BR: 3000, M2: 4000 })),
         isConfigured: jest.fn(() => configured),
         isProduction: jest.fn(() => production),
         createTransaction: jest.fn(async ({ methodCode }) => ({
@@ -91,6 +113,11 @@ function setup({ configured = true, production = false, live = false, reviewer =
         getBalances: jest.fn(async () => [{ category: 'obstetri', gateway_mode: 'sandbox', balance_idr: 115000 }]),
         getPendingRefundHold: jest.fn(async () => 0),
         hasSaldoHistory: jest.fn(async () => false),
+        lockLiveBalances: jest.fn(async (connection, patientId) => {
+            if (connection !== fake.connection) throw new Error('lock must run on the transaction connection');
+            fake.state.log.push(`lock:${patientId}`);
+            return fake.state.liveBalances;
+        }),
         ...ledgerOverrides
     };
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
@@ -102,7 +129,7 @@ function setup({ configured = true, production = false, live = false, reviewer =
         reviewAccounts,
         ledger,
         logger,
-        env: { CHECKUP_PREPAY_LIVE: live ? 'true' : 'false', PATIENT_PORTAL_ORIGIN: 'https://sisiwanita.id/' },
+        env: { CHECKUP_PREPAY_LIVE: live ? 'true' : 'false', CHECKUP_TOPUP_LIVE: topupLive ? 'true' : 'false', PATIENT_PORTAL_ORIGIN: 'https://sisiwanita.id/' },
         clock: () => T0,
         uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
     });
@@ -379,5 +406,240 @@ describe('getStatus: available saldo and the Saldo Deposit menu (Tahap 3)', () =
         const status = await ctx.service.getStatus('P0000778');
         expect(status.availability.available).toBe(false);
         expect(status.saldo_menu_visible).toBe(true);
+    });
+});
+
+describe('saldo top-up (isi saldo)', () => {
+    const topupSetup = (options = {}) => setup({ methods: TOPUP_METHODS, ...options });
+    const pendingOrders = ctx => ctx.fake.state.orders.filter(order => order.status === 'pending');
+
+    test('top-up of 100000 by va_mandiri charges 104000 and snapshots credit 100000 and fee 4000', async () => {
+        const ctx = topupSetup();
+        const order = await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_mandiri' });
+
+        const ref = 'DPK-00000000-0000-4000-8000-000000000001';
+        expect(ctx.duitku.getPaymentFees).toHaveBeenCalledWith(100000);
+        const insert = ctx.fake.connection.query.mock.calls.find(([sql]) => /INSERT INTO payment_orders/.test(sql));
+        expect(insert).toBeDefined();
+        const params = insert[1];
+        expect(params.slice(0, 7)).toEqual([ref, ORDER_TYPE, 'isi_saldo', PATIENT.id, 104000, 'va_mandiri', 'sandbox']);
+        expect(JSON.parse(params[8])).toEqual({
+            kind: 'topup', category: 'isi_saldo', credit_idr: 100000, fee_charged_idr: 4000, method: 'va_mandiri', priced_at: T0.toISOString()
+        });
+        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, 'select_open_orders', 'insert_order', 'commit', 'release']);
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
+            orderRef: ref,
+            amount: 104000,
+            methodCode: 'M2',
+            productDetails: 'Isi saldo Klinik Privat',
+            returnUrl: `https://sisiwanita.id/bayar-estimasi.html?order=${encodeURIComponent(ref)}`
+        }));
+        expect(order).toMatchObject({
+            order_ref: ref, kind: 'topup', product: 'isi_saldo', category: 'isi_saldo', category_label: 'Isi saldo', saldo_label: 'Isi saldo',
+            amount_idr: 104000, credit_idr: 100000, fee_charged_idr: 4000, method_label: 'VA Mandiri', gateway_mode: 'sandbox', va_number: '8888000011112222'
+        });
+        expect(ctx.fake.state.events.map(e => e.event_type)).toEqual(['order_created']);
+        expect(ctx.fake.state.events[0].detail).toMatchObject({ product: 'isi_saldo', amount: 104000, credit_idr: 100000, fee_idr: 4000 });
+    });
+
+    test.each([
+        [49999, 'INVALID_AMOUNT', 400],
+        [50000.5, 'INVALID_AMOUNT', 400],
+        [50500, 'INVALID_AMOUNT', 400],
+        ['100000', 'INVALID_AMOUNT', 400],
+        ['100.000', 'INVALID_AMOUNT', 400],
+        ['1e5', 'INVALID_AMOUNT', 400],
+        [NaN, 'INVALID_AMOUNT', 400],
+        [null, 'INVALID_AMOUNT', 400],
+        [1e7, 'SALDO_CAP', 409]
+    ])('amount %p is refused with %s and no order', async (amountIdr, code, status) => {
+        const ctx = topupSetup();
+        const attempt = ctx.service.createTopupOrder({ patient: PATIENT, amountIdr, paymentMethod: 'va_bni' });
+        await expect(attempt).rejects.toMatchObject({ code, status });
+        if (code === 'INVALID_AMOUNT') await expect(attempt).rejects.toThrow('Nominal isi saldo minimal Rp50.000, kelipatan Rp1.000.');
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+
+    test('an unknown or disabled method is refused (400)', async () => {
+        const ctx = topupSetup();
+        ctx.duitku.enabledPaymentMethods = jest.fn(() => ({ va_bni: TOPUP_METHODS.va_bni }));
+        for (const paymentMethod of ['gopay', 'va_mandiri']) {
+            await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod }))
+                .rejects.toMatchObject({ code: 'INVALID_METHOD', status: 400 });
+        }
+        expect(ctx.fake.state.orders).toHaveLength(0);
+    });
+
+    test('production without CHECKUP_TOPUP_LIVE refuses top-up (403) while packages stay available', async () => {
+        const ctx = topupSetup({ production: true, live: true, topupLive: false });
+        await expect(ctx.service.getTopupAvailability(PATIENT.id)).resolves.toEqual({ available: false, mode: 'live', reason: 'topup_not_open_yet' });
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'TOPUP_NOT_AVAILABLE', status: 403, message: 'Isi saldo belum tersedia.' });
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.duitku.getPaymentFees).not.toHaveBeenCalled();
+
+        const pkg = await ctx.service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'va_bni' });
+        expect(pkg).toMatchObject({ kind: 'package', gateway_mode: 'live', amount_idr: 115000 });
+
+        const open = topupSetup({ production: true, live: true, topupLive: true });
+        await expect(open.service.getTopupAvailability(PATIENT.id)).resolves.toEqual({ available: true, mode: 'live', reason: null });
+        await expect(open.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' }))
+            .resolves.toMatchObject({ kind: 'topup', gateway_mode: 'live', amount_idr: 103000, credit_idr: 100000 });
+    });
+
+    test.each([
+        ['packages closed in production', { production: true, live: false, topupLive: true }, { available: false, mode: 'live', reason: 'not_open_yet' }],
+        ['sandbox non-reviewer', { reviewer: false }, { available: false, mode: 'sandbox', reason: 'review_only' }],
+        ['sandbox reviewer (no top-up flag needed)', { reviewer: true }, { available: true, mode: 'sandbox', reason: null }],
+        ['gateway not configured', { configured: false }, { available: false, mode: null, reason: 'gateway_not_configured' }]
+    ])('top-up availability: %s', async (_name, options, expected) => {
+        const ctx = topupSetup(options);
+        await expect(ctx.service.getTopupAvailability(PATIENT.id)).resolves.toEqual(expected);
+    });
+
+    test('cap counts live saldo and open top-ups; the lock runs before the sum', async () => {
+        const ctx = topupSetup({ production: true, live: true, topupLive: true });
+        ctx.fake.state.liveBalances = [
+            { category: 'obstetri', balance_idr: 4000000 },
+            { category: 'isi_saldo', balance_idr: 900000 }
+        ];
+
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 101000, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'SALDO_CAP', status: 409, message: 'Saldo maksimal Rp5.000.000. Anda masih dapat mengisi Rp100.000.' });
+        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, 'select_open_orders', 'rollback', 'release']);
+        expect(ctx.fake.state.orders).toHaveLength(0);
+
+        ctx.fake.state.log.length = 0;
+        const ok = await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' });
+        expect(ok).toMatchObject({ credit_idr: 100000, amount_idr: 103000 });
+        expect(ctx.fake.state.log.indexOf(`lock:${PATIENT.id}`)).toBeLessThan(ctx.fake.state.log.indexOf('select_open_orders'));
+
+        // The open (unpaid) top-up of 100.000 now fills the room, so the next top-up is refused.
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 50000, paymentMethod: 'va_bri' }))
+            .rejects.toMatchObject({ code: 'SALDO_CAP', message: 'Saldo maksimal Rp5.000.000. Anda masih dapat mengisi Rp0.' });
+        expect(pendingOrders(ctx)).toHaveLength(1);
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    test('an expired or failed top-up does not count against the cap; neither does an open package order', async () => {
+        const ctx = topupSetup();
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 4900000 }];
+        ctx.fake.state.orders.push(
+            { id: 90, order_ref: 'DPK-old', order_type: ORDER_TYPE, product_code: 'isi_saldo', patient_id: PATIENT.id, amount_idr: 103000, payment_method: 'va_bni', gateway_mode: 'sandbox', status: 'pending', expires_at: new Date(T0.getTime() - 1000), item_snapshot: JSON.stringify({ kind: 'topup', category: 'isi_saldo', credit_idr: 100000, fee_charged_idr: 3000 }) },
+            { id: 91, order_ref: 'DPK-pkg', order_type: ORDER_TYPE, product_code: 'obstetri', patient_id: PATIENT.id, amount_idr: 115000, payment_method: 'va_bni', gateway_mode: 'sandbox', status: 'pending', expires_at: new Date(T0.getTime() + 3600000), item_snapshot: '{}' }
+        );
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' }))
+            .resolves.toMatchObject({ credit_idr: 100000 });
+    });
+
+    test.each([
+        ['the lookup fails', async () => { throw new Error('Duitku down'); }],
+        ['the method is missing from the answer', async () => ({ I1: 3000, BR: 3000 })],
+        ['the fee is zero', async () => ({ I1: 3000, BR: 3000, M2: 0 })],
+        ['the fee is not an integer', async () => ({ M2: 4000.5 })]
+    ])('fee unavailable when %s: checkout refused with FEE_UNAVAILABLE and no order', async (_name, impl) => {
+        const ctx = topupSetup();
+        ctx.duitku.getPaymentFees.mockImplementation(impl);
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_mandiri' }))
+            .rejects.toMatchObject({ code: 'FEE_UNAVAILABLE', status: 503, message: 'Biaya pembayaran belum dapat dihitung. Silakan coba lagi.' });
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+
+    test('a second tap reuses the open top-up order; another amount or method makes a new one', async () => {
+        const ctx = topupSetup();
+        const first = await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_mandiri' });
+        const second = await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_mandiri' });
+        expect(second.order_ref).toBe(first.order_ref);
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledTimes(1);
+        expect(ctx.fake.connection.release).toHaveBeenCalledTimes(2);
+
+        const third = await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' });
+        expect(third.order_ref).not.toBe(first.order_ref);
+
+        // A changed fee means a different amount to pay: new order.
+        ctx.duitku.getPaymentFees.mockResolvedValueOnce({ M2: 4500 });
+        const fourth = await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_mandiri' });
+        expect(fourth.order_ref).not.toBe(first.order_ref);
+        expect(fourth.amount_idr).toBe(104500);
+    });
+
+    test('shares the five-unpaid-invoices cap (429)', async () => {
+        const ctx = topupSetup();
+        for (let i = 0; i < 5; i += 1) {
+            ctx.fake.state.orders.push({ id: 100 + i, order_ref: `PRM-${i}`, order_type: 'premium', patient_id: PATIENT.id, status: 'pending', expires_at: new Date(T0.getTime() + 3600000) });
+        }
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'TOO_MANY_PENDING', status: 429 });
+        expect(ctx.fake.state.log).toContain('rollback');
+        expect(ctx.fake.state.log[ctx.fake.state.log.length - 1]).toBe('release');
+    });
+
+    test('Duitku refusing the top-up marks the order failed after commit', async () => {
+        const ctx = topupSetup();
+        ctx.duitku.createTransaction.mockRejectedValue(new Error('Wrong signature'));
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'GATEWAY_ERROR', status: 502 });
+        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, 'select_open_orders', 'insert_order', 'commit', 'release']);
+        expect(ctx.fake.state.orders[0].status).toBe('failed');
+        expect(ctx.fake.state.events.map(e => e.event_type)).toEqual(['order_failed']);
+    });
+
+    test('package checkout with category isi_saldo is refused', async () => {
+        const ctx = topupSetup({ category: estimate({ code: 'isi_saldo' }) });
+        await expect(ctx.service.createOrder({ patient: PATIENT, category: 'isi_saldo', paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'INVALID_CATEGORY', status: 400 });
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.estimates.pricePackageByCode).not.toHaveBeenCalled();
+    });
+
+    test('a package order exposes kind package, credit_idr = amount_idr, fee_charged_idr 0', async () => {
+        const ctx = topupSetup();
+        const order = await ctx.service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'va_bni' });
+        expect(order).toMatchObject({ kind: 'package', amount_idr: 115000, credit_idr: 115000, fee_charged_idr: 0, category_label: 'Kehamilan (Obstetri)', saldo_label: 'Kehamilan (Obstetri)' });
+
+        const { toPublicOrder } = require('../../services/CheckupPrepayService');
+        const legacy = toPublicOrder({ order_ref: 'DPK-1', product_code: 'obstetri_usg4d', amount_idr: 365000, payment_method: 'qris', status: 'paid', item_snapshot: null }, PAYMENT_METHODS);
+        expect(legacy).toMatchObject({ kind: 'package', credit_idr: 365000, fee_charged_idr: 0, category_label: 'Kehamilan + USG 4D' });
+        // product_code isi_saldo without a top-up snapshot is not a top-up.
+        expect(toPublicOrder({ order_ref: 'DPK-2', product_code: 'isi_saldo', amount_idr: 100000, payment_method: 'qris', status: 'paid', item_snapshot: '{}' }, PAYMENT_METHODS))
+            .toMatchObject({ kind: 'package', credit_idr: 100000, fee_charged_idr: 0 });
+    });
+
+    test('getTopupFees lists enabled methods with a positive integer fee from the minimum amount', async () => {
+        const ctx = topupSetup();
+        ctx.duitku.getPaymentFees.mockResolvedValue({ I1: 3000, BR: 0, M2: 4000 });
+        ctx.duitku.enabledPaymentMethods = jest.fn(() => ({ qris: TOPUP_METHODS.qris, va_bni: TOPUP_METHODS.va_bni, va_bri: TOPUP_METHODS.va_bri, va_mandiri: TOPUP_METHODS.va_mandiri }));
+        await expect(ctx.service.getTopupFees()).resolves.toEqual([
+            { key: 'va_bni', label: 'VA BNI', type: 'va', fee_idr: 3000 },
+            { key: 'va_mandiri', label: 'VA Mandiri', type: 'va', fee_idr: 4000 }
+        ]);
+        expect(ctx.duitku.getPaymentFees).toHaveBeenCalledWith(50000);
+    });
+
+    test('status exposes topup availability, limits and room', async () => {
+        const ctx = topupSetup({
+            production: true,
+            live: true,
+            topupLive: true,
+            ledger: {
+                getBalances: jest.fn(async () => [
+                    { category: 'isi_saldo', gateway_mode: 'live', balance_idr: 1000000 },
+                    { category: 'obstetri', gateway_mode: 'live', balance_idr: 500000 },
+                    { category: 'obstetri', gateway_mode: 'sandbox', balance_idr: 115000 }
+                ]),
+                getPendingRefundHold: jest.fn(async () => 200000)
+            }
+        });
+        await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 300000, paymentMethod: 'va_bni' });
+        const status = await ctx.service.getStatus(PATIENT.id);
+        // Held saldo still counts toward the cap: 5.000.000 - 1.500.000 - 300.000 open.
+        expect(status.topup).toEqual({ available: true, reason: null, min_idr: 50000, step_idr: 1000, max_balance_idr: 5000000, room_idr: 3200000 });
+        expect(status.balances[0]).toMatchObject({ category: 'isi_saldo', category_label: 'Isi saldo' });
+        expect(status.orders[0]).toMatchObject({ kind: 'topup', credit_idr: 300000, fee_charged_idr: 3000 });
+
+        const closed = topupSetup({ production: true, live: true, topupLive: false, ledger: { getBalances: jest.fn(async () => [{ category: 'obstetri', gateway_mode: 'live', balance_idr: 6000000 }]) } });
+        expect((await closed.service.getStatus(PATIENT.id)).topup).toEqual({ available: false, reason: 'topup_not_open_yet', min_idr: 50000, step_idr: 1000, max_balance_idr: 5000000, room_idr: 0 });
     });
 });

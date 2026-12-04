@@ -27,27 +27,56 @@ const {
 const { CONSULTATION_CATEGORIES } = require('../constants/consultationCategories');
 const { isPackageCodeFormat, productCategory, orderLabel, parseOrderSnapshot } = require('../constants/checkupPrepayProducts');
 const { toPublicEstimate } = require('./CheckupEstimateService');
+const {
+    TOPUP_PRODUCT_CODE,
+    TOPUP_CATEGORY,
+    TOPUP_MIN_IDR,
+    TOPUP_STEP_IDR,
+    TOPUP_MAX_BALANCE_IDR,
+    isTopupOrder,
+    topupCredit,
+    saldoCategoryLabel
+} = require('../constants/saldoTopup');
 
 const ORDER_TYPE = 'checkup_prepay';
 const ORDER_PREFIX = 'DPK-';
 const DEFAULT_PORTAL_ORIGIN = 'https://sisiwanita.id';
 const MS_PER_MINUTE = 60 * 1000;
+const TOPUP_PRODUCT_DETAILS = 'Isi saldo Klinik Privat';
+
+function formatRupiah(amount) {
+    return `Rp${String(Math.max(0, Math.trunc(amount))).replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+}
+
+function positiveIntegerOrZero(value) {
+    const number = Math.trunc(Number(value) || 0);
+    return number > 0 ? number : 0;
+}
 
 function toPublicOrder(order, methods) {
     if (!order) return null;
     const method = methods[order.payment_method] || {};
     const snapshot = parseOrderSnapshot(order);
-    const saldoCategory = (snapshot && typeof snapshot.category === 'string' && snapshot.category)
-        || productCategory(order.product_code)
-        || order.product_code;
+    const topup = isTopupOrder(order);
+    const saldoCategory = topup
+        ? TOPUP_CATEGORY
+        : (snapshot && typeof snapshot.category === 'string' && snapshot.category)
+            || productCategory(order.product_code)
+            || order.product_code;
     const label = orderLabel(order);
+    const amount = Number(order.amount_idr);
+    const fee = topup && Number.isInteger(snapshot.fee_charged_idr) && snapshot.fee_charged_idr > 0 ? snapshot.fee_charged_idr : 0;
     return {
         order_ref: order.order_ref,
+        kind: topup ? 'topup' : 'package',
         product: order.product_code,
         category: saldoCategory,
         category_label: label,
-        saldo_label: CONSULTATION_CATEGORIES[saldoCategory] || label,
-        amount_idr: Number(order.amount_idr),
+        saldo_label: topup ? saldoCategoryLabel(TOPUP_CATEGORY) : (CONSULTATION_CATEGORIES[saldoCategory] || label),
+        amount_idr: amount,
+        // What lands in saldo: the top-up amount without the payment fee; a package credits what was paid.
+        credit_idr: topup ? topupCredit(order) : amount,
+        fee_charged_idr: fee,
         payment_method: order.payment_method,
         method_label: method.label || order.payment_method,
         method_type: method.type || null,
@@ -113,6 +142,8 @@ function createCheckupPrepayService({
         const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
         if (!isPackageCodeFormat(category)) throw new PremiumError('INVALID_CATEGORY', 'Kategori kunjungan tidak valid', 400);
+        // 'isi_saldo' is reserved for free-amount top-ups (createTopupOrder); never a package.
+        if (category === TOPUP_PRODUCT_CODE) throw new PremiumError('INVALID_CATEGORY', 'Kategori kunjungan tidak valid', 400);
 
         const availability = await getAvailability(patient.id);
         if (!availability.available) {
@@ -201,6 +232,173 @@ function createCheckupPrepayService({
         return toPublicOrder(created[0], methods);
     }
 
+    /**
+     * Top-up is open when packages are (getAvailability) and, in production, CHECKUP_TOPUP_LIVE=true.
+     * Sandbox follows the package rule (review accounts only).
+     */
+    function topupGate(availability) {
+        if (!availability.available) return availability;
+        if (availability.mode === 'live' && environment().CHECKUP_TOPUP_LIVE !== 'true') {
+            return { available: false, mode: 'live', reason: 'topup_not_open_yet' };
+        }
+        return availability;
+    }
+
+    async function getTopupAvailability(patientId) {
+        return topupGate(await getAvailability(patientId));
+    }
+
+    /** Fee per enabled method, priced at the minimum top-up (fees are flat per method today). */
+    async function getTopupFees() {
+        const fees = await duitku.getPaymentFees(TOPUP_MIN_IDR);
+        return Object.entries(enabledMethods())
+            .map(([key, method]) => ({ key, label: method.label, type: method.type, fee_idr: fees ? fees[method.code] : undefined }))
+            .filter(item => Number.isInteger(item.fee_idr) && item.fee_idr > 0);
+    }
+
+    function openTopupCredit(openOrders) {
+        return openOrders
+            .filter(order => order.order_type === ORDER_TYPE && isTopupOrder(order))
+            .reduce((sum, order) => sum + (topupCredit(order) || 0), 0);
+    }
+
+    function liveSaldoTotal(balances) {
+        return (balances || []).reduce((sum, row) => sum + positiveIntegerOrZero(row.balance_idr), 0);
+    }
+
+    async function lookupTopupFee(amount, method) {
+        let fees;
+        try {
+            fees = await duitku.getPaymentFees(amount);
+        } catch (error) {
+            logger.error('[CheckupPrepay] Fee lookup failed', { message: error.message });
+            fees = null;
+        }
+        const fee = fees ? fees[method.code] : undefined;
+        if (!Number.isInteger(fee) || fee <= 0) {
+            throw new PremiumError('FEE_UNAVAILABLE', 'Biaya pembayaran belum dapat dihitung. Silakan coba lagi.', 503);
+        }
+        return fee;
+    }
+
+    /**
+     * Free-amount saldo top-up. The patient pays amount + the Duitku fee of the chosen method; only
+     * `amountIdr` lands in saldo (category isi_saldo). Live saldo (held saldo included) plus open
+     * top-ups may not exceed TOPUP_MAX_BALANCE_IDR; checked under lockLiveBalances in one
+     * transaction with the INSERT so two checkouts at once cannot both pass.
+     */
+    async function createTopupOrder({ patient, amountIdr, paymentMethod }) {
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
+        if (typeof amountIdr !== 'number' || !Number.isInteger(amountIdr)
+            || amountIdr < TOPUP_MIN_IDR || amountIdr % TOPUP_STEP_IDR !== 0) {
+            throw new PremiumError('INVALID_AMOUNT', 'Nominal isi saldo minimal Rp50.000, kelipatan Rp1.000.', 400);
+        }
+
+        const availability = topupGate(await getAvailability(patient.id));
+        if (!availability.available) {
+            if (availability.reason === 'gateway_not_configured') {
+                throw new PremiumError('GATEWAY_NOT_CONFIGURED', 'Pembayaran belum tersedia. Silakan coba lagi nanti.', 503);
+            }
+            throw new PremiumError('TOPUP_NOT_AVAILABLE', 'Isi saldo belum tersedia.', 403);
+        }
+
+        const fee = await lookupTopupFee(amountIdr, method);
+        const total = amountIdr + fee;
+        const now = clock();
+        const orderRef = `${ORDER_PREFIX}${uuid()}`;
+        const expiryMinutes = method.type === 'qris' ? QRIS_EXPIRY_MINUTES : VA_EXPIRY_MINUTES;
+        const expiresAt = new Date(now.getTime() + expiryMinutes * MS_PER_MINUTE);
+        const snapshot = {
+            kind: 'topup',
+            category: TOPUP_CATEGORY,
+            credit_idr: amountIdr,
+            fee_charged_idr: fee,
+            method: paymentMethod,
+            priced_at: now
+        };
+
+        const connection = await db.getConnection();
+        let reusable = null;
+        try {
+            await connection.beginTransaction();
+            // Lock first: the sum below must not race another checkout or a saldo spend of this patient.
+            const balances = await ledger.lockLiveBalances(connection, patient.id);
+            const [openOrders] = await connection.query(
+                `SELECT * FROM payment_orders
+                  WHERE patient_id = ? AND status = 'pending' AND expires_at > ?
+                  ORDER BY created_at DESC`,
+                [patient.id, now]
+            );
+            reusable = openOrders.find(order => order.order_type === ORDER_TYPE
+                && isTopupOrder(order)
+                && topupCredit(order) === amountIdr
+                && order.payment_method === paymentMethod
+                && Number(order.amount_idr) === total
+                && order.gateway_mode === availability.mode) || null;
+            if (!reusable) {
+                if (openOrders.length >= MAX_PENDING_ORDERS_PER_PATIENT) {
+                    throw new PremiumError('TOO_MANY_PENDING', 'Masih ada beberapa pembayaran yang belum selesai. Selesaikan atau tunggu sampai kedaluwarsa.', 429);
+                }
+                const room = Math.max(0, TOPUP_MAX_BALANCE_IDR - liveSaldoTotal(balances) - openTopupCredit(openOrders));
+                if (amountIdr > room) {
+                    throw new PremiumError('SALDO_CAP', `Saldo maksimal ${formatRupiah(TOPUP_MAX_BALANCE_IDR)}. Anda masih dapat mengisi ${formatRupiah(room)}.`, 409);
+                }
+                // Insert before calling Duitku so a callback can always find the order.
+                await connection.query(
+                    `INSERT INTO payment_orders
+                        (order_ref, order_type, product_code, patient_id, amount_idr, payment_method, gateway_mode, status, expires_at, item_snapshot)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+                    [orderRef, ORDER_TYPE, TOPUP_PRODUCT_CODE, patient.id, total, paymentMethod, availability.mode, expiresAt, JSON.stringify(snapshot)]
+                );
+            }
+            await connection.commit();
+        } catch (error) {
+            try { await connection.rollback(); } catch (rollbackError) {
+                logger.error('[CheckupPrepay] Top-up rollback failed', { message: rollbackError.message });
+            }
+            throw error;
+        } finally {
+            connection.release();
+        }
+        if (reusable) return toPublicOrder(reusable, methods);
+
+        const portalOrigin = String(environment().PATIENT_PORTAL_ORIGIN || DEFAULT_PORTAL_ORIGIN).replace(/\/+$/, '');
+        let transaction;
+        try {
+            transaction = await duitku.createTransaction({
+                orderRef,
+                amount: total,
+                methodCode: method.code,
+                productDetails: TOPUP_PRODUCT_DETAILS,
+                email: patient.email || environment().DUITKU_FALLBACK_EMAIL || FALLBACK_EMAIL,
+                customerName: patient.name,
+                phone: patient.phone,
+                expiryMinutes,
+                returnUrl: `${portalOrigin}/bayar-estimasi.html?order=${encodeURIComponent(orderRef)}`
+            });
+        } catch (error) {
+            await db.query("UPDATE payment_orders SET status = 'failed' WHERE order_ref = ? AND status = 'pending'", [orderRef]);
+            await recordEvent(orderRef, patient.id, 'order_failed', { message: error.message });
+            logger.error('[CheckupPrepay] Gateway refused top-up order', { orderRef, message: error.message });
+            throw new PremiumError('GATEWAY_ERROR', 'Gagal membuat pembayaran. Silakan coba lagi.', 502);
+        }
+
+        await db.query(
+            `UPDATE payment_orders
+                SET gateway_reference = ?, va_number = ?, qr_string = ?, payment_url = ?
+              WHERE order_ref = ?`,
+            [transaction.reference, transaction.vaNumber, transaction.qrString, transaction.paymentUrl, orderRef]
+        );
+        await recordEvent(orderRef, patient.id, 'order_created', {
+            order_type: ORDER_TYPE, category: TOPUP_CATEGORY, product: TOPUP_PRODUCT_CODE, method: paymentMethod,
+            amount: total, credit_idr: amountIdr, fee_idr: fee, gateway_mode: availability.mode
+        });
+
+        const [created] = await db.query('SELECT * FROM payment_orders WHERE order_ref = ? LIMIT 1', [orderRef]);
+        return toPublicOrder(created[0], methods);
+    }
+
     async function getOrderForPatient(patientId, orderRef) {
         const [rows] = await db.query(
             'SELECT * FROM payment_orders WHERE order_ref = ? AND patient_id = ? AND order_type = ? LIMIT 1',
@@ -226,13 +424,29 @@ function createCheckupPrepayService({
             'SELECT * FROM payment_orders WHERE patient_id = ? AND order_type = ? ORDER BY created_at DESC LIMIT 5',
             [patientId, ORDER_TYPE]
         );
+        // Top-up room: live saldo (held included) and open top-ups count; plain read, display only.
+        const [openOrders] = await db.query(
+            `SELECT * FROM payment_orders
+              WHERE patient_id = ? AND status = 'pending' AND expires_at > ?
+              ORDER BY created_at DESC`,
+            [patientId, clock()]
+        );
+        const topupAvailability = topupGate(availability);
         return {
             availability,
+            topup: {
+                available: Boolean(topupAvailability.available),
+                reason: topupAvailability.reason || null,
+                min_idr: TOPUP_MIN_IDR,
+                step_idr: TOPUP_STEP_IDR,
+                max_balance_idr: TOPUP_MAX_BALANCE_IDR,
+                room_idr: Math.max(0, TOPUP_MAX_BALANCE_IDR - live - openTopupCredit(openOrders))
+            },
             // Not-ready packages (drafts, broken items) are hidden from patients.
             estimates: priced.packages.filter(item => item.ready).map(toPublicEstimate),
             balances: balances.map(row => ({
                 ...row,
-                category_label: CONSULTATION_CATEGORIES[row.category] || row.category
+                category_label: saldoCategoryLabel(row.category)
             })),
             available_idr: Math.max(0, live - hold),
             saldo_menu_visible: saldoMenuVisible,
@@ -241,7 +455,16 @@ function createCheckupPrepayService({
         };
     }
 
-    return { getAvailability, createOrder, getOrderForPatient, getStatus, paymentMethodList };
+    return {
+        getAvailability,
+        getTopupAvailability,
+        getTopupFees,
+        createOrder,
+        createTopupOrder,
+        getOrderForPatient,
+        getStatus,
+        paymentMethodList
+    };
 }
 
 let defaultService = null;
