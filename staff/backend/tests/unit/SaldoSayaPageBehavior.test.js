@@ -127,6 +127,20 @@ async function loadPage(saldo, postResponses = []) {
 
 const validValues = { bank: 'BCA', account: '1234567890', holder: 'Ani Wijaya', amount: '100000' };
 
+describe('Saldo Saya "Isi saldo" link (real code)', () => {
+    const hrefs = page => findAll(page.root, node => node.tagName === 'A').map(node => node.href);
+
+    test('shown only when the server says top-up is available', async () => {
+        const open = await loadPage(saldoBody({ topup_available: true }));
+        expect(hrefs(open)).toEqual(expect.arrayContaining(['/bayar-estimasi.html', '/bayar-estimasi.html?isi=1']));
+        for (const overrides of [{ topup_available: false }, {}]) {
+            const closed = await loadPage(saldoBody(overrides));
+            expect(hrefs(closed)).toContain('/bayar-estimasi.html');
+            expect(hrefs(closed)).not.toContain('/bayar-estimasi.html?isi=1');
+        }
+    });
+});
+
 describe('Saldo Saya withdrawal key (real code)', () => {
     const failure = () => jsonResponse(500, { success: false, message: 'Gagal mengajukan pencairan' });
 

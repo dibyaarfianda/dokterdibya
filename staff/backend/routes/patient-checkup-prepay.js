@@ -183,7 +183,15 @@ function createPatientCheckupPrepayRouter({
     router.get('/saldo', verifyPatientToken, noStore, async (req, res) => {
         try {
             const saldo = await refundService().getSaldo(req.patient.id);
-            res.json({ success: true, ...saldo });
+            // Saldo Saya shows its "Isi saldo" link only when top-up is open; a failed check must not hide the saldo.
+            let topupAvailable = false;
+            try {
+                const availability = await prepay().getTopupAvailability(req.patient.id);
+                topupAvailable = !!(availability && availability.available === true);
+            } catch (error) {
+                logger.warn('[PatientCheckupPrepay] Top-up availability check failed', { message: error.message });
+            }
+            res.json({ success: true, ...saldo, topup_available: topupAvailable });
         } catch (error) {
             fail(res, error, 'Gagal memuat saldo');
         }

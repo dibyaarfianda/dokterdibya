@@ -189,11 +189,26 @@ describe('saldo and withdrawal requests (Tahap 3)', () => {
     test('GET /saldo reads only the session patient and is never cached', async () => {
         const saldo = { balances: { live: 255000, sandbox: 0 }, available_idr: 55000, history: [], requests: [] };
         const refundRequests = { getSaldo: jest.fn().mockResolvedValue(saldo) };
-        const res = await request(buildApp({ service: {}, refundRequests })).get(`${BASE}/saldo?patient_id=P9999`).set('x-test-patient', 'P0001');
+        const service = { getTopupAvailability: jest.fn().mockResolvedValue({ available: true, mode: 'live', reason: null }) };
+        const res = await request(buildApp({ service, refundRequests })).get(`${BASE}/saldo?patient_id=P9999`).set('x-test-patient', 'P0001');
         expect(res.status).toBe(200);
-        expect(res.body).toEqual({ success: true, ...saldo });
+        expect(res.body).toEqual({ success: true, ...saldo, topup_available: true });
+        expect(service.getTopupAvailability).toHaveBeenCalledWith('P0001');
         expect(refundRequests.getSaldo).toHaveBeenCalledWith('P0001');
         expect(res.headers['cache-control']).toMatch(/no-store/);
+    });
+
+    test('GET /saldo reports topup_available false when top-up is closed or the check throws, and still returns the saldo', async () => {
+        const saldo = { balances: { live: 1, sandbox: 0 }, available_idr: 1, history: [], requests: [] };
+        const refundRequests = { getSaldo: jest.fn().mockResolvedValue(saldo) };
+        const closed = { getTopupAvailability: jest.fn().mockResolvedValue({ available: false, mode: 'live', reason: 'topup_not_open_yet' }) };
+        const first = await request(buildApp({ service: closed, refundRequests })).get(`${BASE}/saldo`).set('x-test-patient', 'P0001');
+        expect(first.body).toEqual({ success: true, ...saldo, topup_available: false });
+        const broken = { getTopupAvailability: jest.fn().mockRejectedValue(new Error('db down')) };
+        const second = await request(buildApp({ service: broken, refundRequests })).get(`${BASE}/saldo`).set('x-test-patient', 'P0001');
+        expect(second.status).toBe(200);
+        expect(second.body).toEqual({ success: true, ...saldo, topup_available: false });
+        expect(logger.warn).toHaveBeenCalled();
     });
 
     test('POST /refund-requests uses the session patient and its stored name, never the body', async () => {

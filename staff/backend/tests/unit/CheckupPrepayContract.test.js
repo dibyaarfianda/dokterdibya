@@ -366,6 +366,11 @@ describe('free-amount saldo top-up form on the payment page', () => {
         expect(script).toMatch(/Pastikan nominal ' \+ escapeHtml\(rupiah\(order\.amount_idr\)\)/);
     });
 
+    test('the paid copy for a top-up says "Saldo Anda bertambah", not the package label', () => {
+        const script = source();
+        expect(script).toMatch(/order\.kind === 'topup' \? 'Anda' : escapeHtml\(order\.saldo_label \|\| order\.category_label\)\) \+ escapeHtml\(sandboxSuffix/);
+    });
+
     test('"Lihat saldo" after a paid top-up opens Saldo Saya instead of the empty top-up form', () => {
         const script = source();
         expect(script).toContain("order.kind === 'topup' ? 'saldo' : 'done'");

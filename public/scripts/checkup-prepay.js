@@ -492,7 +492,7 @@
         root.innerHTML = '<section class="section reveal"><div class="tool-panel pm-panel pm-done">' +
             '<span class="pm-status-icon on large"><i class="fa-solid fa-circle-check"></i></span>' +
             '<h3 class="pm-heading">Pembayaran diterima</h3>' +
-            '<p class="pm-note">Saldo ' + escapeHtml(order.saldo_label || order.category_label) + escapeHtml(sandboxSuffix(order.gateway_mode)) + ' bertambah ' + escapeHtml(rupiah(order.credit_idr != null ? order.credit_idr : order.amount_idr)) +
+            '<p class="pm-note">Saldo ' + (order.kind === 'topup' ? 'Anda' : escapeHtml(order.saldo_label || order.category_label)) + escapeHtml(sandboxSuffix(order.gateway_mode)) + ' bertambah ' + escapeHtml(rupiah(order.credit_idr != null ? order.credit_idr : order.amount_idr)) +
             '. Saldo ini dipotong dari tagihan kunjungan Klinik Privat Anda.</p>' +
             '<button type="button" class="pm-btn primary" data-action="' + (order.kind === 'topup' ? 'saldo' : 'done') + '">Lihat saldo</button>' +
             '<button type="button" class="pm-btn secondary" data-action="home">Ke portal</button>' +

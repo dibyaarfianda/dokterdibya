@@ -383,7 +383,7 @@ function createCheckupPrepayService({
                 customerName: patient.name,
                 phone: patient.phone,
                 expiryMinutes,
-                returnUrl: `${portalOrigin}/bayar-estimasi.html?order=${encodeURIComponent(orderRef)}`
+                returnUrl: `${portalOrigin}/bayar-estimasi.html?isi=1&order=${encodeURIComponent(orderRef)}`
             });
         } catch (error) {
             await db.query("UPDATE payment_orders SET status = 'failed' WHERE order_ref = ? AND status = 'pending'", [orderRef]);

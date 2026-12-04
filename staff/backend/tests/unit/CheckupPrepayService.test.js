@@ -432,11 +432,14 @@ describe('saldo top-up (isi saldo)', () => {
         });
         expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, `lock_patient:${PATIENT.id}`, 'select_open_orders', 'insert_order', 'commit', 'release']);
         expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
+            returnUrl: `https://sisiwanita.id/bayar-estimasi.html?isi=1&order=${ref}`
+        }));
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
             orderRef: ref,
             amount: 104000,
             methodCode: 'M2',
             productDetails: 'Isi saldo Klinik Privat',
-            returnUrl: `https://sisiwanita.id/bayar-estimasi.html?order=${encodeURIComponent(ref)}`
+            returnUrl: `https://sisiwanita.id/bayar-estimasi.html?isi=1&order=${encodeURIComponent(ref)}`
         }));
         expect(order).toMatchObject({
             order_ref: ref, kind: 'topup', product: 'isi_saldo', category: 'isi_saldo', category_label: 'Isi saldo', saldo_label: 'Isi saldo',
