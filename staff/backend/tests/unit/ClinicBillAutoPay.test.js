@@ -254,7 +254,7 @@ describe('ClinicBillAutoPay.notifyBillConfirmed', () => {
         expect(createPatientNotification).toHaveBeenCalledTimes(1);
         expect(createPatientNotification).toHaveBeenCalledWith({
             patient_id: 'P0001',
-            type: 'clinic_bill',
+            type: 'system',
             title: 'Tagihan Klinik Privat',
             message: 'Total Rp1.255.000. Bayar sekarang dari portal sebelum meninggalkan klinik.',
             link: '/bayar-estimasi.html?tagihan=DRD1700',
@@ -282,4 +282,16 @@ describe('ClinicBillAutoPay.notifyBillConfirmed', () => {
         await expect(autoPay.notifyBillConfirmed('DRD1700')).resolves.toEqual({ sent: false, reason: 'error' });
         expect(logger.warn).toHaveBeenCalled();
     });
+});
+
+test('notifyBillConfirmed reports a failed insert (success false) as not sent', async () => {
+    const createPatientNotification = jest.fn(async () => ({ success: false, error: 'enum' }));
+    const autoPay = createClinicBillAutoPay({
+        db: { query: jest.fn(async () => [[{ patient_id: 'P0001', total: '255000' }]]) },
+        createPatientNotification,
+        prepay: { getBillPayAvailability: jest.fn(async () => ({ available: true, mode: 'live' })) },
+        logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+        realtime: { broadcast: jest.fn() }
+    });
+    await expect(autoPay.notifyBillConfirmed('DRD1700')).resolves.toEqual({ sent: false, reason: 'notification_failed' });
 });

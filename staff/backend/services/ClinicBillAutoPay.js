@@ -210,9 +210,9 @@ function createClinicBillAutoPay({
                 return { sent: false, reason: (availability && availability.reason) || 'not_available' };
             }
             const total = Math.ceil(Number(bill.total) || 0);
-            await createPatientNotification({
+            const created = await createPatientNotification({
                 patient_id: bill.patient_id,
-                type: 'clinic_bill',
+                type: 'system',
                 title: 'Tagihan Klinik Privat',
                 message: `Total Rp${formatThousands(total)}. Bayar sekarang dari portal sebelum meninggalkan klinik.`,
                 link: `/bayar-estimasi.html?tagihan=${mrId}`,
@@ -220,6 +220,7 @@ function createClinicBillAutoPay({
                 popup_on_open: true,
                 send_push: true
             });
+            if (created && created.success === false) return { sent: false, reason: 'notification_failed' };
             return { sent: true };
         } catch (error) {
             try {
