@@ -25,6 +25,12 @@ describe('portal Saldo Saya page', () => {
         expect(script).toContain('_t=');
     });
 
+    test('the page links to the prepay page, with or without saldo', () => {
+        expect(script).toContain("link.href = '/bayar-estimasi.html'");
+        expect(script).toContain("renderPayCard()]");
+        expect(script).toMatch(/renderBalanceCard\(saldo\),\s*renderPayCard\(\),/);
+    });
+
     test('the copy fixed by the spec is present', () => {
         expect(script).toContain('Cairkan ke rekening');
         expect(script).toContain('Ajukan pencairan');

@@ -1430,7 +1430,7 @@
             card.appendChild(prepayEl('div', 'Mau bayar sekarang?', 'font-weight:600;'));
             card.appendChild(prepayEl('p', pkg.name, 'font-size:13px;margin:4px 0 0;opacity:0.8;'));
             card.appendChild(prepayEl('div', formatRupiah(pkg.amount_idr), 'font-size:22px;font-weight:700;margin:6px 0 4px;'));
-            card.appendChild(prepayButton('Bayar sekarang (QRIS / VA)', `/bayar-estimasi.html?kategori=${encodeURIComponent(pkg.code)}`, true));
+            card.appendChild(prepayButton('Bayar sekarang', `/bayar-estimasi.html?kategori=${encodeURIComponent(pkg.code)}`, true));
             card.appendChild(prepayButton('Bayar saat periksa', '/patient-menu.html', false));
             return card;
         }

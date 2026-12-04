@@ -152,6 +152,17 @@
         if (heroStatus) heroStatus.textContent = text;
     }
 
+    // Entry to the prepay page; that page itself says when paying is not available.
+    function renderPayCard() {
+        var parts = panel('Bayar di muka');
+        parts.box.appendChild(el('p', 'pm-note', 'Bayar estimasi kunjungan Klinik Privat sekarang. Saldonya dipotong otomatis dari tagihan saat Anda periksa.'));
+        var link = el('a', 'pm-btn primary', 'Bayar di muka');
+        link.href = '/bayar-estimasi.html';
+        if (link.style) link.style.textDecoration = 'none';
+        parts.box.appendChild(link);
+        return parts.section;
+    }
+
     function renderBalanceCard(saldo) {
         var parts = panel('Saldo deposit');
         var live = el('div', 'pm-total first');
@@ -345,13 +356,14 @@
         var live = saldo.balances.live;
         if (!history.length && !requests.length) {
             setHero('Belum ada saldo');
-            setRoot([messageSection('Saldo deposit', 'Belum ada saldo deposit.').section]);
+            setRoot([messageSection('Saldo deposit', 'Belum ada saldo deposit.').section, renderPayCard()]);
             return;
         }
         setHero(rupiah(live) + (saldo.balances.sandbox > 0 ? ' · Saldo uji ' + rupiah(saldo.balances.sandbox) : ''));
         var pending = requests.some(function (request) { return request.status === 'pending' || request.status === 'processing'; });
         setRoot([
             renderBalanceCard(saldo),
+            renderPayCard(),
             renderForm(saldo, pending),
             renderRequests(requests),
             renderHistory(history)

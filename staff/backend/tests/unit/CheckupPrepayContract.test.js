@@ -302,7 +302,7 @@ describe('login return path and review login page', () => {
             'Perkiraan biaya kunjungan',
             'Pilih paket sesuai usia kehamilan',
             'Mau bayar sekarang?',
-            'Bayar sekarang (QRIS / VA)',
+            'Bayar sekarang',
             'Bayar saat periksa',
             'sudah menutup estimasi',
             'bayar di muka (deposit)',
@@ -312,6 +312,8 @@ describe('login return path and review login page', () => {
             expect(booking).toContain(copy);
         }
         expect(booking).toContain('/bayar-estimasi.html?kategori=');
+        // QRIS is not active in production yet (Dec 2026); the button must not promise it.
+        expect(booking).not.toContain('QRIS / VA');
         expect(booking).toContain("window.location.href = '/patient-menu.html';");
     });
 
