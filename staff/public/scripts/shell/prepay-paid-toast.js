@@ -39,10 +39,17 @@ export function refundRequestToastText(event = {}) {
 }
 
 // A bill VA was paid but the bill could not be closed by itself; mrId can be null.
+// kind 'already_paid': the bill was already lunas before the VA money arrived.
 export function billAutopayFailedToastText(event = {}) {
     const visit = event.mrId ? ` untuk ${event.mrId}` : '';
-    const reason = String(event.reason || 'Tagihan belum dapat dilunasi otomatis.').trim();
+    const fallback = event.kind === 'already_paid'
+        ? 'Periksa saldo pasien.'
+        : 'Tagihan belum dapat dilunasi otomatis.';
+    const reason = String(event.reason || fallback).trim();
     const stop = /[.!?]$/.test(reason) ? '' : '.';
+    if (event.kind === 'already_paid') {
+        return `Pembayaran VA${visit} diterima setelah tagihan lunas: ${reason}${stop}`;
+    }
     return `Pembayaran VA diterima${visit}, tagihan belum lunas otomatis: ${reason}${stop} Tandai lunas di kasir.`;
 }
 

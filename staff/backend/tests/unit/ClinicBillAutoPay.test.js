@@ -25,7 +25,10 @@ function billOrder(overrides = {}) {
 
 const OK = { status: 200, body: { success: true, message: 'Tagihan ditandai lunas' } };
 
-function setup({ results = [OK], billStatus = 'confirmed', guardError = null } = {}) {
+// Default: cash at the cashier (bill lunas 08:00) before the VA was paid (08:30).
+const CASH_FIRST = { billPaidAt: '2026-12-05T08:00:00+07:00', orderPaidAt: '2026-12-05T08:30:00+07:00' };
+
+function setup({ results = [OK], billStatus = 'confirmed', guardError = null, paidTimes = CASH_FIRST } = {}) {
     const queue = [...results];
     const markMainBillingPaid = jest.fn(async () => {
         const next = queue.length > 1 ? queue.shift() : queue[0];
@@ -43,8 +46,12 @@ function setup({ results = [OK], billStatus = 'confirmed', guardError = null } =
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
     const sleep = jest.fn(async () => {});
     const readBillStatus = jest.fn(async () => billStatus);
-    const autoPay = createClinicBillAutoPay({ markMainBillingPaid, realtime, logger, sleep, accountingGuard, readBillStatus });
-    return { autoPay, markMainBillingPaid, accountingGuard, release, realtime, logger, sleep, readBillStatus };
+    const readPaidTimes = jest.fn(async () => {
+        if (paidTimes instanceof Error) throw paidTimes;
+        return paidTimes;
+    });
+    const autoPay = createClinicBillAutoPay({ markMainBillingPaid, realtime, logger, sleep, accountingGuard, readBillStatus, readPaidTimes });
+    return { autoPay, markMainBillingPaid, accountingGuard, release, realtime, logger, sleep, readBillStatus, readPaidTimes };
 }
 
 const failedAlerts = realtime => realtime.broadcast.mock.calls
@@ -116,18 +123,49 @@ describe('ClinicBillAutoPay.handlePaidOrder', () => {
         expect(failedAlerts(realtime)).toHaveLength(1);
     });
 
-    test('ALREADY_PAID (cashier paid first) is skipped: the money stays as saldo and staff are told to offer a withdrawal (R6)', async () => {
+    test('ALREADY_PAID with the bill lunas before the VA: money stays as saldo, staff told to offer a withdrawal', async () => {
         const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan sudah lunas' } };
-        const { autoPay, realtime } = setup({ results: [alreadyPaid] });
+        const { autoPay, realtime, readPaidTimes } = setup({ results: [alreadyPaid] });
         await expect(autoPay.handlePaidOrder(billOrder({ amount_idr: 1255000 }))).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
+        expect(readPaidTimes).toHaveBeenCalledWith('DRD1700', ORDER_REF);
         expect(failedAlerts(realtime)).toEqual([{
             type: 'clinic_bill_autopay_failed',
+            kind: 'already_paid',
             mrId: 'DRD1700',
             orderRef: ORDER_REF,
-            reason: 'Tagihan sudah lunas sebelumnya; pembayaran VA Rp1.255.000 masuk saldo pasien. Tawarkan pencairan saldo.',
+            reason: 'Rp1.255.000 masuk saldo pasien. Tawarkan pencairan saldo.',
             timestamp: expect.any(String)
         }]);
         expect(billingUpdates(realtime)).toEqual([]);
+    });
+
+    test('ALREADY_PAID with the bill lunas after the VA money landed (cashier used that saldo): no alert', async () => {
+        const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan sudah lunas' } };
+        const cashierAfter = { billPaidAt: '2026-12-05T08:30:02+07:00', orderPaidAt: '2026-12-05T08:30:00+07:00' };
+        const { autoPay, realtime, logger } = setup({ results: [alreadyPaid], paidTimes: cashierAfter });
+        await expect(autoPay.handlePaidOrder(billOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
+        expect(failedAlerts(realtime)).toEqual([]);
+        expect(logger.info).toHaveBeenCalled();
+    });
+
+    test('ALREADY_PAID within the 1-second rounding counts as paid by the VA: no alert', async () => {
+        const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan sudah lunas' } };
+        const sameSecond = { billPaidAt: '2026-12-05T08:29:59+07:00', orderPaidAt: '2026-12-05T08:30:00+07:00' };
+        const { autoPay, realtime } = setup({ results: [alreadyPaid], paidTimes: sameSecond });
+        await autoPay.handlePaidOrder(billOrder());
+        expect(failedAlerts(realtime)).toEqual([]);
+    });
+
+    test('ALREADY_PAID with unknown paid times asks staff to check the saldo', async () => {
+        const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan sudah lunas' } };
+        for (const paidTimes of [new Error('db down'), { billPaidAt: null, orderPaidAt: '2026-12-05T08:30:00+07:00' }]) {
+            const { autoPay, realtime } = setup({ results: [alreadyPaid], paidTimes });
+            await expect(autoPay.handlePaidOrder(billOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
+            expect(failedAlerts(realtime)).toEqual([expect.objectContaining({
+                kind: 'already_paid',
+                reason: 'Periksa saldo pasien untuk pembayaran VA Rp255.000.'
+            })]);
+        }
     });
 
     test('ALREADY_PAID for a sandbox order is never reached and sends nothing', async () => {
@@ -144,6 +182,7 @@ describe('ClinicBillAutoPay.handlePaidOrder', () => {
         await expect(autoPay.handlePaidOrder(billOrder())).resolves.toEqual({ outcome: 'failed', code: 'SALDO_SHORT' });
         expect(failedAlerts(realtime)).toEqual([{
             type: 'clinic_bill_autopay_failed',
+            kind: 'failed',
             mrId: 'DRD1700',
             orderRef: ORDER_REF,
             reason: 'Saldo pasien tidak cukup untuk melunasi tagihan.',
@@ -190,9 +229,11 @@ describe('ClinicBillAutoPay.handlePaidOrder', () => {
         await expect(autoPay.handlePaidOrder(billOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
         expect(markMainBillingPaid).toHaveBeenCalledTimes(2);
         expect(billingUpdates(realtime)).toHaveLength(1);
-        // R6: ALREADY_PAID always alerts. (PremiumPaymentService runs the hook only on the first paid callback.)
+        // The default times say cash came first, so the repeat alerts. (PremiumPaymentService runs
+        // the hook only on the first paid callback, so a real repeat never gets here.)
         expect(failedAlerts(realtime)).toEqual([expect.objectContaining({
-            reason: 'Tagihan sudah lunas sebelumnya; pembayaran VA Rp255.000 masuk saldo pasien. Tawarkan pencairan saldo.'
+            kind: 'already_paid',
+            reason: 'Rp255.000 masuk saldo pasien. Tawarkan pencairan saldo.'
         })]);
     });
 

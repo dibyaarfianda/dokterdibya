@@ -13,7 +13,7 @@
  * requireOpenAccountingDate and sends the same 'billing_updated' event as the cashier route.
  */
 
-const { isClinicBillOrder, clinicBillMrId } = require('../constants/clinicBillPay');
+const { isClinicBillOrder, clinicBillMrId, billPaidByVa } = require('../constants/clinicBillPay');
 
 const LOCK_BUSY_RETRY_MS = 5000;
 // Same action string the cashier route broadcasts (`${req.method} ${req.route.path}`).
@@ -36,6 +36,17 @@ async function defaultReadBillStatus(mrId) {
     return rows && rows[0] ? rows[0].status : null;
 }
 
+/** Paid times of the bill and of this VA order; either is null when unknown. */
+async function defaultReadPaidTimes(mrId, orderRef) {
+    const db = require('../db');
+    const [bills] = await db.query('SELECT paid_at FROM sunday_clinic_billings WHERE mr_id = ? LIMIT 1', [mrId]);
+    const [orders] = await db.query('SELECT paid_at FROM payment_orders WHERE order_ref = ? LIMIT 1', [orderRef]);
+    return {
+        billPaidAt: bills && bills[0] ? bills[0].paid_at || null : null,
+        orderPaidAt: orders && orders[0] ? orders[0].paid_at || null : null
+    };
+}
+
 const formatThousands = value => String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 function methodLabel(order) {
@@ -51,6 +62,7 @@ function createClinicBillAutoPay({
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
     accountingGuard = defaultAccountingGuard(),
     readBillStatus = defaultReadBillStatus,
+    readPaidTimes = defaultReadPaidTimes,
     normalizeMrId = require('./SundayClinicRouteHelpers').normalizeMrId,
     db = null,
     createPatientNotification = (...args) => require('../routes/patient-notifications').createPatientNotification(...args),
@@ -74,9 +86,10 @@ function createClinicBillAutoPay({
         });
     }
 
-    function alertFailed(mrId, orderRef, reason) {
+    function alertFailed(mrId, orderRef, reason, kind = 'failed') {
         safeBroadcast({
             type: 'clinic_bill_autopay_failed',
+            kind,
             mrId,
             orderRef,
             reason: reason || 'Tagihan belum dapat dilunasi otomatis.',
@@ -166,17 +179,39 @@ function createClinicBillAutoPay({
         }
         const code = (result && result.code) || undefined;
         if (code === 'ALREADY_PAID') {
-            // Cashier marked it paid first (or a repeated callback): the VA money stays as saldo,
-            // and staff are told so they can offer the patient a withdrawal.
-            logger.info('[clinic-bill-autopay] bill already paid, VA money stays as saldo', { order_ref: orderRef, mr_id: mrId });
-            alertFailed(mrId, orderRef,
-                `Tagihan sudah lunas sebelumnya; pembayaran VA Rp${formatThousands(order.amount_idr)} masuk saldo pasien. Tawarkan pencairan saldo.`);
-            return { outcome: 'skipped', code };
+            return handleAlreadyPaid(order, mrId, orderRef, code);
         }
         const reason = result && result.body && result.body.message;
         logger.warn('[clinic-bill-autopay] bill not marked paid', { order_ref: orderRef, mr_id: mrId, code, reason });
         alertFailed(mrId, orderRef, reason);
         return code ? { outcome: 'failed', code } : { outcome: 'failed' };
+    }
+
+    /**
+     * The bill was already lunas when the auto-pay ran. Two cases:
+     * - the cashier marked it lunas after the VA money landed, spending that saldo: nothing to do;
+     * - the bill was lunas before the VA was paid (cash at the cashier): the VA money stays as
+     *   saldo, so staff are told to offer the patient a withdrawal.
+     * When the paid times cannot be read, staff are asked to check the saldo instead.
+     */
+    async function handleAlreadyPaid(order, mrId, orderRef, code) {
+        const amount = `Rp${formatThousands(order.amount_idr)}`;
+        let times = null;
+        try {
+            times = await readPaidTimes(mrId, orderRef);
+        } catch (error) {
+            logger.warn('[clinic-bill-autopay] paid times re-read failed', { mr_id: mrId, error: error && error.message });
+        }
+        const known = Boolean(times && times.billPaidAt && times.orderPaidAt);
+        if (known && billPaidByVa(times.billPaidAt, times.orderPaidAt)) {
+            logger.info('[clinic-bill-autopay] bill lunas after the VA money landed, saldo already used', { order_ref: orderRef, mr_id: mrId });
+            return { outcome: 'skipped', code };
+        }
+        logger.info('[clinic-bill-autopay] bill already lunas before the VA, money stays as saldo', { order_ref: orderRef, mr_id: mrId, known });
+        alertFailed(mrId, orderRef, known
+            ? `${amount} masuk saldo pasien. Tawarkan pencairan saldo.`
+            : `Periksa saldo pasien untuk pembayaran VA ${amount}.`, 'already_paid');
+        return { outcome: 'skipped', code };
     }
 
     async function handlePaidOrder(order) {

@@ -33,7 +33,7 @@ const { cancelMainBilling, cancelAdditionalBilling } = require('./billing-cancel
 const { forBilling } = require('../CheckupPrepayCoverage');
 const { lockLiveBalances, getPendingRefundHold, planUsage, recordUsage } = require('../PatientCreditLedger');
 const { PAYMENT_METHODS: DUITKU_PAYMENT_METHODS } = require('../../utils/duitku-payment');
-const { BILL_PRODUCT_CODE } = require('../../constants/clinicBillPay');
+const { BILL_PRODUCT_CODE, billPaidByVa } = require('../../constants/clinicBillPay');
 
 const SALDO_CHANGED_MESSAGE = 'Saldo pasien berubah. Muat ulang tagihan.';
 const formatThousands = value => String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -102,23 +102,6 @@ async function getBillingPending(req, res, next) {
         console.error('Error fetching pending billings:', error);
         next(error);
     }
-}
-
-// Order paid_at is written from the app clock into a DATETIME(0) column (MySQL rounds the
-// milliseconds), the bill paid_at by NOW(): allow one second so an auto-lunas in the same
-// second as the callback still counts as paid by the VA.
-const VA_PAID_ROUNDING_MS = 1000;
-
-/**
- * True when the bill was marked lunas at or after the VA order was paid, i.e. the VA money
- * paid this bill. False when the bill was already lunas before the VA money arrived.
- */
-function billPaidByVa(billPaidAt, orderPaidAt) {
-    if (!billPaidAt || !orderPaidAt) return false;
-    const billTime = new Date(billPaidAt).getTime();
-    const orderTime = new Date(orderPaidAt).getTime();
-    if (!Number.isFinite(billTime) || !Number.isFinite(orderTime)) return false;
-    return billTime >= orderTime - VA_PAID_ROUNDING_MS;
 }
 
 /** Newest live VA order for this visit's bill (read-only); a lookup failure only hides the line. */

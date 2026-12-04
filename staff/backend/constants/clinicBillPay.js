@@ -35,7 +35,27 @@ function clinicBillMrId(order) {
     return snapshot && typeof snapshot.mr_id === 'string' && snapshot.mr_id ? snapshot.mr_id : null;
 }
 
+// Order paid_at is written from the app clock into a DATETIME(0) column (MySQL rounds the
+// milliseconds), the bill paid_at by NOW(): allow one second so an auto-lunas in the same
+// second as the callback still counts as paid by the VA.
+const VA_PAID_ROUNDING_MS = 1000;
+
+/**
+ * True when the bill was marked lunas at or after the VA order was paid, i.e. the VA money
+ * paid this bill. False when the bill was already lunas before the VA money arrived, or when
+ * either time is missing.
+ */
+function billPaidByVa(billPaidAt, orderPaidAt) {
+    if (!billPaidAt || !orderPaidAt) return false;
+    const billTime = new Date(billPaidAt).getTime();
+    const orderTime = new Date(orderPaidAt).getTime();
+    if (!Number.isFinite(billTime) || !Number.isFinite(orderTime)) return false;
+    return billTime >= orderTime - VA_PAID_ROUNDING_MS;
+}
+
 module.exports = {
+    VA_PAID_ROUNDING_MS,
+    billPaidByVa,
     BILL_PRODUCT_CODE,
     BILL_CATEGORY,
     BILL_LABEL,
