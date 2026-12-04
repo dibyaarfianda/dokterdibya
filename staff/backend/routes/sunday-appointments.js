@@ -27,6 +27,7 @@ const {
 const AUTO_NO_CONFIRMATION_REASON = 'Tidak konfirmasi kehadiran sebelum jam 09.00 WIB';
 const AUTO_NO_CONFIRMATION_REASONS = [AUTO_NO_CONFIRMATION_REASON, 'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB'];
 const bookingPolicy = require('../../../public/scripts/clinic-booking-policy');
+const PRIVATE_CLINIC_LOCATION = 'klinik_private';
 
 async function requireOpenSundayClinicAccountingDate(req, res, next) {
     try {
@@ -1386,8 +1387,30 @@ router.get('/list', verifyStaffToken, async (req, res) => {
         
         const [appointments] = await db.query(query, params);
         const sessionSettings = await getSessionSettings();
-        
+
+        // New patient = no Private Clinic visit record before the appointment date.
+        // Visits at other hospitals do not count.
+        const firstPrivateVisit = new Map();
+        const patientIds = [...new Set(appointments
+            .map(apt => apt.patient_id)
+            .filter(id => id !== null && id !== undefined && id !== '')
+            .map(String))];
+        if (patientIds.length) {
+            const [visitRows] = await db.query(
+                `SELECT patient_id, DATE_FORMAT(MIN(created_at), '%Y-%m-%d') AS first_visit_date
+                 FROM sunday_clinic_records
+                 WHERE patient_id IN (?)
+                   AND (visit_location = ? OR visit_location IS NULL)
+                 GROUP BY patient_id`,
+                [patientIds, PRIVATE_CLINIC_LOCATION]
+            );
+            visitRows.forEach(row => firstPrivateVisit.set(String(row.patient_id), row.first_visit_date));
+        }
+
         const formatted = appointments.map(apt => {
+            const firstVisitDate = firstPrivateVisit.get(String(apt.patient_id));
+            const isNewPatient = Boolean(apt.patient_id)
+                && (!firstVisitDate || firstVisitDate >= formatDateLocal(apt.appointment_date));
             const birthDateSource = apt.patient_birth_date ? new Date(apt.patient_birth_date) : null;
             const hasValidBirth = birthDateSource && !isNaN(birthDateSource.getTime());
             const patientAge = hasValidBirth ? calculateAge(birthDateSource) : null;
@@ -1395,6 +1418,7 @@ router.get('/list', verifyStaffToken, async (req, res) => {
 
             return {
                 ...apt,
+                is_new_patient: isNewPatient,
                 patientAge,
                 patientBirthDate: birthIso,
                 dateFormatted: DibyaDateTime.date(new Date(apt.appointment_date), {

@@ -208,10 +208,15 @@ function renderAppointments(clinic, appointments) {
         const isSelesai = (appointment.status || '').toLowerCase() === 'completed';
         const selesaiClass = isSelesai ? 'patient-selesai' : '';
 
+        // First visit to the Private Clinic (set by the backend)
+        const newPatientBadge = appointment.is_new_patient
+            ? ' <span class="badge badge-success klinik-new-patient-badge ml-1" title="Pertama kali ke Private Clinic">Baru</span>'
+            : '';
+
         tr.innerHTML = `
             <td class="text-center">${slotBadge}</td>
             <td>
-                <div class="font-weight-bold ${selesaiClass}">${escapeHtml(appointment.patient_name || '-')}</div>
+                <div class="font-weight-bold ${selesaiClass}">${escapeHtml(appointment.patient_name || '-')}${newPatientBadge}</div>
                 ${infoLine}
             </td>
             <td>${formatAge(appointment.patientAge)}</td>
