@@ -29,6 +29,10 @@ async function creditFromPaidOrder(executor, order) {
     if (!Number.isInteger(amount) || amount <= 0) {
         throw new Error('Nominal order tidak valid untuk saldo');
     }
+    if (order.product_code === TOPUP_PRODUCT_CODE && !isTopupOrder(order)) {
+        // An isi_saldo order that is not a valid top-up must never fall through to the package path.
+        throw new Error('Order isi saldo tanpa nominal saldo yang valid');
+    }
     if (isTopupOrder(order)) {
         // Free-amount top-up: credit what the snapshot says (fees are not saldo), into its own category.
         const credit = topupCredit(order);

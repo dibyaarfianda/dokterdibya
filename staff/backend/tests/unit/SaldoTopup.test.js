@@ -73,6 +73,13 @@ describe('creditFromPaidOrder for top-ups', () => {
         expect(ex.query).not.toHaveBeenCalled();
     });
 
+    test('an isi_saldo order without kind topup throws and inserts nothing', async () => {
+        const ex = executor();
+        await expect(creditFromPaidOrder(ex, topupOrder({ item_snapshot: '{"category":"obstetri"}' })))
+            .rejects.toThrow('Order isi saldo tanpa nominal saldo yang valid');
+        expect(ex.query).not.toHaveBeenCalled();
+    });
+
     test('a package order still credits amount_idr to its category', async () => {
         const ex = executor();
         const result = await creditFromPaidOrder(ex, topupOrder({
