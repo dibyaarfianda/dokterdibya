@@ -37,6 +37,13 @@
 
     var topupRequested = query.get('isi') === '1';
     var billRequested = BILL_MR_PATTERN.test(query.get('tagihan') || '') ? query.get('tagihan') : '';
+    if (billRequested) {
+        // The static hero describes package prepayment; a bill has no QRIS and is not a down payment.
+        var heroTitle = document.querySelector('.hero-title');
+        var heroCopy = document.querySelector('.hero-copy');
+        if (heroTitle) heroTitle.textContent = 'Bayar tagihan.';
+        if (heroCopy) heroCopy.textContent = 'Bayar sisa tagihan Klinik Privat Anda dengan virtual account bank. Saldo Anda dipotong lebih dulu.';
+    }
 
     var state = {
         topup: { available: false, room_idr: 0, min_idr: 50000, step_idr: 1000, max_balance_idr: 5000000 },

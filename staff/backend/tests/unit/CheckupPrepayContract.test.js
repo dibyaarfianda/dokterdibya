@@ -421,6 +421,12 @@ describe('Klinik Privat bill payment mode on the payment page', () => {
         expect(script).toMatch(/BILL_WATCH_INTERVAL_MS = 5000/);
     });
 
+    test('bill mode replaces the package hero copy', () => {
+        const script = source();
+        expect(script).toContain("'Bayar tagihan.'");
+        expect(script).toContain('Bayar sisa tagihan Klinik Privat Anda dengan virtual account bank. Saldo Anda dipotong lebih dulu.');
+    });
+
     test('keeps no-cache fetches and no vh units', () => {
         const script = source();
         expect(script).toContain("'_t=' + Date.now()");
