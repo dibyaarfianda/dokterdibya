@@ -38,6 +38,15 @@ const {
     saldoCategoryLabel
 } = require('../constants/saldoTopup');
 
+const {
+    BILL_PRODUCT_CODE,
+    BILL_EXPIRY_MINUTES,
+    BILL_MIN_IDR,
+    isClinicBillOrder,
+    clinicBillCredit,
+    clinicBillMrId
+} = require('../constants/clinicBillPay');
+
 const ORDER_TYPE = 'checkup_prepay';
 const ORDER_PREFIX = 'DPK-';
 const DEFAULT_PORTAL_ORIGIN = 'https://sisiwanita.id';
@@ -58,6 +67,7 @@ function toPublicOrder(order, methods) {
     const method = methods[order.payment_method] || {};
     const snapshot = parseOrderSnapshot(order);
     const topup = isTopupOrder(order);
+    const bill = isClinicBillOrder(order);
     const saldoCategory = topup
         ? TOPUP_CATEGORY
         : (snapshot && typeof snapshot.category === 'string' && snapshot.category)
@@ -68,13 +78,14 @@ function toPublicOrder(order, methods) {
     const fee = topup && Number.isInteger(snapshot.fee_charged_idr) && snapshot.fee_charged_idr > 0 ? snapshot.fee_charged_idr : 0;
     return {
         order_ref: order.order_ref,
-        kind: topup ? 'topup' : 'package',
+        kind: bill ? 'clinic_bill' : (topup ? 'topup' : 'package'),
+        ...(bill ? { mr_id: clinicBillMrId(order) } : {}),
         product: order.product_code,
         category: saldoCategory,
         category_label: label,
         saldo_label: topup ? saldoCategoryLabel(TOPUP_CATEGORY) : (CONSULTATION_CATEGORIES[saldoCategory] || label),
         amount_idr: amount,
-        // What lands in saldo: the top-up amount without the payment fee; a package credits what was paid.
+        // What lands in saldo: the top-up amount without the payment fee; a package or bill VA credits what was paid.
         credit_idr: topup ? topupCredit(order) : amount,
         fee_charged_idr: fee,
         payment_method: order.payment_method,
@@ -105,6 +116,7 @@ function createCheckupPrepayService({
     const methods = duitku.PAYMENT_METHODS;
     const enabledMethods = () => (typeof duitku.enabledPaymentMethods === 'function' ? duitku.enabledPaymentMethods() : methods);
     const environment = () => env || process.env;
+    const portalOrigin = () => String(environment().PATIENT_PORTAL_ORIGIN || DEFAULT_PORTAL_ORIGIN).replace(/\/+$/, '');
 
     async function recordEvent(orderRef, patientId, eventType, detail) {
         try {
@@ -371,24 +383,42 @@ function createCheckupPrepayService({
         }
         if (reusable) return toPublicOrder(reusable, methods);
 
-        const portalOrigin = String(environment().PATIENT_PORTAL_ORIGIN || DEFAULT_PORTAL_ORIGIN).replace(/\/+$/, '');
+        return submitGatewayOrder({
+            orderRef,
+            patient,
+            amount: total,
+            method,
+            paymentMethod,
+            productDetails: TOPUP_PRODUCT_DETAILS,
+            returnUrl: `${portalOrigin()}/bayar-estimasi.html?isi=1&order=${encodeURIComponent(orderRef)}`,
+            expiryMinutes,
+            refusedLogLabel: '[CheckupPrepay] Gateway refused top-up order',
+            eventDetail: { category: TOPUP_CATEGORY, product: TOPUP_PRODUCT_CODE, credit_idr: amountIdr, fee_idr: fee, gateway_mode: availability.mode }
+        });
+    }
+
+    /**
+     * Tail shared by top-up and bill orders: the order row already exists (inserted before the call so a
+     * callback can always find it); call Duitku, mark the row failed on refusal, store the VA/QR, log, return.
+     */
+    async function submitGatewayOrder({ orderRef, patient, amount, method, paymentMethod, productDetails, returnUrl, expiryMinutes, refusedLogLabel, eventDetail }) {
         let transaction;
         try {
             transaction = await duitku.createTransaction({
                 orderRef,
-                amount: total,
+                amount,
                 methodCode: method.code,
-                productDetails: TOPUP_PRODUCT_DETAILS,
+                productDetails,
                 email: patient.email || environment().DUITKU_FALLBACK_EMAIL || FALLBACK_EMAIL,
                 customerName: patient.name,
                 phone: patient.phone,
                 expiryMinutes,
-                returnUrl: `${portalOrigin}/bayar-estimasi.html?isi=1&order=${encodeURIComponent(orderRef)}`
+                returnUrl
             });
         } catch (error) {
             await db.query("UPDATE payment_orders SET status = 'failed' WHERE order_ref = ? AND status = 'pending'", [orderRef]);
             await recordEvent(orderRef, patient.id, 'order_failed', { message: error.message });
-            logger.error('[CheckupPrepay] Gateway refused top-up order', { orderRef, message: error.message });
+            logger.error(refusedLogLabel, { orderRef, message: error.message });
             throw new PremiumError('GATEWAY_ERROR', 'Gagal membuat pembayaran. Silakan coba lagi.', 502);
         }
 
@@ -398,13 +428,202 @@ function createCheckupPrepayService({
               WHERE order_ref = ?`,
             [transaction.reference, transaction.vaNumber, transaction.qrString, transaction.paymentUrl, orderRef]
         );
-        await recordEvent(orderRef, patient.id, 'order_created', {
-            order_type: ORDER_TYPE, category: TOPUP_CATEGORY, product: TOPUP_PRODUCT_CODE, method: paymentMethod,
-            amount: total, credit_idr: amountIdr, fee_idr: fee, gateway_mode: availability.mode
-        });
+        await recordEvent(orderRef, patient.id, 'order_created', { order_type: ORDER_TYPE, method: paymentMethod, amount, ...eventDetail });
 
         const [created] = await db.query('SELECT * FROM payment_orders WHERE order_ref = ? LIMIT 1', [orderRef]);
         return toPublicOrder(created[0], methods);
+    }
+
+    /**
+     * Paying a confirmed Klinik Privat bill by VA is open when packages are (getAvailability) and, in
+     * production, CLINIC_BILL_PAY_LIVE=true; CLINIC_BILL_PAY_PATIENTS (comma-separated patient ids)
+     * limits the live rollout to a pilot list. Sandbox follows the package rule (review accounts only).
+     */
+    async function getBillPayAvailability(patientId) {
+        const availability = await getAvailability(patientId);
+        if (!availability.available || availability.mode !== 'live') return availability;
+        const env = environment();
+        if (env.CLINIC_BILL_PAY_LIVE !== 'true') return { available: false, mode: 'live', reason: 'bill_pay_not_open_yet' };
+        const pilot = String(env.CLINIC_BILL_PAY_PATIENTS || '').split(',').map(id => id.trim()).filter(Boolean);
+        if (pilot.length && !pilot.includes(String(patientId))) return { available: false, mode: 'live', reason: 'bill_pay_pilot_only' };
+        return availability;
+    }
+
+    const BILL_NOT_PAYABLE_MESSAGES = {
+        paid: 'Tagihan ini sudah lunas. Terima kasih.',
+        pending_changes: 'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.',
+        covered_by_saldo: 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.',
+        below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
+        not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.'
+    };
+
+    /** Live saldo the patient can spend now: live balances minus saldo held by an open withdrawal request. Plain reads. */
+    async function usableLiveSaldo(patientId) {
+        const live = liveSaldoTotal(await ledger.getLiveBalances(db, patientId));
+        const hold = live > 0 ? await ledger.getPendingRefundHold(db, patientId) : 0;
+        return Math.max(0, live - positiveIntegerOrZero(hold));
+    }
+
+    async function findBillRow(patientId, mrId) {
+        const [rows] = await db.query(
+            `SELECT id, mr_id, patient_id, total, status, pending_changes
+               FROM sunday_clinic_billings
+              WHERE mr_id = ? AND patient_id = ? AND status IN ('confirmed', 'paid')
+              ORDER BY created_at DESC LIMIT 1`,
+            [mrId, patientId]
+        );
+        if (!rows || !rows.length) throw new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
+        return rows[0];
+    }
+
+    // Bill totals may hold cents (R2): the patient pays whole rupiah, so the total is rounded up first.
+    function billAmounts(row, usable) {
+        const total = Math.ceil(Number(row.total) || 0);
+        const saldoUsed = Math.min(total, usable);
+        return { total, saldoUsed, amountDue: Math.max(0, total - usable) };
+    }
+
+    function billVaReason(row, availability, amountDue) {
+        if (row.status === 'paid') return 'paid';
+        if (row.pending_changes) return 'pending_changes';
+        if (!availability.available) return 'not_available';
+        if (amountDue <= 0) return 'covered_by_saldo';
+        if (amountDue < BILL_MIN_IDR) return 'below_minimum';
+        return null;
+    }
+
+    async function getBillForPatient(patientId, mrId) {
+        const row = await findBillRow(patientId, mrId);
+        const availability = await getBillPayAvailability(patientId);
+        const [items] = await db.query(
+            'SELECT item_name, quantity, total FROM sunday_clinic_billing_items WHERE billing_id = ? ORDER BY id',
+            [row.id]
+        );
+        const { total, saldoUsed, amountDue } = billAmounts(row, await usableLiveSaldo(patientId));
+        const reason = billVaReason(row, availability, amountDue);
+
+        const [orderRows] = await db.query(
+            `SELECT * FROM payment_orders
+              WHERE patient_id = ? AND order_type = ? AND product_code = ?
+              ORDER BY created_at DESC LIMIT 50`,
+            [patientId, ORDER_TYPE, BILL_PRODUCT_CODE]
+        );
+        const billOrders = (orderRows || []).filter(order => isClinicBillOrder(order) && clinicBillMrId(order) === row.mr_id);
+        const now = clock();
+        const open = billOrders.find(order => order.status === 'pending' && new Date(order.expires_at) > now
+            && (!availability.mode || order.gateway_mode === availability.mode));
+        const paid = billOrders.find(order => order.status === 'paid');
+
+        return {
+            mr_id: row.mr_id,
+            status: row.status,
+            total_idr: total,
+            items: (items || []).map(item => ({
+                name: item.item_name,
+                quantity: Number(item.quantity) || 0,
+                total_idr: Math.ceil(Number(item.total) || 0)
+            })),
+            saldo_used_idr: saldoUsed,
+            amount_due_idr: amountDue,
+            pending_changes: Boolean(row.pending_changes),
+            va_allowed: reason === null,
+            va_reason: reason,
+            open_order: toPublicOrder(open, methods),
+            paid_order: toPublicOrder(paid, methods)
+        };
+    }
+
+    /**
+     * VA for a confirmed bill: the patient pays bill total minus usable live saldo; the money lands as
+     * saldo (category 'tagihan') and a later step marks the bill paid. No fee is added; fee_idr is left
+     * to the callback. The pending cap is shared with packages and top-ups, counted under the patient row lock.
+     */
+    async function createBillOrder({ patient, mrId, paymentMethod }) {
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
+
+        const availability = await getBillPayAvailability(patient.id);
+        if (!availability.available) {
+            if (availability.reason === 'gateway_not_configured') {
+                throw new PremiumError('GATEWAY_NOT_CONFIGURED', 'Pembayaran belum tersedia. Silakan coba lagi nanti.', 503);
+            }
+            throw new PremiumError('BILL_PAY_NOT_AVAILABLE', BILL_NOT_PAYABLE_MESSAGES.not_available, 403);
+        }
+
+        const row = await findBillRow(patient.id, mrId);
+        const { total, saldoUsed, amountDue } = billAmounts(row, await usableLiveSaldo(patient.id));
+        const reason = billVaReason(row, availability, amountDue);
+        if (reason) throw new PremiumError('BILL_NOT_PAYABLE', BILL_NOT_PAYABLE_MESSAGES[reason], 409);
+
+        const now = clock();
+        const orderRef = `${ORDER_PREFIX}${uuid()}`;
+        const expiresAt = new Date(now.getTime() + BILL_EXPIRY_MINUTES * MS_PER_MINUTE);
+        const snapshot = {
+            kind: 'clinic_bill',
+            billing_id: row.id,
+            mr_id: row.mr_id,
+            credit_idr: amountDue,
+            bill_total_idr: total,
+            saldo_used_idr: saldoUsed
+        };
+
+        const connection = await db.getConnection();
+        let reusable = null;
+        try {
+            await connection.beginTransaction();
+            // The patient row lock serializes two checkouts at once, so the cap and the reuse check cannot race.
+            const [patientRows] = await connection.query('SELECT id FROM patients WHERE id = ? FOR UPDATE', [patient.id]);
+            if (!patientRows || patientRows.length !== 1) {
+                throw new PremiumError('PATIENT_NOT_FOUND', 'Data pasien tidak ditemukan.', 404);
+            }
+            const [openOrders] = await connection.query(
+                `SELECT * FROM payment_orders
+                  WHERE patient_id = ? AND status = 'pending' AND expires_at > ?
+                  ORDER BY created_at DESC`,
+                [patient.id, now]
+            );
+            reusable = openOrders.find(order => order.order_type === ORDER_TYPE
+                && isClinicBillOrder(order)
+                && clinicBillMrId(order) === row.mr_id
+                && clinicBillCredit(order) === amountDue
+                && order.payment_method === paymentMethod
+                && Number(order.amount_idr) === amountDue
+                && order.gateway_mode === availability.mode) || null;
+            if (!reusable) {
+                if (openOrders.length >= MAX_PENDING_ORDERS_PER_PATIENT) {
+                    throw new PremiumError('TOO_MANY_PENDING', 'Masih ada beberapa pembayaran yang belum selesai. Selesaikan atau tunggu sampai kedaluwarsa.', 429);
+                }
+                // Insert before calling Duitku so a callback can always find the order.
+                await connection.query(
+                    `INSERT INTO payment_orders
+                        (order_ref, order_type, product_code, patient_id, amount_idr, payment_method, gateway_mode, status, expires_at, item_snapshot)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+                    [orderRef, ORDER_TYPE, BILL_PRODUCT_CODE, patient.id, amountDue, paymentMethod, availability.mode, expiresAt, JSON.stringify(snapshot)]
+                );
+            }
+            await connection.commit();
+        } catch (error) {
+            try { await connection.rollback(); } catch (rollbackError) {
+                logger.error('[CheckupPrepay] Bill order rollback failed', { message: rollbackError.message });
+            }
+            throw error;
+        } finally {
+            connection.release();
+        }
+        if (reusable) return toPublicOrder(reusable, methods);
+
+        return submitGatewayOrder({
+            orderRef,
+            patient,
+            amount: amountDue,
+            method,
+            paymentMethod,
+            productDetails: `Tagihan Klinik Privat ${row.mr_id}`,
+            returnUrl: `${portalOrigin()}/bayar-estimasi.html?tagihan=${encodeURIComponent(row.mr_id)}&order=${encodeURIComponent(orderRef)}`,
+            expiryMinutes: BILL_EXPIRY_MINUTES,
+            refusedLogLabel: '[CheckupPrepay] Gateway refused bill order',
+            eventDetail: { category: 'tagihan', product: BILL_PRODUCT_CODE, mr_id: row.mr_id, credit_idr: amountDue, gateway_mode: availability.mode }
+        });
     }
 
     async function getOrderForPatient(patientId, orderRef) {
@@ -469,6 +688,9 @@ function createCheckupPrepayService({
         getTopupFees,
         createOrder,
         createTopupOrder,
+        getBillPayAvailability,
+        getBillForPatient,
+        createBillOrder,
         getOrderForPatient,
         getStatus,
         paymentMethodList
