@@ -14,6 +14,7 @@
 
 const { productCategoryForCode, parseOrderSnapshot } = require('../constants/checkupPrepayProducts');
 const { isConsultationCategory } = require('../constants/consultationCategories');
+const { TOPUP_CATEGORY, TOPUP_PRODUCT_CODE, isTopupOrder, topupCredit } = require('../constants/saldoTopup');
 
 const SOURCE_PAYMENT_ORDER = 'payment_order';
 
@@ -27,6 +28,21 @@ async function creditFromPaidOrder(executor, order) {
     const amount = Number(order && order.amount_idr);
     if (!Number.isInteger(amount) || amount <= 0) {
         throw new Error('Nominal order tidak valid untuk saldo');
+    }
+    if (isTopupOrder(order)) {
+        // Free-amount top-up: credit what the snapshot says (fees are not saldo), into its own category.
+        const credit = topupCredit(order);
+        if (credit === null) {
+            throw new Error('Order isi saldo tanpa nominal saldo yang valid');
+        }
+        const topupMode = order.gateway_mode || null;
+        await executor.query(
+            `INSERT INTO patient_credit_ledger
+                (patient_id, category, entry_type, amount_idr, gateway_mode, source_type, source_id, note)
+             VALUES (?, ?, 'prepay', ?, ?, ?, ?, ?)`,
+            [order.patient_id, TOPUP_CATEGORY, credit, topupMode, SOURCE_PAYMENT_ORDER, String(order.id), `Isi saldo ${order.order_ref}`.substring(0, 255)]
+        );
+        return { category: TOPUP_CATEGORY, product: TOPUP_PRODUCT_CODE, credit_idr: credit, gateway_mode: topupMode };
     }
     // The category frozen in the order snapshot wins (package edits must not move paid money),
     // then the package row, then the legacy product map.

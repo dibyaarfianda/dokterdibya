@@ -9,6 +9,8 @@ const crypto = require('crypto');
 
 const { CHECKUP_PREPAY_PRODUCTS, CHECKUP_PREPAY_PRODUCT_CODES } = require('../constants/checkupPrepayProducts');
 
+const { TOPUP_PRODUCT_CODE: RESERVED_TOPUP_CODE } = require('../constants/saldoTopup');
+
 const LEGACY_SORT_STEP = 10;
 const ACTOR_MAX_LENGTH = 64;
 
@@ -99,6 +101,11 @@ async function insertItems(connection, packageId, items) {
  * transaction. A new package without input.code is inserted with a unique tmp_ placeholder (code is NOT NULL UNIQUE), then renamed to pkg_<id>; a given code (legacy copy) is kept.
  */
 async function savePackage(connection, input, actor) {
+    if (input && input.code === RESERVED_TOPUP_CODE) {
+        const error = new Error('Kode paket "isi_saldo" dipakai untuk isi saldo dan tidak boleh dipakai paket.');
+        error.code = 'RESERVED_CODE';
+        throw error;
+    }
     const by = actorId(actor);
     const active = input.is_active === false || input.is_active === 0 ? 0 : 1;
 

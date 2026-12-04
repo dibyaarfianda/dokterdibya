@@ -87,6 +87,9 @@ function parseOrderSnapshot(order) {
 
 /** Label of an order: the package name frozen in its snapshot, else the legacy label, else the code. */
 function orderLabel(order) {
+    // Lazy require: saldoTopup requires this module at load time.
+    const topup = require('./saldoTopup');
+    if (topup.isTopupOrder(order)) return topup.TOPUP_LABEL;
     const snapshot = parseOrderSnapshot(order);
     const name = snapshot && typeof snapshot.package_name === 'string' ? snapshot.package_name.trim() : '';
     return name || productLabel(order && order.product_code) || (order && order.product_code) || null;

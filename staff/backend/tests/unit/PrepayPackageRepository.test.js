@@ -53,6 +53,13 @@ describe('buildPackagesFromMapping', () => {
 });
 
 describe('savePackage', () => {
+    test('savePackage refuses the reserved code isi_saldo', async () => {
+        const connection = stubExecutor([]);
+        await expect(savePackage(connection, { name: 'X', category: 'obstetri', code: 'isi_saldo', items: [] }, null))
+            .rejects.toMatchObject({ code: 'RESERVED_CODE' });
+        expect(connection.calls).toHaveLength(0);
+    });
+
     const items = [
         { item_type: 'tindakan', ref_id: 6, quantity: 1, sort_order: 0 },
         { item_type: 'obat', ref_id: 3, quantity: 2, sort_order: 1 }
