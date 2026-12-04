@@ -366,6 +366,12 @@ describe('free-amount saldo top-up form on the payment page', () => {
         expect(script).toMatch(/Pastikan nominal ' \+ escapeHtml\(rupiah\(order\.amount_idr\)\)/);
     });
 
+    test('"Lihat saldo" after a paid top-up opens Saldo Saya instead of the empty top-up form', () => {
+        const script = source();
+        expect(script).toContain("order.kind === 'topup' ? 'saldo' : 'done'");
+        expect(script).toMatch(/action === 'saldo'\) \{\s*window\.location\.href = '\/saldo-saya\.html';/);
+    });
+
     test('patient copy never says dompet or e-money', () => {
         expect(source()).not.toMatch(/dompet|e-money/i);
     });

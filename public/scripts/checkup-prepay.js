@@ -494,7 +494,7 @@
             '<h3 class="pm-heading">Pembayaran diterima</h3>' +
             '<p class="pm-note">Saldo ' + escapeHtml(order.saldo_label || order.category_label) + escapeHtml(sandboxSuffix(order.gateway_mode)) + ' bertambah ' + escapeHtml(rupiah(order.credit_idr != null ? order.credit_idr : order.amount_idr)) +
             '. Saldo ini dipotong dari tagihan kunjungan Klinik Privat Anda.</p>' +
-            '<button type="button" class="pm-btn primary" data-action="done">Lihat saldo</button>' +
+            '<button type="button" class="pm-btn primary" data-action="' + (order.kind === 'topup' ? 'saldo' : 'done') + '">Lihat saldo</button>' +
             '<button type="button" class="pm-btn secondary" data-action="home">Ke portal</button>' +
             '</div></section>';
     }
@@ -754,6 +754,8 @@
             }).then(renderOverview);
         } else if (action === 'done' || action === 'reload') {
             load();
+        } else if (action === 'saldo') {
+            window.location.href = '/saldo-saya.html';
         } else if (action === 'home') {
             window.location.href = '/patient-menu.html';
         }
