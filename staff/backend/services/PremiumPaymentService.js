@@ -20,6 +20,7 @@
  */
 
 const crypto = require('crypto');
+const { isClinicBillOrder } = require('../constants/clinicBillPay');
 
 const MS_PER_MINUTE = 60 * 1000;
 const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
@@ -432,6 +433,28 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
     };
 }
 
+/**
+ * Default onPrepayPaid: tell staff (notifier) and, for a Klinik Privat bill VA, mark the bill
+ * lunas from saldo (ClinicBillAutoPay). Each step is guarded on its own, so one failing never
+ * blocks the other, and the hook itself never rejects.
+ */
+function createPrepayPaidHook({ notify, getAutoPay, logger }) {
+    const guarded = (label, orderRef, fn) => Promise.resolve()
+        .then(fn)
+        .catch(error => logger.warn(`[premium-payment] prepay paid ${label} failed`, {
+            order_ref: orderRef,
+            error: error && error.message
+        }));
+    return async function onPrepayPaid(order, grant) {
+        const orderRef = order && order.order_ref;
+        const steps = [guarded('notification', orderRef, () => notify(order, grant))];
+        if (isClinicBillOrder(order)) {
+            steps.push(guarded('bill auto-pay', orderRef, () => getAutoPay().handlePaidOrder(order)));
+        }
+        await Promise.all(steps);
+    };
+}
+
 let defaultService = null;
 function getPremiumPaymentService() {
     if (!defaultService) {
@@ -443,7 +466,11 @@ function getPremiumPaymentService() {
             fulfillers: {
                 checkup_prepay: require('./PatientCreditLedger').creditFromPaidOrder
             },
-            onPrepayPaid: (order, grant) => require('./CheckupPrepayNotifier').notifyPrepayPaid(order, grant)
+            onPrepayPaid: createPrepayPaidHook({
+                notify: (order, grant) => require('./CheckupPrepayNotifier').notifyPrepayPaid(order, grant),
+                getAutoPay: () => require('./ClinicBillAutoPay').getClinicBillAutoPay(),
+                logger: require('../utils/logger')
+            })
         });
     }
     return defaultService;
@@ -452,6 +479,7 @@ function getPremiumPaymentService() {
 module.exports = {
     PremiumError,
     createPremiumPaymentService,
+    createPrepayPaidHook,
     getPremiumPaymentService,
     QRIS_EXPIRY_MINUTES,
     VA_EXPIRY_MINUTES,
