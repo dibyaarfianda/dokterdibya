@@ -89,8 +89,8 @@ const PATIENT_ROUTE_RULES = [
     createRule('GET', /^\/api\/patient\/premium\/(?:plans|status|orders\/[^/]+)$/),
     createRule('POST', /^\/api\/patient\/premium\/checkout$/),
 
-    createRule('GET', /^\/api\/patient\/checkup-prepay\/(?:status|suggestion|saldo|orders\/[^/]+)$/),
-    createRule('POST', /^\/api\/patient\/checkup-prepay\/(?:checkout|refund-requests|refund-requests\/\d+\/cancel)$/),
+    createRule('GET', /^\/api\/patient\/checkup-prepay\/(?:status|suggestion|saldo|topup-fees|orders\/[^/]+)$/),
+    createRule('POST', /^\/api\/patient\/checkup-prepay\/(?:checkout|topup-checkout|refund-requests|refund-requests\/\d+\/cancel)$/),
 
     createRule('GET', /^\/api\/patient\/pregnancy-report\/status$/),
     createRule('POST', /^\/api\/patient\/pregnancy-report$/),

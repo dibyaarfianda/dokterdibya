@@ -6,6 +6,8 @@
  * GET  /api/patient/checkup-prepay/status            availability, estimates, saldo, latest orders
  * GET  /api/patient/checkup-prepay/suggestion        ?date=&category= packages + the one fitting the gestational age
  * POST /api/patient/checkup-prepay/checkout          { category, payment_method } -> QRIS string or VA number
+ * GET  /api/patient/checkup-prepay/topup-fees       payment methods with their fee for a saldo top-up
+ * POST /api/patient/checkup-prepay/topup-checkout    { amount_idr, payment_method } -> free-amount saldo top-up order
  * GET  /api/patient/checkup-prepay/orders/:orderRef  one of the patient's own prepay orders (polled)
  * GET  /api/patient/checkup-prepay/saldo             live/sandbox saldo, withdrawable amount, history, requests
  * POST /api/patient/checkup-prepay/refund-requests   { amount_idr, bank_name, account_number, account_holder, request_key }
@@ -121,6 +123,42 @@ function createPatientCheckupPrepayRouter({
             const order = await prepay().createOrder({
                 patient: { id: req.patient.id, email: profile.email || '', name: profile.full_name || '', phone: profile.phone || '' },
                 category,
+                paymentMethod
+            });
+            res.status(201).json({ success: true, order });
+        } catch (error) {
+            fail(res, error, 'Gagal membuat pembayaran');
+        }
+    });
+
+    router.get('/topup-fees', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            const availability = await prepay().getTopupAvailability(req.patient.id);
+            if (!availability || !availability.available) {
+                return res.json({ success: true, available: false, methods: [] });
+            }
+            const methods = await prepay().getTopupFees();
+            res.json({ success: true, available: true, methods });
+        } catch (error) {
+            fail(res, error, 'Gagal memuat biaya pembayaran');
+        }
+    });
+
+    router.post('/topup-checkout', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            const { amount_idr: amountIdr, payment_method: paymentMethod } = req.body || {};
+            if (typeof amountIdr !== 'number') {
+                return res.status(400).json({ success: false, message: 'Nominal isi saldo wajib diisi' });
+            }
+            if (typeof paymentMethod !== 'string' || !paymentMethod) {
+                return res.status(400).json({ success: false, message: 'Metode pembayaran wajib diisi' });
+            }
+
+            const [rows] = await database().query('SELECT full_name, email, phone FROM patients WHERE id = ? LIMIT 1', [req.patient.id]);
+            const profile = rows[0] || {};
+            const order = await prepay().createTopupOrder({
+                patient: { id: req.patient.id, email: profile.email || '', name: profile.full_name || '', phone: profile.phone || '' },
+                amountIdr,
                 paymentMethod
             });
             res.status(201).json({ success: true, order });

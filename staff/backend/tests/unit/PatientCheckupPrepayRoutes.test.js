@@ -66,6 +66,67 @@ describe('patient checkup prepay routes', () => {
         });
     });
 
+    describe('saldo top-up', () => {
+        const profileDb = () => ({ query: jest.fn().mockResolvedValue([[{ full_name: 'Bu Pasien', email: 'p@example.com', phone: '6281' }]]) });
+
+        test('topup-fees returns the service list, never cached', async () => {
+            const methods = [{ key: 'va_bni', label: 'VA BNI', type: 'va', fee_idr: 4000 }];
+            const service = { getTopupAvailability: jest.fn().mockResolvedValue({ available: true, mode: 'live' }), getTopupFees: jest.fn().mockResolvedValue(methods) };
+            const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/topup-fees').set('x-test-patient', 'P0001');
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ success: true, available: true, methods });
+            expect(service.getTopupAvailability).toHaveBeenCalledWith('P0001');
+            expect(res.headers['cache-control']).toMatch(/no-store/);
+        });
+
+        test('topup-fees returns no methods and calls no fee lookup when top-up is unavailable', async () => {
+            const service = { getTopupAvailability: jest.fn().mockResolvedValue({ available: false, reason: 'topup_not_open_yet' }), getTopupFees: jest.fn() };
+            const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/topup-fees').set('x-test-patient', 'P0001');
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ success: true, available: false, methods: [] });
+            expect(service.getTopupFees).not.toHaveBeenCalled();
+        });
+
+        test('topup-checkout passes amount, method and the profile to createTopupOrder', async () => {
+            const order = { order_ref: REF, status: 'pending', amount_idr: 104000 };
+            const service = { createTopupOrder: jest.fn().mockResolvedValue(order) };
+            const res = await request(buildApp({ service, db: profileDb() }))
+                .post('/api/patient/checkup-prepay/topup-checkout').set('x-test-patient', 'P0001')
+                .send({ amount_idr: 100000, payment_method: 'va_bni', patient_id: 'P9999' });
+            expect(res.status).toBe(201);
+            expect(res.body).toEqual({ success: true, order });
+            expect(service.createTopupOrder).toHaveBeenCalledWith({
+                patient: { id: 'P0001', email: 'p@example.com', name: 'Bu Pasien', phone: '6281' },
+                amountIdr: 100000,
+                paymentMethod: 'va_bni'
+            });
+        });
+
+        test.each([
+            ['string amount', { amount_idr: '100000', payment_method: 'va_bni' }],
+            ['missing amount', { payment_method: 'va_bni' }],
+            ['missing method', { amount_idr: 100000 }]
+        ])('topup-checkout rejects %s with 400 before the service', async (_name, body) => {
+            const service = { createTopupOrder: jest.fn() };
+            const res = await request(buildApp({ service, db: profileDb() }))
+                .post('/api/patient/checkup-prepay/topup-checkout').set('x-test-patient', 'P0001').send(body);
+            expect(res.status).toBe(400);
+            if (_name === 'string amount') expect(res.body.message).toBe('Nominal isi saldo wajib diisi');
+            expect(service.createTopupOrder).not.toHaveBeenCalled();
+        });
+
+        test.each([
+            ['SALDO_CAP', 409], ['TOO_MANY_PENDING', 429], ['FEE_UNAVAILABLE', 503], ['GATEWAY_NOT_CONFIGURED', 503]
+        ])('topup-checkout maps %s to %i', async (code, status) => {
+            const service = { createTopupOrder: jest.fn().mockRejectedValue(new PremiumError(code, 'pesan', status)) };
+            const res = await request(buildApp({ service, db: profileDb() }))
+                .post('/api/patient/checkup-prepay/topup-checkout').set('x-test-patient', 'P0001')
+                .send({ amount_idr: 100000, payment_method: 'va_bni' });
+            expect(res.status).toBe(status);
+            expect(res.body.code).toBe(code);
+        });
+    });
+
     test.each([
         ['missing body', undefined],
         ['missing method', { category: 'obstetri' }],
