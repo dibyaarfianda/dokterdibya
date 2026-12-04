@@ -256,9 +256,10 @@ function createCheckupPrepayService({
             .filter(item => Number.isInteger(item.fee_idr) && item.fee_idr > 0);
     }
 
-    function openTopupCredit(openOrders) {
+    // Only top-ups of the current gateway mode count: saldo is counted live-only, sandbox is separate.
+    function openTopupCredit(openOrders, mode) {
         return openOrders
-            .filter(order => order.order_type === ORDER_TYPE && isTopupOrder(order))
+            .filter(order => order.order_type === ORDER_TYPE && isTopupOrder(order) && order.gateway_mode === mode)
             .reduce((sum, order) => sum + (topupCredit(order) || 0), 0);
     }
 
@@ -323,7 +324,14 @@ function createCheckupPrepayService({
         try {
             await connection.beginTransaction();
             // Lock first: the sum below must not race another checkout or a saldo spend of this patient.
+            // Order: ledger rows (the documented lock order of every saldo path), then the patient row.
+            // The patient row lock is what serializes two first-ever top-ups: with no live ledger rows
+            // FOR UPDATE only takes gap locks, which do not conflict with each other.
             const balances = await ledger.lockLiveBalances(connection, patient.id);
+            const [patientRows] = await connection.query('SELECT id FROM patients WHERE id = ? FOR UPDATE', [patient.id]);
+            if (!patientRows || patientRows.length !== 1) {
+                throw new PremiumError('PATIENT_NOT_FOUND', 'Data pasien tidak ditemukan.', 404);
+            }
             const [openOrders] = await connection.query(
                 `SELECT * FROM payment_orders
                   WHERE patient_id = ? AND status = 'pending' AND expires_at > ?
@@ -340,7 +348,7 @@ function createCheckupPrepayService({
                 if (openOrders.length >= MAX_PENDING_ORDERS_PER_PATIENT) {
                     throw new PremiumError('TOO_MANY_PENDING', 'Masih ada beberapa pembayaran yang belum selesai. Selesaikan atau tunggu sampai kedaluwarsa.', 429);
                 }
-                const room = Math.max(0, TOPUP_MAX_BALANCE_IDR - liveSaldoTotal(balances) - openTopupCredit(openOrders));
+                const room = Math.max(0, TOPUP_MAX_BALANCE_IDR - liveSaldoTotal(balances) - openTopupCredit(openOrders, availability.mode));
                 if (amountIdr > room) {
                     throw new PremiumError('SALDO_CAP', `Saldo maksimal ${formatRupiah(TOPUP_MAX_BALANCE_IDR)}. Anda masih dapat mengisi ${formatRupiah(room)}.`, 409);
                 }
@@ -440,7 +448,7 @@ function createCheckupPrepayService({
                 min_idr: TOPUP_MIN_IDR,
                 step_idr: TOPUP_STEP_IDR,
                 max_balance_idr: TOPUP_MAX_BALANCE_IDR,
-                room_idr: Math.max(0, TOPUP_MAX_BALANCE_IDR - live - openTopupCredit(openOrders))
+                room_idr: Math.max(0, TOPUP_MAX_BALANCE_IDR - live - openTopupCredit(openOrders, availability.mode))
             },
             // Not-ready packages (drafts, broken items) are hidden from patients.
             estimates: priced.packages.filter(item => item.ready).map(toPublicEstimate),

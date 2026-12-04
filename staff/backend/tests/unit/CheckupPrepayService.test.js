@@ -58,6 +58,9 @@ function fakeDb() {
             if (/^SELECT \* FROM payment_orders WHERE patient_id = \? AND order_type = \? ORDER BY created_at DESC LIMIT 5/.test(sql)) {
                 return [state.orders.filter(o => o.patient_id === params[0] && o.order_type === params[1])];
             }
+            if (/^SELECT id FROM patients WHERE id = \? FOR UPDATE$/.test(sql)) {
+                return [state.missingPatient ? [] : [{ id: params[0] }]];
+            }
             if (/^INSERT INTO premium_payment_events/.test(sql)) {
                 state.events.push({ order_ref: params[0], event_type: params[2], detail: params[3] ? JSON.parse(params[3]) : null });
                 return [{}];
@@ -69,7 +72,8 @@ function fakeDb() {
         query: jest.fn(async (sqlText, params) => {
             const sql = sqlText.replace(/\s+/g, ' ').trim();
             state.log.push(/^SELECT \* FROM payment_orders WHERE patient_id = \?/.test(sql) ? 'select_open_orders'
-                : /^INSERT INTO payment_orders/.test(sql) ? 'insert_order' : `query:${sql.slice(0, 40)}`);
+                : /^SELECT id FROM patients WHERE id = \? FOR UPDATE$/.test(sql) ? `lock_patient:${params[0]}`
+                    : /^INSERT INTO payment_orders/.test(sql) ? 'insert_order' : `query:${sql.slice(0, 40)}`);
             return handle(sqlText, params);
         }),
         beginTransaction: jest.fn(async () => { state.log.push('begin'); }),
@@ -426,7 +430,7 @@ describe('saldo top-up (isi saldo)', () => {
         expect(JSON.parse(params[8])).toEqual({
             kind: 'topup', category: 'isi_saldo', credit_idr: 100000, fee_charged_idr: 4000, method: 'va_mandiri', priced_at: T0.toISOString()
         });
-        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, 'select_open_orders', 'insert_order', 'commit', 'release']);
+        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, `lock_patient:${PATIENT.id}`, 'select_open_orders', 'insert_order', 'commit', 'release']);
         expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
             orderRef: ref,
             amount: 104000,
@@ -507,19 +511,70 @@ describe('saldo top-up (isi saldo)', () => {
 
         await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 101000, paymentMethod: 'va_bni' }))
             .rejects.toMatchObject({ code: 'SALDO_CAP', status: 409, message: 'Saldo maksimal Rp5.000.000. Anda masih dapat mengisi Rp100.000.' });
-        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, 'select_open_orders', 'rollback', 'release']);
+        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, `lock_patient:${PATIENT.id}`, 'select_open_orders', 'rollback', 'release']);
         expect(ctx.fake.state.orders).toHaveLength(0);
 
         ctx.fake.state.log.length = 0;
         const ok = await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' });
         expect(ok).toMatchObject({ credit_idr: 100000, amount_idr: 103000 });
-        expect(ctx.fake.state.log.indexOf(`lock:${PATIENT.id}`)).toBeLessThan(ctx.fake.state.log.indexOf('select_open_orders'));
+        expect(ctx.fake.state.log.indexOf(`lock:${PATIENT.id}`)).toBeLessThan(ctx.fake.state.log.indexOf(`lock_patient:${PATIENT.id}`));
+        expect(ctx.fake.state.log.indexOf(`lock_patient:${PATIENT.id}`)).toBeLessThan(ctx.fake.state.log.indexOf('select_open_orders'));
 
         // The open (unpaid) top-up of 100.000 now fills the room, so the next top-up is refused.
         await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 50000, paymentMethod: 'va_bri' }))
             .rejects.toMatchObject({ code: 'SALDO_CAP', message: 'Saldo maksimal Rp5.000.000. Anda masih dapat mengisi Rp0.' });
         expect(pendingOrders(ctx)).toHaveLength(1);
         expect(ctx.duitku.createTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    test('a first-ever top-up (no live ledger rows) still takes the patient row lock on the transaction connection before the sums', async () => {
+        const ctx = topupSetup({ production: true, live: true, topupLive: true });
+        ctx.fake.state.liveBalances = [];
+        await ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 5000000, paymentMethod: 'va_bni' });
+        const lockCall = ctx.fake.connection.query.mock.calls.find(([sql]) => /FROM patients WHERE id = \? FOR UPDATE/.test(sql));
+        expect(lockCall[1]).toEqual([PATIENT.id]);
+        expect(ctx.fake.db.query.mock.calls.some(([sql]) => /FROM patients/.test(sql))).toBe(false);
+        expect(ctx.fake.state.log.slice(0, 4)).toEqual(['begin', `lock:${PATIENT.id}`, `lock_patient:${PATIENT.id}`, 'select_open_orders']);
+
+        // The same patient right after: the committed open top-up of 5.000.000 fills the room.
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 50000, paymentMethod: 'va_bri' }))
+            .rejects.toMatchObject({ code: 'SALDO_CAP', message: 'Saldo maksimal Rp5.000.000. Anda masih dapat mengisi Rp0.' });
+    });
+
+    test('a missing patient row refuses the top-up and rolls back', async () => {
+        const ctx = topupSetup();
+        ctx.fake.state.missingPatient = true;
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'PATIENT_NOT_FOUND', status: 404 });
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.fake.state.log.slice(-2)).toEqual(['rollback', 'release']);
+    });
+
+    test('open top-ups of another gateway mode do not count, in checkout and in status room', async () => {
+        const topupRow = (id, mode, credit) => ({
+            id, order_ref: `DPK-${mode}-${id}`, order_type: ORDER_TYPE, product_code: 'isi_saldo', patient_id: PATIENT.id,
+            amount_idr: credit + 3000, payment_method: 'va_bni', gateway_mode: mode, status: 'pending',
+            expires_at: new Date(T0.getTime() + 3600000), created_at: T0,
+            item_snapshot: JSON.stringify({ kind: 'topup', category: 'isi_saldo', credit_idr: credit, fee_charged_idr: 3000 })
+        });
+        const ctx = topupSetup({
+            production: true, live: true, topupLive: true,
+            ledger: { getBalances: jest.fn(async () => [{ category: 'obstetri', gateway_mode: 'live', balance_idr: 4800000 }]) }
+        });
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 4800000 }];
+        ctx.fake.state.orders.push(topupRow(90, 'sandbox', 2000000), topupRow(91, 'live', 100000));
+        expect((await ctx.service.getStatus(PATIENT.id)).topup.room_idr).toBe(100000);
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_mandiri' }))
+            .resolves.toMatchObject({ credit_idr: 100000, gateway_mode: 'live' });
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 50000, paymentMethod: 'va_bri' }))
+            .rejects.toMatchObject({ code: 'SALDO_CAP', message: 'Saldo maksimal Rp5.000.000. Anda masih dapat mengisi Rp0.' });
+
+        // Sandbox checkout ignores the live open top-up.
+        const sandbox = topupSetup();
+        sandbox.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 4800000 }];
+        sandbox.fake.state.orders.push(topupRow(92, 'live', 200000));
+        await expect(sandbox.service.createTopupOrder({ patient: PATIENT, amountIdr: 200000, paymentMethod: 'va_bni' }))
+            .resolves.toMatchObject({ credit_idr: 200000, gateway_mode: 'sandbox' });
     });
 
     test('an expired or failed top-up does not count against the cap; neither does an open package order', async () => {
@@ -581,7 +636,7 @@ describe('saldo top-up (isi saldo)', () => {
         ctx.duitku.createTransaction.mockRejectedValue(new Error('Wrong signature'));
         await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 100000, paymentMethod: 'va_bni' }))
             .rejects.toMatchObject({ code: 'GATEWAY_ERROR', status: 502 });
-        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, 'select_open_orders', 'insert_order', 'commit', 'release']);
+        expect(ctx.fake.state.log).toEqual(['begin', `lock:${PATIENT.id}`, `lock_patient:${PATIENT.id}`, 'select_open_orders', 'insert_order', 'commit', 'release']);
         expect(ctx.fake.state.orders[0].status).toBe('failed');
         expect(ctx.fake.state.events.map(e => e.event_type)).toEqual(['order_failed']);
     });
