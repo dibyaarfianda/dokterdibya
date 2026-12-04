@@ -1676,3 +1676,14 @@ Use the `gudang-farmasi` path for receipts; a depot path shows only that depot. 
 - **Testing keys:** Get Payment Method on `passport.duitku.com` → `00` = key OK; `404 Merchant not found` = sandbox merchant code (DS37782) on production. Merchant code and API key are checked as a pair.
 - **Never ask the user for a screenshot of `.env`** (one leaked the Anthropic and Telegram keys on 4 Dec; user chose not to rotate them).
 - **Still open:** Boss's first small real payment test (order, live ledger row, mark-paid, closing line, refund); the "255K" home price format needs Duitku's OK first.
+
+### 53. Isi Saldo Bebas (Free-Amount Saldo Top-Up, 5 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-05-saldo-topup-design.md`. Plan: `docs/superpowers/plans/2026-12-05-saldo-topup.md`. Constants: `staff/backend/constants/saldoTopup.js`.
+
+- **What:** a patient picks any amount (min Rp50.000, multiple of Rp1.000) at `/bayar-estimasi.html?isi=1`, pays by VA; the saldo credited is the chosen amount. It is a prepay order with `product_code = 'isi_saldo'` and an `item_snapshot` holding the credit; ledger category `isi_saldo`, label "Isi saldo" (never add it to `CONSULTATION_CATEGORIES`). Package prepay is unchanged.
+- **Fee (user decision):** the Duitku fee (`totalFee` from Get Payment Method, read at checkout, never from the request) is added to the bill for top-up only and is **not refunded** when saldo is withdrawn; the withdrawal cost is borne by the clinic. Fee lookup failure → 503 "Biaya pembayaran belum dapat dihitung. Silakan coba lagi."
+- **Cap:** live saldo (held included) + open top-ups of the current gateway mode ≤ Rp5.000.000. `createTopupOrder` locks `lockLiveBalances` then the `patients` row FOR UPDATE (serializes first-ever top-ups; patient merge locks in the opposite order, so a rare deadlock rolls one back).
+- **Gate:** production needs `CHECKUP_TOPUP_LIVE=true` (separate from `CHECKUP_PREPAY_LIVE`). **Off since deploy** until Duitku confirms a free top-up product is allowed. While off, `/topup-checkout` → 403, `/topup-fees` → empty, and the Saldo Saya "Isi saldo" link is hidden (`/saldo` returns `topup_available`; user decision 5 Dec 2026). Turning it on is an env change + `pm2 reload ... --update-env`, no deploy.
+- **Before enabling QRIS for top-up:** `/topup-fees` quotes fees at Rp50.000 and checkout re-reads the fee at the real amount. Fine for flat VA fees; a percentage fee would show a wrong breakdown — fix first.
+- **Versions:** staff `v513`, patient `20261205isi1`.
