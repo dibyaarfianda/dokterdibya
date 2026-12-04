@@ -1899,6 +1899,23 @@ export default {
                        <i class="fas fa-wallet mr-1"></i>Dibayar dari saldo ${formatRupiahLocal(prepayInfo.deduct)} · Dibayar tunai/transfer ${formatRupiahLocal(prepayInfo.remaining)}
                    </div>`
                 : '';
+        // VA from the patient portal (Bayar tagihan): newest order of this visit; every value is escaped.
+        const vaOrder = billing.va_payment || null;
+        const vaTime = (value) => {
+            if (!value) return '';
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) return '';
+            return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }).format(date);
+        };
+        let vaHtml = '';
+        if (vaOrder && vaOrder.status === 'pending') {
+            vaHtml = `<div class="small text-muted mb-2 sc-billing-va">VA ${escapeHtml(String(vaOrder.method_label || '').replace(/^VA\s+/i, ''))} dibuat ${escapeHtml(vaTime(vaOrder.created_at))}, menunggu pembayaran Rp${escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }))}</div>`;
+        } else if (vaOrder && vaOrder.status === 'paid') {
+            const bank = escapeHtml(String(vaOrder.method_label || '').replace(/^VA\s+/i, ''));
+            vaHtml = status === 'paid'
+                ? `<div class="small text-muted mb-2 sc-billing-va">Dibayar via VA ${bank} ${escapeHtml(vaTime(vaOrder.paid_at))} (lunas otomatis)</div>`
+                : `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${escapeHtml(vaTime(vaOrder.paid_at))} — masuk saldo, tandai lunas di kasir</div>`;
+        }
         const markPaidLabel = prepayPreview ? `Tandai Lunas (sisa ${formatRupiahLocal(prepayInfo.remaining)})` : 'Tandai Lunas';
 
         // Action buttons
@@ -2046,6 +2063,7 @@ export default {
                     </div>
 
                     ${prepayHtml}
+                    ${vaHtml}
 
                     <div class="sc-billing-meta-stack">
                         ${confirmedByHtml}

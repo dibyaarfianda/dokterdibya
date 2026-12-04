@@ -127,6 +127,87 @@ describe('patient checkup prepay routes', () => {
         });
     });
 
+    describe('clinic bill VA', () => {
+        const profileDb = () => ({ query: jest.fn().mockResolvedValue([[{ full_name: 'Bu Pasien', email: 'p@example.com', phone: '6281' }]]) });
+        const methods = [{ key: 'va_bni', label: 'VA BNI', type: 'va' }];
+
+        test('GET bill returns the service bill for the token patient, never cached', async () => {
+            const bill = { mr_id: 'DRD1700', status: 'confirmed', total_idr: 255000, va_allowed: true };
+            const service = {
+                getBillPayAvailability: jest.fn().mockResolvedValue({ available: true, mode: 'live' }),
+                getBillForPatient: jest.fn().mockResolvedValue(bill),
+                paymentMethodList: jest.fn().mockReturnValue(methods)
+            };
+            const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/bill/DRD1700?patient_id=P9999').set('x-test-patient', 'P0001');
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ success: true, available: true, bill, methods });
+            expect(service.getBillForPatient).toHaveBeenCalledWith('P0001', 'DRD1700');
+            expect(res.headers['cache-control']).toMatch(/no-store/);
+        });
+
+        test('GET bill when not available returns no bill and runs no bill query', async () => {
+            const service = {
+                getBillPayAvailability: jest.fn().mockResolvedValue({ available: false, mode: 'live', reason: 'bill_pay_not_open_yet' }),
+                getBillForPatient: jest.fn(),
+                paymentMethodList: jest.fn().mockReturnValue(methods)
+            };
+            const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/bill/DRD1700').set('x-test-patient', 'P0001');
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ success: true, available: false, bill: null, methods: [] });
+            expect(service.getBillForPatient).not.toHaveBeenCalled();
+        });
+
+        test("GET bill of another patient's visit answers the service 404", async () => {
+            const service = {
+                getBillPayAvailability: jest.fn().mockResolvedValue({ available: true, mode: 'live' }),
+                getBillForPatient: jest.fn().mockRejectedValue(new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404)),
+                paymentMethodList: jest.fn().mockReturnValue(methods)
+            };
+            const res = await request(buildApp({ service })).get('/api/patient/checkup-prepay/bill/DRD0001').set('x-test-patient', 'P0002');
+            expect(res.status).toBe(404);
+            expect(res.body).toEqual({ success: false, code: 'BILL_NOT_FOUND', message: 'Tagihan tidak ditemukan' });
+            expect(service.getBillForPatient).toHaveBeenCalledWith('P0002', 'DRD0001');
+        });
+
+        test('bill checkout passes mr id, method and profile; amount and patient never come from the body', async () => {
+            const order = { order_ref: REF, status: 'pending', amount_idr: 255000 };
+            const service = { createBillOrder: jest.fn().mockResolvedValue(order) };
+            const res = await request(buildApp({ service, db: profileDb() }))
+                .post('/api/patient/checkup-prepay/bill/DRD1700/checkout').set('x-test-patient', 'P0001')
+                .send({ payment_method: 'va_bni', amount_idr: 1, patient_id: 'P9999', mr_id: 'DRD0001' });
+            expect(res.status).toBe(201);
+            expect(res.body).toEqual({ success: true, order });
+            expect(service.createBillOrder).toHaveBeenCalledWith({
+                patient: { id: 'P0001', email: 'p@example.com', name: 'Bu Pasien', phone: '6281' },
+                mrId: 'DRD1700',
+                paymentMethod: 'va_bni'
+            });
+        });
+
+        test.each([['missing body', undefined], ['non string method', { payment_method: 5 }], ['empty method', { payment_method: '' }]])(
+            'bill checkout rejects %s with 400 before the service', async (_name, body) => {
+                const service = { createBillOrder: jest.fn() };
+                const res = await request(buildApp({ service, db: profileDb() }))
+                    .post('/api/patient/checkup-prepay/bill/DRD1700/checkout').set('x-test-patient', 'P0001').send(body);
+                expect(res.status).toBe(400);
+                expect(service.createBillOrder).not.toHaveBeenCalled();
+            });
+
+        test('bill checkout maps a service error through fail()', async () => {
+            const service = { createBillOrder: jest.fn().mockRejectedValue(new PremiumError('BILL_NOT_PAYABLE', 'Tagihan ini sudah lunas. Terima kasih.', 409)) };
+            const res = await request(buildApp({ service, db: profileDb() }))
+                .post('/api/patient/checkup-prepay/bill/DRD1700/checkout').set('x-test-patient', 'P0001').send({ payment_method: 'va_bni' });
+            expect(res.status).toBe(409);
+            expect(res.body.code).toBe('BILL_NOT_PAYABLE');
+        });
+
+        test('both bill routes require a patient session', async () => {
+            const app = buildApp({ service: {} });
+            expect((await request(app).get('/api/patient/checkup-prepay/bill/DRD1700')).status).toBe(401);
+            expect((await request(app).post('/api/patient/checkup-prepay/bill/DRD1700/checkout')).status).toBe(401);
+        });
+    });
+
     test.each([
         ['missing body', undefined],
         ['missing method', { category: 'obstetri' }],

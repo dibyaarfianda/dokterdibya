@@ -3,13 +3,14 @@
  * asks to withdraw saldo (Tahap 3).
  *
  * Backend: PremiumPaymentService → CheckupPrepayNotifier broadcasts 'checkup_prepay_paid', and
- * PatientRefundRequestService broadcasts 'checkup_prepay_refund_requested', to staff holding
- * billing.view. The sidebar red dot for "Pembayaran di Muka" is refreshed by
+ * PatientRefundRequestService broadcasts 'checkup_prepay_refund_requested', and ClinicBillAutoPay
+ * broadcasts 'clinic_bill_autopay_failed', to staff holding billing.view. The sidebar red dot for "Pembayaran di Muka" is refreshed by
  * shell/menu-new-badges.js on the same events. Panel only: no WhatsApp.
  */
 
 const EVENT = 'checkup_prepay_paid';
 const EVENT_REFUND_REQUESTED = 'checkup_prepay_refund_requested';
+const EVENT_BILL_AUTOPAY_FAILED = 'clinic_bill_autopay_failed';
 const METHOD_LABELS = {
     qris: 'QRIS',
     va_bni: 'VA BNI',
@@ -37,6 +38,13 @@ export function refundRequestToastText(event = {}) {
     return `Pengajuan pencairan saldo: ${event.patientName || 'Pasien'} ${formatRupiah(event.amount_idr)}`;
 }
 
+// A bill VA was paid but the bill could not be closed by itself; mrId can be null.
+export function billAutopayFailedToastText(event = {}) {
+    const visit = event.mrId ? ` untuk ${event.mrId}` : '';
+    const reason = event.reason || 'Tagihan belum dapat dilunasi otomatis.';
+    return `Pembayaran VA diterima${visit}, tagihan belum lunas otomatis: ${reason}. Tandai lunas di kasir.`;
+}
+
 function showToast(event, text = prepayToastText(event)) {
     const toast = document.createElement('div');
     toast.className = 'staff-prepay-toast';
@@ -62,6 +70,9 @@ function bindSocket() {
     });
     socket.on(EVENT_REFUND_REQUESTED, event => {
         try { showToast(event || {}, refundRequestToastText(event || {})); } catch (error) { console.warn('[prepay-toast] failed', error); }
+    });
+    socket.on(EVENT_BILL_AUTOPAY_FAILED, event => {
+        try { showToast(event || {}, billAutopayFailedToastText(event || {})); } catch (error) { console.warn('[prepay-toast] failed', error); }
     });
 }
 

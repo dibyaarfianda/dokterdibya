@@ -32,6 +32,8 @@ const xenditPayment = require('../../utils/xendit-payment');
 const { cancelMainBilling, cancelAdditionalBilling } = require('./billing-cancellation');
 const { forBilling } = require('../CheckupPrepayCoverage');
 const { lockLiveBalances, getPendingRefundHold, planUsage, recordUsage } = require('../PatientCreditLedger');
+const { PAYMENT_METHODS: DUITKU_PAYMENT_METHODS } = require('../../utils/duitku-payment');
+const { BILL_PRODUCT_CODE } = require('../../constants/clinicBillPay');
 
 const SALDO_CHANGED_MESSAGE = 'Saldo pasien berubah. Muat ulang tagihan.';
 const formatThousands = value => String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -102,6 +104,35 @@ async function getBillingPending(req, res, next) {
     }
 }
 
+/** Newest VA order for this visit's bill (read-only); a lookup failure only hides the line. */
+async function loadBillVaPayment(mrId) {
+    try {
+        const [rows] = await db.query(
+            `SELECT order_ref, status, payment_method, amount_idr, created_at, expires_at, paid_at
+               FROM payment_orders
+              WHERE product_code = '${BILL_PRODUCT_CODE}'
+                AND JSON_UNQUOTE(JSON_EXTRACT(item_snapshot, '$.mr_id')) = ?
+              ORDER BY created_at DESC, id DESC LIMIT 1`,
+            [mrId]
+        );
+        const order = rows && rows[0];
+        if (!order) return null;
+        const expired = order.status === 'pending' && order.expires_at && new Date(order.expires_at) <= new Date();
+        const method = DUITKU_PAYMENT_METHODS[order.payment_method];
+        return {
+            status: expired ? 'expired' : order.status,
+            method_label: (method && method.label) || order.payment_method,
+            amount_idr: Number(order.amount_idr) || 0,
+            created_at: order.created_at,
+            paid_at: order.paid_at || null,
+            order_ref: order.order_ref
+        };
+    } catch (error) {
+        logger.warn('Failed to load bill VA payment', { mrId, error: error.message });
+        return null;
+    }
+}
+
 async function getBillingByMrId(req, res, next) {
     const normalizedMrId = normalizeMrId(req.params.mrId);
 
@@ -149,6 +180,7 @@ async function getBillingByMrId(req, res, next) {
                 pending_payment: pendingPayment || null,
                 // Live prepay saldo that pays (or paid) this bill; see CheckupPrepayCoverage.
                 prepay: await forBilling(db, billingRow),
+                va_payment: await loadBillVaPayment(normalizedMrId),
                 items: itemRows.map(item => ({
                     ...item,
                     item_data: parseJson(item.item_data, {})

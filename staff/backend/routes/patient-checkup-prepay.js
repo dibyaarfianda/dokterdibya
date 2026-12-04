@@ -8,6 +8,8 @@
  * POST /api/patient/checkup-prepay/checkout          { category, payment_method } -> QRIS string or VA number
  * GET  /api/patient/checkup-prepay/topup-fees       payment methods with their fee for a saldo top-up
  * POST /api/patient/checkup-prepay/topup-checkout    { amount_idr, payment_method } -> free-amount saldo top-up order
+ * GET  /api/patient/checkup-prepay/bill/:mrId       the patient's confirmed Klinik Privat bill and whether a VA can pay it
+ * POST /api/patient/checkup-prepay/bill/:mrId/checkout   { payment_method } -> VA order for the bill (amount priced on the server)
  * GET  /api/patient/checkup-prepay/orders/:orderRef  one of the patient's own prepay orders (polled)
  * GET  /api/patient/checkup-prepay/saldo             live/sandbox saldo, withdrawable amount, history, requests
  * POST /api/patient/checkup-prepay/refund-requests   { amount_idr, bank_name, account_number, account_holder, request_key }
@@ -159,6 +161,39 @@ function createPatientCheckupPrepayRouter({
             const order = await prepay().createTopupOrder({
                 patient: { id: req.patient.id, email: profile.email || '', name: profile.full_name || '', phone: profile.phone || '' },
                 amountIdr,
+                paymentMethod
+            });
+            res.status(201).json({ success: true, order });
+        } catch (error) {
+            fail(res, error, 'Gagal membuat pembayaran');
+        }
+    });
+
+    router.get('/bill/:mrId', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            const availability = await prepay().getBillPayAvailability(req.patient.id);
+            if (!availability || !availability.available) {
+                return res.json({ success: true, available: false, bill: null, methods: [] });
+            }
+            const bill = await prepay().getBillForPatient(req.patient.id, req.params.mrId);
+            res.json({ success: true, available: true, bill, methods: prepay().paymentMethodList() });
+        } catch (error) {
+            fail(res, error, 'Gagal memuat tagihan');
+        }
+    });
+
+    router.post('/bill/:mrId/checkout', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            const { payment_method: paymentMethod } = req.body || {};
+            if (typeof paymentMethod !== 'string' || !paymentMethod) {
+                return res.status(400).json({ success: false, message: 'Metode pembayaran wajib diisi' });
+            }
+
+            const [rows] = await database().query('SELECT full_name, email, phone FROM patients WHERE id = ? LIMIT 1', [req.patient.id]);
+            const profile = rows[0] || {};
+            const order = await prepay().createBillOrder({
+                patient: { id: req.patient.id, email: profile.email || '', name: profile.full_name || '', phone: profile.phone || '' },
+                mrId: req.params.mrId,
                 paymentMethod
             });
             res.status(201).json({ success: true, order });
