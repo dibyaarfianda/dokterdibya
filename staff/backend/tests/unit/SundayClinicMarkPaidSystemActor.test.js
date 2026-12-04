@@ -138,6 +138,21 @@ describe('markMainBillingPaid (system actor, full-saldo mode)', () => {
         expect(calls).not.toContain('paid-update');
     });
 
+    test('pending changes win over short saldo when both apply (Minor 2)', async () => {
+        setup({ total: 365000, pendingChanges: 1 });
+        Ledger.planUsage.mockImplementation((_balances, amount) => [{ category: 'obstetri', amount_idr: amount }]);
+
+        const result = await runSystem();
+
+        expect(result).toEqual({
+            status: 409,
+            code: 'PENDING_CHANGES',
+            body: { success: false, message: 'Tagihan sedang menunggu persetujuan perubahan.' }
+        });
+        expect(InventoryService.deductStockFIFO).not.toHaveBeenCalled();
+        expect(calls).not.toContain('paid-update');
+    });
+
     test('an already paid bill returns ALREADY_PAID', async () => {
         setup({ status: 'paid' });
 

@@ -104,13 +104,31 @@ async function getBillingPending(req, res, next) {
     }
 }
 
-/** Newest VA order for this visit's bill (read-only); a lookup failure only hides the line. */
-async function loadBillVaPayment(mrId) {
+// Order paid_at is written from the app clock into a DATETIME(0) column (MySQL rounds the
+// milliseconds), the bill paid_at by NOW(): allow one second so an auto-lunas in the same
+// second as the callback still counts as paid by the VA.
+const VA_PAID_ROUNDING_MS = 1000;
+
+/**
+ * True when the bill was marked lunas at or after the VA order was paid, i.e. the VA money
+ * paid this bill. False when the bill was already lunas before the VA money arrived.
+ */
+function billPaidByVa(billPaidAt, orderPaidAt) {
+    if (!billPaidAt || !orderPaidAt) return false;
+    const billTime = new Date(billPaidAt).getTime();
+    const orderTime = new Date(orderPaidAt).getTime();
+    if (!Number.isFinite(billTime) || !Number.isFinite(orderTime)) return false;
+    return billTime >= orderTime - VA_PAID_ROUNDING_MS;
+}
+
+/** Newest live VA order for this visit's bill (read-only); a lookup failure only hides the line. */
+async function loadBillVaPayment(mrId, billingRow = null) {
     try {
         const [rows] = await db.query(
             `SELECT order_ref, status, payment_method, amount_idr, created_at, expires_at, paid_at
                FROM payment_orders
               WHERE product_code = '${BILL_PRODUCT_CODE}'
+                AND gateway_mode = 'live'
                 AND JSON_UNQUOTE(JSON_EXTRACT(item_snapshot, '$.mr_id')) = ?
               ORDER BY created_at DESC, id DESC LIMIT 1`,
             [mrId]
@@ -119,12 +137,14 @@ async function loadBillVaPayment(mrId) {
         if (!order) return null;
         const expired = order.status === 'pending' && order.expires_at && new Date(order.expires_at) <= new Date();
         const method = DUITKU_PAYMENT_METHODS[order.payment_method];
+        const billPaidAt = billingRow && billingRow.status === 'paid' ? billingRow.paid_at : null;
         return {
             status: expired ? 'expired' : order.status,
             method_label: (method && method.label) || order.payment_method,
             amount_idr: Number(order.amount_idr) || 0,
             created_at: order.created_at,
             paid_at: order.paid_at || null,
+            bill_paid_by_va: order.status === 'paid' && billPaidByVa(billPaidAt, order.paid_at),
             order_ref: order.order_ref
         };
     } catch (error) {
@@ -180,7 +200,7 @@ async function getBillingByMrId(req, res, next) {
                 pending_payment: pendingPayment || null,
                 // Live prepay saldo that pays (or paid) this bill; see CheckupPrepayCoverage.
                 prepay: await forBilling(db, billingRow),
-                va_payment: await loadBillVaPayment(normalizedMrId),
+                va_payment: await loadBillVaPayment(normalizedMrId, billingRow),
                 items: itemRows.map(item => ({
                     ...item,
                     item_data: parseJson(item.item_data, {})
@@ -905,11 +925,11 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
         if (requireFullSaldo) {
             // System path (bill paid by VA into saldo): the saldo must pay the whole bill, and a
             // bill waiting for change approval is never closed automatically.
-            if (saldoPlanned < (Number(billingLocked.total) || 0)) {
-                return { status: 409, code: 'SALDO_SHORT', body: { success: false, message: SALDO_SHORT_MESSAGE } };
-            }
             if (billingLocked.pending_changes) {
                 return { status: 409, code: 'PENDING_CHANGES', body: { success: false, message: PENDING_CHANGES_MESSAGE } };
+            }
+            if (saldoPlanned < (Number(billingLocked.total) || 0)) {
+                return { status: 409, code: 'SALDO_SHORT', body: { success: false, message: SALDO_SHORT_MESSAGE } };
             }
         } else {
             // The cashier must have seen exactly this amount, both ways: saldo that appeared (an old

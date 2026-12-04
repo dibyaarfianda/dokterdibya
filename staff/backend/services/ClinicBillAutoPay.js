@@ -166,8 +166,11 @@ function createClinicBillAutoPay({
         }
         const code = (result && result.code) || undefined;
         if (code === 'ALREADY_PAID') {
-            // Cashier marked it paid first (or a repeated callback): the VA money stays as saldo.
+            // Cashier marked it paid first (or a repeated callback): the VA money stays as saldo,
+            // and staff are told so they can offer the patient a withdrawal.
             logger.info('[clinic-bill-autopay] bill already paid, VA money stays as saldo', { order_ref: orderRef, mr_id: mrId });
+            alertFailed(mrId, orderRef,
+                `Tagihan sudah lunas sebelumnya; pembayaran VA Rp${formatThousands(order.amount_idr)} masuk saldo pasien. Tawarkan pencairan saldo.`);
             return { outcome: 'skipped', code };
         }
         const reason = result && result.body && result.body.message;
@@ -198,23 +201,23 @@ function createClinicBillAutoPay({
         try {
             const database = db || require('../db');
             const [rows] = await database.query(
-                `SELECT patient_id, total FROM sunday_clinic_billings
+                `SELECT patient_id FROM sunday_clinic_billings
                   WHERE mr_id = ? AND status = 'confirmed' LIMIT 1`,
                 [mrId]
             );
             const bill = rows && rows[0];
             if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_confirmed' };
             const service = prepay || require('./CheckupPrepayService').getCheckupPrepayService();
-            const availability = await service.getBillPayAvailability(bill.patient_id);
-            if (!availability || !availability.available) {
-                return { sent: false, reason: (availability && availability.reason) || 'not_available' };
+            // Same view the portal shows: amount due after saldo, and whether a VA may be opened.
+            const view = await service.getBillForPatient(bill.patient_id, mrId);
+            if (!view || !view.va_allowed) {
+                return { sent: false, reason: (view && view.va_reason) || 'not_available' };
             }
-            const total = Math.ceil(Number(bill.total) || 0);
             const created = await createPatientNotification({
                 patient_id: bill.patient_id,
                 type: 'system',
                 title: 'Tagihan Klinik Privat',
-                message: `Total Rp${formatThousands(total)}. Bayar sekarang dari portal sebelum meninggalkan klinik.`,
+                message: `Sisa tagihan Rp${formatThousands(view.amount_due_idr)}. Bayar sekarang dari portal sebelum meninggalkan klinik.`,
                 link: `/bayar-estimasi.html?tagihan=${mrId}`,
                 icon: 'fa fa-file-invoice',
                 popup_on_open: true,

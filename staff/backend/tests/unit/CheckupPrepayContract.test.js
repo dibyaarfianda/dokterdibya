@@ -421,6 +421,33 @@ describe('Klinik Privat bill payment mode on the payment page', () => {
         expect(script).toMatch(/BILL_WATCH_INTERVAL_MS = 5000/);
     });
 
+    test('a VA paid after the bill was already lunas says the money went to saldo (R6c)', () => {
+        const script = source();
+        expect(script).toContain('Tagihan ini sudah lunas sebelum pembayaran VA Anda diterima. Pembayaran ');
+        expect(script).toContain(' masuk ke saldo Anda dan dapat dicairkan dari menu Saldo Saya.');
+        const start = script.indexOf('var BILL_PAID_ROUNDING_MS');
+        const end = script.indexOf('function renderBillPaid', start);
+        expect(start).toBeGreaterThan(-1);
+        const { billPaidBeforeOrder } = new Function(script.slice(start, end) + '\nreturn { billPaidBeforeOrder };')();
+        const order = { order_ref: 'DPK-1', paid_at: '2026-12-05T10:05:00+07:00' };
+        const paidBill = paidAt => ({ status: 'paid', paid_at: paidAt, paid_order: null });
+        expect(billPaidBeforeOrder(paidBill('2026-12-05T10:01:00+07:00'), order)).toBe(true);
+        expect(billPaidBeforeOrder(paidBill('2026-12-05T10:05:02+07:00'), order)).toBe(false);
+        expect(billPaidBeforeOrder(paidBill('2026-12-05T10:04:59+07:00'), order)).toBe(false);
+        // Missing timestamps fall back to the normal "Tagihan lunas" copy.
+        expect(billPaidBeforeOrder(paidBill(null), order)).toBe(false);
+        expect(billPaidBeforeOrder(paidBill('2026-12-05T10:01:00+07:00'), { order_ref: 'DPK-1' })).toBe(false);
+        expect(billPaidBeforeOrder({ status: 'confirmed', paid_at: null }, order)).toBe(false);
+        // The order paid_at may come from the bill's paid_order when the polled order lacks it.
+        expect(billPaidBeforeOrder({ status: 'paid', paid_at: '2026-12-05T10:01:00+07:00', paid_order: { order_ref: 'DPK-1', paid_at: order.paid_at } },
+            { order_ref: 'DPK-1' })).toBe(true);
+    });
+
+    test('a bill VA offers no "Ganti metode pembayaran" (one open VA per bill, R5)', () => {
+        const script = source();
+        expect(script).toContain("(order.kind === 'clinic_bill' ? '' : '<button type=\"button\" class=\"pm-btn secondary\" data-action=\"back\">Ganti metode pembayaran</button>')");
+    });
+
     test('bill mode replaces the package hero copy', () => {
         const script = source();
         expect(script).toContain("'Bayar tagihan.'");

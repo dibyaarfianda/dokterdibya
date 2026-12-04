@@ -41,24 +41,31 @@ export function refundRequestToastText(event = {}) {
 // A bill VA was paid but the bill could not be closed by itself; mrId can be null.
 export function billAutopayFailedToastText(event = {}) {
     const visit = event.mrId ? ` untuk ${event.mrId}` : '';
-    const reason = event.reason || 'Tagihan belum dapat dilunasi otomatis.';
-    return `Pembayaran VA diterima${visit}, tagihan belum lunas otomatis: ${reason}. Tandai lunas di kasir.`;
+    const reason = String(event.reason || 'Tagihan belum dapat dilunasi otomatis.').trim();
+    const stop = /[.!?]$/.test(reason) ? '' : '.';
+    return `Pembayaran VA diterima${visit}, tagihan belum lunas otomatis: ${reason}${stop} Tandai lunas di kasir.`;
 }
 
-function showToast(event, text = prepayToastText(event)) {
+// options.warning: amber toast that stays until staff click it (no auto-dismiss).
+function showToast(event, text = prepayToastText(event), options = {}) {
+    const warning = Boolean(options.warning);
     const toast = document.createElement('div');
-    toast.className = 'staff-prepay-toast';
-    toast.setAttribute('role', 'status');
+    toast.className = warning ? 'staff-prepay-toast staff-prepay-toast-warning' : 'staff-prepay-toast';
+    toast.setAttribute('role', warning ? 'alert' : 'status');
+    if (warning) toast.title = 'Klik untuk menutup';
     toast.style.cssText = [
         'position:fixed', 'right:16px', 'bottom:88px', 'z-index:2000', 'max-width:340px',
-        'background:#14532d', 'color:#fff', 'padding:10px 14px', 'border-radius:10px',
+        warning ? 'background:#fef3c7' : 'background:#14532d',
+        warning ? 'color:#78350f' : 'color:#fff',
+        ...(warning ? ['border:1px solid #f59e0b'] : []),
+        'padding:10px 14px', 'border-radius:10px',
         'box-shadow:0 6px 20px rgba(0,0,0,.18)', 'font-size:13px', 'line-height:1.4', 'cursor:pointer'
     ].join(';');
     // textContent only: the patient name comes from the server.
     toast.textContent = text;
     toast.addEventListener('click', () => toast.remove());
     document.body.appendChild(toast);
-    setTimeout(() => toast.remove(), 10000);
+    if (!warning) setTimeout(() => toast.remove(), 10000);
 }
 
 function bindSocket() {
@@ -72,7 +79,7 @@ function bindSocket() {
         try { showToast(event || {}, refundRequestToastText(event || {})); } catch (error) { console.warn('[prepay-toast] failed', error); }
     });
     socket.on(EVENT_BILL_AUTOPAY_FAILED, event => {
-        try { showToast(event || {}, billAutopayFailedToastText(event || {})); } catch (error) { console.warn('[prepay-toast] failed', error); }
+        try { showToast(event || {}, billAutopayFailedToastText(event || {}), { warning: true }); } catch (error) { console.warn('[prepay-toast] failed', error); }
     });
 }
 

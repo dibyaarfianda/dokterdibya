@@ -27,10 +27,12 @@ function response() {
     return { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
 }
 
-function setup({ orders = [] } = {}) {
+const CONFIRMED_BILL = { id: 5, mr_id: 'DRD1700', status: 'confirmed', total: 255000 };
+
+function setup({ orders = [], bill = CONFIRMED_BILL } = {}) {
     mockDb.query.mockImplementation(async (sql, params) => {
         const text = String(sql);
-        if (text.includes('FROM sunday_clinic_billings')) return [[{ id: 5, mr_id: 'DRD1700', status: 'confirmed', total: 255000 }]];
+        if (text.includes('FROM sunday_clinic_billings')) return [[bill]];
         if (text.includes('FROM sunday_clinic_billing_items')) return [[]];
         if (text.includes('FROM tagihan_payments')) return [[]];
         if (text.includes('FROM payment_orders')) return [orders];
@@ -65,12 +67,42 @@ test('va_payment carries the newest bill order of the visit', async () => {
         amount_idr: 255000,
         created_at: new Date('2026-12-05T03:00:00Z'),
         paid_at: new Date('2026-12-05T03:05:00Z'),
+        bill_paid_by_va: false,
         order_ref: 'DPK-00000000-0000-4000-8000-000000000001'
     });
     const orderQuery = mockDb.query.mock.calls.find(([sql]) => String(sql).includes('FROM payment_orders'));
     expect(orderQuery[0]).toContain("product_code = 'tagihan_klinik'");
+    expect(orderQuery[0]).toContain("gateway_mode = 'live'");
     expect(orderQuery[0]).toContain("JSON_UNQUOTE(JSON_EXTRACT(item_snapshot, '$.mr_id')) = ?");
     expect(orderQuery[1]).toEqual(['DRD1700']);
+});
+
+describe('bill_paid_by_va: the bill was marked lunas at or after the VA was paid (R6)', () => {
+    const paidOrder = paidAt => ({
+        order_ref: 'DPK-x', status: 'paid', payment_method: 'va_bni', amount_idr: 255000,
+        created_at: new Date('2026-12-05T03:00:00Z'), paid_at: paidAt
+    });
+    const paidBill = paidAt => ({ ...CONFIRMED_BILL, status: 'paid', paid_at: paidAt });
+
+    test.each([
+        ['auto-lunas after the callback', '2026-12-05T03:05:02Z', true],
+        ['same second', '2026-12-05T03:05:00Z', true],
+        ['order paid_at rounded up one second by DATETIME', '2026-12-05T03:04:59Z', true],
+        ['cashier paid first, VA money arrived later', '2026-12-05T03:01:00Z', false]
+    ])('%s', async (_name, billPaidAt, expected) => {
+        setup({ orders: [paidOrder(new Date('2026-12-05T03:05:00Z'))], bill: paidBill(new Date(billPaidAt)) });
+        const body = await run();
+        expect(body.data.va_payment.bill_paid_by_va).toBe(expected);
+    });
+
+    test('false while the bill is not paid or a timestamp is missing', async () => {
+        setup({ orders: [paidOrder(new Date('2026-12-05T03:05:00Z'))] });
+        expect((await run()).data.va_payment.bill_paid_by_va).toBe(false);
+        setup({ orders: [paidOrder(null)], bill: paidBill(new Date('2026-12-05T03:06:00Z')) });
+        expect((await run()).data.va_payment.bill_paid_by_va).toBe(false);
+        setup({ orders: [paidOrder(new Date('2026-12-05T03:05:00Z'))], bill: paidBill(null) });
+        expect((await run()).data.va_payment.bill_paid_by_va).toBe(false);
+    });
 });
 
 test('a pending order past its expiry is shown as expired', async () => {
@@ -116,6 +148,9 @@ describe('staff UI copy', () => {
         expect(block).toContain(' dibayar ');
         expect(block).toContain('— masuk saldo, tandai lunas di kasir');
         expect(block).toContain('text-warning');
+        expect(block).toContain("vaOrder.bill_paid_by_va === true");
+        expect(block).toContain('setelah tagihan lunas — Rp');
+        expect(block).toContain(' masuk saldo pasien</div>');
         expect(block).not.toMatch(/\$\{vaOrder\.[a-z_]+\}/);
         expect(component).toContain('${vaHtml}');
     });
@@ -130,5 +165,18 @@ describe('staff UI copy', () => {
             .toBe('Pembayaran VA diterima untuk DRD1700, tagihan belum lunas otomatis: Saldo berubah. Tandai lunas di kasir.');
         expect(billAutopayFailedToastText({ mrId: null, reason: 'Saldo berubah' }))
             .toBe('Pembayaran VA diterima, tagihan belum lunas otomatis: Saldo berubah. Tandai lunas di kasir.');
+        // A reason that already ends with a period gets no second one (Minor 1).
+        expect(billAutopayFailedToastText({ mrId: 'DRD1700', reason: 'Saldo pasien tidak cukup untuk melunasi tagihan.' }))
+            .toBe('Pembayaran VA diterima untuk DRD1700, tagihan belum lunas otomatis: Saldo pasien tidak cukup untuk melunasi tagihan. Tandai lunas di kasir.');
+        expect(billAutopayFailedToastText({ mrId: 'DRD1700' }))
+            .toBe('Pembayaran VA diterima untuk DRD1700, tagihan belum lunas otomatis: Tagihan belum dapat dilunasi otomatis. Tandai lunas di kasir.');
+    });
+
+    test('the auto-pay failure toast is a warning that stays until clicked (Minor 1)', () => {
+        const source = read('public', 'scripts', 'shell', 'prepay-paid-toast.js');
+        expect(source).toContain('billAutopayFailedToastText(event || {}), { warning: true }');
+        expect(source).toContain('if (!warning) setTimeout(() => toast.remove(), 10000);');
+        expect(source).toContain("toast.addEventListener('click', () => toast.remove());");
+        expect(source).toContain('toast.textContent = text;');
     });
 });

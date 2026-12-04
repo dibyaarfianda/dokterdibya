@@ -1912,9 +1912,16 @@ export default {
             vaHtml = `<div class="small text-muted mb-2 sc-billing-va">VA ${escapeHtml(String(vaOrder.method_label || '').replace(/^VA\s+/i, ''))} dibuat ${escapeHtml(vaTime(vaOrder.created_at))}, menunggu pembayaran Rp${escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }))}</div>`;
         } else if (vaOrder && vaOrder.status === 'paid') {
             const bank = escapeHtml(String(vaOrder.method_label || '').replace(/^VA\s+/i, ''));
-            vaHtml = status === 'paid'
-                ? `<div class="small text-muted mb-2 sc-billing-va">Dibayar via VA ${bank} ${escapeHtml(vaTime(vaOrder.paid_at))} (lunas otomatis)</div>`
-                : `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${escapeHtml(vaTime(vaOrder.paid_at))} — masuk saldo, tandai lunas di kasir</div>`;
+            const paidTime = escapeHtml(vaTime(vaOrder.paid_at));
+            if (status === 'paid' && vaOrder.bill_paid_by_va === true) {
+                vaHtml = `<div class="small text-muted mb-2 sc-billing-va">Dibayar via VA ${bank} ${paidTime} (lunas otomatis)</div>`;
+            } else if (status === 'paid') {
+                // The bill was already lunas when the VA money arrived: it stays in the patient's saldo.
+                const vaAmount = escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }));
+                vaHtml = `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${paidTime} setelah tagihan lunas — Rp${vaAmount} masuk saldo pasien</div>`;
+            } else {
+                vaHtml = `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${paidTime} — masuk saldo, tandai lunas di kasir</div>`;
+            }
         }
         const markPaidLabel = prepayPreview ? `Tandai Lunas (sisa ${formatRupiahLocal(prepayInfo.remaining)})` : 'Tandai Lunas';
 

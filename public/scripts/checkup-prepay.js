@@ -451,9 +451,40 @@
         state.billWatchTimer = null;
     }
 
+    // Order paid_at is stored to the second (rounded) and the bill paid_at by the database clock:
+    // allow one second so an automatic lunas in the same second still counts as paid by this VA.
+    var BILL_PAID_ROUNDING_MS = 1000;
+
+    function timeOf(value) {
+        if (!value) return NaN;
+        var time = new Date(value).getTime();
+        return Number.isFinite(time) ? time : NaN;
+    }
+
+    // True only when both timestamps are known and the bill was lunas before this VA was paid.
+    function billPaidBeforeOrder(bill, order) {
+        if (!bill || bill.status !== 'paid' || !order) return false;
+        var orderPaidAt = order.paid_at ||
+            (bill.paid_order && bill.paid_order.order_ref === order.order_ref ? bill.paid_order.paid_at : null);
+        var billTime = timeOf(bill.paid_at);
+        var orderTime = timeOf(orderPaidAt);
+        if (!Number.isFinite(billTime) || !Number.isFinite(orderTime)) return false;
+        return billTime < orderTime - BILL_PAID_ROUNDING_MS;
+    }
+
     function renderBillPaid(bill) {
         var order = state.order;
         var done = bill && bill.status === 'paid';
+        if (done && billPaidBeforeOrder(bill, order)) {
+            root.innerHTML = '<section class="section reveal"><div class="tool-panel pm-panel pm-done">' +
+                '<span class="pm-status-icon on large"><i class="fa-solid fa-circle-check"></i></span>' +
+                '<h3 class="pm-heading">Tagihan lunas</h3>' +
+                '<p class="pm-note">' + escapeHtml('Tagihan ini sudah lunas sebelum pembayaran VA Anda diterima. Pembayaran ' +
+                    rupiah(order.amount_idr) + ' masuk ke saldo Anda dan dapat dicairkan dari menu Saldo Saya.') + '</p>' +
+                billPortalButton() +
+                '</div></section>';
+            return;
+        }
         var extra = '';
         if (!done && bill && Number(bill.amount_due_idr) > 0) {
             extra = '<p class="pm-note">Pembayaran ' + escapeHtml(rupiah(order.credit_idr != null ? order.credit_idr : order.amount_idr)) +
@@ -648,7 +679,8 @@
             '<div class="pm-countdown"><span>Selesaikan dalam</span><strong id="pm-countdown">--:--</strong></div>' +
             '<p class="pm-waiting"><i class="fa-solid fa-spinner fa-spin"></i> Menunggu pembayaran. Halaman ini diperbarui otomatis.</p>' +
             instructionsFor(order) +
-            '<button type="button" class="pm-btn secondary" data-action="back">Ganti metode pembayaran</button>' +
+            // One open VA per bill (the server returns the same order): no method change for a bill.
+            (order.kind === 'clinic_bill' ? '' : '<button type="button" class="pm-btn secondary" data-action="back">Ganti metode pembayaran</button>') +
             '</div></section>';
         if (order.method_type === 'qris') drawQr(order);
         updateCountdown();
