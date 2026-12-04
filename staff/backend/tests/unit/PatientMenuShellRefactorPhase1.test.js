@@ -32,6 +32,8 @@ describe('patient menu shell refactor phase 1', () => {
         expect(page).toMatch(/class="nav-item active soundable"[^>]*data-shell-action="scroll-top-home"/);
         expect(page).not.toContain('id="home-notif-btn" onclick=');
         expect(page).not.toContain('id="my-corner-action-btn" onclick=');
+        // Ruang Personal is hidden on the home page (Boss request 2026-12-05).
+        expect(page).toMatch(/<section class="section reveal" id="my-corner-section" hidden style="display:none !important;">\s*<div class="corner-panel">/);
 
         expect(shell).toContain('const shellActionHandlers = Object.assign({}, modalActionHandlers, {');
         expect(shell).toContain("'open-settings'");
