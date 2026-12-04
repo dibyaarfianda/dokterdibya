@@ -295,6 +295,35 @@ describe('reading orders and status', () => {
     });
 });
 
+describe('disabled payment methods (DUITKU_DISABLED_METHODS)', () => {
+    function withEnabled(ctx, keys) {
+        ctx.duitku.enabledPaymentMethods = jest.fn(() => Object.fromEntries(keys.map(key => [key, PAYMENT_METHODS[key]])));
+        return ctx;
+    }
+
+    test('status lists only enabled methods', async () => {
+        const ctx = withEnabled(setup(), ['va_bni']);
+        const status = await ctx.service.getStatus(PATIENT.id);
+        expect(status.payment_methods).toEqual([{ key: 'va_bni', label: 'VA BNI', type: 'va' }]);
+    });
+
+    test('checkout with a disabled method is refused before any order is made', async () => {
+        const ctx = withEnabled(setup(), ['va_bni']);
+        await expect(ctx.service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'qris' }))
+            .rejects.toMatchObject({ code: 'INVALID_METHOD', status: 400 });
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+
+    test('an existing order paid with a now-disabled method keeps its label', async () => {
+        const ctx = setup();
+        await ctx.service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'qris' });
+        withEnabled(ctx, ['va_bni']);
+        const status = await ctx.service.getStatus(PATIENT.id);
+        expect(status.orders[0]).toMatchObject({ payment_method: 'qris', method_label: 'QRIS', method_type: 'qris' });
+    });
+});
+
 describe('getStatus: available saldo and the Saldo Deposit menu (Tahap 3)', () => {
     test('a pending withdrawal request is not available: live 255000 - hold 200000', async () => {
         const ctx = setup({

@@ -47,7 +47,7 @@ function createPatientPremiumRouter({
     router.get('/plans', verifyPatientToken, noStore, async (req, res) => {
         try {
             const plans = await premium().listActivePlans();
-            const methods = Object.entries(gateway().PAYMENT_METHODS).map(([key, method]) => ({ key, label: method.label, type: method.type }));
+            const methods = Object.entries(gateway().enabledPaymentMethods()).map(([key, method]) => ({ key, label: method.label, type: method.type }));
             res.json({ success: true, plans, payment_methods: methods, min_amount_idr: gateway().MIN_AMOUNT_IDR });
         } catch (error) {
             fail(res, error, 'Gagal memuat paket');

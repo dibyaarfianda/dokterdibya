@@ -212,4 +212,18 @@ describe('payment methods offered to patients', () => {
         expect(client.PAYMENT_METHODS.qris).toEqual({ code: 'SP', type: 'qris', label: 'QRIS' });
         expect(Object.values(client.PAYMENT_METHODS).map(method => method.code)).not.toContain('NQ');
     });
+
+    test('every method is enabled when DUITKU_DISABLED_METHODS is not set', () => {
+        delete process.env.DUITKU_DISABLED_METHODS;
+        const { client } = loadClient();
+        expect(Object.keys(client.enabledPaymentMethods())).toEqual(Object.keys(client.PAYMENT_METHODS));
+    });
+
+    test('DUITKU_DISABLED_METHODS hides the listed keys (spaces and case ignored), read on every call', () => {
+        const { client } = loadClient({ DUITKU_DISABLED_METHODS: ' QRIS , va_bca,unknown ' });
+        expect(Object.keys(client.enabledPaymentMethods())).toEqual(['va_bni', 'va_bri', 'va_mandiri']);
+        process.env.DUITKU_DISABLED_METHODS = 'va_bca';
+        expect(Object.keys(client.enabledPaymentMethods())).toEqual(['qris', 'va_bni', 'va_bri', 'va_mandiri']);
+        delete process.env.DUITKU_DISABLED_METHODS;
+    });
 });

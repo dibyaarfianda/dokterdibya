@@ -71,7 +71,10 @@ function createCheckupPrepayService({
     clock = () => new Date(),
     uuid = () => crypto.randomUUID()
 }) {
+    // `methods` labels any order (also one paid with a method switched off later);
+    // `enabledMethods()` is what a patient may pick now (DUITKU_DISABLED_METHODS).
     const methods = duitku.PAYMENT_METHODS;
+    const enabledMethods = () => (typeof duitku.enabledPaymentMethods === 'function' ? duitku.enabledPaymentMethods() : methods);
     const environment = () => env || process.env;
 
     async function recordEvent(orderRef, patientId, eventType, detail) {
@@ -101,13 +104,13 @@ function createCheckupPrepayService({
     }
 
     function paymentMethodList() {
-        return Object.entries(methods).map(([key, method]) => ({ key, label: method.label, type: method.type }));
+        return Object.entries(enabledMethods()).map(([key, method]) => ({ key, label: method.label, type: method.type }));
     }
 
     // `category` is the prepay product code (constants/checkupPrepayProducts.js), e.g. 'obstetri' or
     // 'obstetri_usg4d'; the field keeps its old name so existing clients and links stay valid.
     async function createOrder({ patient, category, paymentMethod }) {
-        const method = methods[paymentMethod];
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
         if (!isPackageCodeFormat(category)) throw new PremiumError('INVALID_CATEGORY', 'Kategori kunjungan tidak valid', 400);
 

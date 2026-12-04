@@ -12,7 +12,8 @@ const { PremiumError } = require('../../services/PremiumPaymentService');
 const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 const duitku = {
     MIN_AMOUNT_IDR: 10000,
-    PAYMENT_METHODS: { qris: { code: 'NQ', type: 'qris', label: 'QRIS' }, va_bni: { code: 'I1', type: 'va', label: 'VA BNI' } }
+    PAYMENT_METHODS: { qris: { code: 'NQ', type: 'qris', label: 'QRIS' }, va_bni: { code: 'I1', type: 'va', label: 'VA BNI' } },
+    enabledPaymentMethods() { return this.PAYMENT_METHODS; }
 };
 
 function patientAuth(req, res, next) {

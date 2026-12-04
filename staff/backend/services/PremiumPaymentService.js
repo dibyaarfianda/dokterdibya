@@ -72,6 +72,7 @@ function toPublicOrder(order, methods) {
 
 function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfillers = {}, onPrepayPaid = null, clock = () => new Date(), uuid = () => crypto.randomUUID() }) {
     const methods = duitku.PAYMENT_METHODS;
+    const enabledMethods = () => (typeof duitku.enabledPaymentMethods === 'function' ? duitku.enabledPaymentMethods() : methods);
 
     async function recordEvent(orderRef, patientId, eventType, detail, executor = db) {
         try {
@@ -110,7 +111,7 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
     }
 
     async function createOrder({ patient, planCode, paymentMethod }) {
-        const method = methods[paymentMethod];
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
         if (!duitku.isConfigured()) {
             throw new PremiumError('GATEWAY_NOT_CONFIGURED', 'Pembayaran belum tersedia. Silakan coba lagi nanti.', 503);

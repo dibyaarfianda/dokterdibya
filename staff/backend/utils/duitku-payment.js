@@ -36,6 +36,21 @@ const PAYMENT_METHODS = Object.freeze({
     va_bca: { code: 'BC', type: 'va', label: 'VA BCA' }
 });
 
+/**
+ * Methods patients may pick now: PAYMENT_METHODS minus the keys in DUITKU_DISABLED_METHODS
+ * (comma-separated, e.g. "qris,va_bca"). Read on every call, so a method switched on at Duitku
+ * only needs an .env change and a reload. Production (Dec 2026): QRIS waits for Duitku's
+ * provider approval and VA BCA needs a business account. Old orders keep their labels through
+ * PAYMENT_METHODS.
+ */
+function enabledPaymentMethods() {
+    const disabled = new Set(String(process.env.DUITKU_DISABLED_METHODS || '')
+        .split(',')
+        .map(key => key.trim().toLowerCase())
+        .filter(Boolean));
+    return Object.fromEntries(Object.entries(PAYMENT_METHODS).filter(([key]) => !disabled.has(key)));
+}
+
 function readConfig() {
     const isProduction = process.env.DUITKU_PRODUCTION === 'true';
     const host = isProduction ? 'https://passport.duitku.com' : 'https://sandbox.duitku.com';
@@ -243,6 +258,7 @@ async function checkTransaction(orderRef) {
 module.exports = {
     MIN_AMOUNT_IDR,
     PAYMENT_METHODS,
+    enabledPaymentMethods,
     isConfigured,
     isProduction,
     signInquiry,
