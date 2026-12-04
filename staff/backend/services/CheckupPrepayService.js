@@ -40,10 +40,10 @@ const {
 
 const {
     BILL_PRODUCT_CODE,
+    BILL_CATEGORY,
     BILL_EXPIRY_MINUTES,
     BILL_MIN_IDR,
     isClinicBillOrder,
-    clinicBillCredit,
     clinicBillMrId
 } = require('../constants/clinicBillPay');
 
@@ -70,7 +70,9 @@ function toPublicOrder(order, methods) {
     const bill = isClinicBillOrder(order);
     const saldoCategory = topup
         ? TOPUP_CATEGORY
-        : (snapshot && typeof snapshot.category === 'string' && snapshot.category)
+        : bill
+            ? BILL_CATEGORY
+            : (snapshot && typeof snapshot.category === 'string' && snapshot.category)
             || productCategory(order.product_code)
             || order.product_code;
     const label = orderLabel(order);
@@ -466,7 +468,7 @@ function createCheckupPrepayService({
 
     async function findBillRow(patientId, mrId) {
         const [rows] = await db.query(
-            `SELECT id, mr_id, patient_id, total, status, pending_changes
+            `SELECT id, mr_id, patient_id, total, status, pending_changes, paid_at
                FROM sunday_clinic_billings
               WHERE mr_id = ? AND patient_id = ? AND status IN ('confirmed', 'paid')
               ORDER BY created_at DESC LIMIT 1`,
@@ -517,6 +519,8 @@ function createCheckupPrepayService({
         return {
             mr_id: row.mr_id,
             status: row.status,
+            // When the bill was marked lunas (null while unpaid); the portal compares it with paid_order.paid_at.
+            paid_at: row.status === 'paid' ? (row.paid_at || null) : null,
             total_idr: total,
             items: (items || []).map(item => ({
                 name: item.item_name,
@@ -582,12 +586,11 @@ function createCheckupPrepayService({
                   ORDER BY created_at DESC`,
                 [patient.id, now]
             );
+            // One open VA per bill: an open bill order of this visit in this gateway mode is returned
+            // as it is, whatever method or amount was asked, so a second VA is never created.
             reusable = openOrders.find(order => order.order_type === ORDER_TYPE
                 && isClinicBillOrder(order)
                 && clinicBillMrId(order) === row.mr_id
-                && clinicBillCredit(order) === amountDue
-                && order.payment_method === paymentMethod
-                && Number(order.amount_idr) === amountDue
                 && order.gateway_mode === availability.mode) || null;
             if (!reusable) {
                 if (openOrders.length >= MAX_PENDING_ORDERS_PER_PATIENT) {
@@ -622,7 +625,7 @@ function createCheckupPrepayService({
             returnUrl: `${portalOrigin()}/bayar-estimasi.html?tagihan=${encodeURIComponent(row.mr_id)}&order=${encodeURIComponent(orderRef)}`,
             expiryMinutes: BILL_EXPIRY_MINUTES,
             refusedLogLabel: '[CheckupPrepay] Gateway refused bill order',
-            eventDetail: { category: 'tagihan', product: BILL_PRODUCT_CODE, mr_id: row.mr_id, credit_idr: amountDue, gateway_mode: availability.mode }
+            eventDetail: { category: BILL_CATEGORY, product: BILL_PRODUCT_CODE, mr_id: row.mr_id, credit_idr: amountDue, gateway_mode: availability.mode }
         });
     }
 

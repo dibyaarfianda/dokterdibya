@@ -58,7 +58,7 @@ function fakeDb() {
             if (/^SELECT \* FROM payment_orders WHERE patient_id = \? AND order_type = \? ORDER BY created_at DESC LIMIT 5/.test(sql)) {
                 return [state.orders.filter(o => o.patient_id === params[0] && o.order_type === params[1])];
             }
-            if (/^SELECT id, mr_id, patient_id, total, status, pending_changes FROM sunday_clinic_billings WHERE mr_id = \? AND patient_id = \? AND status IN \('confirmed', 'paid'\)/.test(sql)) {
+            if (/^SELECT id, mr_id, patient_id, total, status, pending_changes, paid_at FROM sunday_clinic_billings WHERE mr_id = \? AND patient_id = \? AND status IN \('confirmed', 'paid'\)/.test(sql)) {
                 return [state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1] && ['confirmed', 'paid'].includes(b.status)).slice(0, 1)];
             }
             if (/^SELECT item_name, quantity, total FROM sunday_clinic_billing_items WHERE billing_id = \?/.test(sql)) {
@@ -836,6 +836,47 @@ describe('clinic bill VA (tagihan klinik)', () => {
         expect(ctx.fake.state.orders).toHaveLength(1);
         const bill = await ctx.service.getBillForPatient(PATIENT.id, 'DRD0042');
         expect(bill.open_order).toMatchObject({ order_ref: first.order_ref, kind: 'clinic_bill' });
+    });
+
+    test('one open VA per bill: another method or a changed amount returns the open order, no second VA (R5)', async () => {
+        const ctx = billSetup();
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 100000 }];
+        const first = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        const otherMethod = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_mandiri' });
+        // Saldo changed: the amount due is now 250000, the open 200000 VA is still returned.
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 50000 }];
+        const otherAmount = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        expect(otherMethod.order_ref).toBe(first.order_ref);
+        expect(otherAmount.order_ref).toBe(first.order_ref);
+        expect(otherMethod).toMatchObject({ payment_method: 'va_bni', amount_idr: 200000 });
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledTimes(1);
+        expect(ctx.fake.state.orders).toHaveLength(1);
+    });
+
+    test('an expired bill VA does not block a new one', async () => {
+        const ctx = billSetup();
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 100000 }];
+        const first = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        ctx.fake.state.orders[0].expires_at = new Date(T0.getTime() - 1000);
+        const second = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_mandiri' });
+        expect(second.order_ref).not.toBe(first.order_ref);
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledTimes(2);
+    });
+
+    test('a bill order reports saldo category tagihan (Minor 5)', async () => {
+        const ctx = billSetup();
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 100000 }];
+        const order = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        expect(order.category).toBe('tagihan');
+    });
+
+    test('the bill view carries the bill paid_at only once the bill is paid', async () => {
+        const ctx = billSetup();
+        const paidAt = new Date('2026-12-05T04:00:00Z');
+        ctx.fake.state.billings[0].paid_at = paidAt;
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ status: 'confirmed', paid_at: null });
+        ctx.fake.state.billings[0].status = 'paid';
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ status: 'paid', paid_at: paidAt });
     });
 
     test.each([
