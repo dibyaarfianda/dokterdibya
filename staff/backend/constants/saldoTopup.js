@@ -9,6 +9,7 @@
 
 const { CONSULTATION_CATEGORIES } = require('./consultationCategories');
 const { parseOrderSnapshot } = require('./checkupPrepayProducts');
+const { BILL_CATEGORY, BILL_LABEL } = require('./clinicBillPay');
 
 const TOPUP_PRODUCT_CODE = 'isi_saldo';
 const TOPUP_CATEGORY = 'isi_saldo';
@@ -34,7 +35,9 @@ function topupCredit(order) {
 }
 
 function saldoCategoryLabel(code) {
-    return code === TOPUP_CATEGORY ? TOPUP_LABEL : (CONSULTATION_CATEGORIES[code] || code);
+    if (code === TOPUP_CATEGORY) return TOPUP_LABEL;
+    if (code === BILL_CATEGORY) return BILL_LABEL;
+    return CONSULTATION_CATEGORIES[code] || code;
 }
 
 module.exports = {

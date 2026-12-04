@@ -15,6 +15,9 @@
 const { productCategoryForCode, parseOrderSnapshot } = require('../constants/checkupPrepayProducts');
 const { isConsultationCategory } = require('../constants/consultationCategories');
 const { TOPUP_CATEGORY, TOPUP_PRODUCT_CODE, isTopupOrder, topupCredit } = require('../constants/saldoTopup');
+const {
+    BILL_CATEGORY, BILL_PRODUCT_CODE, isClinicBillOrder, clinicBillCredit, clinicBillMrId
+} = require('../constants/clinicBillPay');
 
 const SOURCE_PAYMENT_ORDER = 'payment_order';
 
@@ -32,6 +35,24 @@ async function creditFromPaidOrder(executor, order) {
     if (order.product_code === TOPUP_PRODUCT_CODE && !isTopupOrder(order)) {
         // An isi_saldo order that is not a valid top-up must never fall through to the package path.
         throw new Error('Order isi saldo tanpa nominal saldo yang valid');
+    }
+    if (order.product_code === BILL_PRODUCT_CODE && !isClinicBillOrder(order)) {
+        throw new Error('Order bayar tagihan tanpa nominal yang valid');
+    }
+    if (isClinicBillOrder(order)) {
+        const credit = clinicBillCredit(order);
+        if (credit === null) {
+            throw new Error('Order bayar tagihan tanpa nominal yang valid');
+        }
+        const billMode = order.gateway_mode || null;
+        const mrId = clinicBillMrId(order);
+        await executor.query(
+            `INSERT INTO patient_credit_ledger
+                (patient_id, category, entry_type, amount_idr, gateway_mode, source_type, source_id, note)
+             VALUES (?, ?, 'prepay', ?, ?, ?, ?, ?)`,
+            [order.patient_id, BILL_CATEGORY, credit, billMode, SOURCE_PAYMENT_ORDER, String(order.id), `Bayar tagihan ${mrId || ''} ${order.order_ref}`.replace(/\s+/g, ' ').substring(0, 255)]
+        );
+        return { category: BILL_CATEGORY, product: BILL_PRODUCT_CODE, credit_idr: credit, gateway_mode: billMode, mr_id: mrId };
     }
     if (isTopupOrder(order)) {
         // Free-amount top-up: credit what the snapshot says (fees are not saldo), into its own category.

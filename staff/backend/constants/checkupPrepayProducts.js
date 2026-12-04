@@ -90,6 +90,11 @@ function orderLabel(order) {
     // Lazy require: saldoTopup requires this module at load time.
     const topup = require('./saldoTopup');
     if (topup.isTopupOrder(order)) return topup.TOPUP_LABEL;
+    const bill = require('./clinicBillPay');
+    if (bill.isClinicBillOrder(order)) {
+        const mrId = bill.clinicBillMrId(order);
+        return mrId ? `${bill.BILL_LABEL} ${mrId}` : bill.BILL_LABEL;
+    }
     const snapshot = parseOrderSnapshot(order);
     const name = snapshot && typeof snapshot.package_name === 'string' ? snapshot.package_name.trim() : '';
     return name || productLabel(order && order.product_code) || (order && order.product_code) || null;
