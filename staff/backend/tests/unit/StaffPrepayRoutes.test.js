@@ -299,6 +299,25 @@ describe('StaffPrepayService', () => {
         expect(rows[0]).toMatchObject({ patient_name: 'P9', product_label: 'Kehamilan (Obstetri)', va_number: '988', fee_idr: 3000 });
     });
 
+    test('a top-up row shows what the patient paid, the saldo credited and the fee; a package credits what was paid', async () => {
+        const topup = { order_ref: 'DPK-T', patient_id: 'P9', product_code: 'isi_saldo', amount_idr: 104000, fee_idr: 3000,
+            payment_method: 'va_bni', status: 'paid', gateway_mode: 'live',
+            item_snapshot: JSON.stringify({ kind: 'topup', credit_idr: 100000, fee_charged_idr: 4000 }) };
+        const pkg = { order_ref: 'DPK-P', patient_id: 'P9', product_code: 'obstetri', amount_idr: 255000, fee_idr: 3000,
+            payment_method: 'va_bni', status: 'paid', gateway_mode: 'live' };
+        const db = { query: jest.fn(async sql => (sqlOf(sql).includes('FROM payment_orders') ? [[topup, pkg]] : [[]])) };
+        const rows = await real.listOrders({ status: 'paid', mode: 'live' }, { db });
+        expect(rows[0]).toMatchObject({ kind: 'topup', product_label: 'Isi saldo', amount_idr: 104000, credit_idr: 100000, fee_charged_idr: 4000 });
+        expect(rows[1]).toMatchObject({ kind: 'package', amount_idr: 255000, credit_idr: 255000, fee_charged_idr: 0 });
+    });
+
+    test('saldo categories isi_saldo are labelled Isi saldo in balances and the ledger', async () => {
+        const balanceDb = { query: jest.fn(async sql => (sqlOf(sql).includes('GROUP BY patient_id, category')
+            ? [[{ patient_id: 'P9', category: 'isi_saldo', balance_idr: 100000 }]] : [[]])) };
+        const balances = await real.listBalances({ mode: 'live' }, { db: balanceDb });
+        expect(balances[0].categories[0]).toMatchObject({ category: 'isi_saldo', label: 'Isi saldo' });
+    });
+
     function refundHarness({ balances = [{ category: 'obstetri', amount_idr: 255000, created_at: '2026-11-20 07:48:00' }], saved = null, pending = [] } = {}) {
         const statements = [];
         const connection = {

@@ -138,7 +138,7 @@ export async function prepayLoadOrders() {
             <td>${escapeHtml(dateTime(row.paid_at || row.created_at))}</td>
             <td>${patientButton(row.patient_id, row.patient_name)}${row.gateway_mode === 'sandbox' ? SANDBOX_BADGE : ''}</td>
             <td>${escapeHtml(row.product_label || row.product_code || '-')}</td>
-            <td class="prepay-amount">${rupiah(row.amount_idr)}</td>
+            <td class="prepay-amount">${rupiah(row.credit_idr ?? row.amount_idr)}${row.kind === 'topup' && row.fee_charged_idr > 0 ? `<small class="d-block text-muted">+ biaya ${rupiah(row.fee_charged_idr)} dibayar pasien</small>` : ''}</td>
             <td class="prepay-amount">${row.fee_idr === null || row.fee_idr === undefined ? '-' : rupiah(row.fee_idr)}</td>
             <td>${escapeHtml(METHOD_LABELS[row.payment_method] || row.payment_method || '-')}${row.va_number ? `<small class="d-block text-muted">${escapeHtml(row.va_number)}</small>` : ''}</td>
             <td>${STATUS_BADGES[row.status] || escapeHtml(row.status || '-')}</td>

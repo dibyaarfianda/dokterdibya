@@ -8,6 +8,7 @@
  */
 
 const { orderLabel } = require('../constants/checkupPrepayProducts');
+const { isTopupOrder, topupCredit } = require('../constants/saldoTopup');
 
 async function notifyPrepayPaid(order, _grant, { db = require('../db'), realtime = require('../realtime-sync') } = {}) {
     if (!order) return false;
@@ -23,7 +24,8 @@ async function notifyPrepayPaid(order, _grant, { db = require('../db'), realtime
         patientName: patientName || String(order.patient_id || 'Pasien'),
         product: order.product_code || null,
         productLabel: orderLabel(order) || order.product_code || null,
-        amount_idr: Number(order.amount_idr) || 0,
+        // A top-up announces what lands in saldo, not what the patient paid including the fee.
+        amount_idr: (isTopupOrder(order) ? topupCredit(order) : null) ?? (Number(order.amount_idr) || 0),
         payment_method: order.payment_method || null,
         gateway_mode: order.gateway_mode || null,
         order_ref: order.order_ref,

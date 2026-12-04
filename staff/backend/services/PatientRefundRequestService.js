@@ -30,7 +30,7 @@ const {
     getPendingRefundHold,
     SOURCE_BILLING
 } = require('./PatientCreditLedger');
-const { CONSULTATION_CATEGORIES } = require('../constants/consultationCategories');
+const { saldoCategoryLabel } = require('../constants/saldoTopup');
 
 const MIN_AMOUNT_IDR = 10000;
 const PATIENT_LIST_LIMIT = 100;
@@ -546,7 +546,7 @@ function createPatientRefundRequestService({
             available_idr: Math.max(0, live - hold),
             history: (rows || []).map(row => ({
                 entry_type: row.entry_type,
-                category_label: CONSULTATION_CATEGORIES[row.category] || row.category,
+                category_label: saldoCategoryLabel(row.category),
                 amount_idr: toInt(row.amount_idr),
                 gateway_mode: row.gateway_mode,
                 created_at: row.created_at,

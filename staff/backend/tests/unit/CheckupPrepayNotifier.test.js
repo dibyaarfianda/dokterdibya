@@ -40,6 +40,16 @@ describe('notifyPrepayPaid', () => {
         expect(realtime.broadcast).toHaveBeenCalledWith(expect.objectContaining({ product: 'pkg_7', productLabel: 'Paket Trimester 1' }));
     });
 
+    test('a top-up announces the credited amount and the label Isi saldo; a package keeps amount_idr', async () => {
+        const realtime = { broadcast: jest.fn() };
+        const topup = { ...order, product_code: 'isi_saldo', amount_idr: 104000, item_snapshot: JSON.stringify({ kind: 'topup', credit_idr: 100000, fee_charged_idr: 4000 }) };
+        await notifyPrepayPaid(topup, null, { db: { query: jest.fn(async () => [[]]) }, realtime });
+        expect(realtime.broadcast).toHaveBeenCalledWith(expect.objectContaining({ productLabel: 'Isi saldo', amount_idr: 100000 }));
+        realtime.broadcast.mockClear();
+        await notifyPrepayPaid(order, null, { db: { query: jest.fn(async () => [[]]) }, realtime });
+        expect(realtime.broadcast).toHaveBeenCalledWith(expect.objectContaining({ amount_idr: 365000 }));
+    });
+
     test('falls back to the patient id when the name is missing', async () => {
         const realtime = { broadcast: jest.fn() };
         await notifyPrepayPaid(order, null, { db: { query: jest.fn(async () => [[]]) }, realtime });

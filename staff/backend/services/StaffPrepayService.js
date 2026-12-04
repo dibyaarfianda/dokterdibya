@@ -18,7 +18,7 @@ const {
     SOURCE_BILLING
 } = require('./PatientCreditLedger');
 const { orderLabel } = require('../constants/checkupPrepayProducts');
-const { CONSULTATION_CATEGORIES } = require('../constants/consultationCategories');
+const { isTopupOrder, topupCredit, saldoCategoryLabel } = require('../constants/saldoTopup');
 
 const ORDER_LIMIT = 500;
 const LEDGER_LIMIT = 500;
@@ -28,7 +28,7 @@ function serviceError(message, statusCode = 400) {
     return Object.assign(new Error(message), { statusCode });
 }
 
-const categoryLabel = code => CONSULTATION_CATEGORIES[code] || code;
+const categoryLabel = saldoCategoryLabel;
 
 async function patientNames(db, patientIds) {
     const ids = [...new Set((patientIds || []).filter(Boolean).map(String))];
@@ -60,13 +60,21 @@ async function listOrders({ status = 'paid', mode = 'live', from = null, to = nu
         params
     );
     const names = await patientNames(db, (rows || []).map(row => row.patient_id));
-    return (rows || []).map(row => ({
+    return (rows || []).map(row => {
+        const amount = Number(row.amount_idr) || 0;
+        const topup = isTopupOrder(row);
+        const credit = topup ? topupCredit(row) : amount;
+        return {
+        kind: topup ? 'topup' : 'package',
         order_ref: row.order_ref,
         patient_id: row.patient_id,
         patient_name: nameOr(names, row.patient_id),
         product_code: row.product_code,
         product_label: orderLabel(row),
-        amount_idr: Number(row.amount_idr) || 0,
+        amount_idr: amount,
+        // What lands in saldo; for a top-up the fee the patient paid on top is amount - credit.
+        credit_idr: credit,
+        fee_charged_idr: topup && credit !== null ? amount - credit : 0,
         fee_idr: row.fee_idr === null || row.fee_idr === undefined ? null : Number(row.fee_idr),
         payment_method: row.payment_method,
         va_number: row.va_number || null,
@@ -75,7 +83,8 @@ async function listOrders({ status = 'paid', mode = 'live', from = null, to = nu
         created_at: row.created_at,
         paid_at: row.paid_at || null,
         expires_at: row.expires_at || null
-    }));
+        };
+    });
 }
 
 /** Patients with a non-zero saldo in one gateway mode, split per category. */

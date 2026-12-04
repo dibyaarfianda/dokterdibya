@@ -797,6 +797,12 @@ describe('lists', () => {
         expect(saldo.history).toHaveLength(3);
         expect(saldo.requests).toEqual([expect.objectContaining({ id: 5, status: 'pending', account_number: ACCOUNT })]);
     });
+
+    test('saldo history labels the isi_saldo category as Isi saldo', async () => {
+        const { service } = build(harness({ ledger: [liveRow({ category: 'isi_saldo' })], requests: [] }));
+        const saldo = await service.getSaldo('P1');
+        expect(saldo.history[0].category_label).toBe('Isi saldo');
+    });
 });
 
 describe('wiring', () => {
