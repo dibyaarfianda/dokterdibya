@@ -229,7 +229,7 @@ describe('PatientVisitHistory service', () => {
         expect((await cashFirst.service.getVisitBill('P0001', 'DRD1700')).main.payment_method_label).toBeNull();
     });
 
-    test('list spends usable saldo once across confirmed bills, oldest visit first (M2)', async () => {
+    test('list previews the full usable saldo per bill, same as the bill detail and VA page', async () => {
         const db = {
             query: jest.fn(async sql => {
                 if (/FROM sunday_clinic_records/.test(sql)) {
@@ -258,9 +258,9 @@ describe('PatientVisitHistory service', () => {
             }
         };
         const list = await createPatientVisitHistory({ db, prepay, ledger: {}, logger }).listVisits('P0001');
-        // DRD1 (oldest) takes 60.000 of 80.000; DRD3 gets the remaining 20.000.
+        // Each confirmed bill previews all 80.000 (whichever is paid first spends it), matching getVisitBill.
         expect(list.find(v => v.mr_id === 'DRD1').bill).toMatchObject({ total_idr: 60000, amount_due_idr: 0 });
-        expect(list.find(v => v.mr_id === 'DRD3').bill).toMatchObject({ total_idr: 50001, amount_due_idr: 30001 });
+        expect(list.find(v => v.mr_id === 'DRD3').bill).toMatchObject({ total_idr: 50001, amount_due_idr: 0 });
         expect(list.find(v => v.mr_id === 'DRD2').bill).toMatchObject({ status: 'paid', total_idr: 80000, amount_due_idr: 0 });
         expect(prepay.usableLiveSaldo).toHaveBeenCalledTimes(1);
     });

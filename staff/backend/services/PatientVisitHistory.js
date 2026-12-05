@@ -63,18 +63,6 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             }
         }
 
-        // Usable saldo is spent once across the confirmed bills, oldest visit first (rows are newest first),
-        // so the saldo previewed on the list never adds up to more than the patient has.
-        const dueByMr = new Map();
-        let remaining = usable;
-        for (const visit of [...rows].reverse()) {
-            const main = billByMr.get(visit.mr_id);
-            if (!main || main.status !== 'confirmed' || dueByMr.has(visit.mr_id)) continue;
-            const amounts = prepayService().billAmounts(main, remaining);
-            remaining -= Math.max(0, Math.min(remaining, Number(amounts.saldoUsed) || 0));
-            dueByMr.set(visit.mr_id, amounts);
-        }
-
         return rows.map(visit => {
             const display = locationDisplay(visit.visit_location);
             const row = {
@@ -93,11 +81,13 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             const main = billByMr.get(visit.mr_id);
             if (main) {
                 const additional = additionalByMr.get(visit.mr_id) || { count: 0, unpaid: 0 };
-                const confirmed = dueByMr.get(visit.mr_id);
+                // Each bill previews the full usable saldo, like the bill detail and the VA page: whichever
+                // bill is paid first spends it (accepted; the cashier and VA paths re-check saldo under lock).
+                const { total, amountDue } = prepayService().billAmounts(main, usable);
                 row.bill = {
                     status: main.status,
-                    total_idr: confirmed ? confirmed.total : wholeRupiah(main.total),
-                    amount_due_idr: confirmed ? confirmed.amountDue : 0,
+                    total_idr: total,
+                    amount_due_idr: main.status === 'confirmed' ? amountDue : 0,
                     paid_at: main.status === 'paid' ? (main.paid_at || null) : null,
                     additional_count: additional.count,
                     additional_unpaid_count: additional.unpaid
