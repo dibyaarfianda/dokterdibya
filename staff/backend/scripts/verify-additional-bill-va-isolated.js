@@ -330,7 +330,7 @@ function equal(actual, expected, label) {
         await insert('sunday_clinic_billings', { id: 3, mr_id: 'QA003', patient_id: patient3.id, subtotal: 100000, total: 100000, status: 'paid', paid_at: `${date} 11:30:00`, paid_by: 'QA Kasir', accounting_date: date, pending_changes: 0 });
         await insert('sunday_clinic_billing_items', { id: 31, billing_id: 3, item_type: 'tindakan', item_code: 'T40', item_name: 'Layanan QA', quantity: 1, price: 100000, total: 100000 });
         for (const [id, total] of [[13, 40000], [14, 25000]]) {
-            await insert('sunday_clinic_additional_billings', { id, parent_billing_id: 3, mr_id: 'QA003', patient_id: patient3.id, reference_number: 'QA-ADD-' + id, subtotal: total, total, status: 'confirmed', confirmed_at: `${date} 12:00:00`, confirmed_by: 'QA Kasir', accounting_date: date });
+            await insert('sunday_clinic_additional_billings', { id, parent_billing_id: 3, mr_id: 'QA003', patient_id: patient3.id, reference_number: 'QA-ADD-' + id, sequence_number: id - 12, subtotal: total, total, status: 'confirmed', confirmed_at: `${date} 12:00:00`, confirmed_by: 'QA Kasir', accounting_date: date });
             await insert('sunday_clinic_additional_billing_items', { id: id * 10 + 1, additional_billing_id: id, item_type: 'tindakan', item_code: 'T41', item_name: 'Tindakan QA', quantity: 1, price: total, total });
         }
         await insert('patient_credit_ledger', { patient_id: patient3.id, category: 'tagihan', entry_type: 'prepay', amount_idr: 70000, gateway_mode: 'live', source_type: 'payment_order', source_id: 'QA-SEED-3' });
