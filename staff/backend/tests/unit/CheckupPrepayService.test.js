@@ -29,7 +29,7 @@ function estimate(overrides = {}) {
 }
 
 function fakeDb() {
-    const state = { orders: [], events: [], log: [], liveBalances: [], billings: [], billingItems: [] };
+    const state = { orders: [], events: [], log: [], liveBalances: [], billings: [], billingItems: [], additionals: [], additionalItems: [] };
     let nextId = 1;
     const handle = async (sqlText, params = []) => {
             const sql = sqlText.replace(/\s+/g, ' ').trim();
@@ -60,6 +60,15 @@ function fakeDb() {
             }
             if (/^SELECT id, mr_id, patient_id, total, status, pending_changes, paid_at FROM sunday_clinic_billings WHERE mr_id = \? AND patient_id = \? AND status IN \('confirmed', 'paid'\)/.test(sql)) {
                 return [state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1] && ['confirmed', 'paid'].includes(b.status)).slice(0, 1)];
+            }
+            if (/^SELECT ab\.id, ab\.parent_billing_id, ab\.mr_id, ab\.patient_id, ab\.reference_number, ab\.total, ab\.status, ab\.paid_at, b\.status AS parent_status FROM sunday_clinic_additional_billings ab LEFT JOIN sunday_clinic_billings b ON b\.id = ab\.parent_billing_id WHERE ab\.id = \? AND ab\.mr_id = \? AND ab\.patient_id = \? AND ab\.status IN \('confirmed', 'paid', 'cancelled'\) LIMIT 1$/.test(sql)) {
+                return [state.additionals
+                    .filter(a => a.id === params[0] && a.mr_id === params[1] && a.patient_id === params[2] && ['confirmed', 'paid', 'cancelled'].includes(a.status))
+                    .slice(0, 1)
+                    .map(a => ({ ...a, parent_status: (state.billings.find(b => b.id === a.parent_billing_id) || {}).status || null }))];
+            }
+            if (/^SELECT item_name, quantity, price, total FROM sunday_clinic_additional_billing_items WHERE additional_billing_id = \? ORDER BY id$/.test(sql)) {
+                return [state.additionalItems.filter(i => i.additional_billing_id === params[0])];
             }
             if (/^SELECT item_name, quantity, total FROM sunday_clinic_billing_items WHERE billing_id = \?/.test(sql)) {
                 return [state.billingItems.filter(i => i.billing_id === params[0])];
@@ -103,7 +112,7 @@ const TOPUP_METHODS = {
     va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' }
 };
 
-function setup({ configured = true, production = false, live = false, topupLive = false, reviewer = true, category = estimate(), methods = PAYMENT_METHODS, ledger: ledgerOverrides = {}, envExtra = {} } = {}) {
+function setup({ configured = true, production = false, live = false, topupLive = false, reviewer = true, category = estimate(), methods = PAYMENT_METHODS, ledger: ledgerOverrides = {}, envExtra = {}, accountingGuard = jest.fn(async () => '2026-11-18') } = {}) {
     const fake = fakeDb();
     const duitku = {
         PAYMENT_METHODS: methods,
@@ -125,6 +134,7 @@ function setup({ configured = true, production = false, live = false, topupLive 
     const ledger = {
         getBalances: jest.fn(async () => [{ category: 'obstetri', gateway_mode: 'sandbox', balance_idr: 115000 }]),
         getPendingRefundHold: jest.fn(async () => 0),
+        getUsageForAdditionalBillings: jest.fn(async () => new Map()),
         getLiveBalances: jest.fn(async () => fake.state.liveBalances),
         hasSaldoHistory: jest.fn(async () => false),
         lockLiveBalances: jest.fn(async (connection, patientId) => {
@@ -143,11 +153,12 @@ function setup({ configured = true, production = false, live = false, topupLive 
         reviewAccounts,
         ledger,
         logger,
+        assertAccountingDateOpen: accountingGuard,
         env: { CHECKUP_PREPAY_LIVE: live ? 'true' : 'false', CHECKUP_TOPUP_LIVE: topupLive ? 'true' : 'false', PATIENT_PORTAL_ORIGIN: 'https://sisiwanita.id/', ...envExtra },
         clock: () => T0,
         uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
     });
-    return { service, fake, duitku, estimates, reviewAccounts, ledger };
+    return { service, fake, duitku, estimates, reviewAccounts, ledger, accountingGuard };
 }
 
 describe('getAvailability', () => {
@@ -956,5 +967,213 @@ describe('clinic bill VA (tagihan klinik)', () => {
             .rejects.toMatchObject({ code: 'TOO_MANY_PENDING', status: 429 });
         expect(pendingOrders(ctx)).toHaveLength(5);
         expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+});
+
+describe('additional bill VA (tagihan tambahan) and one open bill VA per patient', () => {
+    const BILL_METHODS = { ...PAYMENT_METHODS, va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' } };
+    const OPEN = { production: true, live: true, envExtra: { CLINIC_BILL_PAY_LIVE: 'true' } };
+    const REF = 'DRD0042-T1';
+    const addSetup = (options = {}) => {
+        const ctx = setup({ methods: BILL_METHODS, ...options });
+        ctx.fake.state.billings.push({ id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, total: '300000.00', status: 'paid', pending_changes: 0, created_at: T0, paid_at: T0 });
+        ctx.fake.state.additionals.push({ id: 7, parent_billing_id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, reference_number: REF, total: '150000.40', status: 'confirmed', paid_at: null });
+        ctx.fake.state.additionalItems.push(
+            { additional_billing_id: 7, item_name: 'Obat A', quantity: 2, price: '50000.00', total: '100000.00' },
+            { additional_billing_id: 7, item_name: 'Obat B', quantity: 1, price: '50000.40', total: '50000.40' }
+        );
+        return ctx;
+    };
+    const mainOpenOrder = (ctx, overrides = {}) => ctx.fake.state.orders.push({
+        id: 500, order_ref: 'DPK-MAIN', order_type: ORDER_TYPE, product_code: 'tagihan_klinik', patient_id: PATIENT.id,
+        amount_idr: 200000, payment_method: 'va_bni', gateway_mode: 'sandbox', status: 'pending',
+        expires_at: new Date(T0.getTime() + 3600000), created_at: T0,
+        item_snapshot: JSON.stringify({ kind: 'clinic_bill', billing_id: 77, mr_id: 'DRD0042', credit_idr: 200000, bill_total_idr: 300000, saldo_used_idr: 100000 }),
+        ...overrides
+    });
+
+    test('view: amount due = ceil(total) - usable live saldo, items with unit price, guard called with the additional id', async () => {
+        const ctx = addSetup(OPEN);
+        ctx.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 60000 }];
+        ctx.ledger.getPendingRefundHold.mockResolvedValue(10000);
+        const bill = await ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', '7');
+        expect(bill).toEqual({
+            mr_id: 'DRD0042', additional_billing_id: 7, reference_number: REF, status: 'confirmed', paid_at: null,
+            total_idr: 150001,
+            items: [
+                { name: 'Obat A', quantity: 2, price_idr: 50000, total_idr: 100000 },
+                { name: 'Obat B', quantity: 1, price_idr: 50001, total_idr: 50001 }
+            ],
+            saldo_used_idr: 50000, amount_due_idr: 100001, va_allowed: true, va_reason: null, open_order: null, paid_order: null
+        });
+        expect(ctx.accountingGuard).toHaveBeenCalledWith(ctx.fake.db, { additionalBillingId: 7 });
+    });
+
+    test('view: unknown, other patient, other mr, draft or a non-numeric id is 404', async () => {
+        const ctx = addSetup(OPEN);
+        ctx.fake.state.additionals.push({ id: 8, parent_billing_id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, reference_number: 'X', total: '1', status: 'draft' });
+        ctx.fake.state.additionals.push({ id: 9, parent_billing_id: 77, mr_id: 'DRD0042', patient_id: 'P-OTHER', reference_number: 'Y', total: '1', status: 'confirmed' });
+        for (const [mrId, id] of [['DRD0042', 8], ['DRD0042', 9], ['DRD0099', 7], ['DRD0042', 999], ['DRD0042', 'abc'], ['DRD0042', '0']]) {
+            await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, mrId, id)).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+            await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId, additionalId: id, paymentMethod: 'va_bni' })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        }
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+
+    test('va_reason: paid (saldo used from ledger usage), cancelled, day closed, gate off, covered, below minimum', async () => {
+        const paid = addSetup(OPEN);
+        Object.assign(paid.fake.state.additionals[0], { status: 'paid', paid_at: T0 });
+        paid.ledger.getUsageForAdditionalBillings.mockResolvedValue(new Map([['7', { used_idr: 40000, rows: [] }]]));
+        await expect(paid.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
+            .resolves.toMatchObject({ status: 'paid', paid_at: T0, saldo_used_idr: 40000, amount_due_idr: 0, va_allowed: false, va_reason: 'paid' });
+        expect(paid.ledger.getUsageForAdditionalBillings).toHaveBeenCalledWith(paid.fake.db, [7]);
+        expect(paid.accountingGuard).not.toHaveBeenCalled();
+
+        const cancelled = addSetup(OPEN);
+        cancelled.fake.state.additionals[0].status = 'cancelled';
+        await expect(cancelled.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
+            .resolves.toMatchObject({ status: 'cancelled', saldo_used_idr: 0, amount_due_idr: 0, va_allowed: false, va_reason: 'not_confirmed' });
+
+        const closed = addSetup(OPEN);
+        closed.accountingGuard.mockRejectedValue(Object.assign(new Error('closed'), { code: 'SUNDAY_CLINIC_CLOSED' }));
+        await expect(closed.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ va_allowed: false, va_reason: 'day_closed' });
+
+        const broken = addSetup(OPEN);
+        broken.accountingGuard.mockRejectedValue(Object.assign(new Error('schema'), { code: 'SUNDAY_CLINIC_CLOSING_SCHEMA_MISSING' }));
+        await expect(broken.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ va_allowed: false, va_reason: 'day_closed' });
+
+        const gateOff = addSetup({ production: true, live: true });
+        await expect(gateOff.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ va_reason: 'not_available' });
+
+        const covered = addSetup(OPEN);
+        covered.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 200000 }];
+        await expect(covered.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ saldo_used_idr: 150001, amount_due_idr: 0, va_reason: 'covered_by_saldo' });
+
+        const below = addSetup(OPEN);
+        below.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 145000 }];
+        await expect(below.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ amount_due_idr: 5001, va_reason: 'below_minimum' });
+
+        const parentUnpaid = addSetup(OPEN);
+        parentUnpaid.fake.state.billings[0].status = 'confirmed';
+        await expect(parentUnpaid.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ va_reason: 'not_available' });
+    });
+
+    test.each([
+        ['paid', ctx => { ctx.fake.state.additionals[0].status = 'paid'; }, 'Tagihan ini sudah lunas. Terima kasih.'],
+        ['not_confirmed', ctx => { ctx.fake.state.additionals[0].status = 'cancelled'; }, 'Tagihan tambahan belum dikonfirmasi.'],
+        ['day_closed', ctx => { ctx.accountingGuard.mockRejectedValue(Object.assign(new Error('closed'), { code: 'SUNDAY_CLINIC_CLOSED' })); }, 'Silakan bayar di kasir.'],
+        ['covered_by_saldo', ctx => { ctx.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 160000 }]; }, 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.'],
+        ['below_minimum', ctx => { ctx.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 145000 }]; }, 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.']
+    ])('checkout of an additional bill that is %s is 409 with no order', async (_name, mutate, message) => {
+        const ctx = addSetup();
+        mutate(ctx);
+        await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'BILL_NOT_PAYABLE', status: 409, message });
+        expect(ctx.fake.state.orders).toHaveLength(0);
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+
+    test('checkout: gate closed -> 403, QRIS -> 400, unexpected guard error propagates with no order', async () => {
+        const closed = addSetup({ production: true, live: true });
+        await expect(closed.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'BILL_PAY_NOT_AVAILABLE', status: 403 });
+        const qris = addSetup({ methods: { ...BILL_METHODS, qris: { code: 'SP', type: 'qris', label: 'QRIS' } } });
+        await expect(qris.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'qris' }))
+            .rejects.toMatchObject({ code: 'INVALID_METHOD', status: 400 });
+        const broken = addSetup();
+        broken.accountingGuard.mockRejectedValue(Object.assign(new Error('schema'), { code: 'SUNDAY_CLINIC_CLOSING_SCHEMA_MISSING', status: 503 }));
+        await expect(broken.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'SUNDAY_CLINIC_CLOSING_SCHEMA_MISSING' });
+        expect(broken.fake.state.orders).toHaveLength(0);
+    });
+
+    test('creates the additional VA: snapshot, product detail, return url, expiry; the view shows it as open', async () => {
+        const ctx = addSetup();
+        ctx.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 50000 }];
+        const order = await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: '7', paymentMethod: 'va_mandiri' });
+
+        const ref = 'DPK-00000000-0000-4000-8000-000000000001';
+        const insert = ctx.fake.connection.query.mock.calls.find(([sql]) => /INSERT INTO payment_orders/.test(sql));
+        expect(insert[1].slice(0, 7)).toEqual([ref, ORDER_TYPE, 'tagihan_klinik', PATIENT.id, 100001, 'va_mandiri', 'sandbox']);
+        expect(insert[1][7]).toEqual(new Date(T0.getTime() + 180 * 60 * 1000));
+        expect(JSON.parse(insert[1][8])).toEqual({
+            kind: 'clinic_bill', billing_id: 77, additional_billing_id: 7, reference_number: REF, mr_id: 'DRD0042',
+            credit_idr: 100001, bill_total_idr: 150001, saldo_used_idr: 50000
+        });
+        expect(ctx.duitku.getPaymentFees).not.toHaveBeenCalled();
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({
+            orderRef: ref, amount: 100001, methodCode: 'M2', expiryMinutes: 180,
+            productDetails: `Tagihan tambahan ${REF}`,
+            returnUrl: `https://sisiwanita.id/bayar-estimasi.html?tagihan=DRD0042&tambahan=7&order=${encodeURIComponent(ref)}`
+        }));
+        expect(order).toMatchObject({ order_ref: ref, kind: 'clinic_bill', mr_id: 'DRD0042', amount_idr: 100001, credit_idr: 100001, category: 'tagihan', status: 'pending' });
+        expect(ctx.fake.state.events.map(e => e.event_type)).toEqual(['order_created']);
+
+        await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
+            .resolves.toMatchObject({ open_order: { order_ref: ref } });
+    });
+
+    test('the same additional checkout twice returns the same open order (another method too)', async () => {
+        const ctx = addSetup();
+        ctx.fake.state.liveBalances = [];
+        const first = await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
+        const second = await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: '7', paymentMethod: 'va_mandiri' });
+        expect(second.order_ref).toBe(first.order_ref);
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledTimes(1);
+        expect(ctx.fake.state.orders).toHaveLength(1);
+    });
+
+    test('an open main bill VA is never reused for an additional bill: 409 BILL_VA_OPEN', async () => {
+        const ctx = addSetup();
+        mainOpenOrder(ctx);
+        await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409, message: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.' });
+        expect(ctx.fake.state.orders).toHaveLength(1);
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+        expect(ctx.fake.state.log).toContain('rollback');
+    });
+
+    test('an open additional VA blocks the main bill checkout and another additional bill: 409 BILL_VA_OPEN', async () => {
+        const ctx = addSetup();
+        ctx.fake.state.additionals.push({ id: 8, parent_billing_id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, reference_number: 'DRD0042-T2', total: '80000', status: 'confirmed', paid_at: null });
+        await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
+        await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 8, paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409 });
+
+        const main = addSetup();
+        main.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '120000', status: 'confirmed', pending_changes: 0, created_at: T0 });
+        await main.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
+        await expect(main.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0050', paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409, message: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.' });
+        expect(main.fake.state.orders).toHaveLength(1);
+    });
+
+    test('a main bill VA of another visit blocks a main bill checkout; an open VA of the other gateway mode does not', async () => {
+        const ctx = addSetup();
+        ctx.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '120000', status: 'confirmed', pending_changes: 0, created_at: T0 });
+        mainOpenOrder(ctx);
+        await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0050', paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409 });
+        ctx.fake.state.orders[0].gateway_mode = 'live';
+        await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0050', paymentMethod: 'va_bni' }))
+            .resolves.toMatchObject({ mr_id: 'DRD0050', amount_idr: 120000 });
+    });
+
+    test('the main bill view and checkout ignore an additional order of the same mr', async () => {
+        const ctx = addSetup();
+        ctx.fake.state.billings[0].status = 'confirmed';
+        ctx.fake.state.orders.push({
+            id: 600, order_ref: 'DPK-ADD', order_type: ORDER_TYPE, product_code: 'tagihan_klinik', patient_id: PATIENT.id,
+            amount_idr: 150001, payment_method: 'va_bni', gateway_mode: 'sandbox', status: 'paid', paid_at: T0,
+            expires_at: new Date(T0.getTime() + 3600000), created_at: T0,
+            item_snapshot: JSON.stringify({ kind: 'clinic_bill', billing_id: 77, additional_billing_id: 7, reference_number: REF, mr_id: 'DRD0042', credit_idr: 150001, bill_total_idr: 150001, saldo_used_idr: 0 })
+        });
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ open_order: null, paid_order: null });
+        await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ paid_order: { order_ref: 'DPK-ADD' } });
+
+        ctx.fake.state.orders[0].status = 'pending';
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ open_order: null });
+        await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' }))
+            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409 });
     });
 });

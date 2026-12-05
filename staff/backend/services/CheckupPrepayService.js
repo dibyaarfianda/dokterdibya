@@ -44,7 +44,8 @@ const {
     BILL_EXPIRY_MINUTES,
     BILL_MIN_IDR,
     isClinicBillOrder,
-    clinicBillMrId
+    clinicBillMrId,
+    isSameClinicBill
 } = require('../constants/clinicBillPay');
 
 const ORDER_TYPE = 'checkup_prepay';
@@ -113,7 +114,9 @@ function createCheckupPrepayService({
     logger,
     env = null,
     clock = () => new Date(),
-    uuid = () => crypto.randomUUID()
+    uuid = () => crypto.randomUUID(),
+    // (executor, {additionalBillingId}) -> throws code SUNDAY_CLINIC_CLOSED when that visit day is closed.
+    assertAccountingDateOpen = null
 }) {
     // `methods` labels any order (also one paid with a method switched off later);
     // `enabledMethods()` is what a patient may pick now (DUITKU_DISABLED_METHODS).
@@ -464,8 +467,17 @@ function createCheckupPrepayService({
         pending_changes: 'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.',
         covered_by_saldo: 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.',
         below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
-        not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.'
+        not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
+        not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
+        day_closed: 'Silakan bayar di kasir.'
     };
+
+    const BILL_VA_OPEN_MESSAGE = 'Selesaikan dulu pembayaran VA tagihan sebelumnya.';
+
+    function accountingGuard() {
+        return assertAccountingDateOpen
+            || require('./SundayClinicClosingService').assertSundayClinicAccountingDateOpen;
+    }
 
     /** Live saldo the patient can spend now: live balances minus saldo held by an open withdrawal request. Plain reads. */
     async function usableLiveSaldo(patientId) {
@@ -502,6 +514,79 @@ function createCheckupPrepayService({
         return null;
     }
 
+    async function loadBillOrders(patientId) {
+        const [orderRows] = await db.query(
+            `SELECT * FROM payment_orders
+              WHERE patient_id = ? AND order_type = ? AND product_code = ?
+              ORDER BY created_at DESC LIMIT 50`,
+            [patientId, ORDER_TYPE, BILL_PRODUCT_CODE]
+        );
+        return orderRows || [];
+    }
+
+    /** Newest open (unexpired, current gateway mode) and newest paid order of one bill: (mr_id, additional id or null). */
+    function pickBillOrders(orderRows, mrId, additionalId, availability) {
+        const billOrders = (orderRows || []).filter(order => isSameClinicBill(order, mrId, additionalId));
+        const now = clock();
+        const open = billOrders.find(order => order.status === 'pending' && new Date(order.expires_at) > now
+            && (!availability.mode || order.gateway_mode === availability.mode));
+        const paid = billOrders.find(order => order.status === 'paid');
+        return { open, paid };
+    }
+
+    /**
+     * Inside the bill checkout transaction: lock the patient row, then allow one open bill VA per patient.
+     * An open bill order (this gateway mode) for the same bill is returned for reuse; one for any other
+     * bill (main or additional, any visit) is a 409, since both would spend the same saldo and the second
+     * auto lunas would fail. Otherwise the pending cap is checked and the new order inserted.
+     */
+    async function insertBillOrderLocked({ patient, availability, mrId, additionalId, orderRef, amountDue, paymentMethod, expiresAt, snapshot, rollbackLogLabel }) {
+        const now = clock();
+        const connection = await db.getConnection();
+        let reusable = null;
+        try {
+            await connection.beginTransaction();
+            // The patient row lock serializes two checkouts at once, so the cap and the reuse check cannot race.
+            const [patientRows] = await connection.query('SELECT id FROM patients WHERE id = ? FOR UPDATE', [patient.id]);
+            if (!patientRows || patientRows.length !== 1) {
+                throw new PremiumError('PATIENT_NOT_FOUND', 'Data pasien tidak ditemukan.', 404);
+            }
+            const [openOrders] = await connection.query(
+                `SELECT * FROM payment_orders
+                  WHERE patient_id = ? AND status = 'pending' AND expires_at > ?
+                  ORDER BY created_at DESC`,
+                [patient.id, now]
+            );
+            const openBillOrders = openOrders.filter(order => order.order_type === ORDER_TYPE
+                && isClinicBillOrder(order)
+                && order.gateway_mode === availability.mode);
+            // Same bill: returned as it is, whatever method or amount was asked, so a second VA is never created.
+            reusable = openBillOrders.find(order => isSameClinicBill(order, mrId, additionalId)) || null;
+            if (!reusable) {
+                if (openBillOrders.length) throw new PremiumError('BILL_VA_OPEN', BILL_VA_OPEN_MESSAGE, 409);
+                if (openOrders.length >= MAX_PENDING_ORDERS_PER_PATIENT) {
+                    throw new PremiumError('TOO_MANY_PENDING', 'Masih ada beberapa pembayaran yang belum selesai. Selesaikan atau tunggu sampai kedaluwarsa.', 429);
+                }
+                // Insert before calling Duitku so a callback can always find the order.
+                await connection.query(
+                    `INSERT INTO payment_orders
+                        (order_ref, order_type, product_code, patient_id, amount_idr, payment_method, gateway_mode, status, expires_at, item_snapshot)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+                    [orderRef, ORDER_TYPE, BILL_PRODUCT_CODE, patient.id, amountDue, paymentMethod, availability.mode, expiresAt, JSON.stringify(snapshot)]
+                );
+            }
+            await connection.commit();
+        } catch (error) {
+            try { await connection.rollback(); } catch (rollbackError) {
+                logger.error(rollbackLogLabel, { message: rollbackError.message });
+            }
+            throw error;
+        } finally {
+            connection.release();
+        }
+        return reusable;
+    }
+
     async function getBillForPatient(patientId, mrId) {
         const row = await findBillRow(patientId, mrId);
         const availability = await getBillPayAvailability(patientId);
@@ -512,17 +597,9 @@ function createCheckupPrepayService({
         const { total, saldoUsed, amountDue } = billAmounts(row, await usableLiveSaldo(patientId));
         const reason = billVaReason(row, availability, amountDue);
 
-        const [orderRows] = await db.query(
-            `SELECT * FROM payment_orders
-              WHERE patient_id = ? AND order_type = ? AND product_code = ?
-              ORDER BY created_at DESC LIMIT 50`,
-            [patientId, ORDER_TYPE, BILL_PRODUCT_CODE]
-        );
-        const billOrders = (orderRows || []).filter(order => isClinicBillOrder(order) && clinicBillMrId(order) === row.mr_id);
-        const now = clock();
-        const open = billOrders.find(order => order.status === 'pending' && new Date(order.expires_at) > now
-            && (!availability.mode || order.gateway_mode === availability.mode));
-        const paid = billOrders.find(order => order.status === 'paid');
+        const orderRows = await loadBillOrders(patientId);
+        // Main bill only: an additional bill order of the same visit belongs to that additional bill.
+        const { open, paid } = pickBillOrders(orderRows, row.mr_id, null, availability);
 
         return {
             mr_id: row.mr_id,
@@ -549,6 +626,7 @@ function createCheckupPrepayService({
      * VA for a confirmed bill: the patient pays bill total minus usable live saldo; the money lands as
      * saldo (category 'tagihan') and a later step marks the bill paid. No fee is added; fee_idr is left
      * to the callback. The pending cap is shared with packages and top-ups, counted under the patient row lock.
+     * One open bill VA per patient (insertBillOrderLocked): another bill's open VA is a 409 BILL_VA_OPEN.
      */
     async function createBillOrder({ patient, mrId, paymentMethod }) {
         const enabled = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
@@ -580,48 +658,10 @@ function createCheckupPrepayService({
             saldo_used_idr: saldoUsed
         };
 
-        const connection = await db.getConnection();
-        let reusable = null;
-        try {
-            await connection.beginTransaction();
-            // The patient row lock serializes two checkouts at once, so the cap and the reuse check cannot race.
-            const [patientRows] = await connection.query('SELECT id FROM patients WHERE id = ? FOR UPDATE', [patient.id]);
-            if (!patientRows || patientRows.length !== 1) {
-                throw new PremiumError('PATIENT_NOT_FOUND', 'Data pasien tidak ditemukan.', 404);
-            }
-            const [openOrders] = await connection.query(
-                `SELECT * FROM payment_orders
-                  WHERE patient_id = ? AND status = 'pending' AND expires_at > ?
-                  ORDER BY created_at DESC`,
-                [patient.id, now]
-            );
-            // One open VA per bill: an open bill order of this visit in this gateway mode is returned
-            // as it is, whatever method or amount was asked, so a second VA is never created.
-            reusable = openOrders.find(order => order.order_type === ORDER_TYPE
-                && isClinicBillOrder(order)
-                && clinicBillMrId(order) === row.mr_id
-                && order.gateway_mode === availability.mode) || null;
-            if (!reusable) {
-                if (openOrders.length >= MAX_PENDING_ORDERS_PER_PATIENT) {
-                    throw new PremiumError('TOO_MANY_PENDING', 'Masih ada beberapa pembayaran yang belum selesai. Selesaikan atau tunggu sampai kedaluwarsa.', 429);
-                }
-                // Insert before calling Duitku so a callback can always find the order.
-                await connection.query(
-                    `INSERT INTO payment_orders
-                        (order_ref, order_type, product_code, patient_id, amount_idr, payment_method, gateway_mode, status, expires_at, item_snapshot)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-                    [orderRef, ORDER_TYPE, BILL_PRODUCT_CODE, patient.id, amountDue, paymentMethod, availability.mode, expiresAt, JSON.stringify(snapshot)]
-                );
-            }
-            await connection.commit();
-        } catch (error) {
-            try { await connection.rollback(); } catch (rollbackError) {
-                logger.error('[CheckupPrepay] Bill order rollback failed', { message: rollbackError.message });
-            }
-            throw error;
-        } finally {
-            connection.release();
-        }
+        const reusable = await insertBillOrderLocked({
+            patient, availability, mrId: row.mr_id, additionalId: null, orderRef, amountDue, paymentMethod, expiresAt, snapshot,
+            rollbackLogLabel: '[CheckupPrepay] Bill order rollback failed'
+        });
         if (reusable) return toPublicOrder(reusable, methods);
 
         return submitGatewayOrder({
@@ -635,6 +675,168 @@ function createCheckupPrepayService({
             expiryMinutes: BILL_EXPIRY_MINUTES,
             refusedLogLabel: '[CheckupPrepay] Gateway refused bill order',
             eventDetail: { category: BILL_CATEGORY, product: BILL_PRODUCT_CODE, mr_id: row.mr_id, credit_idr: amountDue, gateway_mode: availability.mode }
+        });
+    }
+
+    function parseAdditionalId(value) {
+        const id = Number(value);
+        return Number.isInteger(id) && id > 0 ? id : null;
+    }
+
+    /** Confirmed/paid/cancelled additional bill of this patient and visit (drafts are hidden), with its main bill status. */
+    async function findAdditionalBillRow(patientId, mrId, additionalId) {
+        const id = parseAdditionalId(additionalId);
+        if (!id) throw new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
+        const [rows] = await db.query(
+            `SELECT ab.id, ab.parent_billing_id, ab.mr_id, ab.patient_id, ab.reference_number, ab.total, ab.status, ab.paid_at,
+                    b.status AS parent_status
+               FROM sunday_clinic_additional_billings ab
+               LEFT JOIN sunday_clinic_billings b ON b.id = ab.parent_billing_id
+              WHERE ab.id = ? AND ab.mr_id = ? AND ab.patient_id = ? AND ab.status IN ('confirmed', 'paid', 'cancelled')
+              LIMIT 1`,
+            [id, mrId, patientId]
+        );
+        if (!rows || !rows.length) throw new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
+        return { ...rows[0], id: Number(rows[0].id) };
+    }
+
+    /**
+     * True when the additional bill's visit day is closed (mark-paid would be refused, so the VA is hidden).
+     * `strict`: checkout lets any other guard error (closing schema missing, DB error) propagate so no order is
+     * made; the read view treats it as closed (logged) so the page still loads and sends the patient to the cashier.
+     */
+    async function isAdditionalDayClosed(additionalId, { strict }) {
+        try {
+            await accountingGuard()(db, { additionalBillingId: additionalId });
+            return false;
+        } catch (error) {
+            if (error && error.code === 'SUNDAY_CLINIC_CLOSED') return true;
+            if (strict) throw error;
+            logger.warn('[CheckupPrepay] Additional bill closing check failed; VA hidden', { additionalId, code: error && error.code, message: error && error.message });
+            return true;
+        }
+    }
+
+    /**
+     * Not-payable reason of an additional bill, in the order the patient should see it. The main bill must be
+     * paid (an additional bill only exists after that; anything else goes to the cashier as 'not_available').
+     * The closing check runs only when the bill could otherwise be paid.
+     */
+    async function additionalVaReason(row, availability, amountDue, { strict }) {
+        if (row.status === 'paid') return 'paid';
+        if (row.status !== 'confirmed') return 'not_confirmed';
+        if (await isAdditionalDayClosed(row.id, { strict })) return 'day_closed';
+        if (!availability.available || row.parent_status !== 'paid') return 'not_available';
+        if (amountDue <= 0) return 'covered_by_saldo';
+        if (amountDue < BILL_MIN_IDR) return 'below_minimum';
+        return null;
+    }
+
+    /**
+     * Amounts of an additional bill. Confirmed: preview like the main bill (ceil(total) − usable live saldo).
+     * Paid: saldo actually used comes from its ledger usage rows, nothing is due. Cancelled: nothing used or due.
+     */
+    async function additionalAmounts(row, patientId) {
+        const total = Math.ceil(Number(row.total) || 0);
+        if (row.status === 'paid') {
+            const usage = await ledger.getUsageForAdditionalBillings(db, [row.id]);
+            const entry = usage && usage.get(String(row.id));
+            return { total, saldoUsed: entry ? positiveIntegerOrZero(entry.used_idr) : 0, amountDue: 0 };
+        }
+        if (row.status !== 'confirmed') return { total, saldoUsed: 0, amountDue: 0 };
+        return billAmounts(row, await usableLiveSaldo(patientId));
+    }
+
+    async function getAdditionalBillForPatient(patientId, mrId, additionalId) {
+        const row = await findAdditionalBillRow(patientId, mrId, additionalId);
+        const availability = await getBillPayAvailability(patientId);
+        const [items] = await db.query(
+            'SELECT item_name, quantity, price, total FROM sunday_clinic_additional_billing_items WHERE additional_billing_id = ? ORDER BY id',
+            [row.id]
+        );
+        const { total, saldoUsed, amountDue } = await additionalAmounts(row, patientId);
+        const reason = await additionalVaReason(row, availability, amountDue, { strict: false });
+        const { open, paid } = pickBillOrders(await loadBillOrders(patientId), row.mr_id, row.id, availability);
+
+        return {
+            mr_id: row.mr_id,
+            additional_billing_id: row.id,
+            reference_number: row.reference_number,
+            status: row.status,
+            paid_at: row.status === 'paid' ? (row.paid_at || null) : null,
+            total_idr: total,
+            items: (items || []).map(item => ({
+                name: item.item_name,
+                quantity: Number(item.quantity) || 0,
+                price_idr: Math.ceil(Number(item.price) || 0),
+                total_idr: Math.ceil(Number(item.total) || 0)
+            })),
+            saldo_used_idr: saldoUsed,
+            amount_due_idr: amountDue,
+            va_allowed: reason === null,
+            va_reason: reason,
+            open_order: toPublicOrder(open, methods),
+            paid_order: toPublicOrder(paid, methods)
+        };
+    }
+
+    /**
+     * VA for a confirmed additional bill, same rules as createBillOrder (gate, VA only, no fee, minimum, 180 min,
+     * pending cap, one open bill VA per patient). The snapshot names the additional bill so the paid callback
+     * marks that bill, not the main one.
+     */
+    async function createAdditionalBillOrder({ patient, mrId, additionalId, paymentMethod }) {
+        const enabled = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        const method = enabled && enabled.type === 'va' ? enabled : null;
+        if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
+
+        const availability = await getBillPayAvailability(patient.id);
+        if (!availability.available) {
+            if (availability.reason === 'gateway_not_configured') {
+                throw new PremiumError('GATEWAY_NOT_CONFIGURED', 'Pembayaran belum tersedia. Silakan coba lagi nanti.', 503);
+            }
+            throw new PremiumError('BILL_PAY_NOT_AVAILABLE', BILL_NOT_PAYABLE_MESSAGES.not_available, 403);
+        }
+
+        const row = await findAdditionalBillRow(patient.id, mrId, additionalId);
+        const { total, saldoUsed, amountDue } = await additionalAmounts(row, patient.id);
+        const reason = await additionalVaReason(row, availability, amountDue, { strict: true });
+        if (reason) throw new PremiumError('BILL_NOT_PAYABLE', BILL_NOT_PAYABLE_MESSAGES[reason], 409);
+
+        const now = clock();
+        const orderRef = `${ORDER_PREFIX}${uuid()}`;
+        const expiresAt = new Date(now.getTime() + BILL_EXPIRY_MINUTES * MS_PER_MINUTE);
+        const snapshot = {
+            kind: 'clinic_bill',
+            billing_id: Number(row.parent_billing_id),
+            additional_billing_id: row.id,
+            reference_number: row.reference_number,
+            mr_id: row.mr_id,
+            credit_idr: amountDue,
+            bill_total_idr: total,
+            saldo_used_idr: saldoUsed
+        };
+
+        const reusable = await insertBillOrderLocked({
+            patient, availability, mrId: row.mr_id, additionalId: row.id, orderRef, amountDue, paymentMethod, expiresAt, snapshot,
+            rollbackLogLabel: '[CheckupPrepay] Additional bill order rollback failed'
+        });
+        if (reusable) return toPublicOrder(reusable, methods);
+
+        return submitGatewayOrder({
+            orderRef,
+            patient,
+            amount: amountDue,
+            method,
+            paymentMethod,
+            productDetails: `Tagihan tambahan ${row.reference_number}`,
+            returnUrl: `${portalOrigin()}/bayar-estimasi.html?tagihan=${encodeURIComponent(row.mr_id)}&tambahan=${row.id}&order=${encodeURIComponent(orderRef)}`,
+            expiryMinutes: BILL_EXPIRY_MINUTES,
+            refusedLogLabel: '[CheckupPrepay] Gateway refused additional bill order',
+            eventDetail: {
+                category: BILL_CATEGORY, product: BILL_PRODUCT_CODE, mr_id: row.mr_id, additional_billing_id: row.id,
+                credit_idr: amountDue, gateway_mode: availability.mode
+            }
         });
     }
 
@@ -703,6 +905,8 @@ function createCheckupPrepayService({
         getBillPayAvailability,
         getBillForPatient,
         createBillOrder,
+        getAdditionalBillForPatient,
+        createAdditionalBillOrder,
         getOrderForPatient,
         getStatus,
         paymentMethodList,
