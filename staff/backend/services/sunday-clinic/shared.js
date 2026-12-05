@@ -31,11 +31,9 @@ const createPatientNotification = patientNotifications.createPatientNotification
 const listActiveQueueReminderSettings = patientNotifications.listActiveQueueReminderSettings;
 const markQueueReminderTriggered = patientNotifications.markQueueReminderTriggered;
 
-const ADDITIONAL_BILLING_ADD_ONS = Object.freeze({
-    S02: { code: 'S02', name: 'Surat Keterangan SpOG', price: 20000 },
-    S03: { code: 'S03', name: 'Buku Ginekologi', price: 25000 },
-    S04: { code: 'S04', name: 'Buku Obstetri (Kehamilan)', price: 40000 }
-});
+// Surat/buku add-ons = active ADMINISTRATIF tindakan except the admin fee (S01);
+// name and price always come from the tindakan table.
+const ADDITIONAL_BILLING_ADMIN_FEE_CODE = 'S01';
 const ADDITIONAL_BILLING_PAYMENT_METHODS = new Set(['cash', 'debit', 'transfer']);
 const ADDITIONAL_BILLING_MAX_ITEMS = 50;
 const ADDITIONAL_BILLING_MAX_QUANTITY = 1000;
@@ -314,7 +312,17 @@ async function normalizeAdditionalBillingItems(connection, rawItems) {
             const code = typeof (rawItem.item_code || rawItem.code) === 'string'
                 ? (rawItem.item_code || rawItem.code).trim().toUpperCase()
                 : '';
-            const addOn = ADDITIONAL_BILLING_ADD_ONS[code];
+            const [[addOn]] = code && code !== ADDITIONAL_BILLING_ADMIN_FEE_CODE
+                ? await connection.query(
+                    `SELECT id, code, name, price
+                     FROM tindakan
+                     WHERE code = ?
+                       AND is_active = 1
+                       AND UPPER(COALESCE(category, '')) = 'ADMINISTRATIF'
+                     LIMIT 1`,
+                    [code]
+                )
+                : [[]];
             if (!addOn) {
                 throw createAdditionalBillingError('Item surat atau buku tidak tersedia untuk tagihan tambahan.');
             }
@@ -324,11 +332,12 @@ async function normalizeAdditionalBillingItems(connection, rawItems) {
                 item_code: addOn.code,
                 item_name: addOn.name,
                 quantity,
-                price: addOn.price,
-                total: addOn.price * quantity,
+                price: Number(addOn.price || 0),
+                total: Number(addOn.price || 0) * quantity,
                 item_data: {
                     source: 'additional-billing',
-                    catalog: 'additional-addon'
+                    catalog: 'additional-addon',
+                    tindakanId: addOn.id
                 }
             });
             continue;
@@ -918,7 +927,7 @@ module.exports = {
     createPatientNotification,
     listActiveQueueReminderSettings,
     markQueueReminderTriggered,
-    ADDITIONAL_BILLING_ADD_ONS,
+    ADDITIONAL_BILLING_ADMIN_FEE_CODE,
     ADDITIONAL_BILLING_PAYMENT_METHODS,
     ADDITIONAL_BILLING_MAX_ITEMS,
     ADDITIONAL_BILLING_MAX_QUANTITY,

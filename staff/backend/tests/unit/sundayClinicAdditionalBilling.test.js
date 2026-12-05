@@ -40,14 +40,14 @@ describe('Sunday Clinic additional billing implementation', () => {
         const route = readRepoFile('staff', 'backend', 'services', 'sunday-clinic', 'billing.js');
         const shared = readRepoFile('staff', 'backend', 'services', 'sunday-clinic', 'shared.js');
 
-        expect(shared).toContain("const ADDITIONAL_BILLING_ADD_ONS = Object.freeze");
-        expect(shared).toContain("S02: { code: 'S02', name: 'Surat Keterangan SpOG', price: 20000 }");
-        expect(shared).toContain("S03: { code: 'S03', name: 'Buku Ginekologi', price: 25000 }");
-        expect(shared).toContain("S04: { code: 'S04', name: 'Buku Obstetri (Kehamilan)', price: 40000 }");
+        // Surat/buku prices come from the active ADMINISTRATIF tindakan, never a hardcoded list.
+        expect(shared).not.toContain('ADDITIONAL_BILLING_ADD_ONS');
+        expect(shared).toContain("const ADDITIONAL_BILLING_ADMIN_FEE_CODE = 'S01';");
+        expect(shared).toContain("AND UPPER(COALESCE(category, '')) = 'ADMINISTRATIF'");
+        expect(shared).toContain('price: Number(addOn.price || 0),');
         const implementation = `${shared}\n${route}`;
         expect(implementation).toContain('WHERE id = ? AND is_active = 1');
         expect(implementation).toContain('const price = Number(obat.price || 0);');
-        expect(implementation).toContain('const addOn = ADDITIONAL_BILLING_ADD_ONS[code];');
     });
 
     test('records immutable audit history and deducts additional medicine stock with its own reference', () => {

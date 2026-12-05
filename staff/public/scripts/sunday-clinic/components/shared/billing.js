@@ -39,11 +39,40 @@ function formatDateTime(value) {
     });
 }
 
-const ADDITIONAL_BILLING_ADD_ONS = [
-    { code: 'S02', name: 'Surat Keterangan SpOG', price: 20000 },
-    { code: 'S03', name: 'Buku Ginekologi', price: 25000 },
-    { code: 'S04', name: 'Buku Obstetri (Kehamilan)', price: 40000 }
-];
+// Surat, buku and the admin fee come from the active ADMINISTRATIF tindakan,
+// so names and prices follow Kelola Tindakan. S01 (admin fee) is never an add-on.
+const ADMIN_FEE_CODE = 'S01';
+
+async function loadAdministratifCatalog() {
+    const token = window.getToken?.();
+    if (!token) return [];
+    const response = await fetch('/api/tindakan?category=ADMINISTRATIF&active=true', {
+        headers: { 'Authorization': `Bearer ${token}` },
+        cache: 'no-store'
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) {
+        throw new Error(result.message || 'Gagal memuat daftar biaya administratif.');
+    }
+    return (Array.isArray(result.data) ? result.data : [])
+        .filter(item => item.code)
+        .map(item => ({ code: String(item.code), name: item.name, price: Number(item.price || 0) }))
+        .sort((a, b) => (a.code === ADMIN_FEE_CODE ? -1 : b.code === ADMIN_FEE_CODE ? 1
+            : String(a.name).localeCompare(String(b.name), 'id')));
+}
+
+function getAdditionalBillingAddOns() {
+    return additionalBillingModalState?.addOnList || [];
+}
+
+function renderAdditionalBillingAddOnOptions() {
+    const select = document.getElementById('additional-billing-addon-select');
+    if (!select) return;
+    const addOns = getAdditionalBillingAddOns();
+    select.innerHTML = addOns.length
+        ? addOns.map(item => `<option value="${escapeHtml(item.code)}">${escapeHtml(item.name)} - ${formatRupiah(item.price)}</option>`).join('')
+        : '<option value="">Belum ada surat atau buku aktif</option>';
+}
 
 let additionalBillingModalState = null;
 let additionalBillingPaymentState = null;
@@ -200,7 +229,7 @@ async function submitBillingCancellation() {
 
 function getAdditionalBillingItemMeta(item) {
     if (item.item_type === 'admin') {
-        const addOn = ADDITIONAL_BILLING_ADD_ONS.find(entry => entry.code === item.item_code);
+        const addOn = getAdditionalBillingAddOns().find(entry => entry.code === item.item_code);
         return {
             name: addOn?.name || item.item_name || 'Item administratif',
             price: Number(addOn?.price ?? item.price ?? 0)
@@ -408,9 +437,7 @@ function ensureAdditionalBillingEditorModal() {
                             <div id="additional-billing-addon-fields" style="display:none;">
                                 <div class="form-group">
                                     <label for="additional-billing-addon-select">Surat / Buku</label>
-                                    <select id="additional-billing-addon-select" class="form-control">
-                                        ${ADDITIONAL_BILLING_ADD_ONS.map(item => `<option value="${item.code}">${escapeHtml(item.name)} - ${formatRupiah(item.price)}</option>`).join('')}
-                                    </select>
+                                    <select id="additional-billing-addon-select" class="form-control"></select>
                                 </div>
                             </div>
                             <div class="table-responsive mt-3">
@@ -498,7 +525,7 @@ function ensureAdditionalBillingEditorModal() {
             });
         } else {
             const code = document.getElementById('additional-billing-addon-select')?.value || '';
-            const addOn = ADDITIONAL_BILLING_ADD_ONS.find(item => item.code === code);
+            const addOn = getAdditionalBillingAddOns().find(item => item.code === code);
             if (!addOn) {
                 setAdditionalBillingModalError('Pilih surat atau buku terlebih dahulu.');
                 return;
@@ -593,7 +620,8 @@ async function openAdditionalBillingEditor(billing = null) {
             latinSig: item.item_data?.latinSig || item.item_data?.latin_sig || ''
         })),
         obatList: [],
-        tindakanList: []
+        tindakanList: [],
+        addOnList: []
     };
 
     document.getElementById('additionalBillingModalTitle').innerHTML = billing
@@ -604,6 +632,7 @@ async function openAdditionalBillingEditor(billing = null) {
     document.getElementById('additional-billing-item-type').value = 'obat';
     toggleAdditionalBillingPicker();
     setAdditionalBillingModalError('');
+    renderAdditionalBillingAddOnOptions();
     renderAdditionalBillingModalItems();
     showModal(modal);
 
@@ -627,8 +656,14 @@ async function openAdditionalBillingEditor(billing = null) {
             throw new Error(tindakanResult.message || 'Gagal memuat daftar pelayanan.');
         }
         additionalBillingModalState.obatList = Array.isArray(obatResult.data) ? obatResult.data : [];
-        additionalBillingModalState.tindakanList = (Array.isArray(tindakanResult.data) ? tindakanResult.data : [])
+        const tindakanRows = Array.isArray(tindakanResult.data) ? tindakanResult.data : [];
+        additionalBillingModalState.tindakanList = tindakanRows
             .filter(item => String(item.category || '').trim().toUpperCase() !== 'ADMINISTRATIF');
+        additionalBillingModalState.addOnList = tindakanRows
+            .filter(item => String(item.category || '').trim().toUpperCase() === 'ADMINISTRATIF'
+                && item.code && String(item.code) !== ADMIN_FEE_CODE)
+            .map(item => ({ code: String(item.code), name: item.name, price: Number(item.price || 0) }));
+        renderAdditionalBillingAddOnOptions();
         renderAdditionalBillingObatOptions();
         renderAdditionalBillingTindakanOptions();
         renderAdditionalBillingModalItems();
@@ -1986,18 +2021,27 @@ export default {
                 </div>`;
         }
 
-        // Check which admin items are already in billing
+        // Admin items (admin fee, surat, buku) follow the active ADMINISTRATIF tindakan.
+        let adminItems = [];
+        let adminCatalogError = '';
+        try {
+            adminItems = await loadAdministratifCatalog();
+        } catch (error) {
+            console.error('[Billing] Failed to load administratif catalog:', error);
+            adminCatalogError = error.message || 'Gagal memuat daftar biaya administratif.';
+        }
+        const catalogCodes = new Set(adminItems.map(item => item.code));
+        // An item already on the bill whose tindakan is now inactive stays visible, so it can be unticked.
+        items
+            .filter(item => item.item_type === 'tindakan' && item.item_code && !catalogCodes.has(item.item_code)
+                && (/^S0[1-4]$/.test(item.item_code) || item.item_data?.category === 'ADMINISTRATIF'))
+            .forEach(item => {
+                catalogCodes.add(item.item_code);
+                adminItems.push({ code: item.item_code, name: item.item_name, price: Number(item.price || 0) });
+            });
         const existingAdminCodes = items
-            .filter(item => item.item_type === 'tindakan' && item.item_code && item.item_code.startsWith('S0'))
+            .filter(item => item.item_type === 'tindakan' && item.item_code && catalogCodes.has(item.item_code))
             .map(item => item.item_code);
-
-        // Admin items with their codes and prices
-        const adminItems = [
-            { code: 'S01', name: 'Biaya Admin', price: 5000 },
-            { code: 'S03', name: 'Buku Ginekologi', price: 25000 },
-            { code: 'S04', name: 'Buku Obstetri (Kehamilan)', price: 40000 },
-            { code: 'S02', name: 'Surat Keterangan SpOG', price: 20000 }
-        ];
 
         const adminCheckboxesHtml = adminItems.map(item => {
             const isChecked = existingAdminCodes.includes(item.code);
@@ -2034,6 +2078,7 @@ export default {
                         <div class="row sc-billing-admin-grid">
                             ${adminCheckboxesHtml}
                         </div>
+                        ${adminCatalogError ? `<small class="text-danger d-block mb-1"><i class="fas fa-exclamation-triangle mr-1"></i>${escapeHtml(adminCatalogError)} Muat ulang halaman.</small>` : ''}
                         ${status === 'confirmed' && hasPendingPayment ? '<small class="text-warning"><i class="fas fa-lock mr-1"></i>Ada pembayaran online pending. Batalkan link pembayaran terlebih dahulu sebelum mengubah tagihan.</small>' : ''}
                         ${status === 'confirmed' && !hasPendingPayment ? '<small class="text-info"><i class="fas fa-edit mr-1"></i>Tagihan sudah dikonfirmasi. Perubahan akan dicatat di riwayat.</small>' : ''}
                         ${status === 'paid' ? '<small class="text-muted"><i class="fas fa-lock mr-1"></i>Tagihan sudah dibayar.</small>' : ''}

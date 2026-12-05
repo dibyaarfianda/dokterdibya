@@ -38,7 +38,7 @@ describe('Sunday Clinic billing audit implementation', () => {
         expect(billingJs).toContain('btn-billing-audit-history');
     });
 
-    test('billing UI uses current Sunday Clinic book item labels and prices', () => {
+    test('billing UI reads admin, surat and buku items from the tindakan catalog', () => {
         const billingJs = readRepoFile(
             'staff',
             'public',
@@ -50,10 +50,10 @@ describe('Sunday Clinic billing audit implementation', () => {
         );
         const sundayClinicMain = readRepoFile('staff', 'public', 'scripts', 'sunday-clinic', 'main.js');
 
-        expect(billingJs).toContain("{ code: 'S03', name: 'Buku Ginekologi', price: 25000 }");
-        expect(billingJs).toContain("{ code: 'S04', name: 'Buku Obstetri (Kehamilan)', price: 40000 }");
-        expect(billingJs).not.toContain('Buku Kontrol');
-        expect(billingJs).not.toContain('Buku Panduan Lengkap & ANC');
+        // Admin fee, surat and buku labels/prices follow the active ADMINISTRATIF tindakan.
+        expect(billingJs).toContain("fetch('/api/tindakan?category=ADMINISTRATIF&active=true'");
+        expect(billingJs).not.toMatch(/name: 'Buku [^']+', price: \d+/);
+        expect(billingJs).not.toContain("{ code: 'S01', name: 'Biaya Admin', price: 5000 }");
         expect(sundayClinicMain).toContain('window.STAFF_CACHE_VERSION');
         expect(sundayClinicMain).toContain('import(path + cacheBuster)');
     });
