@@ -489,12 +489,31 @@ describe('ClinicBillAutoPay.handlePaidOrder for an additional bill', () => {
         }]);
     });
 
-    test('ALREADY_PAID after the VA landed (cashier used the saldo): no alert', async () => {
+    test('ALREADY_PAID after the VA landed, paid from saldo (cashier used the VA money): no alert', async () => {
         const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan tambahan sudah dibayar.' } };
-        const cashierAfter = { billPaidAt: '2026-12-05T08:30:02+07:00', orderPaidAt: '2026-12-05T08:30:00+07:00' };
+        const cashierAfter = { billPaidAt: '2026-12-05T08:30:02+07:00', orderPaidAt: '2026-12-05T08:30:00+07:00', paymentMethod: 'saldo' };
         const { autoPay, realtime } = additionalSetup({ results: [alreadyPaid], paidTimes: cashierAfter });
         await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
         expect(failedAlerts(realtime)).toEqual([]);
+    });
+
+    test.each(['cash', 'debit', 'transfer', null])(
+        'ALREADY_PAID after the VA landed but paid by %s (saldo untouched): already_paid alert', async paymentMethod => {
+            const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan tambahan sudah dibayar.' } };
+            const cashierAfter = { billPaidAt: '2026-12-05T08:30:02+07:00', orderPaidAt: '2026-12-05T08:30:00+07:00', paymentMethod };
+            const { autoPay, realtime } = additionalSetup({ results: [alreadyPaid], paidTimes: cashierAfter });
+            await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
+            expect(failedAlerts(realtime)).toEqual([expect.objectContaining({
+                kind: 'already_paid',
+                reason: 'Tagihan tambahan ADD-DRD1700-01: Rp150.000 masuk saldo pasien. Tawarkan pencairan saldo.'
+            })]);
+        });
+
+    test('main path logs carry no additional_billing_id key', async () => {
+        const short = { status: 409, code: 'SALDO_SHORT', body: { success: false, message: 'x' } };
+        const { autoPay, logger } = setup({ results: [short] });
+        await autoPay.handlePaidOrder(billOrder());
+        for (const [, meta] of logger.warn.mock.calls) expect(meta).not.toHaveProperty('additional_billing_id');
     });
 
     test('a core error after the commit (additional bill paid) is paid with no alert', async () => {

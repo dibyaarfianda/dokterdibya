@@ -63,14 +63,18 @@ async function defaultReadAdditionalStatus(additionalId) {
     return rows && rows[0] ? rows[0].status : null;
 }
 
-/** Paid times of the additional bill and of this VA order; either is null when unknown. */
+/**
+ * Paid times and payment method of the additional bill, and paid time of this VA order; each is
+ * null when unknown. payment_method is 'cash' | 'debit' | 'transfer' | 'saldo'.
+ */
 async function defaultReadAdditionalPaidTimes(additionalId, orderRef) {
     const db = require('../db');
-    const [bills] = await db.query('SELECT paid_at FROM sunday_clinic_additional_billings WHERE id = ? LIMIT 1', [additionalId]);
+    const [bills] = await db.query('SELECT paid_at, payment_method FROM sunday_clinic_additional_billings WHERE id = ? LIMIT 1', [additionalId]);
     const [orders] = await db.query('SELECT paid_at FROM payment_orders WHERE order_ref = ? LIMIT 1', [orderRef]);
     return {
         billPaidAt: bills && bills[0] ? bills[0].paid_at || null : null,
-        orderPaidAt: orders && orders[0] ? orders[0].paid_at || null : null
+        orderPaidAt: orders && orders[0] ? orders[0].paid_at || null : null,
+        paymentMethod: bills && bills[0] ? bills[0].payment_method || null : null
     };
 }
 
@@ -182,7 +186,7 @@ function createClinicBillAutoPay({
             logger.error('[clinic-bill-autopay] auto-lunas threw', {
                 order_ref: orderRef,
                 mr_id: mrId,
-                additional_billing_id: additionalId || undefined,
+                ...(additionalId ? { additional_billing_id: additionalId } : {}),
                 stage: error && error.autoPayStage === 'guard' ? 'guard' : 'core',
                 error: error && error.message
             });
@@ -204,7 +208,7 @@ function createClinicBillAutoPay({
         }
 
         if (result && result.status === 200) {
-            logger.info('[clinic-bill-autopay] bill marked paid from VA', { order_ref: orderRef, mr_id: mrId, additional_billing_id: additionalId || undefined });
+            logger.info('[clinic-bill-autopay] bill marked paid from VA', { order_ref: orderRef, mr_id: mrId, ...(additionalId ? { additional_billing_id: additionalId } : {}) });
             broadcastBillingUpdated(mrId, target.action);
             return { outcome: 'paid' };
         }
@@ -213,7 +217,7 @@ function createClinicBillAutoPay({
             return handleAlreadyPaid(order, mrId, orderRef, code, target);
         }
         const reason = result && result.body && result.body.message;
-        logger.warn('[clinic-bill-autopay] bill not marked paid', { order_ref: orderRef, mr_id: mrId, additional_billing_id: additionalId || undefined, code, reason });
+        logger.warn('[clinic-bill-autopay] bill not marked paid', { order_ref: orderRef, mr_id: mrId, ...(additionalId ? { additional_billing_id: additionalId } : {}), code, reason });
         alertFailed(mrId, orderRef, target.describe(reason));
         return code ? { outcome: 'failed', code } : { outcome: 'failed' };
     }
@@ -232,6 +236,8 @@ function createClinicBillAutoPay({
             markPaid: () => markMainBillingPaid(args),
             readStatus: () => readBillStatus(mrId),
             readPaidTimes: () => readPaidTimes(mrId, orderRef),
+            // Cashier mark-paid of a main bill always spends all live saldo, VA money included.
+            paidByVa: times => billPaidByVa(times.billPaidAt, times.orderPaidAt),
             describe: reason => reason
         };
     }
@@ -254,6 +260,9 @@ function createClinicBillAutoPay({
             markPaid: () => markAdditionalBillingPaid(args),
             readStatus: () => readAdditionalStatus(additionalId),
             readPaidTimes: () => readAdditionalPaidTimes(additionalId, order.order_ref),
+            // An additional bill paid by cash/debit/transfer never touches saldo, so the VA money
+            // was used only when the cashier paid it from saldo after the VA landed.
+            paidByVa: times => times.paymentMethod === 'saldo' && billPaidByVa(times.billPaidAt, times.orderPaidAt),
             describe: reason => `Tagihan tambahan ${reference}: ${reason || DEFAULT_FAILED_REASON}`
         };
     }
@@ -274,7 +283,7 @@ function createClinicBillAutoPay({
             logger.warn('[clinic-bill-autopay] paid times re-read failed', { mr_id: mrId, error: error && error.message });
         }
         const known = Boolean(times && times.billPaidAt && times.orderPaidAt);
-        if (known && billPaidByVa(times.billPaidAt, times.orderPaidAt)) {
+        if (known && target.paidByVa(times)) {
             logger.info('[clinic-bill-autopay] bill lunas after the VA money landed, saldo already used', { order_ref: orderRef, mr_id: mrId });
             return { outcome: 'skipped', code };
         }
