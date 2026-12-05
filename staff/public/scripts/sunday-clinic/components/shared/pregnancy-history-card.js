@@ -359,8 +359,12 @@ const PregnancyHistoryCard = {
     },
 
     patientIdOf(state) {
-        const record = (state && state.recordData && state.recordData.record) || {};
-        return record.patientId || record.patient_id || null;
+        // stateManager.loadRecord stores recordData flat ({...record, anamnesa, ...}); keep the
+        // nested `record` form as a fallback for callers that pass the raw API payload.
+        const data = (state && state.recordData) || {};
+        const record = data.record || {};
+        const patient = (state && state.patientData) || {};
+        return data.patientId || data.patient_id || record.patientId || record.patient_id || patient.id || null;
     },
 
     mrIdOf(state) {

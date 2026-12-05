@@ -439,7 +439,7 @@ body.patient-tool-shell #home-bottom-nav .nav-item.active { background: transpar
 body.patient-tool-shell #home-bottom-nav .nav-item:active { background: var(--text-primary) !important; color: #ffffff !important; }
 body.patient-tool-shell #home-bottom-nav .nav-item:not(.active) i { color: #5a5a5a !important; }
 body.patient-tool-shell #home-bottom-nav .nav-item:active i { color: #ffffff !important; }
-body.patient-tool-shell #home-bottom-nav .nav-item i { font-size: 12px !important; color: inherit; }
+body.patient-tool-shell #home-bottom-nav .nav-item i { font-size: 16px !important; color: inherit; }
 body.patient-tool-shell #home-bottom-nav .nav-badge { top: 2px !important; right: 10px !important; min-width: 12px !important; height: 12px !important; border-radius: 6px !important; font-size: 7px !important; padding: 0 3px !important; }
 body.patient-tool-shell #home-bottom-nav .application-new-badge {
     display: grid !important;
@@ -889,7 +889,7 @@ body.header-animated.patient-tool-shell .hero-card .today-row { animation: shell
     body.patient-tool-shell .primary-action,
     body.patient-tool-shell .ghost-action { font-size: 10px !important; }
     body.patient-tool-shell #home-bottom-nav .nav-item { font-size: 6.75px !important; }
-    body.patient-tool-shell #home-bottom-nav .nav-item i { font-size: 10px !important; }
+    body.patient-tool-shell #home-bottom-nav .nav-item i { font-size: 14px !important; }
     body.patient-tool-shell #home-bottom-nav .nav-badge { min-width: 11px !important; height: 11px !important; font-size: 5.8px !important; }
     body.patient-tool-shell .today-row { grid-template-columns: 1fr auto !important; align-items: end !important; }
     body.patient-tool-shell .section-note { display: none !important; }

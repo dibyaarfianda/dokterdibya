@@ -63,3 +63,9 @@ test('totals without gravida fall back to the per-visit logic', () => {
     const h = holder('P000000001', { gravida: 0 });
     expect(load(h)(visitState)).toBe('G2 P1001 30+6 T/H\nBekas SC');
 });
+
+test('totals apply with the live (flat) state shape from stateManager', () => {
+    const live = { recordData: { patientId: 'P000000001', anamnesa: visitState.recordData.anamnesa, usg: {} } };
+    expect(load(holder('P000000001'))(live)).toBe('G5 P2112 30+6 T/H\nBekas SC 2x');
+    expect(load(holder('P000000999'))(live)).toBe('G2 P1001 30+6 T/H\nBekas SC');
+});

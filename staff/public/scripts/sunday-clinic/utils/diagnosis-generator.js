@@ -15,8 +15,11 @@
 function pregnancyTotalsFor(state) {
     const holder = (typeof window !== 'undefined' && window.__pregnancyHistoryTotals) || null;
     if (!holder || !holder.totals) return null;
-    const record = (state && state.recordData && state.recordData.record) || {};
-    const patientId = record.patientId || record.patient_id || null;
+    // stateManager stores recordData flat; the nested `record` form is a fallback.
+    const data = (state && state.recordData) || {};
+    const record = data.record || {};
+    const patient = (state && state.patientData) || {};
+    const patientId = data.patientId || data.patient_id || record.patientId || record.patient_id || patient.id || null;
     if (!patientId || String(holder.patient_id) !== String(patientId)) return null;
     return parseInt(holder.totals.gravida) > 0 ? holder : null;
 }

@@ -34,6 +34,32 @@ const externalOnly = { id: 3, sequence: 1, source: 'external', status: 'ended', 
 const ok = data => ({ ok: true, status: 200, json: async () => ({ success: true, data }) });
 const state = { currentMrId: 'DRD0005', recordData: { record: { patientId: 'P000000001' } } };
 
+// The live page: stateManager.loadRecord stores recordData FLAT ({...record, anamnesa, ...}), no `record` key.
+const liveState = {
+    currentMrId: 'DRD1727',
+    recordData: { mrId: 'DRD1727', patientId: 'P2026510', mr_category: 'obstetri', anamnesa: {} },
+    patientData: { id: 'P2026510' }
+};
+
+test('patient and visit ids are read from the live (flat) state shape', () => {
+    const { Card } = context();
+    expect(Card.patientIdOf(liveState)).toBe('P2026510');
+    expect(Card.mrIdOf(liveState)).toBe('DRD1727');
+    expect(Card.patientIdOf({ recordData: { patient_id: 'P1' } })).toBe('P1');
+    expect(Card.patientIdOf({ recordData: {}, patientData: { id: 'P2' } })).toBe('P2');
+    expect(Card.patientIdOf({})).toBeNull();
+});
+
+test('resolve runs after save with the live (flat) state shape', async () => {
+    const { ctx, Card } = context();
+    ctx.fetch
+        .mockResolvedValueOnce(ok({ action: 'start', pregnancy: { id: 9 } }))
+        .mockResolvedValueOnce(ok({ pregnancies: [], totals: {}, riwayat_persalinan: [] }));
+    await expect(Card.runAfterSave(liveState)).resolves.toBe('start');
+    expect(ctx.fetch.mock.calls[0][0]).toContain('/api/pregnancies/patient/P2026510/resolve');
+    expect(JSON.parse(ctx.fetch.mock.calls[0][1].body)).toEqual({ mr_id: 'DRD1727' });
+});
+
 test('rows escape hostile indication and show labels and badges', () => {
     const { Card } = context();
     const html = Card.render(state, [clinicPregnancy, ongoing]);

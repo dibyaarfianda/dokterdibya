@@ -1,0 +1,224 @@
+/* Pregnancy tracker cards, shared by patient-menu.html (home) and pregnancy-tracker.html.
+   Markup: /scripts/pregnancy-tracker-view.js. Everything is scoped to .pt-view. */
+
+.pt-view .pt-cards { display: grid; gap: 10px; }
+
+/* Panel look on pages without the tool shell (home); the tool shell's .tool-panel matches it. */
+.pt-view .pt-panel {
+    border: 1px solid var(--line);
+    border-radius: var(--radius, 18px);
+    background: var(--surface, rgba(255,255,255,0.88));
+    box-shadow: var(--shadow-soft, 0 1px 2px rgba(17,17,17,0.05));
+    padding: 14px;
+    color: var(--ink);
+}
+
+.pt-view .pregnancy-ring-card {
+    display: grid;
+    grid-template-columns: minmax(210px, 280px) 1fr;
+    gap: 22px;
+    align-items: center;
+    background: rgba(255,255,255,0.86) !important;
+    overflow: hidden;
+}
+.pt-view .ring-wrap { position: relative; width: 100%; aspect-ratio: 1 / 1; max-width: 260px; margin: 0 auto; }
+.pt-view .ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.pt-view .ring-track { fill: none; stroke: var(--line); stroke-width: 10; }
+.pt-view .ring-progress {
+    fill: none;
+    stroke: var(--green);
+    stroke-width: 10;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pt-view .ring-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+}
+.pt-view .week-kicker { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 800; color: var(--muted); }
+.pt-view .week-big {
+    font-family: var(--display);
+    font-size: clamp(68px, 19vw, 104px);
+    line-height: 0.95;
+    letter-spacing: -0.06em;
+    font-weight: 800;
+    color: var(--ink);
+    margin: 3px 0 5px;
+}
+.pt-view .week-sub { font-size: 12px; color: var(--muted); font-weight: 700; }
+.pt-view .ring-info .info-kicker {
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    font-weight: 800;
+    color: var(--green);
+    margin-bottom: 8px;
+}
+.pt-view .ring-info h3 {
+    font-family: var(--display) !important;
+    font-size: clamp(23px, 6vw, 34px) !important;
+    line-height: 1.05 !important;
+    letter-spacing: -0.04em !important;
+    color: var(--ink) !important;
+    margin: 0 0 9px !important;
+}
+.pt-view .info-len {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(255,255,255,0.66);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 800;
+    padding: 7px 10px;
+    margin-bottom: 12px;
+}
+.pt-view .dev-list { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; }
+.pt-view .dev-list li { display: flex; gap: 9px; align-items: flex-start; color: var(--ink-soft); font-size: 12px; line-height: 1.45; }
+.pt-view .dev-list i { color: var(--green); font-size: 12px; margin-top: 3px; flex: 0 0 auto; }
+
+.pt-view .pregnancy-stats-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.pt-view .stat-tile { min-height: 116px; display: flex; flex-direction: column; justify-content: space-between; }
+.pt-view .stat-kicker,
+.pt-view .panel-kicker { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 800; }
+.pt-view .stat-value {
+    font-family: var(--display);
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    color: var(--ink);
+    font-size: clamp(21px, 6vw, 30px);
+    line-height: 1.05;
+    margin: 8px 0 5px;
+}
+.pt-view .stat-sub { color: var(--muted); font-size: 11px; line-height: 1.35; }
+
+.pt-view .info-block h3 {
+    font-family: var(--display) !important;
+    font-size: 19px !important;
+    letter-spacing: -0.03em !important;
+    line-height: 1.12 !important;
+    color: var(--ink) !important;
+    margin: 5px 0 8px !important;
+}
+.pt-view .info-block p { color: var(--muted) !important; font-size: 12px !important; line-height: 1.5 !important; margin: 0 !important; }
+.pt-view .cta-row { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+
+@media (max-width: 720px) {
+    .pt-view .pregnancy-ring-card { grid-template-columns: 1fr; gap: 12px; }
+    .pt-view .ring-info { text-align: center; }
+    .pt-view .dev-list li { text-align: left; }
+}
+
+/* Latest USG photos */
+.pt-view .pt-usg-card[hidden] { display: none !important; }
+.pt-view .pt-usg-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.pt-view .pt-usg-more {
+    border: 1px solid var(--line);
+    background: rgba(255,255,255,0.75);
+    color: var(--ink);
+    border-radius: 999px;
+    padding: 6px 11px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+.pt-view .pt-usg-more i { font-size: 9px; }
+.pt-view .pt-usg-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.pt-view .pt-usg-grid.is-single { grid-template-columns: 1fr; }
+.pt-view .pt-usg-item {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    padding: 0;
+    border: 0;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #111;
+    cursor: pointer;
+}
+.pt-view .pt-usg-grid.is-single .pt-usg-item { aspect-ratio: 16 / 9; }
+.pt-view .pt-usg-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pt-view .pt-usg-item.is-broken img { visibility: hidden; }
+.pt-view .pt-usg-date {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 18px 9px 7px;
+    background: linear-gradient(to top, rgba(0,0,0,0.62), rgba(0,0,0,0));
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    text-align: left;
+}
+.pt-view .pt-usg-new {
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    background: var(--green);
+    color: #fff;
+    border-radius: 999px;
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 800;
+}
+
+/* Android PWA / phones: compact so the cards fit the screen without long scrolling. */
+@media (max-width: 520px) {
+    .pt-view .pt-cards { gap: 8px; }
+    .pt-view .pt-panel { padding: 12px; }
+    .pt-view .pregnancy-ring-card {
+        grid-template-columns: 112px 1fr;
+        grid-template-rows: auto auto auto auto;
+        column-gap: 14px;
+        row-gap: 0;
+        align-items: center;
+    }
+    .pt-view .ring-info { display: contents; text-align: left; }
+    .pt-view .ring-wrap { max-width: 112px; grid-column: 1; grid-row: 1 / span 3; margin: 0; }
+    .pt-view .ring-info .info-kicker { grid-column: 2; grid-row: 1; align-self: end; }
+    .pt-view .ring-info h3 { grid-column: 2; grid-row: 2; }
+    .pt-view .info-len { grid-column: 2; grid-row: 3; justify-self: start; align-self: start; }
+    .pt-view .dev-list { grid-row: 4; margin-top: 12px !important; }
+    .pt-view .ring-track,
+    .pt-view .ring-progress { stroke-width: 12; }
+    .pt-view .week-kicker { font-size: 8px; letter-spacing: 0.12em; }
+    .pt-view .week-big { font-size: 44px; margin: 1px 0 2px; }
+    .pt-view .week-sub { font-size: 10px; }
+    .pt-view .ring-info .info-kicker { font-size: 9px; margin-bottom: 4px; }
+    .pt-view .ring-info h3 { font-size: 19px !important; margin-bottom: 7px !important; }
+    .pt-view .info-len { font-size: 10px; padding: 5px 8px; margin-bottom: 0; }
+    .pt-view .dev-list { grid-column: 1 / -1; gap: 6px; }
+    .pt-view .dev-list li { font-size: 11.5px; line-height: 1.4; }
+
+    .pt-view .pregnancy-stats-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .pt-view .stat-tile { min-height: 0; padding: 10px 9px; }
+    .pt-view .stat-kicker { font-size: 8px; letter-spacing: 0.06em; line-height: 1.25; }
+    .pt-view .stat-value { font-size: 17px; margin: 6px 0 3px; white-space: nowrap; }
+    .pt-view .stat-sub { font-size: 9.5px; line-height: 1.3; }
+
+    .pt-view .info-block h3 { font-size: 17px !important; }
+    .pt-view .cta-row { gap: 7px; margin-top: 12px; }
+    .pt-view .cta-row .primary-action { flex: 1 1 100%; justify-content: center; }
+    .pt-view .cta-row .ghost-action { flex: 1 1 calc(50% - 4px); justify-content: center; padding: 10px 8px; }
+}
+
+/* Small Android phones (360 px and below) */
+@media (max-width: 380px) {
+    .pt-view .pregnancy-ring-card { grid-template-columns: 96px 1fr; }
+    .pt-view .ring-wrap { max-width: 96px; }
+    .pt-view .week-big { font-size: 38px; }
+    .pt-view .stat-value { font-size: 15px; }
+}
