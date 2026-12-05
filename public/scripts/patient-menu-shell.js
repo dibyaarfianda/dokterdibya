@@ -1946,14 +1946,44 @@ import { createPatientExitController } from './patient-shell/exit-controller.js?
                 const data = result.data;
                 big.textContent = (data.weeksPregnant || 0) + 'w ' + (data.daysExtra || 0) + 'd';
                 desc.textContent = 'HPL ' + (data.eddFormatted || '-') + ' • ' + (typeof data.daysUntilEdd === 'number' ? data.daysUntilEdd + ' hari lagi' : 'pantau berkala');
+                await renderPregnancyHomeCards(data);
             } catch (error) {
                 big.textContent = '-';
                 desc.textContent = 'Tracker belum dapat dimuat saat ini.';
             }
         }
 
+        // Full tracker above The Portal (same cards as pregnancy-tracker.html). On failure the small
+        // tracker panel stays as the fallback.
+        async function renderPregnancyHomeCards(data) {
+            const section = document.getElementById('pregnancy-home-section');
+            if (!section || document.body.classList.contains('has-birth-congrats')) return;
+            try {
+                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261205hamil1');
+                section.innerHTML = view.renderTrackerCards(view.normalizeTrackerData(data), {
+                    linkAttrs: href => 'data-shell-action="go" data-shell-href="' + escapeHtml(href) + '"'
+                });
+                section.hidden = false;
+                document.body.classList.add('pregnancy-home-rich');
+                requestAnimationFrame(updateHomeActionGap);
+            } catch (error) {
+                console.error('[Home] Pregnancy tracker cards failed:', error);
+                clearPregnancyHomeCards();
+            }
+        }
+
+        function clearPregnancyHomeCards() {
+            const section = document.getElementById('pregnancy-home-section');
+            if (section) {
+                section.hidden = true;
+                section.innerHTML = '';
+            }
+            document.body.classList.remove('pregnancy-home-rich');
+        }
+
         function hidePregnancyTrackerHome() {
             document.body.classList.add('has-birth-congrats');
+            clearPregnancyHomeCards();
         }
 
         function showPregnancyTrackerHome() {
