@@ -684,6 +684,17 @@ function notifyBillConfirmedSafely(mrId) {
         .catch(error => logger.warn('Bill confirmed notification failed', { mr_id: mrId, error: error && error.message }));
 }
 
+// Portal pop up + push that an additional bill was confirmed: fire-and-forget after the commit.
+function notifyAdditionalBillConfirmedSafely(mrId, additionalBillingId) {
+    Promise.resolve()
+        .then(() => require('../ClinicBillAutoPay').getClinicBillAutoPay().notifyAdditionalBillConfirmed(mrId, additionalBillingId))
+        .catch(error => logger.warn('Additional bill confirmed notification failed', {
+            mr_id: mrId,
+            additional_billing_id: additionalBillingId,
+            error: error && error.message
+        }));
+}
+
 async function postBillingByMrIdConfirm(req, res, next) {
     const normalizedMrId = normalizeMrId(req.params.mrId);
     let connection;
@@ -1848,6 +1859,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdConfirm(req, res,
 
         await connection.commit();
         transactionStarted = false;
+        notifyAdditionalBillConfirmedSafely(normalizedMrId, additionalBillingId);
 
         res.json({
             success: true,

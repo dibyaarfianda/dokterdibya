@@ -13,17 +13,25 @@
  * requireOpenAccountingDate and sends the same 'billing_updated' event as the cashier route.
  */
 
-const { isClinicBillOrder, clinicBillMrId, billPaidByVa } = require('../constants/clinicBillPay');
+const {
+    isClinicBillOrder,
+    clinicBillMrId,
+    clinicBillAdditionalId,
+    billPaidByVa
+} = require('../constants/clinicBillPay');
+const { parseOrderSnapshot } = require('../constants/checkupPrepayProducts');
 
 const LOCK_BUSY_RETRY_MS = 5000;
 // Same action string the cashier route broadcasts (`${req.method} ${req.route.path}`).
 const MARK_PAID_ACTION = 'POST /billing/:mrId/mark-paid';
+const ADDITIONAL_MARK_PAID_ACTION = 'POST /billing/:mrId/additional/:additionalBillingId/mark-paid';
+const DEFAULT_FAILED_REASON = 'Tagihan belum dapat dilunasi otomatis.';
 
 function defaultAccountingGuard() {
     return {
-        acquire: mrId => require('./SundayClinicClosingService').acquireSundayClinicAccountingDateGuard(
+        acquire: (mrId, additionalBillingId = null) => require('./SundayClinicClosingService').acquireSundayClinicAccountingDateGuard(
             require('../db'),
-            { mrId, additionalBillingId: null }
+            { mrId, additionalBillingId }
         )
     };
 }
@@ -47,6 +55,25 @@ async function defaultReadPaidTimes(mrId, orderRef) {
     };
 }
 
+async function defaultReadAdditionalStatus(additionalId) {
+    const [rows] = await require('../db').query(
+        'SELECT status FROM sunday_clinic_additional_billings WHERE id = ? LIMIT 1',
+        [additionalId]
+    );
+    return rows && rows[0] ? rows[0].status : null;
+}
+
+/** Paid times of the additional bill and of this VA order; either is null when unknown. */
+async function defaultReadAdditionalPaidTimes(additionalId, orderRef) {
+    const db = require('../db');
+    const [bills] = await db.query('SELECT paid_at FROM sunday_clinic_additional_billings WHERE id = ? LIMIT 1', [additionalId]);
+    const [orders] = await db.query('SELECT paid_at FROM payment_orders WHERE order_ref = ? LIMIT 1', [orderRef]);
+    return {
+        billPaidAt: bills && bills[0] ? bills[0].paid_at || null : null,
+        orderPaidAt: orders && orders[0] ? orders[0].paid_at || null : null
+    };
+}
+
 const formatThousands = value => String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 function methodLabel(order) {
@@ -57,12 +84,15 @@ function methodLabel(order) {
 
 function createClinicBillAutoPay({
     markMainBillingPaid = (...args) => require('./sunday-clinic/billing').markMainBillingPaid(...args),
+    markAdditionalBillingPaid = (...args) => require('./sunday-clinic/billing').markAdditionalBillingPaid(...args),
     realtime = require('../realtime-sync'),
     logger = require('../utils/logger'),
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
     accountingGuard = defaultAccountingGuard(),
     readBillStatus = defaultReadBillStatus,
     readPaidTimes = defaultReadPaidTimes,
+    readAdditionalStatus = defaultReadAdditionalStatus,
+    readAdditionalPaidTimes = defaultReadAdditionalPaidTimes,
     normalizeMrId = require('./SundayClinicRouteHelpers').normalizeMrId,
     db = null,
     createPatientNotification = (...args) => require('../routes/patient-notifications').createPatientNotification(...args),
@@ -76,11 +106,11 @@ function createClinicBillAutoPay({
         }
     }
 
-    function broadcastBillingUpdated(mrId) {
+    function broadcastBillingUpdated(mrId, action = MARK_PAID_ACTION) {
         safeBroadcast({
             type: 'billing_updated',
             mrId,
-            action: MARK_PAID_ACTION,
+            action,
             userId: null,
             timestamp: new Date().toISOString()
         });
@@ -92,23 +122,23 @@ function createClinicBillAutoPay({
             kind,
             mrId,
             orderRef,
-            reason: reason || 'Tagihan belum dapat dilunasi otomatis.',
+            reason: reason || DEFAULT_FAILED_REASON,
             timestamp: new Date().toISOString()
         });
     }
 
     /** One guarded call of the core. Throws guard errors (tagged) and core errors. */
-    async function attempt(mrId, args, state) {
+    async function attempt(target, state) {
         let guard;
         try {
-            guard = await accountingGuard.acquire(mrId);
+            guard = await target.acquireGuard();
         } catch (error) {
             error.autoPayStage = 'guard';
             throw error;
         }
         try {
             state.coreCalled = true;
-            return await markMainBillingPaid(args);
+            return await target.markPaid();
         } finally {
             try {
                 await guard.release();
@@ -133,58 +163,99 @@ function createClinicBillAutoPay({
         }
 
         const label = methodLabel(order);
-        const args = {
-            mrId,
-            user: { id: null, new_id: null, name: `Sistem (${label})`, role: 'system' },
-            body: { payment_method: `saldo (${label})`, notes: `Lunas otomatis dari VA ${orderRef}` },
-            requireFullSaldo: true
-        };
+        const user = { id: null, new_id: null, name: `Sistem (${label})`, role: 'system' };
+        const notes = `Lunas otomatis dari VA ${orderRef}`;
+        const additionalId = clinicBillAdditionalId(order);
+        const target = additionalId
+            ? additionalTarget(order, mrId, additionalId, user, notes)
+            : mainTarget(mrId, user, notes, label, orderRef);
         const state = { coreCalled: false };
 
         let result;
         try {
-            result = await attempt(mrId, args, state);
+            result = await attempt(target, state);
             if (result && result.code === 'LOCK_BUSY') {
                 await sleep(LOCK_BUSY_RETRY_MS);
-                result = await attempt(mrId, args, state);
+                result = await attempt(target, state);
             }
         } catch (error) {
             logger.error('[clinic-bill-autopay] auto-lunas threw', {
                 order_ref: orderRef,
                 mr_id: mrId,
+                additional_billing_id: additionalId || undefined,
                 stage: error && error.autoPayStage === 'guard' ? 'guard' : 'core',
                 error: error && error.message
             });
             // The core may throw after its transaction committed: trust the bill row.
             let status = null;
             try {
-                status = await readBillStatus(mrId);
+                status = await target.readStatus();
             } catch (readError) {
                 logger.warn('[clinic-bill-autopay] bill status re-read failed', { mr_id: mrId, error: readError && readError.message });
             }
             if (status === 'paid') {
-                if (state.coreCalled) broadcastBillingUpdated(mrId);
+                if (state.coreCalled) broadcastBillingUpdated(mrId, target.action);
                 return { outcome: 'paid' };
             }
-            alertFailed(mrId, orderRef, error && error.message);
+            alertFailed(mrId, orderRef, target.describe(error && error.message));
             return error && error.autoPayStage === 'guard' && error.code
                 ? { outcome: 'failed', code: error.code }
                 : { outcome: 'failed' };
         }
 
         if (result && result.status === 200) {
-            logger.info('[clinic-bill-autopay] bill marked paid from VA', { order_ref: orderRef, mr_id: mrId });
-            broadcastBillingUpdated(mrId);
+            logger.info('[clinic-bill-autopay] bill marked paid from VA', { order_ref: orderRef, mr_id: mrId, additional_billing_id: additionalId || undefined });
+            broadcastBillingUpdated(mrId, target.action);
             return { outcome: 'paid' };
         }
         const code = (result && result.code) || undefined;
         if (code === 'ALREADY_PAID') {
-            return handleAlreadyPaid(order, mrId, orderRef, code);
+            return handleAlreadyPaid(order, mrId, orderRef, code, target);
         }
         const reason = result && result.body && result.body.message;
-        logger.warn('[clinic-bill-autopay] bill not marked paid', { order_ref: orderRef, mr_id: mrId, code, reason });
-        alertFailed(mrId, orderRef, reason);
+        logger.warn('[clinic-bill-autopay] bill not marked paid', { order_ref: orderRef, mr_id: mrId, additional_billing_id: additionalId || undefined, code, reason });
+        alertFailed(mrId, orderRef, target.describe(reason));
         return code ? { outcome: 'failed', code } : { outcome: 'failed' };
+    }
+
+    /** Main bill: the original path (payment method label, main guard call, main status/paid times). */
+    function mainTarget(mrId, user, notes, label, orderRef) {
+        const args = {
+            mrId,
+            user,
+            body: { payment_method: `saldo (${label})`, notes },
+            requireFullSaldo: true
+        };
+        return {
+            action: MARK_PAID_ACTION,
+            acquireGuard: () => accountingGuard.acquire(mrId),
+            markPaid: () => markMainBillingPaid(args),
+            readStatus: () => readBillStatus(mrId),
+            readPaidTimes: () => readPaidTimes(mrId, orderRef),
+            describe: reason => reason
+        };
+    }
+
+    /** Additional bill: its own core, guard on its visit date, alerts naming its reference. */
+    function additionalTarget(order, mrId, additionalId, user, notes) {
+        const snapshot = parseOrderSnapshot(order);
+        const reference = (snapshot && typeof snapshot.reference_number === 'string' && snapshot.reference_number)
+            || `#${additionalId}`;
+        const args = {
+            mrId,
+            additionalBillingId: additionalId,
+            user,
+            body: { payment_method: 'saldo', notes },
+            requireFullSaldo: true
+        };
+        return {
+            action: ADDITIONAL_MARK_PAID_ACTION,
+            acquireGuard: () => accountingGuard.acquire(mrId, additionalId),
+            markPaid: () => markAdditionalBillingPaid(args),
+            readStatus: () => readAdditionalStatus(additionalId),
+            readPaidTimes: () => readAdditionalPaidTimes(additionalId, order.order_ref),
+            describe: reason => `Tagihan tambahan ${reference}: ${reason || DEFAULT_FAILED_REASON}`
+        };
     }
 
     /**
@@ -194,11 +265,11 @@ function createClinicBillAutoPay({
      *   saldo, so staff are told to offer the patient a withdrawal.
      * When the paid times cannot be read, staff are asked to check the saldo instead.
      */
-    async function handleAlreadyPaid(order, mrId, orderRef, code) {
+    async function handleAlreadyPaid(order, mrId, orderRef, code, target) {
         const amount = `Rp${formatThousands(order.amount_idr)}`;
         let times = null;
         try {
-            times = await readPaidTimes(mrId, orderRef);
+            times = await target.readPaidTimes();
         } catch (error) {
             logger.warn('[clinic-bill-autopay] paid times re-read failed', { mr_id: mrId, error: error && error.message });
         }
@@ -208,9 +279,9 @@ function createClinicBillAutoPay({
             return { outcome: 'skipped', code };
         }
         logger.info('[clinic-bill-autopay] bill already lunas before the VA, money stays as saldo', { order_ref: orderRef, mr_id: mrId, known });
-        alertFailed(mrId, orderRef, known
+        alertFailed(mrId, orderRef, target.describe(known
             ? `${amount} masuk saldo pasien. Tawarkan pencairan saldo.`
-            : `Periksa saldo pasien untuk pembayaran VA ${amount}.`, 'already_paid');
+            : `Periksa saldo pasien untuk pembayaran VA ${amount}.`), 'already_paid');
         return { outcome: 'skipped', code };
     }
 
@@ -270,7 +341,60 @@ function createClinicBillAutoPay({
         }
     }
 
-    return { handlePaidOrder, notifyBillConfirmed };
+    /**
+     * Tells the patient in the portal (pop up + push) that an additional bill was confirmed. Sent for
+     * every confirmed additional bill: with the VA link when the portal lets her pay it by VA, else
+     * pointing to the cashier. Called after the confirm commit; never throws.
+     */
+    async function notifyAdditionalBillConfirmed(mrId, additionalId) {
+        try {
+            const database = db || require('../db');
+            const [rows] = await database.query(
+                `SELECT patient_id FROM sunday_clinic_additional_billings
+                  WHERE id = ? AND mr_id = ? AND status = 'confirmed' LIMIT 1`,
+                [additionalId, mrId]
+            );
+            const bill = rows && rows[0];
+            if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_confirmed' };
+            const service = prepay || require('./CheckupPrepayService').getCheckupPrepayService();
+            const view = await service.getAdditionalBillForPatient(bill.patient_id, mrId, additionalId);
+            if (!view) return { sent: false, reason: 'not_available' };
+            const payload = view.va_allowed
+                ? {
+                    message: `Tagihan tambahan Rp${formatThousands(view.amount_due_idr)}. Bayar dari portal dengan virtual account.`,
+                    link: `/bayar-estimasi.html?tagihan=${mrId}&tambahan=${additionalId}`
+                }
+                : {
+                    message: `Tagihan tambahan Rp${formatThousands(view.total_idr)}. Silakan bayar di kasir.`,
+                    link: `/riwayat-kunjungan.html?mr=${mrId}`
+                };
+            const created = await createPatientNotification({
+                patient_id: bill.patient_id,
+                type: 'system',
+                title: 'Tagihan Tambahan Klinik Privat',
+                message: payload.message,
+                link: payload.link,
+                icon: 'fa fa-file-invoice',
+                popup_on_open: true,
+                send_push: true
+            });
+            if (created && created.success === false) return { sent: false, reason: 'notification_failed' };
+            return { sent: true };
+        } catch (error) {
+            try {
+                logger.warn('[clinic-bill-autopay] additional bill notification failed', {
+                    mr_id: mrId,
+                    additional_billing_id: additionalId,
+                    error: error && error.message
+                });
+            } catch (_logError) {
+                // ignore
+            }
+            return { sent: false, reason: 'error' };
+        }
+    }
+
+    return { handlePaidOrder, notifyBillConfirmed, notifyAdditionalBillConfirmed };
 }
 
 let defaultInstance = null;

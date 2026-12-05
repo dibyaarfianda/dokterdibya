@@ -357,3 +357,233 @@ test('notifyBillConfirmed reports a failed insert (success false) as not sent', 
     });
     await expect(autoPay.notifyBillConfirmed('DRD1700')).resolves.toEqual({ sent: false, reason: 'notification_failed' });
 });
+
+describe('ClinicBillAutoPay.handlePaidOrder for an additional bill', () => {
+    const ADDITIONAL_ACTION = 'POST /billing/:mrId/additional/:additionalBillingId/mark-paid';
+
+    function additionalOrder(overrides = {}) {
+        return billOrder({
+            amount_idr: 150000,
+            item_snapshot: JSON.stringify({
+                kind: 'clinic_bill', mr_id: 'DRD1700', credit_idr: 150000,
+                additional_billing_id: 12, reference_number: 'ADD-DRD1700-01'
+            }),
+            ...overrides
+        });
+    }
+
+    function additionalSetup({ results = [OK], additionalStatus = 'confirmed', guardError = null, paidTimes = CASH_FIRST } = {}) {
+        const queue = [...results];
+        const markAdditionalBillingPaid = jest.fn(async () => {
+            const next = queue.length > 1 ? queue.shift() : queue[0];
+            if (next instanceof Error) throw next;
+            return next;
+        });
+        const markMainBillingPaid = jest.fn(async () => OK);
+        const release = jest.fn(async () => {});
+        const accountingGuard = {
+            acquire: jest.fn(async () => {
+                if (guardError) throw guardError;
+                return { release };
+            })
+        };
+        const realtime = { broadcast: jest.fn() };
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const sleep = jest.fn(async () => {});
+        const readBillStatus = jest.fn(async () => 'paid');
+        const readPaidTimes = jest.fn(async () => CASH_FIRST);
+        const readAdditionalStatus = jest.fn(async () => additionalStatus);
+        const readAdditionalPaidTimes = jest.fn(async () => {
+            if (paidTimes instanceof Error) throw paidTimes;
+            return paidTimes;
+        });
+        const autoPay = createClinicBillAutoPay({
+            markMainBillingPaid, markAdditionalBillingPaid, realtime, logger, sleep, accountingGuard,
+            readBillStatus, readPaidTimes, readAdditionalStatus, readAdditionalPaidTimes
+        });
+        return {
+            autoPay, markMainBillingPaid, markAdditionalBillingPaid, accountingGuard, release, realtime, logger,
+            sleep, readBillStatus, readPaidTimes, readAdditionalStatus, readAdditionalPaidTimes
+        };
+    }
+
+    test('marks the additional bill paid from saldo, never the main bill', async () => {
+        const { autoPay, markMainBillingPaid, markAdditionalBillingPaid, accountingGuard, release, realtime } = additionalSetup();
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'paid' });
+        expect(markMainBillingPaid).not.toHaveBeenCalled();
+        expect(markAdditionalBillingPaid).toHaveBeenCalledTimes(1);
+        expect(markAdditionalBillingPaid).toHaveBeenCalledWith({
+            mrId: 'DRD1700',
+            additionalBillingId: 12,
+            user: { id: null, new_id: null, name: 'Sistem (VA BNI)', role: 'system' },
+            body: { payment_method: 'saldo', notes: `Lunas otomatis dari VA ${ORDER_REF}` },
+            requireFullSaldo: true
+        });
+        expect(accountingGuard.acquire).toHaveBeenCalledWith('DRD1700', 12);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(billingUpdates(realtime)).toEqual([{
+            type: 'billing_updated',
+            mrId: 'DRD1700',
+            action: ADDITIONAL_ACTION,
+            userId: null,
+            timestamp: expect.any(String)
+        }]);
+        expect(failedAlerts(realtime)).toEqual([]);
+    });
+
+    test('a sandbox additional order is skipped', async () => {
+        const { autoPay, markAdditionalBillingPaid, accountingGuard, realtime } = additionalSetup();
+        await expect(autoPay.handlePaidOrder(additionalOrder({ gateway_mode: 'sandbox' }))).resolves.toEqual({ outcome: 'skipped' });
+        expect(markAdditionalBillingPaid).not.toHaveBeenCalled();
+        expect(accountingGuard.acquire).not.toHaveBeenCalled();
+        expect(realtime.broadcast).not.toHaveBeenCalled();
+    });
+
+    test('a closed accounting day fails, alert names the additional reference', async () => {
+        const closed = Object.assign(new Error('Transaksi Klinik Privat tanggal 2026-12-05 sudah di-closing dan tidak dapat diubah.'), { code: 'SUNDAY_CLINIC_CLOSED' });
+        const { autoPay, markAdditionalBillingPaid, realtime } = additionalSetup({ guardError: closed, additionalStatus: 'confirmed' });
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'failed', code: 'SUNDAY_CLINIC_CLOSED' });
+        expect(markAdditionalBillingPaid).not.toHaveBeenCalled();
+        expect(failedAlerts(realtime)).toEqual([{
+            type: 'clinic_bill_autopay_failed',
+            kind: 'failed',
+            mrId: 'DRD1700',
+            orderRef: ORDER_REF,
+            reason: `Tagihan tambahan ADD-DRD1700-01: ${closed.message}`,
+            timestamp: expect.any(String)
+        }]);
+    });
+
+    test('LOCK_BUSY retries once after 5 seconds', async () => {
+        const busy = { status: 409, code: 'LOCK_BUSY', body: { success: false, message: 'Tagihan tambahan sedang diproses.' } };
+        const { autoPay, markAdditionalBillingPaid, sleep, accountingGuard } = additionalSetup({ results: [busy, OK] });
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'paid' });
+        expect(markAdditionalBillingPaid).toHaveBeenCalledTimes(2);
+        expect(sleep).toHaveBeenCalledWith(5000);
+        expect(accountingGuard.acquire).toHaveBeenNthCalledWith(2, 'DRD1700', 12);
+    });
+
+    test('INSUFFICIENT_SALDO fails with the reason prefixed by the reference', async () => {
+        const short = { status: 409, code: 'INSUFFICIENT_SALDO', body: { success: false, message: 'Saldo pasien tidak cukup untuk tagihan tambahan ini.' } };
+        const { autoPay, realtime } = additionalSetup({ results: [short] });
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'failed', code: 'INSUFFICIENT_SALDO' });
+        expect(failedAlerts(realtime)).toEqual([expect.objectContaining({
+            kind: 'failed',
+            reason: 'Tagihan tambahan ADD-DRD1700-01: Saldo pasien tidak cukup untuk tagihan tambahan ini.'
+        })]);
+    });
+
+    test('ALREADY_PAID with cash before the VA: already_paid alert from the additional paid times', async () => {
+        const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan tambahan sudah dibayar.' } };
+        const { autoPay, realtime, readAdditionalPaidTimes, readPaidTimes } = additionalSetup({ results: [alreadyPaid] });
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
+        expect(readAdditionalPaidTimes).toHaveBeenCalledWith(12, ORDER_REF);
+        expect(readPaidTimes).not.toHaveBeenCalled();
+        expect(failedAlerts(realtime)).toEqual([{
+            type: 'clinic_bill_autopay_failed',
+            kind: 'already_paid',
+            mrId: 'DRD1700',
+            orderRef: ORDER_REF,
+            reason: 'Tagihan tambahan ADD-DRD1700-01: Rp150.000 masuk saldo pasien. Tawarkan pencairan saldo.',
+            timestamp: expect.any(String)
+        }]);
+    });
+
+    test('ALREADY_PAID after the VA landed (cashier used the saldo): no alert', async () => {
+        const alreadyPaid = { status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan tambahan sudah dibayar.' } };
+        const cashierAfter = { billPaidAt: '2026-12-05T08:30:02+07:00', orderPaidAt: '2026-12-05T08:30:00+07:00' };
+        const { autoPay, realtime } = additionalSetup({ results: [alreadyPaid], paidTimes: cashierAfter });
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
+        expect(failedAlerts(realtime)).toEqual([]);
+    });
+
+    test('a core error after the commit (additional bill paid) is paid with no alert', async () => {
+        const { autoPay, realtime, readAdditionalStatus, readBillStatus } = additionalSetup({ results: [new Error('audit failed')], additionalStatus: 'paid' });
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'paid' });
+        expect(readAdditionalStatus).toHaveBeenCalledWith(12);
+        expect(readBillStatus).not.toHaveBeenCalled();
+        expect(failedAlerts(realtime)).toEqual([]);
+        expect(billingUpdates(realtime)).toHaveLength(1);
+    });
+
+    test('a core error with the additional bill still confirmed fails with an alert', async () => {
+        const { autoPay, realtime } = additionalSetup({ results: [new Error('db down')] });
+        await expect(autoPay.handlePaidOrder(additionalOrder())).resolves.toEqual({ outcome: 'failed' });
+        expect(failedAlerts(realtime)).toEqual([expect.objectContaining({ reason: 'Tagihan tambahan ADD-DRD1700-01: db down' })]);
+    });
+
+    test('a main bill order still goes to the main core with the main guard call', async () => {
+        const { autoPay, markMainBillingPaid, markAdditionalBillingPaid, accountingGuard } = additionalSetup();
+        await expect(autoPay.handlePaidOrder(billOrder())).resolves.toEqual({ outcome: 'paid' });
+        expect(markAdditionalBillingPaid).not.toHaveBeenCalled();
+        expect(markMainBillingPaid).toHaveBeenCalledTimes(1);
+        expect(accountingGuard.acquire).toHaveBeenCalledWith('DRD1700');
+        expect(accountingGuard.acquire.mock.calls[0]).toHaveLength(1);
+    });
+});
+
+describe('ClinicBillAutoPay.notifyAdditionalBillConfirmed', () => {
+    const VIEW = {
+        mr_id: 'DRD1700', additional_billing_id: 12, reference_number: 'ADD-DRD1700-01', status: 'confirmed',
+        total_idr: 175000, saldo_used_idr: 0, amount_due_idr: 150000, va_allowed: true, va_reason: null
+    };
+
+    function notifySetup({ rows = [{ patient_id: 'P0001' }], view = VIEW, notifyError = null, created = 1 } = {}) {
+        const db = { query: jest.fn(async () => [rows]) };
+        const createPatientNotification = jest.fn(async () => {
+            if (notifyError) throw notifyError;
+            return created;
+        });
+        const prepay = { getAdditionalBillForPatient: jest.fn(async () => view) };
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const autoPay = createClinicBillAutoPay({ db, createPatientNotification, prepay, logger, realtime: { broadcast: jest.fn() } });
+        return { autoPay, db, createPatientNotification, prepay, logger };
+    }
+
+    test('VA allowed: pop up + push with the amount due and the VA link', async () => {
+        const { autoPay, db, createPatientNotification, prepay } = notifySetup();
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: true });
+        expect(db.query.mock.calls[0][1]).toEqual([12, 'DRD1700']);
+        expect(prepay.getAdditionalBillForPatient).toHaveBeenCalledWith('P0001', 'DRD1700', 12);
+        expect(createPatientNotification).toHaveBeenCalledWith({
+            patient_id: 'P0001',
+            type: 'system',
+            title: 'Tagihan Tambahan Klinik Privat',
+            message: 'Tagihan tambahan Rp150.000. Bayar dari portal dengan virtual account.',
+            link: '/bayar-estimasi.html?tagihan=DRD1700&tambahan=12',
+            icon: 'fa fa-file-invoice',
+            popup_on_open: true,
+            send_push: true
+        });
+    });
+
+    test.each(['not_available', 'day_closed', 'covered_by_saldo', 'below_minimum'])(
+        'VA not allowed (%s): still sent, pointing to the cashier with the total', async reason => {
+            const { autoPay, createPatientNotification } = notifySetup({ view: { ...VIEW, va_allowed: false, va_reason: reason } });
+            await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: true });
+            expect(createPatientNotification).toHaveBeenCalledWith(expect.objectContaining({
+                title: 'Tagihan Tambahan Klinik Privat',
+                message: 'Tagihan tambahan Rp175.000. Silakan bayar di kasir.',
+                link: '/riwayat-kunjungan.html?mr=DRD1700',
+                popup_on_open: true,
+                send_push: true
+            }));
+        });
+
+    test('an additional bill that is not confirmed sends nothing', async () => {
+        const { autoPay, createPatientNotification } = notifySetup({ rows: [] });
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: false, reason: 'bill_not_confirmed' });
+        expect(createPatientNotification).not.toHaveBeenCalled();
+    });
+
+    test('a failing insert resolves as not sent', async () => {
+        const { autoPay } = notifySetup({ created: { success: false } });
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: false, reason: 'notification_failed' });
+    });
+
+    test('a throw resolves as not sent and logs a warning', async () => {
+        const { autoPay, logger } = notifySetup({ notifyError: new Error('db down') });
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: false, reason: 'error' });
+        expect(logger.warn).toHaveBeenCalled();
+    });
+});
