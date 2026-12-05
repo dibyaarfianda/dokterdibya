@@ -4,6 +4,7 @@ import { getIdToken } from '../../../vps-auth-v2.js';
 const state = {
     initialized: false,
     authorized: false,
+    canClose: false,
     identity: null,
     preview: null,
     previewController: null,
@@ -45,6 +46,16 @@ function escapeHtml(value) {
 
 function isDoctor(identity) {
     return Number(identity?.role_id) === ROLE_IDS.DOKTER;
+}
+
+// Every signed-in staff member may read the closing recap; only a doctor closes.
+function isStaff(identity) {
+    return identity?.id !== null && identity?.id !== undefined && identity?.id !== '';
+}
+
+function syncCloseControls() {
+    const submit = byId(DOM_IDS.submit);
+    if (submit) submit.classList.toggle('d-none', !state.canClose);
 }
 
 function formatCurrency(value) {
@@ -343,11 +354,13 @@ function renderPreview(data) {
     `;
 
     const submit = byId(DOM_IDS.submit);
-    if (submit) submit.disabled = isClosed || !data.can_close;
+    if (submit) submit.disabled = !state.canClose || isClosed || !data.can_close;
     const footerStatus = byId(DOM_IDS.footerStatus);
     if (footerStatus) {
         footerStatus.textContent = isClosed
             ? `Snapshot final #${closedRecord?.id || data.id || '-'}`
+            : !state.canClose
+                ? 'Closing hanya dapat dilakukan oleh dokter.'
             : data.can_close
                 ? 'Semua pemeriksaan finansial siap untuk closing.'
                 : 'Selesaikan seluruh blocker sebelum closing.';
@@ -444,6 +457,7 @@ async function loadClosedDetail(id) {
 }
 
 async function submitClosing() {
+    if (!state.canClose) return;
     const preview = state.preview;
     if (!preview?.can_close || !preview.fingerprint) return;
 
@@ -477,7 +491,7 @@ async function submitClosing() {
         await loadHistory();
     } catch (error) {
         resetConfirmation();
-        if (submit) submit.disabled = !state.preview?.can_close;
+        if (submit) submit.disabled = !state.canClose || !state.preview?.can_close;
         setAlert('danger', error.message || 'Closing gagal diproses.');
         if (['CLOSING_PREVIEW_STALE', 'CLOSING_BLOCKED', 'CLOSING_ALREADY_EXISTS'].includes(error.code)) {
             await loadPreview(byId(DOM_IDS.date)?.value || '');
@@ -638,7 +652,9 @@ function handleVisibilityChange() {
 
 export function initSundayClinicClosing(identity) {
     state.identity = identity || null;
-    state.authorized = isDoctor(identity);
+    state.authorized = isStaff(identity);
+    state.canClose = state.authorized && isDoctor(identity);
+    syncCloseControls();
 
     const footer = byId(DOM_IDS.footer);
     if (footer) footer.classList.toggle('d-none', !state.authorized);

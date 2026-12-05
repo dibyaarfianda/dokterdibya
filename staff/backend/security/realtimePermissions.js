@@ -17,7 +17,7 @@ const EVENT_PERMISSIONS = Object.freeze({
     'clinic_bill_autopay_failed': 'billing.view',
     'checkup_prepay_refund_requested': 'billing.view',
     'revision_requested': 'billing.view',
-    'sunday_clinic_closing_updated': 'finance_analysis.view',
+    'sunday_clinic_closing_updated': 'sunday_clinic.view',
     'visit:completed': 'visits.view',
     'medical_record:changed': 'medical_records.view',
     'medical_record:updated': 'medical_records.view',

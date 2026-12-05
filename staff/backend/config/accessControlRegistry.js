@@ -184,7 +184,7 @@ const SOURCE_POLICIES = Object.freeze({
     status: CRUD('system.monitor', 'system.monitor', 'system.monitor', 'system.reset'),
     'sunday-appointments': CRUD('online_queue.view', 'online_queue.write', 'online_queue.write', 'online_queue.delete', { sync: 'online_queue.sync', reset: 'online_queue.delete' }),
     'sunday-clinic': CRUD('sunday_clinic.view', 'sunday_clinic.create', 'sunday_clinic.edit', 'medical_records.delete', { export: 'medical_records.export', reset: 'medical_records.reset_section', finalize: 'medical_records.finalize' }),
-    'sunday-clinic/closing': CRUD('billing.view', 'billing.finalize', 'billing.finalize', 'billing.reset', { finalize: 'billing.finalize' }),
+    'sunday-clinic/closing': CRUD('sunday_clinic.view', 'billing.finalize', 'billing.finalize', 'billing.reset', { finalize: 'billing.finalize' }),
     'sunday-clinic/queue': CRUD('online_queue.view', 'online_queue.write', 'online_queue.write', 'online_queue.delete', { sync: 'online_queue.sync' }),
     'sunday-clinic/records': CRUD('medical_records.view', 'medical_records.create', 'medical_records.edit', 'medical_records.delete', { sync: 'integrations.sync' }),
     'sunday-clinic/billing': CRUD('billing.view', 'billing.create', 'billing.create', 'billing.reset', { payment: 'billing.process_payment', export: 'billing.export', finalize: 'billing.finalize', reset: 'billing.reset' }),

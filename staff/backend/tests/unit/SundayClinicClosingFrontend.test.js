@@ -46,6 +46,11 @@ describe('Sunday Clinic doctor-only closing frontend', () => {
         expect(closing).not.toContain('ROLE_NAMES.DOKTER');
         expect(closing).toContain('Number(identity?.role_id) === ROLE_IDS.DOKTER');
         expect(closing).not.toContain('role_visibility');
+        expect(closing).toContain('state.authorized = isStaff(identity)');
+        expect(closing).toContain('state.canClose = state.authorized && isDoctor(identity)');
+        expect(closing).toContain("submit.classList.toggle('d-none', !state.canClose)");
+        expect(closing).toContain('if (!state.canClose) return;');
+        expect(closing).toContain('Closing hanya dapat dilakukan oleh dokter.');
         expect(closing).not.toMatch(/role\s*===\s*['\"]dokter['\"]/);
         expect(entry).toContain('role_id: user.role_id');
         expect(entry).toContain('initSundayClinicClosing(appState.staffIdentity)');

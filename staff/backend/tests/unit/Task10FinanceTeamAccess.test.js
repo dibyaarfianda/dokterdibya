@@ -55,6 +55,9 @@ describe('Task 10 medicine, finance, and team route matrix', () => {
         ['POST', '/api/sunday-clinic/billing/DRD1/print-invoice', 'billing.export'],
         ['DELETE', '/api/sunday-clinic/billing/DRD1/items/id/5', 'billing.reset'],
         ['POST', '/api/sunday-clinic/closing', 'billing.finalize'],
+        ['GET', '/api/sunday-clinic/closing/preview', 'sunday_clinic.view'],
+        ['GET', '/api/sunday-clinic/closings', 'sunday_clinic.view'],
+        ['GET', '/api/sunday-clinic/closings/9', 'sunday_clinic.view'],
         ['POST', '/api/staff-briefing/today/start', 'staff_briefing.finalize'],
         ['POST', '/api/staff-payroll/batches/1/finalize', 'staff_payroll.finalize'],
         ['GET', '/api/staff-payroll/driver-payrolls', 'staff_payroll.view'],
@@ -178,7 +181,8 @@ describe('Task 10 delegated guards, UI actions, and realtime boundaries', () => 
         expect(inventory).toContain("requireMenuAccessOrAccountPermission('obat_alkes', 'inventory.adjust')");
         expect(billings).toContain("requireMenuAccessOrAccountPermission('keuangan', 'billing.process_payment')");
         expect(billing).toContain("requireSuperadminOrAccountPermission('billing.reset')");
-        expect(closing).toContain("requireDoctorRoleOrAccountPermission('billing.finalize')");
+        expect(closing).toContain('requireDoctorRoleOnly');
+        expect(closing).not.toContain('requireDoctorRoleOrAccountPermission');
         expect(prescription).toContain("requireDoctorRoleOrAccountPermission('medications.select')");
         expect(payroll).toContain("requireDoctorRoleOrAccountPermission('staff_payroll.finalize')");
         expect(briefing).toContain("requireSuperadminOrAccountPermission('staff_briefing.finalize')");

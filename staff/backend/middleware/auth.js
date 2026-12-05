@@ -619,6 +619,14 @@ function requireDoctorRoleOrAccountPermission(permission) {
 }
 
 /**
+ * Doctor role only. Unlike requireDoctorRoleOrAccountPermission, no account
+ * permission can delegate this action to another staff member.
+ */
+function requireDoctorRoleOnly(req, res, next) {
+    return runWithoutImplicitAccountDelegation(req, requireDoctorRole, res, next);
+}
+
+/**
  * Simple role-based access control middleware
  * Replaces the complex permission system with simple role checking
  * @param {...string} allowedRoles - Role names that are allowed (e.g., 'dokter', 'bidan', 'administrasi')
@@ -824,6 +832,7 @@ module.exports = {
     requireMenuAccessOrAccountPermission,
     requireDoctorRole,
     requireDoctorRoleOrAccountPermission,
+    requireDoctorRoleOnly,
     requireMenuAccess,
     requirePermission,
     isDelegatedAccountPermission,
