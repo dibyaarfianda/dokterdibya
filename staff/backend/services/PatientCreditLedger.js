@@ -122,6 +122,7 @@ async function getBalances(patientId, { db = require('../db') } = {}) {
 // ---------------------------------------------------------------------------
 
 const SOURCE_BILLING = 'sunday_clinic_billing';
+const SOURCE_ADDITIONAL_BILLING = 'sc_additional_billing';
 const SOURCE_RETURN = 'sunday_clinic_return';
 const SOURCE_REFUND = 'credit_refund';
 const SALDO_DELETE_BLOCKED = 'Tagihan ini dibayar dengan saldo di muka; tidak dapat dihapus.';
@@ -202,56 +203,69 @@ async function insertLiveRows(executor, { patientId, entryType, sign, sourceType
     }
 }
 
-/**
- * Saldo used to pay main bill `billingId`. One negative row per category. A paid bill never
- * returns to confirmed, so a duplicate means it was already recorded: return the saved total.
- */
-async function recordUsage(connection, { billingId, patientId, plan, actor }) {
-    try {
-        await insertLiveRows(connection, {
-            patientId, entryType: 'usage', sign: -1, sourceType: SOURCE_BILLING, sourceKey: billingId,
-            plan, actor, note: `Dipakai untuk tagihan ${billingId}`
-        });
-        return planTotal(plan);
-    } catch (error) {
-        if (!error || error.code !== 'ER_DUP_ENTRY') throw error;
-        const saved = await getUsageForBillings(connection, [billingId]);
-        return saved.get(String(billingId))?.used_idr || 0;
-    }
-}
-
-/**
- * Live usage per main bill id.
- * @returns {Promise<Map<string, {used_idr:number, rows:Array<{id:number, category:string, amount_idr:number}>}>>}
- */
 // Bill ids are numeric. 'source_id LIKE "<id>:%"' is a constant-prefix match on the unique
 // (source_type, source_id, entry_type) key, so a locking read touches only these bills' rows
 // (a SUBSTRING_INDEX predicate would range-lock every usage row). '12:%' never matches '123:'.
 const numericIds = values => [...new Set((values || []).map(id => String(id)).filter(id => /^\d+$/.test(id)))];
 const sourcePrefixClause = ids => `(${ids.map(() => 'source_id LIKE ?').join(' OR ')})`;
 
-async function getUsageForBillings(executor, billingIds, { forUpdate = false } = {}) {
-    const ids = numericIds(billingIds);
+/**
+ * Saldo used to pay a bill (main or additional, by source type). One negative row per category.
+ * A paid bill never returns to confirmed, so a duplicate means it was already recorded:
+ * return the saved total.
+ */
+async function recordUsageFor(connection, sourceType, { billId, patientId, plan, actor }) {
+    try {
+        await insertLiveRows(connection, {
+            patientId, entryType: 'usage', sign: -1, sourceType, sourceKey: billId,
+            plan, actor, note: `Dipakai untuk tagihan ${billId}`
+        });
+        return planTotal(plan);
+    } catch (error) {
+        if (!error || error.code !== 'ER_DUP_ENTRY') throw error;
+        const saved = await getUsageFor(connection, sourceType, [billId]);
+        return saved.get(String(billId))?.used_idr || 0;
+    }
+}
+
+/**
+ * Live usage per bill id of one source type.
+ * @returns {Promise<Map<string, {used_idr:number, rows:Array<{id:number, category:string, amount_idr:number}>}>>}
+ */
+async function getUsageFor(executor, sourceType, billIds, { forUpdate = false } = {}) {
+    const ids = numericIds(billIds);
     const usage = new Map();
     if (!ids.length) return usage;
     const [rows] = await executor.query(
         `SELECT id, source_id, category, amount_idr
            FROM patient_credit_ledger
-          WHERE source_type = '${SOURCE_BILLING}' AND entry_type = 'usage' AND gateway_mode = 'live'
+          WHERE source_type = '${sourceType}' AND entry_type = 'usage' AND gateway_mode = 'live'
             AND ${sourcePrefixClause(ids)}
           ORDER BY id${forUpdate ? ' FOR UPDATE' : ''}`,
         ids.map(id => `${id}:%`)
     );
     for (const row of rows || []) {
-        const billingId = String(row.source_id).split(':')[0];
-        const entry = usage.get(billingId) || { used_idr: 0, rows: [] };
+        const billId = String(row.source_id).split(':')[0];
+        const entry = usage.get(billId) || { used_idr: 0, rows: [] };
         const amount = Math.abs(toInt(row.amount_idr));
         entry.used_idr += amount;
         entry.rows.push({ id: Number(row.id), category: row.category, amount_idr: amount });
-        usage.set(billingId, entry);
+        usage.set(billId, entry);
     }
     return usage;
 }
+
+const recordUsage = (connection, { billingId, patientId, plan, actor }) =>
+    recordUsageFor(connection, SOURCE_BILLING, { billId: billingId, patientId, plan, actor });
+
+const getUsageForBillings = (executor, billingIds, options) =>
+    getUsageFor(executor, SOURCE_BILLING, billingIds, options);
+
+const recordAdditionalUsage = (connection, { additionalBillingId, patientId, plan, actor }) =>
+    recordUsageFor(connection, SOURCE_ADDITIONAL_BILLING, { billId: additionalBillingId, patientId, plan, actor });
+
+const getUsageForAdditionalBillings = (executor, additionalBillingIds, options) =>
+    getUsageFor(executor, SOURCE_ADDITIONAL_BILLING, additionalBillingIds, options);
 
 /**
  * Which categories a retur refills: the bill's usage walked from the last row back, each
@@ -397,6 +411,7 @@ async function assertNoPrepaySaldoEvidence(connection, { mrId, patientId } = {})
 module.exports = {
     SOURCE_PAYMENT_ORDER,
     SOURCE_BILLING,
+    SOURCE_ADDITIONAL_BILLING,
     SOURCE_RETURN,
     SOURCE_REFUND,
     SALDO_DELETE_BLOCKED,
@@ -407,6 +422,8 @@ module.exports = {
     planUsage,
     recordUsage,
     getUsageForBillings,
+    recordAdditionalUsage,
+    getUsageForAdditionalBillings,
     planReturnCredit,
     getReturnCredits,
     recordReturnCredit,
