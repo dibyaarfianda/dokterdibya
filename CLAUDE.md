@@ -1701,3 +1701,19 @@ Spec: `docs/superpowers/specs/2026-12-05-clinic-bill-va-design.md`. Plan: `docs/
 - **Gate:** production needs `CLINIC_BILL_PAY_LIVE=true`; optional pilot list `CLINIC_BILL_PAY_PATIENTS` (comma-separated patient ids; empty = everyone). **Off since deploy.** Turning on = env + `pm2 reload ... --update-env`, no deploy.
 - **Patient routes:** `GET /api/patient/checkup-prepay/bill/:mrId`, `POST .../bill/:mrId/checkout` (whitelisted in `security/patientRouteAccess.js`; amount never read from the body).
 - **Versions:** staff `v515`, patient `20261205tagihan1`.
+
+### 55. Riwayat Kunjungan + Tagihan Tambahan dengan VA / Saldo (5 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-05-visit-history-additional-bill-va-design.md`. Plan: `docs/superpowers/plans/2026-12-05-visit-history-additional-bill-va.md`. QA: `staff/backend/scripts/verify-additional-bill-va-isolated.js` (scratch DB on the VPS, 40 checks).
+
+- **Why Riwayat Kunjungan was empty:** the page called the staff-only `/api/sunday-clinic/patient-visits/:id` (403 for patients). It now uses `GET /api/patient/visits` and `GET /api/patient/visits/:mrId/bill` (`services/PatientVisitHistory.js`, `routes/patient-visits.js`; patient id from the token only, other patients' visits → 404). Location labels: `constants/visitLocations.js`.
+- **Bill detail:** main bill + confirmed/paid/cancelled additional bills with item prices; draft = "Tagihan sedang disiapkan". Each bill previews the full usable saldo (list, detail and VA page agree; whichever bill is paid first spends it). "VA" payment label only when `billPaidByVa`.
+- **Confirm pop up:** confirming an additional bill sends a portal pop up + push ("Tagihan Tambahan Klinik Privat"), even while the VA gate is off (then "Silakan bayar di kasir.", link `/riwayat-kunjungan.html?mr=<mr>`).
+- **Additional bill VA:** same order as §54 with snapshot `additional_billing_id`; every "same bill" check is `isSameClinicBill(order, mrId, additionalId)`. VA → saldo `tagihan` → `ClinicBillAutoPay` marks it paid with `markAdditionalBillingPaid({requireFullSaldo})`. Follows `CLINIC_BILL_PAY_LIVE` (still OFF). Portal: `/bayar-estimasi.html?tagihan=<mr>&tambahan=<id>`; routes `GET|POST /api/patient/checkup-prepay/bill/:mrId/additional/:id(/checkout)`.
+- **One open bill VA per patient:** a second bill checkout returns 409 `BILL_VA_OPEN` "Selesaikan dulu pembayaran VA tagihan sebelumnya." (views say `va_reason 'other_bill_va_open'`). Open orders whose bill is already paid/cancelled do not block. `va_reason 'day_closed'` hides VA when the bill's accounting date is closed.
+- **Cashier "Saldo pasien"** (live at deploy, no gate): fourth method for additional bills, whole bill or nothing, sends `expected_saldo_idr` (mismatch → 409 "Saldo pasien berubah. Muat ulang tagihan."). Cash/debit/transfer never touch saldo.
+- **Ledger:** usage rows `source_type 'sc_additional_billing'`, `source_id '<additionalId>:<category>'`. Lock order: bill row → `lockLiveBalances` → refund hold (locking read) → ledger writes. Closing adds additional saldo into `saldo_paid_total` (capped at the bill total; fields absent when 0).
+- **ENUM:** `sunday_clinic_additional_billings.payment_method` has `'saldo'` (migration `20261205_additional_billing_saldo.sql`). **Before rolling code back past this change**, `SELECT id FROM sunday_clinic_additional_billings WHERE payment_method='saldo'` must be empty or handled (older code does not know the method or the usage rows).
+- **Known gaps:** a main bill with a fractional total cannot auto-lunas via VA (pre-existing; money stays saldo + staff alert). Closing saldo for a fractional additional bill can be < Rp1 under the ledger.
+- **Deploy order used:** stage staff release → migration → ff-merge → `pm2 reload` (as root) → post verifier.
+- **Versions:** staff `v519`, patient `20261205riwayat3`.
