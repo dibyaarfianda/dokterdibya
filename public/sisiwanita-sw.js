@@ -1,1 +1,1 @@
-importScripts('/sw.js?v=20261205ikon1');
+importScripts('/sw.js?v=20261205ikon2');
