@@ -403,7 +403,11 @@ describe('Klinik Privat bill payment mode on the payment page', () => {
         expect(script).toContain("query.get('tagihan')");
         expect(script).toContain('/^[A-Za-z0-9-]{3,20}$/');
         expect(script).toContain("'/bill/' + encodeURIComponent(");
-        expect(script).toMatch(/'\/bill\/' \+ encodeURIComponent\([^)]*\) \+ '\/checkout'/);
+        // Both modes share billPath(): main = /bill/<mr>, additional = /bill/<mr>/additional/<id>; checkout appends /checkout.
+        expect(script).toMatch(/function billPath\(mrId\) \{\s*return '\/bill\/' \+ encodeURIComponent\(mrId\) \+ \(additionalRequested \? '\/additional\/' \+ additionalRequested : ''\);/);
+        expect(script).toMatch(/api\(billPath\(billRequested\) \+ '\/checkout'/);
+        // The additional id is digits only, so it cannot inject path segments.
+        expect(script).toMatch(/\/\^\[0-9\]\{1,12\}\$\/\.test\(query\.get\('tambahan'\)/);
     });
 
     test('shows the bill labels and the VA note verbatim', () => {
