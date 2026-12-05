@@ -42,6 +42,10 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/checkup-prepay/topup-checkout'],
         ['GET', '/api/patient/checkup-prepay/bill/DRD1700'],
         ['POST', '/api/patient/checkup-prepay/bill/DRD1700/checkout'],
+        ['GET', '/api/patient/checkup-prepay/bill/DRD1700/additional/5'],
+        ['POST', '/api/patient/checkup-prepay/bill/DRD1700/additional/5/checkout'],
+        ['GET', '/api/patient/visits'],
+        ['GET', '/api/patient/visits/DRD1700/bill'],
         ['POST', '/api/patient/checkup-prepay/refund-requests'],
         ['POST', '/api/patient/checkup-prepay/refund-requests/12/cancel'],
         ['GET', '/api/patient/pregnancy-report/status'],
@@ -120,6 +124,12 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/checkup-prepay/bill/DRD1700'],
         ['GET', '/api/patient/checkup-prepay/bill/DRD1700/checkout'],
         ['POST', '/api/patient/checkup-prepay/bill/DRD1700/other'],
+        ['GET', '/api/patient/checkup-prepay/bill/DRD1700/additional/abc'],
+        ['POST', '/api/patient/checkup-prepay/bill/DRD1700/additional/5'],
+        ['GET', '/api/patient/checkup-prepay/bill/DRD1700/additional/5/checkout'],
+        ['POST', '/api/patient/visits'],
+        ['GET', '/api/patient/visits/DRD1700'],
+        ['DELETE', '/api/patient/visits/DRD1700/bill'],
         ['GET', '/api/patient/checkup-prepay/topup-other'],
         ['POST', '/api/patient/checkup-prepay/topup-other'],
         ['POST', '/api/patient/checkup-prepay/topup-fees'],
@@ -180,6 +190,18 @@ describe('patient route access policy', () => {
         expect(routes.length).toBeGreaterThan(0);
         for (const [, method, route] of routes) {
             const url = '/api/patient/pregnancy-report' + (route === '/' ? '' : route);
+            expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
+        }
+    });
+
+    test('every patient visits route is reachable by a patient token', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const source = fs.readFileSync(path.join(__dirname, '../../routes/patient-visits.js'), 'utf8');
+        const routes = [...source.matchAll(/router\.(get|post|put|patch|delete)\('([^']+)'/g)];
+        expect(routes.length).toBeGreaterThan(0);
+        for (const [, method, route] of routes) {
+            const url = '/api/patient/visits' + (route === '/' ? '' : route.replace(':mrId', 'DRD1700'));
             expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
         }
     });

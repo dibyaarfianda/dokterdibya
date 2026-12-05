@@ -6,6 +6,8 @@ const {
     logger
 } = require('./shared');
 
+const { VISIT_LOCATION_CONFIG, locationDisplay } = require('../../constants/visitLocations');
+
 const VALID_VISIT_LOCATIONS = Object.freeze([
     'klinik_private',
     'rsia_melinda',
@@ -226,37 +228,9 @@ async function getPatientVisitsByPatientId(req, res, next) {
             [patientId]
         );
 
-        // Location config for frontend display
-        const locationConfig = {
-            'klinik_private': {
-                name: 'Klinik Privat dr. Dibya',
-                shortName: 'Klinik Privat',
-                logo: '/images/dibyablacklogo.svg',
-                color: '#3c8dbc'
-            },
-            'rsia_melinda': {
-                name: 'RSIA Melinda',
-                shortName: 'RSIA Melinda',
-                logo: '/images/melinda-logo.png',
-                color: '#e91e63'
-            },
-            'rsud_gambiran': {
-                name: 'RSUD Gambiran',
-                shortName: 'RSUD Gambiran',
-                logo: '/images/gambiran-logo.png',
-                color: '#17a2b8'
-            },
-            'rs_bhayangkara': {
-                name: 'RS Bhayangkara',
-                shortName: 'RS Bhayangkara',
-                logo: '/images/bhayangkara-logo.png',
-                color: '#28a745'
-            }
-        };
-
         // Enrich visits with location display info
         const enrichedVisits = visits.map(visit => {
-            const locConfig = locationConfig[visit.visit_location] || locationConfig['klinik_private'];
+            const locConfig = locationDisplay(visit.visit_location);
             return {
                 ...visit,
                 location_name: locConfig.name,
@@ -270,7 +244,7 @@ async function getPatientVisitsByPatientId(req, res, next) {
             success: true,
             count: enrichedVisits.length,
             data: enrichedVisits,
-            locationConfig // Send config for frontend use
+            locationConfig: VISIT_LOCATION_CONFIG // Send config for frontend use
         });
 
     } catch (error) {

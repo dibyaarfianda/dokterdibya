@@ -1,0 +1,187 @@
+'use strict';
+
+const express = require('express');
+const request = require('supertest');
+
+jest.mock('../../db', () => ({ query: jest.fn() }));
+jest.mock('../../middleware/auth', () => ({ verifyPatientToken: (req, res, next) => next() }));
+
+const { createPatientVisitsRouter } = require('../../routes/patient-visits');
+const { createPatientVisitHistory } = require('../../services/PatientVisitHistory');
+const { PremiumError } = require('../../services/PremiumPaymentService');
+
+const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+
+function patientAuth(req, res, next) {
+    if (req.get('x-test-patient')) {
+        req.patient = { id: req.get('x-test-patient') };
+        return next();
+    }
+    return res.status(401).json({ success: false, message: 'Missing authorization header' });
+}
+
+function buildApp(service) {
+    const app = express();
+    app.use('/api/patient/visits', createPatientVisitsRouter({ service, verifyPatientToken: patientAuth, logger }));
+    return app;
+}
+
+describe('patient visits routes', () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    test.each([
+        '/api/patient/visits',
+        '/api/patient/visits/DRD1700/bill'
+    ])('GET %s requires a patient session', async url => {
+        expect((await request(buildApp({})).get(url)).status).toBe(401);
+    });
+
+    test('list reads the session patient only and is never cached', async () => {
+        const service = { listVisits: jest.fn().mockResolvedValue([{ mr_id: 'DRD1700', bill: null }]) };
+        const res = await request(buildApp(service)).get('/api/patient/visits?patient_id=P9999').set('x-test-patient', 'P0001');
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, count: 1, data: [{ mr_id: 'DRD1700', bill: null }] });
+        expect(service.listVisits).toHaveBeenCalledWith('P0001');
+        expect(res.headers['cache-control']).toMatch(/no-store/);
+        expect(res.headers.pragma).toBe('no-cache');
+        expect(res.headers.expires).toBe('0');
+    });
+
+    test("another patient's visit is a 404 with no-store headers", async () => {
+        const service = { getVisitBill: jest.fn().mockRejectedValue(new PremiumError('VISIT_NOT_FOUND', 'Kunjungan tidak ditemukan', 404)) };
+        const res = await request(buildApp(service)).get('/api/patient/visits/DRD0001/bill').set('x-test-patient', 'P0002');
+        expect(res.status).toBe(404);
+        expect(res.body).toEqual({ success: false, code: 'VISIT_NOT_FOUND', message: 'Kunjungan tidak ditemukan' });
+        expect(service.getVisitBill).toHaveBeenCalledWith('P0002', 'DRD0001');
+        expect(res.headers['cache-control']).toMatch(/no-store/);
+    });
+
+    test('unexpected errors answer 500 without leaking the message', async () => {
+        const service = { listVisits: jest.fn().mockRejectedValue(new Error('db down')) };
+        const res = await request(buildApp(service)).get('/api/patient/visits').set('x-test-patient', 'P0001');
+        expect(res.status).toBe(500);
+        expect(JSON.stringify(res.body)).not.toMatch(/db down/);
+    });
+});
+
+describe('PatientVisitHistory service', () => {
+    function build({ record, billing, items = [], additional = [], usable = 0, usage = new Map() }) {
+        const db = {
+            query: jest.fn(async sql => {
+                if (/FROM sunday_clinic_records/.test(sql)) return [record ? [record] : []];
+                if (/FROM sunday_clinic_billing_items/.test(sql)) return [items];
+                if (/FROM sunday_clinic_billings/.test(sql)) return [billing ? [billing] : []];
+                if (/FROM sunday_clinic_additional_billings/.test(sql)) return [additional];
+                throw new Error(`unexpected sql ${sql}`);
+            })
+        };
+        const prepay = {
+            usableLiveSaldo: jest.fn().mockResolvedValue(usable),
+            billAmounts: jest.fn((row, saldo) => {
+                const total = Math.ceil(Number(row.total) || 0);
+                return { total, saldoUsed: Math.min(total, saldo), amountDue: Math.max(0, total - saldo) };
+            }),
+            getBillForPatient: jest.fn().mockResolvedValue({
+                mr_id: 'DRD1700', status: billing && billing.status, paid_at: billing && billing.paid_at, total_idr: 100000,
+                saldo_used_idr: 30000, amount_due_idr: 70000, paid_order: null
+            }),
+            getAdditionalBillForPatient: jest.fn(async (p, mr, id) => ({ additional_billing_id: id }))
+        };
+        const ledger = { getUsageForBillings: jest.fn().mockResolvedValue(usage) };
+        return { db, prepay, ledger, service: createPatientVisitHistory({ db, prepay, ledger, logger }) };
+    }
+
+    test('unknown or foreign visit is VISIT_NOT_FOUND and the lookup is scoped to the patient', async () => {
+        const { db, service } = build({ record: null });
+        await expect(service.getVisitBill('P0002', 'DRD0001')).rejects.toMatchObject({ code: 'VISIT_NOT_FOUND', status: 404 });
+        expect(db.query.mock.calls[0][1]).toEqual(['DRD0001', 'P0002']);
+    });
+
+    test('a draft main bill shows only the draft status and hides additional bills', async () => {
+        const { service, prepay } = build({
+            record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
+            billing: { id: 7, status: 'draft', total: 100000 }
+        });
+        const data = await service.getVisitBill('P0001', 'DRD1700');
+        expect(data).toEqual({ mr_id: 'DRD1700', main: { status: 'draft' }, additional: [] });
+        expect(prepay.getAdditionalBillForPatient).not.toHaveBeenCalled();
+    });
+
+    test('a visit at another location has no bill', async () => {
+        const { service, db } = build({ record: { mr_id: 'DRD1701', visit_location: 'rsia_melinda' } });
+        expect(await service.getVisitBill('P0001', 'DRD1701')).toEqual({ mr_id: 'DRD1701', main: null, additional: [] });
+        expect(db.query).toHaveBeenCalledTimes(1);
+    });
+
+    test('a cancelled main bill shows items and total without saldo or amount due', async () => {
+        const { service, prepay } = build({
+            record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
+            billing: { id: 7, status: 'cancelled', total: '100000.40' },
+            items: [{ item_name: 'Konsul', quantity: 1, price: '50000.20', total: '50000.20' }]
+        });
+        const data = await service.getVisitBill('P0001', 'DRD1700');
+        expect(data.main).toEqual({
+            status: 'cancelled', total_idr: 100001,
+            items: [{ name: 'Konsul', quantity: 1, price_idr: 50001, total_idr: 50001 }]
+        });
+        expect(prepay.getBillForPatient).not.toHaveBeenCalled();
+    });
+
+    test('a confirmed main bill reuses getBillForPatient amounts; additional bills come from the service', async () => {
+        const { service, prepay } = build({
+            record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
+            billing: { id: 7, status: 'confirmed', total: 100000 },
+            items: [{ item_name: 'USG', quantity: 2, price: 50000, total: 100000 }],
+            additional: [{ id: 5 }, { id: 6 }]
+        });
+        const data = await service.getVisitBill('P0001', 'DRD1700');
+        expect(data.main).toMatchObject({
+            status: 'confirmed', total_idr: 100000, saldo_used_idr: 30000, amount_due_idr: 70000, payment_method_label: null,
+            items: [{ name: 'USG', quantity: 2, price_idr: 50000, total_idr: 100000 }]
+        });
+        expect(prepay.getAdditionalBillForPatient.mock.calls.map(call => call.slice(0, 3))).toEqual([
+            ['P0001', 'DRD1700', 5], ['P0001', 'DRD1700', 6]
+        ]);
+        expect(data.additional).toEqual([{ additional_billing_id: 5 }, { additional_billing_id: 6 }]);
+    });
+
+    test('a paid main bill shows the saldo actually spent from the ledger and nothing due', async () => {
+        const { service } = build({
+            record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
+            billing: { id: 7, status: 'paid', total: 100000, paid_at: '2026-12-05 10:00:00' },
+            usage: new Map([['7', { used_idr: 100000 }]])
+        });
+        const data = await service.getVisitBill('P0001', 'DRD1700');
+        expect(data.main).toMatchObject({ status: 'paid', saldo_used_idr: 100000, amount_due_idr: 0 });
+    });
+
+    test('list builds summaries per visit and only for Klinik Privat', async () => {
+        const db = {
+            query: jest.fn(async sql => {
+                if (/FROM sunday_clinic_records/.test(sql)) {
+                    return [[
+                        { mr_id: 'DRD3', mr_category: 'obstetri', visit_location: 'klinik_private', status: 'finalized', visit_date: 'd3' },
+                        { mr_id: 'DRD2', mr_category: 'obstetri', visit_location: 'rsia_melinda', status: 'finalized', visit_date: 'd2' },
+                        { mr_id: 'DRD1', mr_category: 'ginekologi', visit_location: 'klinik_private', status: 'finalized', visit_date: 'd1' }
+                    ]];
+                }
+                if (/FROM sunday_clinic_billings/.test(sql)) return [[{ mr_id: 'DRD3', total: 100000, status: 'confirmed', paid_at: null }]];
+                if (/FROM sunday_clinic_additional_billings/.test(sql)) return [[{ mr_id: 'DRD3', status: 'confirmed' }, { mr_id: 'DRD3', status: 'paid' }, { mr_id: 'DRD3', status: 'cancelled' }]];
+                throw new Error('unexpected');
+            })
+        };
+        const prepay = {
+            usableLiveSaldo: jest.fn().mockResolvedValue(40000),
+            billAmounts: (row, saldo) => ({ total: row.total, saldoUsed: saldo, amountDue: row.total - saldo })
+        };
+        const service = createPatientVisitHistory({ db, prepay, ledger: {}, logger });
+        const list = await service.listVisits('P0001');
+        expect(list.map(v => v.mr_id)).toEqual(['DRD3', 'DRD2', 'DRD1']);
+        expect(list[0].bill).toEqual({ status: 'confirmed', total_idr: 100000, amount_due_idr: 60000, paid_at: null, additional_count: 2, additional_unpaid_count: 1 });
+        expect(list[1].bill).toBeNull();
+        expect(list[2].bill).toBeNull();
+        expect(list[1]).toMatchObject({ location_short: 'RSIA Melinda', location_color: '#e91e63' });
+        expect(db.query.mock.calls[0][1]).toEqual(['P0001']);
+        expect(db.query.mock.calls[1][1][1]).toEqual(['DRD3', 'DRD1']);
+    });
+});

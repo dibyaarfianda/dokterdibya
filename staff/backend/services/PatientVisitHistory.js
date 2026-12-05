@@ -1,0 +1,202 @@
+'use strict';
+
+/**
+ * What the patient portal shows under Riwayat Kunjungan: the patient's visits with a bill summary
+ * (Klinik Privat only), and one visit's bill in detail (main bill + additional bills).
+ *
+ * Amounts reuse CheckupPrepayService (usable saldo, billAmounts, getBillForPatient,
+ * getAdditionalBillForPatient) so the list, the detail and the VA page never disagree.
+ * The patient id always comes from the session; a visit that is not hers is VISIT_NOT_FOUND (404).
+ */
+
+const { PremiumError } = require('./PremiumPaymentService');
+const { DEFAULT_VISIT_LOCATION, locationDisplay } = require('../constants/visitLocations');
+
+const VISIBLE_BILL_STATUSES = ['confirmed', 'paid', 'cancelled'];
+
+const wholeRupiah = value => Math.ceil(Number(value) || 0);
+
+function createPatientVisitHistory({ db, prepay, ledger, logger }) {
+    const prepayService = () => (typeof prepay === 'function' ? prepay() : prepay);
+    const ledgerApi = () => ledger || require('./PatientCreditLedger');
+
+    async function listVisits(patientId) {
+        const [visits] = await db.query(
+            `SELECT mr_id, mr_category, visit_location, status, created_at AS visit_date, finalized_at
+               FROM sunday_clinic_records
+              WHERE patient_id = ?
+              ORDER BY created_at DESC`,
+            [patientId]
+        );
+        const rows = visits || [];
+        const clinicMrIds = rows
+            .filter(visit => (visit.visit_location || DEFAULT_VISIT_LOCATION) === DEFAULT_VISIT_LOCATION)
+            .map(visit => visit.mr_id);
+
+        const billByMr = new Map();
+        const additionalByMr = new Map();
+        let usable = 0;
+        if (clinicMrIds.length) {
+            const [billRows] = await db.query(
+                `SELECT mr_id, total, status, paid_at
+                   FROM sunday_clinic_billings
+                  WHERE patient_id = ? AND mr_id IN (?) AND status IN (?)`,
+                [patientId, clinicMrIds, VISIBLE_BILL_STATUSES]
+            );
+            for (const bill of billRows || []) billByMr.set(bill.mr_id, bill);
+
+            const [additionalRows] = await db.query(
+                `SELECT mr_id, status
+                   FROM sunday_clinic_additional_billings
+                  WHERE patient_id = ? AND mr_id IN (?) AND status IN (?)`,
+                [patientId, clinicMrIds, VISIBLE_BILL_STATUSES]
+            );
+            for (const row of additionalRows || []) {
+                const entry = additionalByMr.get(row.mr_id) || { count: 0, unpaid: 0 };
+                if (row.status !== 'cancelled') entry.count += 1;
+                if (row.status === 'confirmed') entry.unpaid += 1;
+                additionalByMr.set(row.mr_id, entry);
+            }
+            if ([...billByMr.values()].some(bill => bill.status === 'confirmed')) {
+                usable = await prepayService().usableLiveSaldo(patientId);
+            }
+        }
+
+        return rows.map(visit => {
+            const display = locationDisplay(visit.visit_location);
+            const row = {
+                mr_id: visit.mr_id,
+                mr_category: visit.mr_category,
+                visit_location: visit.visit_location,
+                status: visit.status,
+                visit_date: visit.visit_date,
+                finalized_at: visit.finalized_at || null,
+                location_name: display.name,
+                location_short: display.shortName,
+                location_logo: display.logo,
+                location_color: display.color,
+                bill: null
+            };
+            const main = billByMr.get(visit.mr_id);
+            if (main) {
+                const additional = additionalByMr.get(visit.mr_id) || { count: 0, unpaid: 0 };
+                const { total, amountDue } = prepayService().billAmounts(main, usable);
+                row.bill = {
+                    status: main.status,
+                    total_idr: total,
+                    amount_due_idr: main.status === 'confirmed' ? amountDue : 0,
+                    paid_at: main.status === 'paid' ? (main.paid_at || null) : null,
+                    additional_count: additional.count,
+                    additional_unpaid_count: additional.unpaid
+                };
+            }
+            return row;
+        });
+    }
+
+    async function findOwnVisit(patientId, mrId) {
+        const [rows] = await db.query(
+            'SELECT mr_id, visit_location FROM sunday_clinic_records WHERE mr_id = ? AND patient_id = ? LIMIT 1',
+            [mrId, patientId]
+        );
+        if (!rows || !rows.length) throw new PremiumError('VISIT_NOT_FOUND', 'Kunjungan tidak ditemukan', 404);
+        return rows[0];
+    }
+
+    async function loadMainBill(patientId, mrId) {
+        const [rows] = await db.query(
+            `SELECT id, mr_id, total, status, paid_at
+               FROM sunday_clinic_billings
+              WHERE mr_id = ? AND patient_id = ?
+              ORDER BY created_at DESC LIMIT 1`,
+            [mrId, patientId]
+        );
+        return rows && rows[0] ? rows[0] : null;
+    }
+
+    async function loadItems(billingId) {
+        const [items] = await db.query(
+            'SELECT item_name, quantity, price, total FROM sunday_clinic_billing_items WHERE billing_id = ? ORDER BY id',
+            [billingId]
+        );
+        return (items || []).map(item => ({
+            name: item.item_name,
+            quantity: Number(item.quantity) || 0,
+            price_idr: wholeRupiah(item.price),
+            total_idr: wholeRupiah(item.total)
+        }));
+    }
+
+    async function mainBillDetail(patientId, mrId) {
+        const row = await loadMainBill(patientId, mrId);
+        if (!row || !['confirmed', 'paid', 'cancelled'].includes(row.status)) {
+            return row && row.status === 'draft' ? { status: 'draft' } : null;
+        }
+
+        const items = await loadItems(row.id);
+        if (row.status === 'cancelled') {
+            return { status: 'cancelled', total_idr: wholeRupiah(row.total), items };
+        }
+
+        // Same amounts as the VA page (usable saldo, ceil totals); paid bills show the saldo actually spent.
+        const bill = await prepayService().getBillForPatient(patientId, mrId);
+        let saldoUsed = bill.saldo_used_idr;
+        let amountDue = bill.amount_due_idr;
+        if (row.status === 'paid') {
+            const usage = await ledgerApi().getUsageForBillings(db, [row.id]);
+            const entry = usage && usage.get(String(row.id));
+            saldoUsed = entry ? Math.max(0, Number(entry.used_idr) || 0) : 0;
+            amountDue = 0;
+        }
+        return {
+            status: bill.status,
+            total_idr: bill.total_idr,
+            items,
+            saldo_used_idr: saldoUsed,
+            amount_due_idr: amountDue,
+            paid_at: bill.paid_at,
+            // The bill row records no payment method; a paid VA order is the only method the portal can name.
+            payment_method_label: row.status === 'paid' && bill.paid_order ? (bill.paid_order.method_label || null) : null
+        };
+    }
+
+    async function getVisitBill(patientId, mrId) {
+        const visit = await findOwnVisit(patientId, mrId);
+        if ((visit.visit_location || DEFAULT_VISIT_LOCATION) !== DEFAULT_VISIT_LOCATION) {
+            return { mr_id: mrId, main: null, additional: [] };
+        }
+
+        const main = await mainBillDetail(patientId, mrId);
+        let additional = [];
+        if (main && main.status !== 'draft') {
+            const [rows] = await db.query(
+                `SELECT id FROM sunday_clinic_additional_billings
+                  WHERE mr_id = ? AND patient_id = ? AND status IN (?)
+                  ORDER BY id`,
+                [mrId, patientId, VISIBLE_BILL_STATUSES]
+            );
+            additional = [];
+            for (const row of rows || []) {
+                additional.push(await prepayService().getAdditionalBillForPatient(patientId, mrId, Number(row.id)));
+            }
+        }
+        return { mr_id: mrId, main, additional };
+    }
+
+    return { listVisits, getVisitBill };
+}
+
+let defaultService = null;
+function getPatientVisitHistory() {
+    if (!defaultService) {
+        defaultService = createPatientVisitHistory({
+            db: require('../db'),
+            prepay: () => require('./CheckupPrepayService').getCheckupPrepayService(),
+            ledger: require('./PatientCreditLedger'),
+            logger: require('../utils/logger')
+        });
+    }
+    return defaultService;
+}
+
+module.exports = { createPatientVisitHistory, getPatientVisitHistory };

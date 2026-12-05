@@ -907,6 +907,8 @@ function createCheckupPrepayService({
         createBillOrder,
         getAdditionalBillForPatient,
         createAdditionalBillOrder,
+        usableLiveSaldo,
+        billAmounts,
         getOrderForPatient,
         getStatus,
         paymentMethodList,

@@ -10,6 +10,8 @@
  * POST /api/patient/checkup-prepay/topup-checkout    { amount_idr, payment_method } -> free-amount saldo top-up order
  * GET  /api/patient/checkup-prepay/bill/:mrId       the patient's confirmed Klinik Privat bill and whether a VA can pay it
  * POST /api/patient/checkup-prepay/bill/:mrId/checkout   { payment_method } -> VA order for the bill (amount priced on the server)
+ * GET  /api/patient/checkup-prepay/bill/:mrId/additional/:id   one additional bill and whether a VA can pay it
+ * POST /api/patient/checkup-prepay/bill/:mrId/additional/:id/checkout   { payment_method } -> VA order for the additional bill
  * GET  /api/patient/checkup-prepay/orders/:orderRef  one of the patient's own prepay orders (polled)
  * GET  /api/patient/checkup-prepay/saldo             live/sandbox saldo, withdrawable amount, history, requests
  * POST /api/patient/checkup-prepay/refund-requests   { amount_idr, bank_name, account_number, account_holder, request_key }
@@ -31,6 +33,7 @@ const { referenceFromPregnancy, findOngoingPregnancy } = require('../services/Pr
 
 const ORDER_REF_PATTERN = /^DPK-[0-9a-f-]{36}$/i;
 const REQUEST_ID_PATTERN = /^[1-9]\d{0,15}$/;
+const ADDITIONAL_ID_PATTERN = /^[1-9]\d{0,9}$/;
 
 function noStore(req, res, next) {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -194,6 +197,46 @@ function createPatientCheckupPrepayRouter({
             const order = await prepay().createBillOrder({
                 patient: { id: req.patient.id, email: profile.email || '', name: profile.full_name || '', phone: profile.phone || '' },
                 mrId: req.params.mrId,
+                paymentMethod
+            });
+            res.status(201).json({ success: true, order });
+        } catch (error) {
+            fail(res, error, 'Gagal membuat pembayaran');
+        }
+    });
+
+    router.get('/bill/:mrId/additional/:id', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            if (!ADDITIONAL_ID_PATTERN.test(req.params.id)) {
+                return res.status(404).json({ success: false, code: 'BILL_NOT_FOUND', message: 'Tagihan tidak ditemukan' });
+            }
+            const availability = await prepay().getBillPayAvailability(req.patient.id);
+            if (!availability || !availability.available) {
+                return res.json({ success: true, available: false, bill: null, methods: [] });
+            }
+            const bill = await prepay().getAdditionalBillForPatient(req.patient.id, req.params.mrId, Number(req.params.id));
+            res.json({ success: true, available: true, bill, methods: prepay().billPaymentMethodList() });
+        } catch (error) {
+            fail(res, error, 'Gagal memuat tagihan');
+        }
+    });
+
+    router.post('/bill/:mrId/additional/:id/checkout', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            if (!ADDITIONAL_ID_PATTERN.test(req.params.id)) {
+                return res.status(404).json({ success: false, code: 'BILL_NOT_FOUND', message: 'Tagihan tidak ditemukan' });
+            }
+            const { payment_method: paymentMethod } = req.body || {};
+            if (typeof paymentMethod !== 'string' || !paymentMethod) {
+                return res.status(400).json({ success: false, message: 'Metode pembayaran wajib diisi' });
+            }
+
+            const [rows] = await database().query('SELECT full_name, email, phone FROM patients WHERE id = ? LIMIT 1', [req.patient.id]);
+            const profile = rows[0] || {};
+            const order = await prepay().createAdditionalBillOrder({
+                patient: { id: req.patient.id, email: profile.email || '', name: profile.full_name || '', phone: profile.phone || '' },
+                mrId: req.params.mrId,
+                additionalId: Number(req.params.id),
                 paymentMethod
             });
             res.status(201).json({ success: true, order });
