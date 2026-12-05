@@ -9,10 +9,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="theme-color" content="#ffffff">
     <title>Portal Pasien - SISIwanita</title>
-    <link rel="manifest" href="/patient-portal.webmanifest?v=20261205antrian2">
+    <link rel="manifest" href="/patient-portal.webmanifest?v=20261205saldo1">
     <script>
-        window.PATIENT_SHELL_VERSION = '20261205antrian2';
-        window.PATIENT_SERVICE_WORKER_URL = '/sw.js?v=20261205antrian2';
+        window.PATIENT_SHELL_VERSION = '20261205saldo1';
+        window.PATIENT_SERVICE_WORKER_URL = '/sw.js?v=20261205saldo1';
     </script>
     <link rel="icon" type="image/png" href="/images/pwa-icons/sw2v8-any-192x192.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/images/pwa-icons/sw2v8-any-180.png">
@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="/styles/patient-my-corner.css?v=20260606roomthemes">
     <script src="/scripts/socket-credentials.js?v=20261020applicationbadge1"></script>
-    <script src="/scripts/patient-session.js?v=20261205antrian2"></script>
+    <script src="/scripts/patient-session.js?v=20261205saldo1"></script>
     <script src="/scripts/patient-native-app-guard.js?v=20260605pwa1"></script>
     <style>
         :root {
@@ -2716,6 +2716,50 @@
             line-height: 1 !important;
         }
 
+        /* Saldo chip beside the settings button: hidden amount behind a crossed eye. */
+        body #home-saldo-chip {
+            display: inline-flex !important;
+            align-items: center !important;
+            height: 32px !important;
+            border: 1px solid var(--line) !important;
+            background: rgba(255,255,255,0.82) !important;
+            box-shadow: var(--shadow-soft) !important;
+            border-radius: 11px !important;
+            overflow: hidden !important;
+            animation: fadeUp 700ms cubic-bezier(0.2, 0.75, 0.22, 1) both;
+        }
+        body #home-saldo-chip[hidden] { display: none !important; }
+        body #home-saldo-eye {
+            width: 30px !important;
+            height: 100% !important;
+            border: 0 !important;
+            background: transparent !important;
+            color: var(--muted) !important;
+            display: grid !important;
+            place-items: center !important;
+            padding: 0 !important;
+            cursor: pointer !important;
+        }
+        body #home-saldo-eye i { font-size: 12px !important; }
+        body #home-saldo-amount {
+            display: inline-flex !important;
+            align-items: center !important;
+            height: 100% !important;
+            padding: 0 10px 0 2px !important;
+            color: var(--ink) !important;
+            font-size: 11px !important;
+            font-weight: 900 !important;
+            letter-spacing: -0.01em !important;
+            text-decoration: none !important;
+            white-space: nowrap !important;
+            max-width: 118px !important;
+        }
+        body #home-saldo-value {
+            overflow: hidden !important;
+            text-overflow: ellipsis !important;
+        }
+        body #home-saldo-amount:active { opacity: 0.7; }
+
         body #user-avatar img {
             border-radius: 11px !important;
         }
@@ -2866,8 +2910,8 @@
             }
         }
     </style>
-    <link rel="stylesheet" href="/styles/patient-queue-view.css?v=20261205antrian2">
-    <script src="/scripts/patient-queue-view.js?v=20261205antrian2"></script>
+    <link rel="stylesheet" href="/styles/patient-queue-view.css?v=20261205saldo1">
+    <script src="/scripts/patient-queue-view.js?v=20261205saldo1"></script>
 </head>
 <body class="home-sections-locked">
     <div class="topbar-blur-fade" aria-hidden="true">
@@ -2891,6 +2935,14 @@
                     </a>
                 </div>
                 <div class="top-actions" id="home-top-actions">
+                    <div class="home-saldo-chip" id="home-saldo-chip" hidden>
+                        <button type="button" class="home-saldo-eye soundable" id="home-saldo-eye" aria-label="Tampilkan saldo" aria-pressed="false">
+                            <i class="fa-solid fa-eye-slash" aria-hidden="true"></i>
+                        </button>
+                        <a class="home-saldo-amount soundable" id="home-saldo-amount" href="/saldo-saya.html" aria-label="Saldo">
+                            <span id="home-saldo-value">Rp&bull;&bull;&bull;&bull;&bull;</span>
+                        </a>
+                    </div>
                     <button class="icon-btn soundable" id="home-notif-btn" data-shell-action="open-settings" aria-label="Pengaturan">
                         <i class="fa-solid fa-gear"></i>
                         <span class="badge" id="notif-badge">0</span>
@@ -3318,10 +3370,10 @@
     </div>
 
     <script src="/scripts/booking-break-display.js?v=20260923-1"></script>
-    <script src="/scripts/pregnancy-report-prompt.js?v=20261205antrian2"></script>
-    <script type="module" src="/scripts/patient-menu-shell.js?v=20261205antrian2"></script>
+    <script src="/scripts/pregnancy-report-prompt.js?v=20261205saldo1"></script>
+    <script type="module" src="/scripts/patient-menu-shell.js?v=20261205saldo1"></script>
 
-<script type="module" src="/scripts/patient-inbox-badge.js?v=20261205antrian2"></script>
+<script type="module" src="/scripts/patient-inbox-badge.js?v=20261205saldo1"></script>
 <script>
     // Show the "Saldo Deposit" entry only when the server says the patient has, or can start, a deposit.
     (function showSaldoDepositEntry() {
@@ -3341,6 +3393,61 @@
         }).catch(function () { /* stays hidden */ }).then(function () {
             window.clearTimeout(timer);
         });
+    })();
+
+    // Header saldo chip: amount hidden by default (crossed eye); tapping the eye shows it and the
+    // choice is remembered on this device. Tapping the amount opens top-up when the server allows
+    // it, otherwise Saldo Saya.
+    (function showHeaderSaldo() {
+        var chip = document.getElementById('home-saldo-chip');
+        var eye = document.getElementById('home-saldo-eye');
+        var link = document.getElementById('home-saldo-amount');
+        var value = document.getElementById('home-saldo-value');
+        var session = window.PatientSession;
+        if (!chip || !eye || !link || !value || !session || !session.getToken() || (session.isDemoMode && session.isDemoMode())) return;
+
+        var STORAGE_KEY = 'home_saldo_visible_v1';
+        var MASK = 'Rp•••••';
+        var amountText = '';
+        var visible = false;
+        try { visible = window.localStorage.getItem(STORAGE_KEY) === '1'; } catch (e) { /* private mode */ }
+
+        function render() {
+            value.textContent = visible ? amountText : MASK;
+            eye.innerHTML = '';
+            var icon = document.createElement('i');
+            icon.className = visible ? 'fa-solid fa-eye' : 'fa-solid fa-eye-slash';
+            icon.setAttribute('aria-hidden', 'true');
+            eye.appendChild(icon);
+            eye.setAttribute('aria-pressed', visible ? 'true' : 'false');
+            eye.setAttribute('aria-label', visible ? 'Sembunyikan saldo' : 'Tampilkan saldo');
+            link.setAttribute('aria-label', visible ? 'Saldo ' + amountText : 'Saldo (disembunyikan)');
+        }
+
+        eye.addEventListener('click', function (event) {
+            event.preventDefault();
+            visible = !visible;
+            try { window.localStorage.setItem(STORAGE_KEY, visible ? '1' : '0'); } catch (e) { /* private mode */ }
+            render();
+        });
+
+        fetch('/api/patient/checkup-prepay/saldo?_t=' + Date.now(), {
+            headers: { Authorization: 'Bearer ' + session.getToken(), 'Cache-Control': 'no-cache' },
+            cache: 'no-store'
+        }).then(function (response) {
+            return response.ok ? response.json() : null;
+        }).then(function (data) {
+            if (!data || !data.success || !data.balances) return;
+            var live = Number(data.balances.live) || 0;
+            var sandbox = Number(data.balances.sandbox) || 0;
+            var topup = data.topup_available === true;
+            if (live <= 0 && sandbox <= 0 && !topup) return;
+            var amount = live > 0 || sandbox <= 0 ? live : sandbox;
+            amountText = 'Rp' + new Intl.NumberFormat('id-ID').format(Math.max(0, Math.floor(amount)));
+            link.href = topup ? '/bayar-estimasi.html?isi=1' : '/saldo-saya.html';
+            render();
+            chip.hidden = false;
+        }).catch(function () { /* chip stays hidden */ });
     })();
 </script>
 </body>
