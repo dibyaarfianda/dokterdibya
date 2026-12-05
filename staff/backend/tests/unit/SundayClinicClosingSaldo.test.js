@@ -164,3 +164,10 @@ describe('saldo used by additional bills', () => {
         expect(none.additionalSaldoUsage).toEqual(new Map());
     });
 });
+
+test('closing rows label a saldo-paid bill as Saldo pasien and only a return as Kembali ke saldo', () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '../../../public/scripts/sunday-clinic/components/shared/closing.js'), 'utf8');
+    expect(source).toContain("transaction.source_type !== 'return' && transaction.payment_method === 'saldo' ? 'Saldo pasien'");
+    expect(source).toContain("transaction.payment_method === 'saldo' ? 'Kembali ke saldo'");
+    expect(source).toContain("(transaction.payment_method !== 'saldo' || transaction.source_type !== 'return')");
+});
