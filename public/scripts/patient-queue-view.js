@@ -21,25 +21,50 @@ function renderDoctorStatusHtml(settings = {}) {
     return `<span class="patient-doctor-status patient-doctor-status--${state}" role="status"><span aria-hidden="true">${symbols[state]}</span>${labels[state]}</span>`;
 }
 
-function renderPatientQueueHtml(data = [], { visible = true } = {}) {
-    if (!visible) return '<div class="state-card"><i class="fa fa-eye-slash"></i><p>Antrian belum dibuka hari ini.<br><small>Silakan coba beberapa saat lagi.</small></p></div>';
-    if (!Array.isArray(data) || !data.length) return '<div class="state-card"><i class="fa fa-calendar-times"></i><p>Tidak ada antrian hari ini.<br>Klinik mungkin sedang tidak buka.</p></div>';
-    const sessions = new Map();
-    for (const item of data) {
-        if (!sessions.has(item.session)) sessions.set(item.session, { label: item.session_label, items: [] });
-        sessions.get(item.session).items.push(item);
-    }
-    return [...sessions.keys()].sort((a, b) => Number(a) - Number(b)).map(key => {
-        const session = sessions.get(key);
-        return `<div class="session-label"><i class="fa fa-clock-o"></i> Sesi ${escapeHtml(session.label)}</div>` + session.items.map(item => {
-            const status = Object.hasOwn(STATUS_LABELS, item.queue_status) ? item.queue_status : 'menunggu';
-            return `<div class="queue-row status-${status}">
+function isMyBooking(item, myBooking) {
+    return Boolean(myBooking) && String(item.session) === String(myBooking.session)
+        && String(item.slot_number) === String(myBooking.slot_number);
+}
+
+function renderQueueRow(item, mine) {
+    const status = Object.hasOwn(STATUS_LABELS, item.queue_status) ? item.queue_status : 'menunggu';
+    return `<div class="queue-row status-${status}${mine ? ' is-mine' : ''}">
                 <div class="slot-num">${escapeHtml(item.slot_number)}</div>
                 <div class="queue-info"><div class="queue-name">${escapeHtml(item.masked_name || 'Pasien')}</div>
                 <div class="queue-time"><i class="fa fa-clock-o" style="font-size:10px;margin-right:3px;"></i>${escapeHtml(item.slot_time || '-')}</div></div>
                 <span class="queue-status-badge badge-${status}">${STATUS_LABELS[status]}</span></div>`;
-        }).join('');
-    }).join('');
+}
+
+// options.collapsible: show the first `previewCount` patients plus the viewer's own
+// booking (myBooking: {session, slot_number}); `expanded` shows the full list.
+function renderPatientQueueHtml(data = [], { visible = true, myBooking = null, collapsible = false, expanded = false, previewCount = 5 } = {}) {
+    if (!visible) return '<div class="state-card"><i class="fa fa-eye-slash"></i><p>Antrian belum dibuka hari ini.<br><small>Silakan coba beberapa saat lagi.</small></p></div>';
+    if (!Array.isArray(data) || !data.length) return '<div class="state-card"><i class="fa fa-calendar-times"></i><p>Tidak ada antrian hari ini.<br>Klinik mungkin sedang tidak buka.</p></div>';
+    const ordered = data.map((item, order) => ({ item, order, mine: isMyBooking(item, myBooking) }))
+        .sort((a, b) => (Number(a.item.session) - Number(b.item.session)) || (a.order - b.order));
+    const canCollapse = collapsible && ordered.length > previewCount;
+    const shown = canCollapse && !expanded
+        ? ordered.filter((entry, index) => index < previewCount || entry.mine)
+        : ordered;
+    let html = '';
+    let lastSession = null;
+    let lastIndex = -1;
+    for (const entry of shown) {
+        const index = ordered.indexOf(entry);
+        if (lastIndex >= 0 && index > lastIndex + 1) html += '<div class="queue-gap" aria-hidden="true">&middot;&middot;&middot;</div>';
+        if (entry.item.session !== lastSession) {
+            html += `<div class="session-label"><i class="fa fa-clock-o"></i> Sesi ${escapeHtml(entry.item.session_label)}</div>`;
+            lastSession = entry.item.session;
+        }
+        html += renderQueueRow(entry.item, entry.mine);
+        lastIndex = index;
+    }
+    if (canCollapse) {
+        html += expanded
+            ? '<button type="button" class="queue-toggle" data-queue-toggle aria-expanded="true">Ringkas daftar <i class="fa fa-chevron-up"></i></button>'
+            : `<button type="button" class="queue-toggle" data-queue-toggle aria-expanded="false">Lihat semua (${ordered.length} pasien) <i class="fa fa-chevron-down"></i></button>`;
+    }
+    return html;
 }
 
 return Object.freeze({ renderPatientQueueHtml, renderDoctorStatusHtml });

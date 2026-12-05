@@ -267,3 +267,40 @@
 .patient-queue-view .patient-queue-doctor { color: #717171 !important; font-size: 13px; margin-bottom: 18px; }
 .patient-queue-view p { margin-bottom: 0 !important; }
 .patient-queue-view .queue-status-badge { max-width: 48%; white-space: normal; text-align: center; }
+
+/* Viewer's own booking: distinct card colour, status colours stay on number + badge. */
+body .patient-queue-view .queue-row.is-mine.is-mine {
+    background: #eaf3ff !important;
+    border: 2px solid #3b82f6 !important;
+    box-shadow: 0 10px 28px rgba(59, 130, 246, 0.18) !important;
+    opacity: 1 !important;
+}
+body .patient-queue-view .queue-row.is-mine.is-mine .queue-name {
+    color: #1e3a8a !important;
+    font-weight: 700 !important;
+}
+.patient-queue-view .queue-gap {
+    text-align: center;
+    color: #9ca3af !important;
+    font-size: 18px;
+    letter-spacing: 4px;
+    line-height: 1;
+    margin: -2px 0 6px;
+}
+.patient-queue-view .queue-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    margin-top: 6px;
+    padding: 11px 14px;
+    border: 1px solid rgba(92, 127, 114, 0.28) !important;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.9) !important;
+    color: #2d5a42 !important;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.patient-queue-view .queue-toggle:active { background: rgba(92, 127, 114, 0.12) !important; }
