@@ -55,3 +55,26 @@ describe('invoice PDF', () => {
         expect(body).toMatch(/prepay: await forBilling\(connection, billing\)/);
     });
 });
+
+describe('additional bill payment modal "Saldo pasien"', () => {
+    const start = component.indexOf('function ensureAdditionalBillingPaymentModal');
+    const end = component.indexOf('async function runAdditionalBillingAction', start);
+    const modal = component.slice(start, end);
+
+    test('offers Saldo pasien, shows the usable saldo and disables it when short', () => {
+        expect(start).toBeGreaterThan(-1);
+        expect(modal).toContain('<option value="saldo">Saldo pasien</option>');
+        expect(modal).toContain('Saldo tersedia ');
+        expect(modal).toMatch(/saldoUsable < total|saldoUsable < Math\.ceil/);
+        expect(modal).toMatch(/option\.disabled = /);
+    });
+
+    test('sends expected_saldo_idr only for saldo and reloads on 409', () => {
+        expect(modal).toMatch(/expected_saldo_idr/);
+        expect(modal).toMatch(/method === 'saldo'/);
+        expect(modal).toMatch(/response\.status === 409/);
+        expect(modal).toContain('refreshBillingSection()');
+        expect(component).toMatch(/saldo_usable_idr/);
+        expect(component).toMatch(/saldoUsableIdr/);
+    });
+});

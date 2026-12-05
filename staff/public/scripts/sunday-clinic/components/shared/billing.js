@@ -76,6 +76,7 @@ function renderAdditionalBillingAddOnOptions() {
 
 let additionalBillingModalState = null;
 let additionalBillingPaymentState = null;
+let saldoUsableIdr = 0; // usable live saldo of the patient, from GET .../additional (top-level saldo_usable_idr)
 let billingCancellationState = null;
 
 function hasAccountPermission(permission) {
@@ -691,7 +692,9 @@ function ensureAdditionalBillingPaymentModal() {
                                     <option value="cash">Tunai</option>
                                     <option value="debit">Debit</option>
                                     <option value="transfer">Transfer</option>
+                                    <option value="saldo">Saldo pasien</option>
                                 </select>
+                                <small id="additional-billing-payment-saldo" class="form-text text-muted"></small>
                             </div>
                             <div class="form-group mb-0">
                                 <label for="additional-billing-payment-notes">Catatan</label>
@@ -721,6 +724,12 @@ function ensureAdditionalBillingPaymentModal() {
             this.disabled = true;
             this.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i>Memproses';
             errorElement.style.display = 'none';
+            const method = document.getElementById('additional-billing-payment-method').value;
+            const payload = {
+                payment_method: method,
+                notes: document.getElementById('additional-billing-payment-notes').value
+            };
+            if (method === 'saldo') payload.expected_saldo_idr = additionalBillingPaymentState.saldoUsable;
             const response = await fetch(
                 `/api/sunday-clinic/billing/${additionalBillingPaymentState.mrId}/additional/${additionalBillingPaymentState.additionalBillingId}/mark-paid`,
                 {
@@ -729,13 +738,16 @@ function ensureAdditionalBillingPaymentModal() {
                         'Authorization': `Bearer ${token}`,
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify({
-                        payment_method: document.getElementById('additional-billing-payment-method').value,
-                        notes: document.getElementById('additional-billing-payment-notes').value
-                    })
+                    body: JSON.stringify(payload)
                 }
             );
             const result = await response.json().catch(() => ({}));
+            if (response.status === 409 && method === 'saldo') {
+                hideModal(modal);
+                window.showError?.(result.message || 'Saldo pasien berubah. Muat ulang tagihan.');
+                refreshBillingSection();
+                return;
+            }
             if (!response.ok || !result.success) {
                 throw new Error(result.message || 'Gagal mencatat pembayaran tagihan tambahan.');
             }
@@ -759,7 +771,16 @@ function openAdditionalBillingPaymentModal(billing) {
     const mrId = window.routeMrSlug;
     if (!mrId || !billing?.id || billing.status !== 'confirmed') return;
     const modal = ensureAdditionalBillingPaymentModal();
-    additionalBillingPaymentState = { mrId, additionalBillingId: billing.id };
+    const total = Math.max(0, Math.ceil(Number(billing.total) || 0));
+    const saldoUsable = Math.max(0, Math.trunc(Number(saldoUsableIdr) || 0));
+    additionalBillingPaymentState = { mrId, additionalBillingId: billing.id, saldoUsable };
+    const option = document.querySelector('#additional-billing-payment-method option[value="saldo"]');
+    if (option) option.disabled = saldoUsable < total;
+    const saldoNote = document.getElementById('additional-billing-payment-saldo');
+    if (saldoNote) {
+        saldoNote.textContent = `Saldo tersedia ${formatRupiah(saldoUsable)}`
+            + (saldoUsable < total ? ' (kurang dari tagihan, tidak dapat dipakai)' : '');
+    }
     document.getElementById('additional-billing-payment-method').value = 'cash';
     document.getElementById('additional-billing-payment-notes').value = '';
     const errorElement = document.getElementById('additional-billing-payment-error');
@@ -1806,6 +1827,7 @@ export default {
                     const result = await response.json().catch(() => ({}));
                     if (response.ok && result.success && Array.isArray(result.data)) {
                         additionalBillings = result.data;
+                        saldoUsableIdr = Math.max(0, Math.trunc(Number(result.saldo_usable_idr) || 0));
                     } else if (!response.ok) {
                         throw new Error(result.message || 'Gagal memuat tagihan tambahan.');
                     }
