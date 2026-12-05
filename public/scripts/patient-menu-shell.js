@@ -1959,13 +1959,14 @@ import { createPatientExitController } from './patient-shell/exit-controller.js?
             const section = document.getElementById('pregnancy-home-section');
             if (!section || document.body.classList.contains('has-birth-congrats')) return;
             try {
-                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261205hamil1');
-                section.innerHTML = view.renderTrackerCards(view.normalizeTrackerData(data), {
-                    linkAttrs: href => 'data-shell-action="go" data-shell-href="' + escapeHtml(href) + '"'
-                });
+                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261205hamil2');
+                const linkAttrs = href => 'data-shell-action="go" data-shell-href="' + escapeHtml(href) + '"';
+                section.innerHTML = view.renderTrackerCards(view.normalizeTrackerData(data), { linkAttrs });
                 section.hidden = false;
                 document.body.classList.add('pregnancy-home-rich');
                 requestAnimationFrame(updateHomeActionGap);
+                const images = await view.loadLatestUsg({ token: getToken(), since: view.hphtFromTracker(data) });
+                view.fillUsgCard(section, images, { linkAttrs });
             } catch (error) {
                 console.error('[Home] Pregnancy tracker cards failed:', error);
                 clearPregnancyHomeCards();

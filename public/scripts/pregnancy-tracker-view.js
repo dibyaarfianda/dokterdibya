@@ -98,6 +98,8 @@ export function renderTrackerCards(data, { linkAttrs } = {}) {
             </div>
         </div>
 
+        <div class="pt-panel tool-panel pt-usg-card" data-pt-usg hidden></div>
+
         <div class="pregnancy-stats-grid">
             <div class="pt-panel tool-panel stat-tile">
                 <div>
@@ -136,4 +138,82 @@ export function renderTrackerCards(data, { linkAttrs } = {}) {
         </div>
       </div>
     `;
+}
+
+const USG_TYPES = 'usg_photo,usg_2d,usg_4d,patient_usg';
+const ALBUM_URL = '/album-usg.html';
+
+function dayStart(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+/** HPHT of the tracked pregnancy (HPL - 280 days), or null. */
+export function hphtFromTracker(data) {
+    if (data && data.hpht) return dayStart(data.hpht);
+    const edd = dayStart(data && data.edd);
+    if (!edd) return null;
+    edd.setDate(edd.getDate() - 280);
+    return edd;
+}
+
+/**
+ * The patient's newest published USG photos of this pregnancy (on or after its HPHT), newest first.
+ * Never throws: any failure returns [] and the card stays hidden.
+ */
+export async function loadLatestUsg({ token, since, limit = 2 } = {}) {
+    if (!token) return [];
+    try {
+        const response = await fetch('/api/patient-documents/my-documents?type=' + USG_TYPES + '&_t=' + Date.now(), {
+            headers: { 'Authorization': 'Bearer ' + token, 'Cache-Control': 'no-cache' }
+        });
+        if (!response.ok) return [];
+        const json = await response.json();
+        const docs = json && json.success && Array.isArray(json.documents) ? json.documents : [];
+        const when = doc => new Date(doc.published_at || doc.created_at).getTime();
+        return docs
+            .filter(doc => doc && doc.file_url && Number.isFinite(when(doc)))
+            .filter(doc => !since || when(doc) >= since.getTime())
+            .sort((a, b) => when(b) - when(a))
+            .slice(0, limit);
+    } catch (error) {
+        return [];
+    }
+}
+
+function shortDate(value) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return d.getDate() + ' ' + months[d.getMonth()] + ' ' + d.getFullYear();
+}
+
+/** Fill the "Foto USG Terakhir" card inside `root` (rendered by renderTrackerCards). */
+export function fillUsgCard(root, images, { linkAttrs } = {}) {
+    const card = root && root.querySelector('[data-pt-usg]');
+    if (!card) return;
+    if (!Array.isArray(images) || images.length === 0) {
+        card.hidden = true;
+        card.innerHTML = '';
+        return;
+    }
+    const attrs = typeof linkAttrs === 'function' ? linkAttrs : (href => `onclick="location.href='${esc(href)}'"`);
+    card.innerHTML = `
+        <div class="pt-usg-head">
+            <div class="panel-kicker">Foto USG Terakhir</div>
+            <button type="button" class="pt-usg-more soundable" ${attrs(ALBUM_URL)}>Lainnya <i class="fa-solid fa-chevron-right"></i></button>
+        </div>
+        <div class="pt-usg-grid${images.length === 1 ? ' is-single' : ''}">
+            ${images.map(img => {
+                const date = shortDate(img.published_at || img.created_at);
+                return `
+                <button type="button" class="pt-usg-item soundable" ${attrs(ALBUM_URL)} aria-label="Buka foto USG ${esc(date)}">
+                    <img src="${esc(img.file_url)}" alt="Foto USG ${esc(date)}" loading="lazy" decoding="async" onerror="this.closest('.pt-usg-item').classList.add('is-broken')">
+                    ${!img.first_viewed_at ? '<span class="pt-usg-new">Baru</span>' : ''}
+                    <span class="pt-usg-date">${esc(date)}</span>
+                </button>`;
+            }).join('')}
+        </div>
+    `;
+    card.hidden = false;
 }

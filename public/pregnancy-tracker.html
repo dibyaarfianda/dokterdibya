@@ -26,7 +26,7 @@
     </script>
 <link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260528portal1">
     <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20260924realtime2">
-    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261205hamil1">
+    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261205hamil2">
 
     <style>
         body.pregnancy-tracker-page .hero-title {
@@ -211,7 +211,7 @@
     <script src="/scripts/patient-tool-shell.js?v=20260924realtime2"></script>
     <script type="module">
         import { getToken, checkAuth, apiRequest, showToast, escapeHtml } from '/scripts/patient-utils.js';
-        import { getBabySize, getDevelopments, getTip, normalizeTrackerData, renderTrackerCards } from '/scripts/pregnancy-tracker-view.js?v=20261205hamil1';
+        import { getBabySize, getDevelopments, getTip, normalizeTrackerData, renderTrackerCards, loadLatestUsg, fillUsgCard, hphtFromTracker } from '/scripts/pregnancy-tracker-view.js?v=20261205hamil2';
 
         const HPHT_KEY = 'patient_pregnancy_tracker_hpht_preview';
         const urlParams = new URLSearchParams(window.location.search);
@@ -238,7 +238,9 @@
             try {
                 const result = await pregnancyApiRequest();
                 if (result && result.success && result.data) {
-                    renderPregnancyTracker(normalizeTrackerData(result.data));
+                    const trackerData = normalizeTrackerData(result.data);
+                    renderPregnancyTracker(trackerData);
+                    loadTrackerUsg(trackerData);
                     return;
                 }
 
@@ -334,8 +336,19 @@
                         </div>
                     </section>
                 ` : ''}
-                <section class="section reveal">${renderTrackerCards(data, { linkAttrs: href => `onclick="go('${href}')"` })}</section>
+                <section class="section reveal">${renderTrackerCards(data, { linkAttrs: trackerLinkAttrs })}</section>
             `;
+        }
+
+        function trackerLinkAttrs(href) {
+            return `onclick="go('${href}')"`;
+        }
+
+        // Newest USG photos of this pregnancy; only for doctor data (not a local HPHT preview or mock).
+        async function loadTrackerUsg(data) {
+            if (!data || data.source !== 'server') return;
+            const images = await loadLatestUsg({ token: getToken(), since: hphtFromTracker(data) });
+            fillUsgCard(document.getElementById('tracker-content'), images, { linkAttrs: trackerLinkAttrs });
         }
 
         function bindHphtForm() {
