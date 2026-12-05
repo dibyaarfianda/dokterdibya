@@ -1959,7 +1959,7 @@ import { createPatientExitController } from './patient-shell/exit-controller.js?
             const section = document.getElementById('pregnancy-home-section');
             if (!section || document.body.classList.contains('has-birth-congrats')) return;
             try {
-                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261205hamil2');
+                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261205ikon1');
                 const linkAttrs = href => 'data-shell-action="go" data-shell-href="' + escapeHtml(href) + '"';
                 section.innerHTML = view.renderTrackerCards(view.normalizeTrackerData(data), { linkAttrs });
                 section.hidden = false;
