@@ -36,6 +36,17 @@ test.each([false, true])('staff preview matches patient data on cache hit=%s and
     expect(JSON.stringify(staff.body)).not.toMatch(/Rahasia|SECRET|DRD9999/);
     expect(mockQuery.mock.calls.every(([sql]) => /^\s*SELECT/.test(sql))).toBe(true);
 });
+test.each([false, true])('patient sees own full name, others stay masked, staff preview masks all (cache hit=%s)', async cached => {
+    const mine = { ...row, patient_id: 'patient-1', patient_name: '  Siti Aminah ', slot_number: 4 };
+    const other = { ...row, patient_id: 'patient-2' };
+    if (cached) { mockCache.expiresAt = Date.now() + 60000; mockCache.payload = { data: [other, mine] }; }
+    else mockQuery.mockImplementation(async sql => sql.includes('WHERE patient_id = ?') ? [[{ id: 42 }]] : [[other, mine]]);
+    const patient = await request(app).get('/api/sunday-clinic/queue/public').expect(200);
+    expect(patient.body.data.map(item => item.masked_name)).toEqual(['A***', 'Siti Aminah']);
+    const staff = await preview().expect(200);
+    expect(staff.body.data.map(item => item.masked_name)).toEqual(['A***', 'S***']);
+    expect(JSON.stringify(patient.body)).not.toMatch(/Rahasia|patient-2/);
+});
 test('preview requires staff queue access and public endpoint still requires a same-day patient booking', async () => {
     await request(app).get('/api/sunday-clinic/queue/preview').expect(401);
     await request(app).get('/api/sunday-clinic/queue/preview').set('x-test-staff', '1').expect(403);

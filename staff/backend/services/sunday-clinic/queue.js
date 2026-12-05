@@ -44,6 +44,17 @@ function maskPatientName(name) {
 }
 
 /**
+ * Name shown in the patient queue: the viewer's own rows show their full
+ * booking name, every other row stays masked.
+ */
+function publicQueueName(apt, viewerPatientId) {
+    const ownName = String(apt.patient_name || '').trim();
+    const isOwn = viewerPatientId != null && apt.patient_id != null
+        && String(apt.patient_id) === String(viewerPatientId);
+    return isOwn && ownName ? ownName : maskPatientName(apt.patient_name);
+}
+
+/**
  * Compute a simplified queue status for patient-facing display.
  * Prefers the explicit queue_status column when available.
  */
@@ -465,6 +476,7 @@ async function getPatientQueue(req, res, next, staffPreview) {
     try {
         const { dateStr: todayStr, startDateTime: todayStart, endDateTime: tomorrowStart } = getGmt7DayWindow();
         const patientId = req.user?.id;
+        const viewerPatientId = staffPreview ? null : patientId;
 
         res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.set('Pragma', 'no-cache');
@@ -503,7 +515,7 @@ async function getPatientQueue(req, res, next, staffPreview) {
                 session_label: apt.session_label,
                 slot_number: apt.slot_number,
                 slot_time: apt.slot_time,
-                masked_name: maskPatientName(apt.patient_name),
+                masked_name: publicQueueName(apt, viewerPatientId),
                 queue_status: computeQueueStatus(apt),
                 appointment_date: todayStr
             }));
@@ -515,6 +527,7 @@ async function getPatientQueue(req, res, next, staffPreview) {
             `SELECT
                 sa.session,
                 sa.slot_number,
+                sa.patient_id,
                 sa.patient_name,
                 sa.status,
                 COALESCE(scr1.mr_id, scr2.mr_id) as mr_id,
@@ -548,7 +561,7 @@ async function getPatientQueue(req, res, next, staffPreview) {
             session_label: getSessionLabel(sessionSettings, apt.session),
             slot_number: apt.slot_number,
             slot_time: getSlotTime(sessionSettings, apt.session, apt.slot_number),
-            masked_name: maskPatientName(apt.patient_name),
+            masked_name: publicQueueName(apt, viewerPatientId),
             queue_status: computeQueueStatus(apt),
             appointment_date: todayStr
         }));
