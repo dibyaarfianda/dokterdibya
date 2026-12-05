@@ -32,37 +32,36 @@ describe('Sunday Clinic closing launcher from Klinik Privat', () => {
         ? html.slice(clinicPageStart, clinicPageEnd)
         : '';
 
-    test('places a default-hidden Closing Klinik launcher directly on Klinik Privat', () => {
+    test('places a visible Closing Klinik launcher directly on Klinik Privat', () => {
         expect(clinicPage).toContain('id="klinik-private-closing-btn"');
         expect(clinicPage).toContain('Closing Klinik');
         expect(clinicPage).not.toContain('Closing Hari Minggu');
 
         const launcher = extractElementById(clinicPage, 'klinik-private-closing-btn');
-        expect(launcher).toMatch(/\bd-none\b/);
-
-        // The generic .dokter-only menu reveal accepts legacy role/is_superadmin values.
-        // This fixed financial control must instead be revealed by its strict role_id gate.
+        // Every staff member may open the closing recap; only a doctor can close.
+        expect(launcher).not.toMatch(/\bd-none\b/);
         expect(launcher).not.toMatch(/\bdokter-only\b/);
     });
 
-    test('places the same doctor-only Closing Klinik launcher on Weekend Clinic', () => {
+    test('places the same all-staff Closing Klinik launcher on Weekend Clinic', () => {
         expect(clinicPage).toContain('id="weekend-clinic-closing-btn"');
 
         const launcher = extractElementById(clinicPage, 'weekend-clinic-closing-btn');
-        expect(launcher).toMatch(/\bsunday-clinic-closing-doctor-only\b/);
-        expect(launcher).toMatch(/\bd-none\b/);
+        expect(launcher).toMatch(/\bsunday-clinic-closing-launcher\b/);
+        expect(launcher).not.toMatch(/\bd-none\b/);
         expect(launcher).not.toMatch(/\bdokter-only\b/);
         expect(launcher).toContain('data-shell-action="show-sunday-clinic-closing"');
     });
 
-    test('wires launcher visibility to the fixed doctor role id contract', () => {
+    test('keeps launchers visible to all staff and the doctor role id contract', () => {
         expect(main).toContain("import { ROLE_IDS, isSuperadminUser } from './role-constants.js'");
         expect(main).toContain('Number(user?.role_id) === ROLE_IDS.DOKTER');
-        expect(main).toContain("document.querySelectorAll('.sunday-clinic-closing-doctor-only')");
+        expect(main).not.toContain("document.querySelectorAll('.sunday-clinic-closing-doctor-only')");
+        expect(html).not.toContain('sunday-clinic-closing-doctor-only');
 
         const pageLauncher = extractElementById(clinicPage, 'klinik-private-closing-btn');
-        expect(pageLauncher).toMatch(/\bsunday-clinic-closing-doctor-only\b/);
-        expect(pageLauncher).toMatch(/\bd-none\b/);
+        expect(pageLauncher).toMatch(/\bsunday-clinic-closing-launcher\b/);
+        expect(pageLauncher).not.toMatch(/\bd-none\b/);
         expect(pageLauncher).not.toMatch(/\bdokter-only\b/);
         expect(html).not.toContain('id="nav-sunday-clinic-closing"');
     });

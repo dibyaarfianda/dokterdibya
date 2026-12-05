@@ -812,7 +812,7 @@ async function showSundayClinicPage(mrIdOrOptions = null, section = 'identitas')
             if (closingOnly && initialized !== false) {
                 const opened = typeof window.openSundayClinicClosingModal === 'function'
                     && window.openSundayClinicClosingModal();
-                if (!opened) showWarning('Closing Klinik hanya dapat diakses oleh dokter.');
+                if (!opened) showWarning('Closing Klinik belum dapat dibuka. Muat ulang halaman.');
             }
         } else {
             throw new Error('Sunday Clinic module belum siap');
@@ -2882,11 +2882,8 @@ async function applyMenuVisibility(user) {
         if (isSundayClinicClosingDoctor) element.removeAttribute('hidden');
         else element.setAttribute('hidden', 'hidden');
     });
-    document.querySelectorAll('.sunday-clinic-closing-doctor-only').forEach(element => {
-        element.classList.toggle('d-none', !isSundayClinicClosingDoctor);
-        if (isSundayClinicClosingDoctor) element.removeAttribute('hidden');
-        else element.setAttribute('hidden', 'hidden');
-    });
+    // Closing Klinik launchers (.sunday-clinic-closing-launcher) stay visible to every
+    // staff member: anyone may read the recap; only a doctor can close (modal + backend).
 
     // Superadmin/dokter sees everything - show all hidden menus
     const isDokter = isSuperadminUser(user);
