@@ -105,6 +105,32 @@ describe('markMainBillingPaid (system actor, full-saldo mode)', () => {
         expect(lockConnection.release).toHaveBeenCalled();
     });
 
+    test('a total with cents is paid with the rounded-up VA amount, nothing left due', async () => {
+        // The VA charged ceil(total) - usable saldo, so the saldo holds ceil(total). No cashier can
+        // collect the cents on this path, so the whole rounded-up amount is spent from saldo.
+        setup({ total: '255000.40' });
+        Ledger.lockLiveBalances.mockImplementation(async () => { calls.push('lock-saldo'); return [{ category: 'tagihan', balance_idr: 255001 }]; });
+        Ledger.planUsage.mockImplementation((_balances, amount) => [{ category: 'tagihan', amount_idr: amount }]);
+
+        const result = await runSystem();
+
+        expect(result.status).toBe(200);
+        expect(Ledger.planUsage).toHaveBeenCalledWith(expect.any(Array), 255001, 'obstetri');
+        expect(result.body.prepay).toEqual({ deduct_idr: 255001, remaining_due_idr: 0 });
+        expect(calls).toEqual(expect.arrayContaining(['record-usage', 'paid-update', 'commit']));
+    });
+
+    test('a total with cents is still refused when saldo is below the rounded-up amount', async () => {
+        setup({ total: '255000.40' });
+        Ledger.planUsage.mockImplementation((_balances, amount) => [{ category: 'obstetri', amount_idr: amount }]);
+
+        const result = await runSystem();
+
+        expect(result.code).toBe('SALDO_SHORT');
+        expect(InventoryService.deductStockFIFO).not.toHaveBeenCalled();
+        expect(Ledger.recordUsage).not.toHaveBeenCalled();
+    });
+
     test('saldo below the total is refused before any stock movement', async () => {
         const lockConnection = setup({ total: 365000 });
         Ledger.planUsage.mockImplementation((_balances, amount) => [{ category: 'obstetri', amount_idr: amount }]);

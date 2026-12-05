@@ -145,6 +145,15 @@ describe('saldo used by additional bills', () => {
             saldoUsage: new Map([['55', 365000]])
         });
         expect(mainCents.summary).toMatchObject({ saldo_paid_total: 365000, cash_expected_total: 0.4 });
+
+        // Main bill with cents auto-paid by VA: saldo pays ceil(total); closing counts at most the total.
+        const mainByVa = buildClosingPreview({
+            clinicDate: DATE, records: [record],
+            mainBillings: [{ ...paidMain, total: '365000.40' }],
+            mainItems: [...mainItems.slice(0, 2), { ...mainItems[2], price: 25000.4, total: 25000.4 }],
+            saldoUsage: new Map([['55', 365001]])
+        });
+        expect(mainByVa.summary).toMatchObject({ saldo_paid_total: 365000.4, cash_expected_total: 0 });
     });
 
     test('without additional usage there is no saldo key and the fingerprint is unchanged', () => {

@@ -20,7 +20,8 @@ function coverage(mode, total, { live = 0, deduct = 0, used = [] } = {}) {
         mode,
         live_balance_idr: live,
         deduct_idr: deduct,
-        remaining_due_idr: round2((Number(total) || 0) - deduct),
+        // Never below zero: a bill with cents auto-paid by VA spends ceil(total) from saldo.
+        remaining_due_idr: Math.max(0, round2((Number(total) || 0) - deduct)),
         used
     };
 }

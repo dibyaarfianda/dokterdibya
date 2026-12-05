@@ -285,8 +285,8 @@ function buildClosingPreview({
         };
         // Only present when > 0, so days without saldo keep their fingerprint.
         // Capped at the bill total: a bill paid in whole rupiah from saldo (an additional bill with cents
-        // uses ceil(total)) never counts more saldo than the bill, so expected cash never goes below zero
-        // for it. The main bill already spends at most floor(total), so the cap never changes it.
+        // or a main bill auto-paid by VA spends ceil(total)) never counts more saldo than the bill, so expected cash never goes below zero
+        // for it. A main bill paid at the cashier spends floor(total), which the cap never changes.
         const usageMap = sourceType === 'additional' ? additionalSaldoUsage : saldoUsage;
         const saldoPaid = status === 'paid'
             ? normalizeMoney(Math.min(normalizeMoney(usageMap.get(String(sourceId)) || 0), Math.max(0, amount)))

@@ -918,9 +918,14 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
         const saldoHold = saldoLive > 0
             ? await getPendingRefundHold(lockConnection, billingLocked.patient_id, { forUpdate: true })
             : 0;
+        // Saldo is spent in whole rupiah. The cashier path takes floor(total) and collects the cents in
+        // cash (CheckupPrepayCoverage previews the same). The system path (bill paid by VA) has no one
+        // to collect cents, and the VA charged ceil(total) - usable saldo, so it spends ceil(total).
+        const billTotal = Math.max(0, Number(billingLocked.total) || 0);
+        const saldoTarget = requireFullSaldo ? Math.ceil(billTotal) : Math.floor(billTotal);
         const saldoPlan = planUsage(
             saldoBalances,
-            Math.min(Math.max(0, Math.floor(Number(billingLocked.total) || 0)), Math.max(0, saldoLive - saldoHold)),
+            Math.min(saldoTarget, Math.max(0, saldoLive - saldoHold)),
             saldoRecord?.mr_category || null
         );
         const saldoPlanned = saldoPlan.reduce((sum, entry) => sum + entry.amount_idr, 0);
@@ -930,7 +935,7 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
             if (billingLocked.pending_changes) {
                 return { status: 409, code: 'PENDING_CHANGES', body: { success: false, message: PENDING_CHANGES_MESSAGE } };
             }
-            if (saldoPlanned < (Number(billingLocked.total) || 0)) {
+            if (saldoPlanned < saldoTarget) {
                 return { status: 409, code: 'SALDO_SHORT', body: { success: false, message: SALDO_SHORT_MESSAGE } };
             }
         } else {
@@ -1180,7 +1185,7 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
             patientName,
             prepay: {
                 deduct_idr: saldoUsed,
-                remaining_due_idr: Math.round(((Number(billingLocked.total) || 0) - saldoUsed) * 100) / 100
+                remaining_due_idr: Math.max(0, Math.round(((Number(billingLocked.total) || 0) - saldoUsed) * 100) / 100)
             }
         } };
     } catch (error) {

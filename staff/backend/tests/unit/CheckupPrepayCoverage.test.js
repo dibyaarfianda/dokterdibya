@@ -47,6 +47,12 @@ test('a paid bill reports the recorded usage', async () => {
     expect(L.getLiveBalances).not.toHaveBeenCalled();
 });
 
+test('a bill with cents auto-paid by VA (usage = ceil) never shows a negative amount due', async () => {
+    L.getUsageForBillings.mockResolvedValue(new Map([['4', { used_idr: 255001, rows: [{ id: 9, category: 'tagihan', amount_idr: 255001 }] }]]));
+    const result = await C.forBilling({}, { id: 4, patient_id: 'P1', status: 'paid', total: '255000.40' });
+    expect(result).toMatchObject({ mode: 'used', deduct_idr: 255001, remaining_due_idr: 0 });
+});
+
 test('no saldo, a paid bill without usage, and other statuses report none', async () => {
     L.getLiveBalances.mockResolvedValue([]);
     expect(await C.forBilling({}, { id: 2, patient_id: 'P2', status: 'confirmed', total: 100000 }))
