@@ -184,4 +184,84 @@ describe('PatientVisitHistory service', () => {
         expect(db.query.mock.calls[0][1]).toEqual(['P0001']);
         expect(db.query.mock.calls[1][1][1]).toEqual(['DRD3', 'DRD1']);
     });
+    test('the main bill detail carries va_allowed/va_reason from getBillForPatient (M1)', async () => {
+        const { service, prepay } = build({
+            record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
+            billing: { id: 7, status: 'confirmed', total: 100000 }
+        });
+        prepay.getBillForPatient.mockResolvedValue({
+            mr_id: 'DRD1700', status: 'confirmed', paid_at: null, total_idr: 100000, saldo_used_idr: 0, amount_due_idr: 100000,
+            va_allowed: false, va_reason: 'other_bill_va_open', paid_order: null
+        });
+        const data = await service.getVisitBill('P0001', 'DRD1700');
+        expect(data.main).toMatchObject({ va_allowed: false, va_reason: 'other_bill_va_open' });
+
+        prepay.getBillForPatient.mockResolvedValue({
+            mr_id: 'DRD1700', status: 'confirmed', paid_at: null, total_idr: 100000, saldo_used_idr: 0, amount_due_idr: 100000,
+            va_allowed: true, va_reason: null, paid_order: null
+        });
+        expect((await service.getVisitBill('P0001', 'DRD1700')).main).toMatchObject({ va_allowed: true, va_reason: null });
+    });
+
+    test('payment_method_label names the VA only when that VA paid the bill (M3)', async () => {
+        const paidAt = '2026-12-05T03:00:00.000Z';
+        const viaVa = build({
+            record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
+            billing: { id: 7, status: 'paid', total: 100000, paid_at: paidAt }
+        });
+        viaVa.prepay.getBillForPatient.mockResolvedValue({
+            mr_id: 'DRD1700', status: 'paid', paid_at: paidAt, total_idr: 100000, saldo_used_idr: 100000, amount_due_idr: 0,
+            va_allowed: false, va_reason: 'paid',
+            paid_order: { method_label: 'VA BNI', paid_at: '2026-12-05T02:59:59.500Z' }
+        });
+        expect((await viaVa.service.getVisitBill('P0001', 'DRD1700')).main.payment_method_label).toBe('VA BNI');
+
+        // Bill paid in cash first, the VA was paid an hour later: the VA only became saldo.
+        const cashFirst = build({
+            record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
+            billing: { id: 7, status: 'paid', total: 100000, paid_at: paidAt }
+        });
+        cashFirst.prepay.getBillForPatient.mockResolvedValue({
+            mr_id: 'DRD1700', status: 'paid', paid_at: paidAt, total_idr: 100000, saldo_used_idr: 0, amount_due_idr: 0,
+            va_allowed: false, va_reason: 'paid',
+            paid_order: { method_label: 'VA BNI', paid_at: '2026-12-05T04:00:00.000Z' }
+        });
+        expect((await cashFirst.service.getVisitBill('P0001', 'DRD1700')).main.payment_method_label).toBeNull();
+    });
+
+    test('list spends usable saldo once across confirmed bills, oldest visit first (M2)', async () => {
+        const db = {
+            query: jest.fn(async sql => {
+                if (/FROM sunday_clinic_records/.test(sql)) {
+                    return [[
+                        { mr_id: 'DRD3', visit_location: 'klinik_private', status: 'finalized', visit_date: 'd3' },
+                        { mr_id: 'DRD2', visit_location: 'klinik_private', status: 'finalized', visit_date: 'd2' },
+                        { mr_id: 'DRD1', visit_location: 'klinik_private', status: 'finalized', visit_date: 'd1' }
+                    ]];
+                }
+                if (/FROM sunday_clinic_billings/.test(sql)) {
+                    return [[
+                        { mr_id: 'DRD3', total: '50000.40', status: 'confirmed', paid_at: null },
+                        { mr_id: 'DRD2', total: 80000, status: 'paid', paid_at: 'p2' },
+                        { mr_id: 'DRD1', total: 60000, status: 'confirmed', paid_at: null }
+                    ]];
+                }
+                if (/FROM sunday_clinic_additional_billings/.test(sql)) return [[]];
+                throw new Error('unexpected');
+            })
+        };
+        const prepay = {
+            usableLiveSaldo: jest.fn().mockResolvedValue(80000),
+            billAmounts: (row, saldo) => {
+                const total = Math.ceil(Number(row.total) || 0);
+                return { total, saldoUsed: Math.min(total, saldo), amountDue: Math.max(0, total - saldo) };
+            }
+        };
+        const list = await createPatientVisitHistory({ db, prepay, ledger: {}, logger }).listVisits('P0001');
+        // DRD1 (oldest) takes 60.000 of 80.000; DRD3 gets the remaining 20.000.
+        expect(list.find(v => v.mr_id === 'DRD1').bill).toMatchObject({ total_idr: 60000, amount_due_idr: 0 });
+        expect(list.find(v => v.mr_id === 'DRD3').bill).toMatchObject({ total_idr: 50001, amount_due_idr: 30001 });
+        expect(list.find(v => v.mr_id === 'DRD2').bill).toMatchObject({ status: 'paid', total_idr: 80000, amount_due_idr: 0 });
+        expect(prepay.usableLiveSaldo).toHaveBeenCalledTimes(1);
+    });
 });

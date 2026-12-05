@@ -742,7 +742,8 @@
             below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
             not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
             not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
-            day_closed: 'Silakan bayar di kasir.'
+            day_closed: 'Silakan bayar di kasir.',
+            other_bill_va_open: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.'
         };
 
         function formatPaidAt(value) {
@@ -792,7 +793,12 @@
                 html += `<div class="visit-actions"><button class="btn-invoice" data-invoice="${escapeHtml(mrId)}"><i class="fa fa-file-text-o"></i> Lihat Invoice</button></div>`;
             }
             if (main.status === 'confirmed') {
-                html += `<a class="btn-bill-va" href="/bayar-estimasi.html?tagihan=${encodeURIComponent(mrId)}">Bayar dengan VA</a>`;
+                if (main.va_allowed) {
+                    html += `<a class="btn-bill-va" href="/bayar-estimasi.html?tagihan=${encodeURIComponent(mrId)}">Bayar dengan VA</a>`;
+                } else {
+                    const copy = VA_REASON_COPY[main.va_reason] || VA_REASON_COPY.not_available;
+                    html += `<p class="bill-note">${escapeHtml(copy)}</p>`;
+                }
             }
             return html + '</div>';
         }

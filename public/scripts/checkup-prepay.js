@@ -371,7 +371,8 @@
         below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
         not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
         not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
-        day_closed: 'Silakan bayar di kasir.'
+        day_closed: 'Silakan bayar di kasir.',
+        other_bill_va_open: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.'
     };
 
     function billPortalButton() {

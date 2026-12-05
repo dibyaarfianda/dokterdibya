@@ -11,6 +11,7 @@
 
 const { PremiumError } = require('./PremiumPaymentService');
 const { DEFAULT_VISIT_LOCATION, locationDisplay } = require('../constants/visitLocations');
+const { billPaidByVa } = require('../constants/clinicBillPay');
 
 const VISIBLE_BILL_STATUSES = ['confirmed', 'paid', 'cancelled'];
 
@@ -62,6 +63,18 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             }
         }
 
+        // Usable saldo is spent once across the confirmed bills, oldest visit first (rows are newest first),
+        // so the saldo previewed on the list never adds up to more than the patient has.
+        const dueByMr = new Map();
+        let remaining = usable;
+        for (const visit of [...rows].reverse()) {
+            const main = billByMr.get(visit.mr_id);
+            if (!main || main.status !== 'confirmed' || dueByMr.has(visit.mr_id)) continue;
+            const amounts = prepayService().billAmounts(main, remaining);
+            remaining -= Math.max(0, Math.min(remaining, Number(amounts.saldoUsed) || 0));
+            dueByMr.set(visit.mr_id, amounts);
+        }
+
         return rows.map(visit => {
             const display = locationDisplay(visit.visit_location);
             const row = {
@@ -80,11 +93,11 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             const main = billByMr.get(visit.mr_id);
             if (main) {
                 const additional = additionalByMr.get(visit.mr_id) || { count: 0, unpaid: 0 };
-                const { total, amountDue } = prepayService().billAmounts(main, usable);
+                const confirmed = dueByMr.get(visit.mr_id);
                 row.bill = {
                     status: main.status,
-                    total_idr: total,
-                    amount_due_idr: main.status === 'confirmed' ? amountDue : 0,
+                    total_idr: confirmed ? confirmed.total : wholeRupiah(main.total),
+                    amount_due_idr: confirmed ? confirmed.amountDue : 0,
                     paid_at: main.status === 'paid' ? (main.paid_at || null) : null,
                     additional_count: additional.count,
                     additional_unpaid_count: additional.unpaid
@@ -155,8 +168,13 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             saldo_used_idr: saldoUsed,
             amount_due_idr: amountDue,
             paid_at: bill.paid_at,
-            // The bill row records no payment method; a paid VA order is the only method the portal can name.
-            payment_method_label: row.status === 'paid' && bill.paid_order ? (bill.paid_order.method_label || null) : null
+            va_allowed: Boolean(bill.va_allowed),
+            va_reason: bill.va_reason || null,
+            // The bill row records no payment method; a paid VA order names it only when that VA paid this bill
+            // (bill lunas at/after the VA was paid). A VA paid after a cash payment only became saldo.
+            payment_method_label: row.status === 'paid' && bill.paid_order && billPaidByVa(row.paid_at, bill.paid_order.paid_at)
+                ? (bill.paid_order.method_label || null)
+                : null
         };
     }
 

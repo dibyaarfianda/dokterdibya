@@ -76,6 +76,12 @@ function fakeDb() {
             if (/^SELECT \* FROM payment_orders WHERE patient_id = \? AND order_type = \? AND product_code = \? ORDER BY created_at DESC LIMIT 50/.test(sql)) {
                 return [state.orders.filter(o => o.patient_id === params[0] && o.order_type === params[1] && o.product_code === params[2]).slice().reverse()];
             }
+            if (/^SELECT status FROM sunday_clinic_additional_billings WHERE id = \? AND patient_id = \? LIMIT 1$/.test(sql)) {
+                return [state.additionals.filter(a => a.id === params[0] && a.patient_id === params[1]).slice(0, 1).map(a => ({ status: a.status }))];
+            }
+            if (/^SELECT status FROM sunday_clinic_billings WHERE mr_id = \? AND patient_id = \? ORDER BY created_at DESC LIMIT 1$/.test(sql)) {
+                return [state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1]).slice(0, 1).map(b => ({ status: b.status }))];
+            }
             if (/^SELECT id FROM patients WHERE id = \? FOR UPDATE$/.test(sql)) {
                 return [state.missingPatient ? [] : [{ id: params[0] }]];
             }
@@ -1125,7 +1131,8 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
 
     test('an open main bill VA is never reused for an additional bill: 409 BILL_VA_OPEN', async () => {
         const ctx = addSetup();
-        mainOpenOrder(ctx);
+        ctx.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '220000', status: 'confirmed', pending_changes: 0, created_at: T0 });
+        mainOpenOrder(ctx, { item_snapshot: JSON.stringify({ kind: 'clinic_bill', billing_id: 90, mr_id: 'DRD0050', credit_idr: 200000, bill_total_idr: 220000, saldo_used_idr: 20000 }) });
         await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
             .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409, message: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.' });
         expect(ctx.fake.state.orders).toHaveLength(1);
@@ -1150,6 +1157,7 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
 
     test('a main bill VA of another visit blocks a main bill checkout; an open VA of the other gateway mode does not', async () => {
         const ctx = addSetup();
+        ctx.fake.state.billings[0].status = 'confirmed'; // the open VA's own bill is still unpaid, so it blocks
         ctx.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '120000', status: 'confirmed', pending_changes: 0, created_at: T0 });
         mainOpenOrder(ctx);
         await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0050', paymentMethod: 'va_bni' }))
@@ -1175,5 +1183,45 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ open_order: null });
         await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' }))
             .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409 });
+    });
+    test('an open VA whose own bill is already lunas or cancelled no longer blocks another bill (I2)', async () => {
+        // Main bill 77 is paid (cash at the cashier) while its VA is still open: the additional bill may open its VA.
+        const ctx = addSetup();
+        mainOpenOrder(ctx);
+        await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
+            .resolves.toMatchObject({ va_allowed: true, va_reason: null });
+        await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
+            .resolves.toMatchObject({ kind: 'clinic_bill', mr_id: 'DRD0042' });
+        expect(ctx.fake.state.orders).toHaveLength(2);
+
+        // An open additional VA whose bill was cancelled does not block a main bill of another visit.
+        const cancelled = addSetup();
+        cancelled.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '120000', status: 'confirmed', pending_changes: 0, created_at: T0 });
+        await cancelled.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
+        cancelled.fake.state.additionals[0].status = 'cancelled';
+        await expect(cancelled.service.getBillForPatient(PATIENT.id, 'DRD0050')).resolves.toMatchObject({ va_allowed: true, va_reason: null });
+        await expect(cancelled.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0050', paymentMethod: 'va_bni' }))
+            .resolves.toMatchObject({ mr_id: 'DRD0050', amount_idr: 120000 });
+    });
+
+    test('views say other_bill_va_open while another bill VA still blocks (main and additional)', async () => {
+        const ctx = addSetup();
+        ctx.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '120000', status: 'confirmed', pending_changes: 0, created_at: T0 });
+        await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0050'))
+            .resolves.toMatchObject({ va_allowed: false, va_reason: 'other_bill_va_open', open_order: null });
+        // The bill with the open VA itself stays allowed and shows its order.
+        await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
+            .resolves.toMatchObject({ va_allowed: true, va_reason: null, open_order: { mr_id: 'DRD0042' } });
+
+        const other = addSetup();
+        other.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '220000', status: 'confirmed', pending_changes: 0, created_at: T0 });
+        mainOpenOrder(other, { item_snapshot: JSON.stringify({ kind: 'clinic_bill', billing_id: 90, mr_id: 'DRD0050', credit_idr: 200000, bill_total_idr: 220000, saldo_used_idr: 20000 }) });
+        await expect(other.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
+            .resolves.toMatchObject({ va_allowed: false, va_reason: 'other_bill_va_open' });
+        // An expired or other-mode order does not block.
+        other.fake.state.orders[0].gateway_mode = 'live';
+        await expect(other.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
+            .resolves.toMatchObject({ va_allowed: true, va_reason: null });
     });
 });

@@ -126,6 +126,27 @@ describe('saldo used by additional bills', () => {
         expect(preview.summary).toMatchObject({ saldo_paid_total: 375000, cash_expected_total: 110000 });
     });
 
+    test('an additional bill with cents paid from saldo (usage = ceil) never makes expected cash negative (M4)', () => {
+        const fractional = { ...paidAdditional, total: '60000.40' };
+        const items = [{ ...additionalItems[0], price: '60000.40', total: '60000.40' }];
+        const preview = buildClosingPreview({
+            clinicDate: DATE, records: [record], additionalBillings: [fractional], additionalItems: items,
+            additionalSaldoUsage: new Map([['9', 60001]])
+        });
+        expect(preview.summary.cash_expected_total).toBeGreaterThanOrEqual(0);
+        expect(preview.summary).toMatchObject({ additional_total: 60000.4, saldo_paid_total: 60000.4, cash_expected_total: 0 });
+        expect(preview.transactions.find(entry => entry.source_type === 'additional').saldo_amount).toBe(60000.4);
+
+        // Main bill with cents: saldo pays floor(total), the cents stay cash, and nothing is capped.
+        const mainCents = buildClosingPreview({
+            clinicDate: DATE, records: [record],
+            mainBillings: [{ ...paidMain, total: '365000.40' }],
+            mainItems: [...mainItems.slice(0, 2), { ...mainItems[2], price: 25000.4, total: 25000.4 }],
+            saldoUsage: new Map([['55', 365000]])
+        });
+        expect(mainCents.summary).toMatchObject({ saldo_paid_total: 365000, cash_expected_total: 0.4 });
+    });
+
     test('without additional usage there is no saldo key and the fingerprint is unchanged', () => {
         const before = buildClosingPreview(withAdditional);
         const after = buildClosingPreview({ ...withAdditional, additionalSaldoUsage: new Map() });

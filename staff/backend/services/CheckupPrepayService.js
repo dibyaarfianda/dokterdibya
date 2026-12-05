@@ -45,6 +45,7 @@ const {
     BILL_MIN_IDR,
     isClinicBillOrder,
     clinicBillMrId,
+    clinicBillAdditionalId,
     isSameClinicBill
 } = require('../constants/clinicBillPay');
 
@@ -469,10 +470,55 @@ function createCheckupPrepayService({
         below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
         not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
         not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
-        day_closed: 'Silakan bayar di kasir.'
+        day_closed: 'Silakan bayar di kasir.',
+        other_bill_va_open: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.'
     };
 
-    const BILL_VA_OPEN_MESSAGE = 'Selesaikan dulu pembayaran VA tagihan sebelumnya.';
+    const BILL_VA_OPEN_MESSAGE = BILL_NOT_PAYABLE_MESSAGES.other_bill_va_open;
+    const SETTLED_BILL_STATUSES = ['paid', 'cancelled'];
+
+    /**
+     * Status of the bill an open bill order targets: the additional bill by id, else the newest main bill of
+     * its mr_id (this patient). Null when the row is gone.
+     */
+    async function targetBillStatus(executor, order) {
+        const additionalId = clinicBillAdditionalId(order);
+        const [rows] = additionalId
+            ? await executor.query(
+                'SELECT status FROM sunday_clinic_additional_billings WHERE id = ? AND patient_id = ? LIMIT 1',
+                [additionalId, order.patient_id]
+            )
+            : await executor.query(
+                'SELECT status FROM sunday_clinic_billings WHERE mr_id = ? AND patient_id = ? ORDER BY created_at DESC LIMIT 1',
+                [clinicBillMrId(order), order.patient_id]
+            );
+        return rows && rows[0] ? rows[0].status : null;
+    }
+
+    /**
+     * Open bill orders that still block another bill VA: their own bill is not lunas or cancelled yet. An open
+     * VA whose bill was already settled (e.g. paid at the cashier) can only land as saldo, so it no longer
+     * competes for the same saldo and never blocks.
+     */
+    async function blockingBillOrders(executor, orders) {
+        const blocking = [];
+        for (const order of orders) {
+            if (!SETTLED_BILL_STATUSES.includes(await targetBillStatus(executor, order))) blocking.push(order);
+        }
+        return blocking;
+    }
+
+    /** True when an open (unexpired, current gateway mode) VA of another bill of this patient still blocks this bill. */
+    async function otherBillVaOpen(orderRows, mrId, additionalId, availability) {
+        const now = clock();
+        const others = (orderRows || []).filter(order => order.status === 'pending'
+            && new Date(order.expires_at) > now
+            && isClinicBillOrder(order)
+            && (!availability.mode || order.gateway_mode === availability.mode)
+            && !isSameClinicBill(order, mrId, additionalId));
+        if (!others.length) return false;
+        return (await blockingBillOrders(db, others)).length > 0;
+    }
 
     function accountingGuard() {
         return assertAccountingDateOpen
@@ -563,7 +609,7 @@ function createCheckupPrepayService({
             // Same bill: returned as it is, whatever method or amount was asked, so a second VA is never created.
             reusable = openBillOrders.find(order => isSameClinicBill(order, mrId, additionalId)) || null;
             if (!reusable) {
-                if (openBillOrders.length) throw new PremiumError('BILL_VA_OPEN', BILL_VA_OPEN_MESSAGE, 409);
+                if ((await blockingBillOrders(connection, openBillOrders)).length) throw new PremiumError('BILL_VA_OPEN', BILL_VA_OPEN_MESSAGE, 409);
                 if (openOrders.length >= MAX_PENDING_ORDERS_PER_PATIENT) {
                     throw new PremiumError('TOO_MANY_PENDING', 'Masih ada beberapa pembayaran yang belum selesai. Selesaikan atau tunggu sampai kedaluwarsa.', 429);
                 }
@@ -595,11 +641,15 @@ function createCheckupPrepayService({
             [row.id]
         );
         const { total, saldoUsed, amountDue } = billAmounts(row, await usableLiveSaldo(patientId));
-        const reason = billVaReason(row, availability, amountDue);
+        let reason = billVaReason(row, availability, amountDue);
 
         const orderRows = await loadBillOrders(patientId);
         // Main bill only: an additional bill order of the same visit belongs to that additional bill.
         const { open, paid } = pickBillOrders(orderRows, row.mr_id, null, availability);
+        // Another bill's open VA would make checkout a 409 BILL_VA_OPEN: say so instead of offering the VA.
+        if (reason === null && !open && await otherBillVaOpen(orderRows, row.mr_id, null, availability)) {
+            reason = 'other_bill_va_open';
+        }
 
         return {
             mr_id: row.mr_id,
@@ -755,8 +805,12 @@ function createCheckupPrepayService({
             [row.id]
         );
         const { total, saldoUsed, amountDue } = await additionalAmounts(row, patientId);
-        const reason = await additionalVaReason(row, availability, amountDue, { strict: false });
-        const { open, paid } = pickBillOrders(await loadBillOrders(patientId), row.mr_id, row.id, availability);
+        let reason = await additionalVaReason(row, availability, amountDue, { strict: false });
+        const orderRows = await loadBillOrders(patientId);
+        const { open, paid } = pickBillOrders(orderRows, row.mr_id, row.id, availability);
+        if (reason === null && !open && await otherBillVaOpen(orderRows, row.mr_id, row.id, availability)) {
+            reason = 'other_bill_va_open';
+        }
 
         return {
             mr_id: row.mr_id,

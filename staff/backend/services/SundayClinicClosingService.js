@@ -284,9 +284,12 @@ function buildClosingPreview({
             items: normalizedItems
         };
         // Only present when > 0, so days without saldo keep their fingerprint.
+        // Capped at the bill total: a bill paid in whole rupiah from saldo (an additional bill with cents
+        // uses ceil(total)) never counts more saldo than the bill, so expected cash never goes below zero
+        // for it. The main bill already spends at most floor(total), so the cap never changes it.
         const usageMap = sourceType === 'additional' ? additionalSaldoUsage : saldoUsage;
         const saldoPaid = status === 'paid'
-            ? normalizeMoney(usageMap.get(String(sourceId)) || 0)
+            ? normalizeMoney(Math.min(normalizeMoney(usageMap.get(String(sourceId)) || 0), Math.max(0, amount)))
             : 0;
         if (saldoPaid > 0) source.saldo_amount = saldoPaid;
         if (status === 'cancelled') {
