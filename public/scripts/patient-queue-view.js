@@ -35,7 +35,19 @@ function renderQueueRow(item, mine) {
                 <span class="queue-status-badge badge-${status}">${STATUS_LABELS[status]}</span></div>`;
 }
 
-// options.collapsible: show the first `previewCount` patients plus the viewer's own
+const SERVING_STATUSES = new Set(['diperiksa', 'dilayani']);
+const FINISHED_STATUSES = new Set(['selesai_periksa', 'lunas', 'selesai']);
+
+// Collapsed view starts at the patient being examined; if nobody is, at the first
+// patient not yet finished. The window shifts up so it always holds `count` rows.
+function collapsedWindowStart(items, count) {
+    let start = items.findIndex(item => SERVING_STATUSES.has(item.queue_status));
+    if (start < 0) start = items.findIndex(item => !FINISHED_STATUSES.has(item.queue_status));
+    if (start < 0) start = items.length;
+    return Math.max(0, Math.min(start, items.length - count));
+}
+
+// options.collapsible: show `previewCount` patients from the one being served, plus the viewer's own
 // booking (myBooking: {session, slot_number}); `expanded` shows the full list.
 function renderPatientQueueHtml(data = [], { visible = true, myBooking = null, collapsible = false, expanded = false, previewCount = 5 } = {}) {
     if (!visible) return '<div class="state-card"><i class="fa fa-eye-slash"></i><p>Antrian belum dibuka hari ini.<br><small>Silakan coba beberapa saat lagi.</small></p></div>';
@@ -43,15 +55,16 @@ function renderPatientQueueHtml(data = [], { visible = true, myBooking = null, c
     const ordered = data.map((item, order) => ({ item, order, mine: isMyBooking(item, myBooking) }))
         .sort((a, b) => (Number(a.item.session) - Number(b.item.session)) || (a.order - b.order));
     const canCollapse = collapsible && ordered.length > previewCount;
+    const windowStart = canCollapse ? collapsedWindowStart(ordered.map(entry => entry.item), previewCount) : 0;
     const shown = canCollapse && !expanded
-        ? ordered.filter((entry, index) => index < previewCount || entry.mine)
+        ? ordered.filter((entry, index) => (index >= windowStart && index < windowStart + previewCount) || entry.mine)
         : ordered;
     let html = '';
     let lastSession = null;
     let lastIndex = -1;
     for (const entry of shown) {
         const index = ordered.indexOf(entry);
-        if (lastIndex >= 0 && index > lastIndex + 1) html += '<div class="queue-gap" aria-hidden="true">&middot;&middot;&middot;</div>';
+        if (index > lastIndex + 1) html += '<div class="queue-gap" aria-hidden="true">&middot;&middot;&middot;</div>';
         if (entry.item.session !== lastSession) {
             html += `<div class="session-label"><i class="fa fa-clock-o"></i> Sesi ${escapeHtml(entry.item.session_label)}</div>`;
             lastSession = entry.item.session;

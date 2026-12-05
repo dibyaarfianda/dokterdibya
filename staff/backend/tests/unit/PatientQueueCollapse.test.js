@@ -38,3 +38,34 @@ test('short queue has no toggle; staff preview (no options) renders the full lis
     expect(staff).not.toMatch(/is-mine|data-queue-toggle|queue-gap/);
     expect(staff.match(/session-label/g)).toHaveLength(2);
 });
+
+const withStatus = statuses => statuses.map((queue_status, i) => ({
+    session: 1, session_label: 'Pagi', slot_number: i + 1, slot_time: '09:00', masked_name: 'A***', queue_status
+}));
+
+test('collapsed window starts at the patient being examined, with a leading gap', () => {
+    const items = withStatus(['lunas', 'lunas', 'selesai_periksa', 'diperiksa', 'anamnesa', 'menunggu', 'menunggu', 'menunggu', 'menunggu', 'menunggu']);
+    const html = renderPatientQueueHtml(items, { collapsible: true });
+    expect(slots(html)).toEqual([4, 5, 6, 7, 8]);
+    expect(html.indexOf('queue-gap')).toBeLessThan(html.indexOf('slot-num'));
+});
+
+test('nobody examined yet: window starts at the first patient not finished', () => {
+    const items = withStatus(['lunas', 'selesai_periksa', 'anamnesa', 'menunggu', 'menunggu', 'menunggu', 'menunggu', 'menunggu']);
+    expect(slots(renderPatientQueueHtml(items, { collapsible: true }))).toEqual([3, 4, 5, 6, 7]);
+});
+
+test('window shifts up near the end and shows the last five when everyone is done', () => {
+    const nearEnd = withStatus(['lunas', 'lunas', 'lunas', 'lunas', 'lunas', 'lunas', 'diperiksa', 'menunggu']);
+    expect(slots(renderPatientQueueHtml(nearEnd, { collapsible: true }))).toEqual([4, 5, 6, 7, 8]);
+    const done = withStatus(Array(8).fill('lunas'));
+    expect(slots(renderPatientQueueHtml(done, { collapsible: true }))).toEqual([4, 5, 6, 7, 8]);
+});
+
+test('viewer already past (above the window) still shows, in queue order, with gaps', () => {
+    const items = withStatus(['lunas', 'lunas', 'lunas', 'lunas', 'diperiksa', 'menunggu', 'menunggu', 'menunggu', 'menunggu', 'menunggu', 'menunggu']);
+    const html = renderPatientQueueHtml(items, { collapsible: true, myBooking: { session: 1, slot_number: 2 } });
+    expect(slots(html)).toEqual([2, 5, 6, 7, 8, 9]);
+    expect(html.match(/queue-gap/g)).toHaveLength(2);
+    expect(html.match(/session-label/g)).toHaveLength(1);
+});
