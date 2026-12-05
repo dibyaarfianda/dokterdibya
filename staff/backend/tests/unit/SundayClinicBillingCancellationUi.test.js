@@ -37,6 +37,8 @@ describe('whole unpaid invoice cancellation UI', () => {
         expect(draft).toContain('btn-cancel-billing');
         const confirmed = await staffBillingContext({ status: 'confirmed' }).billingComponent.renderObstetriFormat(state);
         expect(confirmed).toContain('btn-cancel-billing');
+        expect(confirmed).toContain('btn-mark-paid');
+        expect(confirmed).not.toContain('btn-pay-online');
         const pending = await staffBillingContext({ status: 'confirmed', hasPendingPayment: true }).billingComponent.renderObstetriFormat(state);
         expect(pending).not.toContain('btn-cancel-billing');
         const unsaved = await staffBillingContext({ status: 'draft', id: null }).billingComponent.renderObstetriFormat(state);

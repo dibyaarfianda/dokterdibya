@@ -782,7 +782,12 @@ async function getCreditCardChargeStatus(chargeId) {
     }
 }
 
+// Xendit is retired: the clinic uses Duitku. Creating a new Xendit payment is refused
+// before anything is recorded, so no stale pending attempt can block a closing.
+const XENDIT_RETIRED_MESSAGE = 'Pembayaran online Xendit sudah tidak dipakai. Catat pembayaran di kasir.';
+
 module.exports = {
+    XENDIT_RETIRED_MESSAGE,
     isConfigured,
     createQRISPayment,
     createPaymentRequestV3,

@@ -144,6 +144,8 @@ router.get('/:billingId/details', async (req, res) => {
  * Create a new QRIS or VA payment
  */
 router.post('/:billingId/create-payment', requireOpenAccountingDate, async (req, res) => {
+    return sendError(res, xenditPayment.XENDIT_RETIRED_MESSAGE, 410);
+    // eslint-disable-next-line no-unreachable
     const patientId = req.user.id;
     const billingId = parseInt(req.params.billingId);
     const { payment_method } = req.body;

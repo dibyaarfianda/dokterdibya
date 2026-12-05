@@ -2004,9 +2004,6 @@ export default {
                 <div class="d-flex flex-wrap align-items-center sc-billing-actions" style="gap:6px;">
                     ${hasAccountPermission('billing.process_payment') ? `<button type="button" class="btn btn-primary btn-sm flex-fill" id="btn-mark-paid" data-expected-prepay="${prepayPreview ? prepayInfo.deduct : 0}" data-label="${escapeHtml(markPaidLabel)}">
                         <i class="fas fa-money-bill-wave mr-1"></i>${escapeHtml(markPaidLabel)}
-                    </button>
-                    <button type="button" class="btn btn-info btn-sm flex-fill" id="btn-pay-online">
-                        <i class="fas fa-qrcode mr-1"></i>Bayar Online
                     </button>` : ''}
                     ${cancelButtonHtml}
                     ${hasAccountPermission('billing.export') ? `<button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-etiket">
@@ -2676,26 +2673,6 @@ export default {
                                 } else {
                                     window.showToast('error', error.message || 'Gagal menandai pembayaran');
                                 }
-                            }
-                        });
-                    }
-
-                    // 6. Pay Online button - opens Xendit payment modal
-                    const payOnlineBtn = document.getElementById('btn-pay-online');
-                    if (payOnlineBtn) {
-                        payOnlineBtn.addEventListener('click', function() {
-                            const mrId = window.routeMrSlug;
-                            if (!mrId) {
-                                window.showToast('error', 'MR ID tidak ditemukan');
-                                return;
-                            }
-
-                            // Check if PaymentModal is loaded
-                            if (window.PaymentModal && typeof window.PaymentModal.show === 'function') {
-                                window.PaymentModal.show(mrId);
-                            } else {
-                                console.error('PaymentModal not loaded');
-                                window.showToast('error', 'Modul pembayaran tidak tersedia');
                             }
                         });
                     }

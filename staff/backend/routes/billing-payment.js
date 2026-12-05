@@ -105,6 +105,8 @@ async function requireOpenAccountingDate(req, res, next) {
  * Create a new payment request (QRIS or VA)
  */
 router.post('/:mrId/create-payment', verifyToken, requireOpenAccountingDate, async (req, res) => {
+    return sendError(res, xenditPayment.XENDIT_RETIRED_MESSAGE, 410);
+    // eslint-disable-next-line no-unreachable
     const mrId = normalizeMrId(req.params.mrId);
     const { payment_method } = req.body;
 
@@ -629,6 +631,8 @@ router.get('/:mrId/xendit-public-key', verifyToken, async (req, res) => {
  * Create credit card charge with token from Xendit.js
  */
 router.post('/:mrId/create-card-charge', verifyToken, requireOpenAccountingDate, async (req, res) => {
+    return sendError(res, xenditPayment.XENDIT_RETIRED_MESSAGE, 410);
+    // eslint-disable-next-line no-unreachable
     const mrId = normalizeMrId(req.params.mrId);
     const { token_id, authentication_id } = req.body;
 
@@ -750,6 +754,8 @@ router.post('/:mrId/create-card-charge', verifyToken, requireOpenAccountingDate,
  * Create 3DS authentication for credit card
  */
 router.post('/:mrId/create-3ds-auth', verifyToken, requireOpenAccountingDate, async (req, res) => {
+    return sendError(res, xenditPayment.XENDIT_RETIRED_MESSAGE, 410);
+    // eslint-disable-next-line no-unreachable
     const mrId = normalizeMrId(req.params.mrId);
     const { token_id } = req.body;
 
