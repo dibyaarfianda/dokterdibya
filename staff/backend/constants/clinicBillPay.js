@@ -35,6 +35,19 @@ function clinicBillMrId(order) {
     return snapshot && typeof snapshot.mr_id === 'string' && snapshot.mr_id ? snapshot.mr_id : null;
 }
 
+/** Additional bill id of a bill order (snapshot.additional_billing_id, positive integer), else null = main bill. */
+function clinicBillAdditionalId(order) {
+    const snapshot = parseOrderSnapshot(order);
+    const id = snapshot ? snapshot.additional_billing_id : undefined;
+    return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** True when the order is a bill order for this mr_id and this bill (additionalId null/undefined/0 = main bill). */
+function isSameClinicBill(order, mrId, additionalId) {
+    if (!isClinicBillOrder(order)) return false;
+    return clinicBillMrId(order) === mrId && clinicBillAdditionalId(order) === (additionalId || null);
+}
+
 // Order paid_at is written from the app clock into a DATETIME(0) column (MySQL rounds the
 // milliseconds), the bill paid_at by NOW(): allow one second so an auto-lunas in the same
 // second as the callback still counts as paid by the VA.
@@ -63,5 +76,7 @@ module.exports = {
     BILL_MIN_IDR,
     isClinicBillOrder,
     clinicBillCredit,
-    clinicBillMrId
+    clinicBillMrId,
+    clinicBillAdditionalId,
+    isSameClinicBill
 };

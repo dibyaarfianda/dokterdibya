@@ -89,3 +89,27 @@ describe('reserved package code', () => {
         expect(connection.query).not.toHaveBeenCalled();
     });
 });
+
+describe('clinicBillAdditionalId / isSameClinicBill', () => {
+    const additional = (id) => billOrder({
+        item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD1700', credit_idr: 100000, additional_billing_id: id })
+    });
+    test('clinicBillAdditionalId accepts only positive integers', () => {
+        expect(B.clinicBillAdditionalId(additional(7))).toBe(7);
+        expect(B.clinicBillAdditionalId(billOrder())).toBeNull();
+        expect(B.clinicBillAdditionalId(additional(0))).toBeNull();
+        expect(B.clinicBillAdditionalId(additional('7'))).toBeNull();
+        expect(B.clinicBillAdditionalId(additional(-1))).toBeNull();
+        expect(B.clinicBillAdditionalId(null)).toBeNull();
+    });
+    test('isSameClinicBill separates main and additional bills', () => {
+        expect(B.isSameClinicBill(billOrder(), 'DRD1700', null)).toBe(true);
+        expect(B.isSameClinicBill(billOrder(), 'DRD1700', undefined)).toBe(true);
+        expect(B.isSameClinicBill(billOrder(), 'DRD1700', 0)).toBe(true);
+        expect(B.isSameClinicBill(billOrder(), 'DRD1700', 7)).toBe(false);
+        expect(B.isSameClinicBill(additional(7), 'DRD1700', null)).toBe(false);
+        expect(B.isSameClinicBill(additional(7), 'DRD1700', 7)).toBe(true);
+        expect(B.isSameClinicBill(additional(7), 'DRD1701', 7)).toBe(false);
+        expect(B.isSameClinicBill(billOrder({ product_code: 'isi_saldo' }), 'DRD1700', null)).toBe(false);
+    });
+});
