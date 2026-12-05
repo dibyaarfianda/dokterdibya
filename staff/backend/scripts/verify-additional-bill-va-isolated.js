@@ -10,6 +10,10 @@ const Module = require('module');
 //    auto lunas spends it (payment_method 'saldo', usage row, stock out, closing shows the saldo).
 // 2. Day closed after the VA was opened: the paid callback credits saldo, the bill stays confirmed.
 // 3. Portal visit history shows the paid additional bill; another patient gets VISIT_NOT_FOUND.
+// 4. Cashier "Saldo pasien" (staff user): pays from saldo; a withdrawal hold -> INSUFFICIENT_SALDO;
+//    expected_saldo_idr mismatch -> SALDO_CHANGED; cash leaves the ledger untouched.
+// 5. One open bill VA per patient (BILL_VA_OPEN, other_bill_va_open); a VA whose bill was paid in cash
+//    stops blocking; that VA paid later lands as saldo with the already_paid alert.
 // The billing services load the auth middleware, which exits the process without a JWT secret
 // (that would skip the DROP below). This script never signs or checks a token.
 process.env.JWT_SECRET ||= 'codex-addbill-va-qa-only';
@@ -210,7 +214,13 @@ function equal(actual, expected, label) {
         ));
         const preview1 = await closing.getClosingPreview(pool, date);
         const additionalSource = (preview1.transactions || []).find(t => t.source_type === 'additional' && Number(t.source_id) === 11);
-        check('S1 closing preview saldo_paid_total >= 60000', () => expect(Number(preview1.summary.saldo_paid_total || 0) >= 60000, 'saldo_paid_total = ' + preview1.summary.saldo_paid_total));
+        check('S1 closing preview saldo_paid_total = 60000', () => equal(Number(preview1.summary.saldo_paid_total || 0), 60000, 'saldo_paid_total'));
+        const mainView1 = await prepay.getBillForPatient(patient1.id, 'QA001');
+        check('S1 main bill view ignores the additional VA order of the same mr', () => {
+            equal(mainView1.status, 'paid', 'main status');
+            equal(mainView1.paid_order, null, 'main paid_order');
+            equal(mainView1.open_order, null, 'main open_order');
+        });
         check('S1 closing preview additional source carries saldo_amount 60000', () => {
             expect(additionalSource, 'additional source 11 missing from preview transactions');
             equal(Number(additionalSource.saldo_amount || 0), 60000, 'saldo_amount');
@@ -310,6 +320,128 @@ function equal(actual, expected, label) {
             equal(additional12.va_allowed, false, 'va_allowed');
             equal(additional12.va_reason, 'day_closed', 'va_reason');
         });
+
+        // ================= Scenario 4: cashier "Saldo pasien" (staff user, not system) =================
+        const billingCore = req('./services/sunday-clinic/billing');
+        const kasir = { id: 'qa-kasir', name: 'QA Kasir', role: 'admin' };
+        const patient3 = { id: 'QA0003', name: 'Synthetic QA 3', email: null, phone: null };
+        await insert('patients', { id: patient3.id, full_name: patient3.name });
+        await insert('sunday_clinic_records', { id: 3, mr_id: 'QA003', patient_id: patient3.id, visit_location: 'klinik_private', mr_category: 'obstetri', status: 'draft', created_at: `${date} 11:00:00` });
+        await insert('sunday_clinic_billings', { id: 3, mr_id: 'QA003', patient_id: patient3.id, subtotal: 100000, total: 100000, status: 'paid', paid_at: `${date} 11:30:00`, paid_by: 'QA Kasir', accounting_date: date, pending_changes: 0 });
+        await insert('sunday_clinic_billing_items', { id: 31, billing_id: 3, item_type: 'tindakan', item_code: 'T40', item_name: 'Layanan QA', quantity: 1, price: 100000, total: 100000 });
+        for (const [id, total] of [[13, 40000], [14, 25000]]) {
+            await insert('sunday_clinic_additional_billings', { id, parent_billing_id: 3, mr_id: 'QA003', patient_id: patient3.id, reference_number: 'QA-ADD-' + id, subtotal: total, total, status: 'confirmed', confirmed_at: `${date} 12:00:00`, confirmed_by: 'QA Kasir', accounting_date: date });
+            await insert('sunday_clinic_additional_billing_items', { id: id * 10 + 1, additional_billing_id: id, item_type: 'tindakan', item_code: 'T41', item_name: 'Tindakan QA', quantity: 1, price: total, total });
+        }
+        await insert('patient_credit_ledger', { patient_id: patient3.id, category: 'tagihan', entry_type: 'prepay', amount_idr: 70000, gateway_mode: 'live', source_type: 'payment_order', source_id: 'QA-SEED-3' });
+        const ledgerRows3 = () => scalar('SELECT COUNT(*) FROM patient_credit_ledger WHERE patient_id = ?', [patient3.id]);
+        const markCashier = (id, body) => billingCore.markAdditionalBillingPaid({ mrId: 'QA003', additionalBillingId: id, user: kasir, body });
+
+        const cashierSaldo = await markCashier(13, { payment_method: 'saldo', expected_saldo_idr: 70000 });
+        const bill13 = await one('SELECT status, payment_method FROM sunday_clinic_additional_billings WHERE id = 13');
+        const usage13 = await one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_idr), 0) AS total FROM patient_credit_ledger WHERE entry_type = 'usage' AND source_type = 'sc_additional_billing' AND source_id = '13:tagihan'");
+        check('S4 cashier saldo mark-paid succeeds and writes the usage row', () => {
+            equal(cashierSaldo.status, 200, 'status');
+            equal(bill13.status, 'paid', 'bill status');
+            equal(bill13.payment_method, 'saldo', 'payment_method');
+            equal(Number(usage13.n), 1, 'usage rows');
+            equal(Number(usage13.total), -40000, 'usage amount');
+        });
+        const balance3 = await liveBalance(patient3.id);
+        check('S4 live balance 70000 - 40000 = 30000', () => equal(balance3, 30000, 'live balance'));
+
+        // Pending withdrawal hold 10000: live 30000 covers 25000, usable 20000 does not.
+        await insert('patient_credit_refund_requests', { patient_id: patient3.id, amount_idr: 10000, bank_name: 'QA', account_number: '0000', account_holder: 'QA', status: 'pending', request_key: 'qa-hold-' + qaName });
+        const rowsBeforeHold = await ledgerRows3();
+        const held = await markCashier(14, { payment_method: 'saldo' });
+        const bill14Held = await one('SELECT status, payment_method FROM sunday_clinic_additional_billings WHERE id = 14');
+        const rowsAfterHold = await ledgerRows3();
+        check('S4 withdrawal hold -> 409 INSUFFICIENT_SALDO, nothing written', () => {
+            equal(held.status, 409, 'status');
+            equal(held.code, 'INSUFFICIENT_SALDO', 'code');
+            equal(bill14Held.status, 'confirmed', 'bill status');
+            equal(rowsAfterHold, rowsBeforeHold, 'ledger rows');
+        });
+
+        await pool.query("UPDATE patient_credit_refund_requests SET status = 'cancelled' WHERE patient_id = ?", [patient3.id]);
+        const changed = await markCashier(14, { payment_method: 'saldo', expected_saldo_idr: 99999 });
+        const bill14Changed = await one('SELECT status FROM sunday_clinic_additional_billings WHERE id = 14');
+        const rowsAfterChanged = await ledgerRows3();
+        check('S4 expected_saldo_idr mismatch -> 409 SALDO_CHANGED, nothing written', () => {
+            equal(changed.status, 409, 'status');
+            equal(changed.code, 'SALDO_CHANGED', 'code');
+            equal(bill14Changed.status, 'confirmed', 'bill status');
+            equal(rowsAfterChanged, rowsBeforeHold, 'ledger rows');
+        });
+
+        const cash = await markCashier(14, { payment_method: 'cash' });
+        const bill14Cash = await one('SELECT status, payment_method FROM sunday_clinic_additional_billings WHERE id = 14');
+        const rowsAfterCash = await ledgerRows3();
+        const balanceAfterCash = await liveBalance(patient3.id);
+        check('S4 cash mark-paid leaves the ledger untouched', () => {
+            equal(cash.status, 200, 'status');
+            equal(bill14Cash.status, 'paid', 'bill status');
+            equal(bill14Cash.payment_method, 'cash', 'payment_method');
+            equal(rowsAfterCash, rowsBeforeHold, 'ledger rows');
+            equal(balanceAfterCash, 30000, 'live balance');
+        });
+
+        // ================= Scenario 5: one open bill VA per patient; VA paid after cash =================
+        const patient4 = { id: 'QA0004', name: 'Synthetic QA 4', email: null, phone: null };
+        await insert('patients', { id: patient4.id, full_name: patient4.name });
+        await insert('sunday_clinic_records', { id: 4, mr_id: 'QA004', patient_id: patient4.id, visit_location: 'klinik_private', mr_category: 'obstetri', status: 'draft', created_at: `${date} 08:00:00` });
+        await insert('sunday_clinic_billings', { id: 4, mr_id: 'QA004', patient_id: patient4.id, subtotal: 100000, total: 100000, status: 'paid', paid_at: `${date} 08:30:00`, paid_by: 'QA Kasir', accounting_date: date, pending_changes: 0 });
+        await insert('sunday_clinic_billing_items', { id: 41, billing_id: 4, item_type: 'tindakan', item_code: 'T40', item_name: 'Layanan QA', quantity: 1, price: 100000, total: 100000 });
+        await insert('sunday_clinic_additional_billings', { id: 15, parent_billing_id: 4, mr_id: 'QA004', patient_id: patient4.id, reference_number: 'QA-ADD-15', subtotal: 40000, total: 40000, status: 'confirmed', confirmed_at: `${date} 09:00:00`, confirmed_by: 'QA Kasir', accounting_date: date });
+        await insert('sunday_clinic_additional_billing_items', { id: 151, additional_billing_id: 15, item_type: 'tindakan', item_code: 'T41', item_name: 'Tindakan QA', quantity: 1, price: 40000, total: 40000 });
+        await insert('sunday_clinic_records', { id: 5, mr_id: 'QA005', patient_id: patient4.id, visit_location: 'klinik_private', mr_category: 'obstetri', status: 'draft', created_at: `${date} 13:00:00` });
+        await insert('sunday_clinic_billings', { id: 5, mr_id: 'QA005', patient_id: patient4.id, subtotal: 50000, total: 50000, status: 'confirmed', accounting_date: date, pending_changes: 0 });
+        await insert('sunday_clinic_billing_items', { id: 51, billing_id: 5, item_type: 'tindakan', item_code: 'T40', item_name: 'Layanan QA', quantity: 1, price: 50000, total: 50000 });
+
+        const order15Public = await prepay.createAdditionalBillOrder({ patient: patient4, mrId: 'QA004', additionalId: 15, paymentMethod: 'va_bni' });
+        let vaOpenError = null;
+        try {
+            await prepay.createBillOrder({ patient: patient4, mrId: 'QA005', paymentMethod: 'va_bni' });
+        } catch (error) {
+            vaOpenError = error;
+        }
+        const view5Blocked = await prepay.getBillForPatient(patient4.id, 'QA005');
+        check('S5 second bill checkout while another bill VA is open -> 409 BILL_VA_OPEN', () => {
+            expect(vaOpenError, 'no error thrown');
+            equal(vaOpenError.code, 'BILL_VA_OPEN', 'code');
+            equal(vaOpenError.status, 409, 'status');
+        });
+        check('S5 main bill view says other_bill_va_open', () => {
+            equal(view5Blocked.va_allowed, false, 'va_allowed');
+            equal(view5Blocked.va_reason, 'other_bill_va_open', 'va_reason');
+        });
+
+        // Cashier takes cash for additional 15 while its VA is still open: that VA no longer blocks.
+        const cash15Result = await billingCore.markAdditionalBillingPaid({ mrId: 'QA004', additionalBillingId: 15, user: kasir, body: { payment_method: 'cash' } });
+        check('S5 cash payment of additional 15 recorded', () => equal(cash15Result.status, 200, 'status'));
+        const order5Public = await prepay.createBillOrder({ patient: patient4, mrId: 'QA005', paymentMethod: 'va_bni' });
+        check('S5 after the cash payment the main bill VA of QA005 opens', () => {
+            equal(order5Public.mr_id, 'QA005', 'mr_id');
+            equal(order5Public.status, 'pending', 'status');
+        });
+
+        // The patient still pays the old VA of 15: the money lands as saldo and staff get the already_paid alert.
+        const broadcastsBefore5 = broadcasts.length;
+        const resultsBefore5 = autoPayResults.length;
+        const paid15 = await payCallback(order15Public.order_ref, 40000);
+        const alert15 = broadcasts.slice(broadcastsBefore5).find(event => event.type === 'clinic_bill_autopay_failed' && event.mrId === 'QA004');
+        const usage15 = await scalar("SELECT COUNT(*) FROM patient_credit_ledger WHERE source_type = 'sc_additional_billing' AND source_id LIKE '15:%'");
+        check('S5 VA paid after cash: activated, auto-pay skipped ALREADY_PAID, already_paid alert, saldo kept', () => {
+            equal(paid15.status, 'activated', 'applyPaidOrder status');
+            const outcome = autoPayResults[resultsBefore5] || {};
+            equal(outcome.outcome, 'skipped', 'auto-pay outcome');
+            equal(outcome.code, 'ALREADY_PAID', 'auto-pay code');
+            expect(alert15, 'no alert: ' + JSON.stringify(broadcasts.slice(broadcastsBefore5)));
+            equal(alert15.kind, 'already_paid', 'alert kind');
+            equal(usage15, 0, 'usage rows for 15');
+        });
+        const balance4 = await liveBalance(patient4.id);
+        check('S5 late VA money stays as saldo (live balance 40000)', () => equal(balance4, 40000, 'live balance'));
     } catch (error) {
         fatal = error;
         console.log('FAIL fatal -- ' + (error && (error.stack || error.message)));
