@@ -378,7 +378,7 @@ async function hasSaldoHistory(executor, patientId) {
 
 /**
  * Deleting a record or a patient must not erase money history. Refuses a record whose
- * main bill was paid with saldo, and a patient with any live saldo row.
+ * main bill or any additional bill was paid with saldo, and a patient with any live saldo row.
  */
 async function assertNoPrepaySaldoEvidence(connection, { mrId, patientId } = {}) {
     let rows;
@@ -393,6 +393,18 @@ async function assertNoPrepaySaldoEvidence(connection, { mrId, patientId } = {})
               LIMIT 1`,
             [mrId]
         );
+        if (!rows || !rows.length) {
+            [rows] = await connection.query(
+                `SELECT l.id
+                   FROM patient_credit_ledger l
+                   JOIN sunday_clinic_additional_billings ab
+                     ON CAST(SUBSTRING_INDEX(l.source_id, ':', 1) AS UNSIGNED) = ab.id
+                  WHERE ab.mr_id = ? AND l.source_type = '${SOURCE_ADDITIONAL_BILLING}' AND l.entry_type = 'usage'
+                    AND l.gateway_mode = 'live'
+                  LIMIT 1`,
+                [mrId]
+            );
+        }
     } else if (patientId) {
         [rows] = await connection.query(
             `SELECT id FROM patient_credit_ledger WHERE patient_id = ? AND gateway_mode = 'live' LIMIT 1`,

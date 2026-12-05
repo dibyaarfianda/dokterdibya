@@ -107,3 +107,226 @@ describe('Sunday Clinic additional billing implementation', () => {
         expect(adminHtml).toMatch(/window\.STAFF_CACHE_VERSION = 'v\d+';/);
     });
 });
+
+// ---------------------------------------------------------------------------
+// markAdditionalBillingPaid core: cashier "Saldo pasien" and system auto-pay.
+// ---------------------------------------------------------------------------
+
+const mockDb = { query: jest.fn(), getConnection: jest.fn() };
+
+jest.mock('../../services/sunday-clinic/shared', () => {
+    const actual = jest.requireActual('../../services/sunday-clinic/shared');
+    return {
+        ...actual,
+        db: mockDb,
+        logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
+        getAdditionalBillingSnapshot: jest.fn(async () => ({ billing: { id: 7, status: 'paid' }, items: [] })),
+        writeAdditionalBillingAudit: jest.fn(async () => {}),
+        activityLogger: { logFromRequest: jest.fn(), ACTIONS: {} }
+    };
+});
+jest.mock('../../services/sunday-clinic/queue', () => ({ updateQueueStatus: jest.fn() }));
+jest.mock('../../utils/pdf-generator', () => ({}));
+jest.mock('../../services/r2Storage', () => ({}));
+jest.mock('../../services/InventoryService', () => ({ deductStockFIFO: jest.fn() }));
+
+describe('markAdditionalBillingPaid core', () => {
+    const sqlOf = sql => String(sql).replace(/\s+/g, ' ').trim();
+    let InventoryService;
+    let shared;
+    let billing;
+
+    function setup({ total = 120000, status = 'confirmed', balances = [], hold = 0, obat = [] } = {}) {
+        const state = { ledgerReads: 0, inserts: [], updates: [] };
+        const additional = {
+            id: 7, mr_id: 'DRD1600', patient_id: 'P1', parent_billing_id: 55, reference_number: 'DRD1600-T01',
+            status, total, parent_billing_status: 'paid'
+        };
+        const lockConnection = {
+            beginTransaction: jest.fn().mockResolvedValue(),
+            commit: jest.fn().mockResolvedValue(),
+            rollback: jest.fn().mockResolvedValue(),
+            release: jest.fn(),
+            query: jest.fn(async (sql, params) => {
+                const query = sqlOf(sql);
+                if (query.startsWith('SELECT GET_LOCK')) return [[{ acquired: 1 }]];
+                if (query.startsWith('SELECT RELEASE_LOCK')) return [[{}]];
+                if (query.startsWith('SELECT id FROM sunday_clinic_billings')) return [[{ id: 55 }]];
+                if (query.includes('FROM sunday_clinic_additional_billings ab')) return [[additional]];
+                if (query.includes('FROM patient_credit_ledger') && query.startsWith('SELECT')) {
+                    state.ledgerReads += 1;
+                    return [balances.map((entry, index) => ({
+                        category: entry.category, amount_idr: entry.amount_idr,
+                        created_at: new Date(2026, 10, 1 + index)
+                    }))];
+                }
+                if (query.includes('FROM patient_credit_refund_requests')) {
+                    return [hold ? [{ id: 1, amount_idr: hold, request_key: 'k' }] : []];
+                }
+                if (query.startsWith('INSERT INTO patient_credit_ledger')) { state.inserts.push(params); return [{ affectedRows: 1 }]; }
+                if (query.startsWith('UPDATE sunday_clinic_additional_billings')) {
+                    state.updates.push(params);
+                    return [{ affectedRows: 1 }];
+                }
+                return [[]];
+            })
+        };
+        mockDb.getConnection.mockResolvedValue(lockConnection);
+        mockDb.query.mockImplementation(async sql => {
+            const query = sqlOf(sql);
+            if (query.includes('FROM sunday_clinic_additional_billings WHERE id = ? AND mr_id = ?')) return [[{ id: 7 }]];
+            if (query.startsWith('SELECT abi.item_code')) return [obat];
+            if (query.startsWith('SELECT id, name, stock FROM obat')) return [[{ id: 103, name: 'Ossovit', stock: 500 }]];
+            return [[]];
+        });
+        return { lockConnection, state };
+    }
+
+    const OBAT = [{ item_code: 'OB1', item_name: 'Ossovit', quantity: 1, obat_id: 103 }];
+    const run = (body, extra = {}) => billing.markAdditionalBillingPaid({
+        mrId: 'DRD1600', additionalBillingId: '7', user: { name: 'Kasir', role: 'admin' }, body, ...extra
+    });
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        InventoryService = require('../../services/InventoryService');
+        shared = require('../../services/sunday-clinic/shared');
+        billing = require('../../services/sunday-clinic/billing');
+        InventoryService.deductStockFIFO.mockResolvedValue({ success: true });
+    });
+
+    test('saldo method pays the whole bill from saldo, tagihan category first', async () => {
+        const { lockConnection, state } = setup({
+            balances: [{ category: 'obstetri', amount_idr: 100000 }, { category: 'tagihan', amount_idr: 150000 }],
+            hold: 100000,
+            obat: OBAT
+        });
+
+        const result = await run({ payment_method: 'saldo', expected_saldo_idr: 150000 });
+
+        expect(result.status).toBe(200);
+        expect(result.body).toEqual(expect.objectContaining({ success: true, message: 'Pembayaran tagihan tambahan berhasil dicatat.' }));
+        expect(state.inserts).toHaveLength(1);
+        expect(state.inserts[0].slice(0, 6)).toEqual(['P1', 'tagihan', 'usage', -120000, 'sc_additional_billing', '7:tagihan']);
+        expect(state.updates).toHaveLength(1);
+        expect(state.updates[0][0]).toBe('saldo');
+        expect(lockConnection.commit).toHaveBeenCalled();
+        expect(InventoryService.deductStockFIFO).toHaveBeenCalledWith(103, 1, 'sunday_clinic_additional_billing', 7, 'Kasir');
+        expect(shared.activityLogger.logFromRequest).toHaveBeenCalled();
+    });
+
+    test('saldo below the total is refused before any stock movement', async () => {
+        const { lockConnection, state } = setup({ balances: [{ category: 'tagihan', amount_idr: 100000 }], obat: OBAT });
+
+        const result = await run({ payment_method: 'saldo' });
+
+        expect(result).toEqual({
+            status: 409,
+            code: 'INSUFFICIENT_SALDO',
+            body: { success: false, message: 'Saldo pasien tidak cukup untuk tagihan tambahan ini.' }
+        });
+        expect(state.updates).toHaveLength(0);
+        expect(state.inserts).toHaveLength(0);
+        expect(InventoryService.deductStockFIFO).not.toHaveBeenCalled();
+        expect(lockConnection.rollback).toHaveBeenCalled();
+        expect(lockConnection.release).toHaveBeenCalled();
+    });
+
+    test('a pending withdrawal hold counts against the usable saldo', async () => {
+        const { state } = setup({ balances: [{ category: 'tagihan', amount_idr: 150000 }], hold: 50000 });
+
+        const result = await run({ payment_method: 'saldo' });
+
+        expect(result.code).toBe('INSUFFICIENT_SALDO');
+        expect(state.updates).toHaveLength(0);
+    });
+
+    test('expected saldo different from the usable saldo returns SALDO_CHANGED', async () => {
+        const { state } = setup({ balances: [{ category: 'tagihan', amount_idr: 150000 }], obat: OBAT });
+
+        const result = await run({ payment_method: 'saldo', expected_saldo_idr: 90000 });
+
+        expect(result).toEqual({
+            status: 409,
+            code: 'SALDO_CHANGED',
+            body: { success: false, message: 'Saldo pasien berubah. Muat ulang tagihan.' }
+        });
+        expect(state.updates).toHaveLength(0);
+        expect(InventoryService.deductStockFIFO).not.toHaveBeenCalled();
+    });
+
+    test('cash path never reads or locks saldo', async () => {
+        const { state } = setup({ balances: [{ category: 'tagihan', amount_idr: 150000 }] });
+
+        const result = await run({ payment_method: 'cash' });
+
+        expect(result.status).toBe(200);
+        expect(state.ledgerReads).toBe(0);
+        expect(state.inserts).toHaveLength(0);
+        expect(state.updates[0][0]).toBe('cash');
+    });
+
+    test('system actor with requireFullSaldo stores saldo and writes no activity log', async () => {
+        const { state } = setup({ balances: [{ category: 'tagihan', amount_idr: 120000 }] });
+
+        const result = await billing.markAdditionalBillingPaid({
+            mrId: 'DRD1600', additionalBillingId: 7,
+            user: { id: null, name: 'Sistem (VA BNI)', role: 'system' },
+            body: { payment_method: 'va_bni', notes: 'VA PO-1' },
+            requireFullSaldo: true
+        });
+
+        expect(result.status).toBe(200);
+        expect(state.updates[0].slice(0, 3)).toEqual(['saldo', 'VA PO-1', 'Sistem (VA BNI)']);
+        expect(state.inserts[0][3]).toBe(-120000);
+        expect(shared.activityLogger.logFromRequest).not.toHaveBeenCalled();
+    });
+
+    test('result codes for an unknown method, an already paid and an unconfirmed bill', async () => {
+        setup();
+        expect((await run({ payment_method: 'qris' })).code).toBe('INVALID_METHOD');
+        setup({ status: 'paid' });
+        expect(await run({ payment_method: 'cash' })).toEqual({
+            status: 400, code: 'ALREADY_PAID', body: { success: false, message: 'Tagihan tambahan sudah dibayar.' }
+        });
+        setup({ status: 'draft' });
+        expect((await run({ payment_method: 'cash' })).code).toBe('NOT_CONFIRMED');
+    });
+
+    test('the route keeps its HTTP contract and delegates to the core', async () => {
+        setup({ status: 'paid' });
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+        const next = jest.fn();
+
+        await billing.postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(
+            { params: { mrId: 'DRD1600', additionalBillingId: '7' }, body: { payment_method: 'cash' }, user: { name: 'Kasir' } },
+            res, next
+        );
+
+        expect(next).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(400);
+        expect(res.json).toHaveBeenCalledWith({ success: false, message: 'Tagihan tambahan sudah dibayar.' });
+    });
+
+    test('the additional bill list exposes usable saldo and saldo used per bill', async () => {
+        mockDb.query.mockImplementation(async sql => {
+            const query = sqlOf(sql);
+            if (query.startsWith('SELECT id, patient_id FROM sunday_clinic_billings')) return [[{ id: 55, patient_id: 'P1' }]];
+            if (query.includes('FROM sunday_clinic_additional_billings')) return [[{ id: 7 }, { id: 8 }]];
+            if (query.includes('FROM patient_credit_ledger') && query.includes('source_type')) {
+                return [[{ id: 1, source_id: '7:tagihan', category: 'tagihan', amount_idr: -120000 }]];
+            }
+            if (query.includes('FROM patient_credit_ledger')) return [[{ category: 'tagihan', amount_idr: 200000, created_at: new Date() }]];
+            if (query.includes('FROM patient_credit_refund_requests')) return [[{ id: 1, amount_idr: 50000, request_key: 'k' }]];
+            return [[]];
+        });
+        shared.getAdditionalBillingSnapshot.mockImplementation(async (_db, id) => ({ billing: { id, status: 'paid' }, items: [] }));
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+
+        await billing.getBillingByMrIdAdditional({ params: { mrId: 'DRD1600' }, user: { name: 'Kasir', role: 'admin' } }, res, jest.fn());
+
+        const payload = res.json.mock.calls[0][0];
+        expect(payload.saldo_usable_idr).toBe(150000);
+        expect(payload.data.map(bill => [bill.id, bill.saldo_used_idr])).toEqual([[7, 120000], [8, 0]]);
+    });
+});

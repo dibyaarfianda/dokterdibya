@@ -109,3 +109,22 @@ describe('migration 20261205_additional_billing_saldo.sql', () => {
         expect(sql).toMatch(/ALTER TABLE sunday_clinic_additional_billings\s+MODIFY payment_method ENUM\('cash','debit','transfer','saldo'\) NULL/);
     });
 });
+
+describe('assertNoPrepaySaldoEvidence with additional bills', () => {
+    test('refuses a record whose additional bill was paid with saldo', async () => {
+        const ex = fakeExecutor([[[]], [[{ id: 9 }]]]);
+        await expect(L.assertNoPrepaySaldoEvidence(ex, { mrId: 'DRD1' }))
+            .rejects.toMatchObject({ statusCode: 409, message: 'Tagihan ini dibayar dengan saldo di muka; tidak dapat dihapus.' });
+        expect(ex.calls).toHaveLength(2);
+        expect(ex.calls[1].sql).toMatch(/JOIN sunday_clinic_additional_billings/);
+        expect(ex.calls[1].sql).toMatch(/source_type = 'sc_additional_billing'/);
+        expect(ex.calls[1].sql).toMatch(/gateway_mode = 'live'/);
+        expect(ex.calls[1].params).toEqual(['DRD1']);
+    });
+
+    test('allows a record with no saldo usage on its main or additional bills', async () => {
+        const ex = fakeExecutor([[[]], [[]]]);
+        await expect(L.assertNoPrepaySaldoEvidence(ex, { mrId: 'DRD1' })).resolves.toBeUndefined();
+        expect(ex.calls).toHaveLength(2);
+    });
+});

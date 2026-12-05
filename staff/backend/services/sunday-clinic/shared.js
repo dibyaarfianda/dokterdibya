@@ -34,7 +34,7 @@ const markQueueReminderTriggered = patientNotifications.markQueueReminderTrigger
 // Surat/buku add-ons = active ADMINISTRATIF tindakan except the admin fee (S01);
 // name and price always come from the tindakan table.
 const ADDITIONAL_BILLING_ADMIN_FEE_CODE = 'S01';
-const ADDITIONAL_BILLING_PAYMENT_METHODS = new Set(['cash', 'debit', 'transfer']);
+const ADDITIONAL_BILLING_PAYMENT_METHODS = new Set(['cash', 'debit', 'transfer', 'saldo']);
 const ADDITIONAL_BILLING_MAX_ITEMS = 50;
 const ADDITIONAL_BILLING_MAX_QUANTITY = 1000;
 

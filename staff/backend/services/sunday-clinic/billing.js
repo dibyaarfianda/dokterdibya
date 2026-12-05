@@ -31,7 +31,15 @@ const { updateQueueStatus } = require('./queue');
 const xenditPayment = require('../../utils/xendit-payment');
 const { cancelMainBilling, cancelAdditionalBilling } = require('./billing-cancellation');
 const { forBilling } = require('../CheckupPrepayCoverage');
-const { lockLiveBalances, getPendingRefundHold, planUsage, recordUsage } = require('../PatientCreditLedger');
+const {
+    lockLiveBalances,
+    getLiveBalances,
+    getPendingRefundHold,
+    planUsage,
+    recordUsage,
+    recordAdditionalUsage,
+    getUsageForAdditionalBillings
+} = require('../PatientCreditLedger');
 const { PAYMENT_METHODS: DUITKU_PAYMENT_METHODS } = require('../../utils/duitku-payment');
 const { BILL_PRODUCT_CODE, billPaidByVa } = require('../../constants/clinicBillPay');
 
@@ -1544,7 +1552,7 @@ async function getBillingByMrIdAdditional(req, res, next) {
 
     try {
         const [[parentBilling]] = await db.query(
-            'SELECT id FROM sunday_clinic_billings WHERE mr_id = ?',
+            'SELECT id, patient_id FROM sunday_clinic_billings WHERE mr_id = ?',
             [normalizedMrId]
         );
         if (!parentBilling) {
@@ -1562,11 +1570,26 @@ async function getBillingByMrIdAdditional(req, res, next) {
         const snapshots = await Promise.all(
             rows.map(row => getAdditionalBillingSnapshot(db, row.id))
         );
+        // Saldo shown to the cashier ("Saldo pasien" method): live minus pending withdrawal hold,
+        // plain reads (the mark-paid core re-checks it under the saldo lock).
+        const saldoUsage = await getUsageForAdditionalBillings(db, rows.map(row => row.id));
         const additionalBillings = snapshots
             .filter(Boolean)
-            .map(snapshot => ({ ...snapshot.billing, items: snapshot.items }));
+            .map(snapshot => ({
+                ...snapshot.billing,
+                items: snapshot.items,
+                saldo_used_idr: saldoUsage.get(String(snapshot.billing.id))?.used_idr || 0
+            }));
 
-        res.json({ success: true, data: additionalBillings });
+        let saldoUsable = 0;
+        if (parentBilling.patient_id) {
+            const balances = await getLiveBalances(db, parentBilling.patient_id);
+            const live = balances.reduce((sum, entry) => sum + Math.max(0, Math.trunc(Number(entry.balance_idr) || 0)), 0);
+            const hold = live > 0 ? await getPendingRefundHold(db, parentBilling.patient_id) : 0;
+            saldoUsable = Math.max(0, live - hold);
+        }
+
+        res.json({ success: true, data: additionalBillings, saldo_usable_idr: saldoUsable });
     } catch (error) {
         logger.error('Failed to load Sunday Clinic additional billings', {
             mrId: normalizedMrId,
@@ -1854,27 +1877,39 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdConfirm(req, res,
     }
 }
 
-async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res, next) {
-    const normalizedMrId = normalizeMrId(req.params.mrId);
+const ADDITIONAL_SALDO_SHORT_MESSAGE = 'Saldo pasien tidak cukup untuk tagihan tambahan ini.';
+
+function additionalRefusal(status, code, message) {
+    const error = createAdditionalBillingError(message, status);
+    error.code = code;
+    return error;
+}
+
+/**
+ * Mark a confirmed additional bill paid (cashier handler and system callers).
+ * Returns { status, code?, body }; unexpected errors propagate.
+ * payment_method 'saldo' (cashier "Saldo pasien") or requireFullSaldo (system auto-pay after a
+ * VA paid into saldo): the patient's usable live saldo (live - pending withdrawal hold) must
+ * cover the whole bill, which is then paid from saldo only (no split with cash).
+ */
+async function markAdditionalBillingPaid({ mrId, additionalBillingId: rawAdditionalBillingId, user, body, requireFullSaldo = false }) {
+    const req = { user: user || {}, body: body || {}, params: { mrId, additionalBillingId: rawAdditionalBillingId } };
+    const normalizedMrId = normalizeMrId(mrId);
     let lockName = null;
     let lockAcquired = false;
     let lockConnection = null;
     let markPaidTransactionStarted = false;
 
-    if (!normalizedMrId) {
-        return res.status(400).json({ success: false, message: 'MR ID tidak valid.' });
-    }
-    if (isPatientUser(req)) {
-        return res.status(403).json({ success: false, message: 'Pasien tidak dapat menandai tagihan tambahan lunas.' });
-    }
-
     try {
-        const additionalBillingId = parseAdditionalBillingId(req.params.additionalBillingId);
-        const paymentMethod = typeof req.body.payment_method === 'string'
+        const additionalBillingId = parseAdditionalBillingId(rawAdditionalBillingId);
+        const requestedMethod = typeof req.body.payment_method === 'string'
             ? req.body.payment_method.trim().toLowerCase()
             : '';
+        const paidFromSaldo = requireFullSaldo || requestedMethod === 'saldo';
+        const paymentMethod = paidFromSaldo ? 'saldo' : requestedMethod;
         if (!ADDITIONAL_BILLING_PAYMENT_METHODS.has(paymentMethod)) {
-            throw createAdditionalBillingError('Metode pembayaran tagihan tambahan harus tunai, debit, atau transfer.');
+            throw additionalRefusal(400, 'INVALID_METHOD',
+                'Metode pembayaran tagihan tambahan harus tunai, debit, transfer, atau saldo pasien.');
         }
         const paymentNotes = normalizeAdditionalBillingText(req.body.notes, 'Catatan pembayaran', 2000);
 
@@ -1885,7 +1920,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
             [additionalBillingId, normalizedMrId]
         );
         if (!existingBilling) {
-            throw createAdditionalBillingError('Tagihan tambahan tidak ditemukan.', 404);
+            throw additionalRefusal(404, 'NOT_FOUND', 'Tagihan tambahan tidak ditemukan.');
         }
 
         lockName = `sunday_additional_mark_paid_${additionalBillingId}`;
@@ -1893,10 +1928,8 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
         const [[lockRow]] = await lockConnection.query('SELECT GET_LOCK(?, 5) AS acquired', [lockName]);
         lockAcquired = Number(lockRow?.acquired || 0) === 1;
         if (!lockAcquired) {
-            return res.status(409).json({
-                success: false,
-                message: 'Tagihan tambahan sedang diproses oleh request lain. Silakan coba lagi.'
-            });
+            throw additionalRefusal(409, 'LOCK_BUSY',
+                'Tagihan tambahan sedang diproses oleh request lain. Silakan coba lagi.');
         }
 
         await lockConnection.beginTransaction();
@@ -1910,16 +1943,43 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
             [additionalBillingId, normalizedMrId]
         );
         if (!additionalBilling) {
-            throw createAdditionalBillingError('Tagihan tambahan tidak ditemukan.', 404);
+            throw additionalRefusal(404, 'NOT_FOUND', 'Tagihan tambahan tidak ditemukan.');
         }
         if (additionalBilling.parent_billing_status !== 'paid') {
-            throw createAdditionalBillingError('Tagihan utama harus lunas sebelum pembayaran tambahan dicatat.');
+            throw additionalRefusal(400, 'PARENT_NOT_PAID', 'Tagihan utama harus lunas sebelum pembayaran tambahan dicatat.');
         }
         if (additionalBilling.status === 'paid') {
-            throw createAdditionalBillingError('Tagihan tambahan sudah dibayar.');
+            throw additionalRefusal(400, 'ALREADY_PAID', 'Tagihan tambahan sudah dibayar.');
         }
         if (additionalBilling.status !== 'confirmed') {
-            throw createAdditionalBillingError('Tagihan tambahan harus dikonfirmasi sebelum pembayaran.');
+            throw additionalRefusal(400, 'NOT_CONFIRMED', 'Tagihan tambahan harus dikonfirmasi sebelum pembayaran.');
+        }
+
+        // Saldo is planned under the patient's saldo lock BEFORE any stock movement (stock is
+        // deducted on other connections, so refusing after it would leave stock out for a bill
+        // that stays confirmed). Lock order: bill rows above -> lockLiveBalances -> hold rows.
+        // Cash, debit and transfer never touch saldo.
+        let saldoPlan = [];
+        if (paidFromSaldo) {
+            const saldoBalances = await lockLiveBalances(lockConnection, additionalBilling.patient_id);
+            const saldoLive = saldoBalances.reduce((sum, entry) => sum + Math.max(0, Math.trunc(Number(entry.balance_idr) || 0)), 0);
+            const saldoHold = saldoLive > 0
+                ? await getPendingRefundHold(lockConnection, additionalBilling.patient_id, { forUpdate: true })
+                : 0;
+            const saldoUsable = Math.max(0, saldoLive - saldoHold);
+            const amountDue = Math.max(0, Math.ceil(Number(additionalBilling.total) || 0));
+            if (saldoUsable < amountDue) {
+                throw additionalRefusal(409, 'INSUFFICIENT_SALDO', ADDITIONAL_SALDO_SHORT_MESSAGE);
+            }
+            const expected = req.body.expected_saldo_idr;
+            if (expected !== undefined && expected !== null && expected !== '' && Number(expected) !== saldoUsable) {
+                throw additionalRefusal(409, 'SALDO_CHANGED', SALDO_CHANGED_MESSAGE);
+            }
+            saldoPlan = planUsage(saldoBalances, Math.min(amountDue, saldoUsable), 'tagihan');
+            const saldoPlanned = saldoPlan.reduce((sum, entry) => sum + entry.amount_idr, 0);
+            if (saldoPlanned < amountDue) {
+                throw additionalRefusal(409, 'INSUFFICIENT_SALDO', ADDITIONAL_SALDO_SHORT_MESSAGE);
+            }
         }
 
         const beforeSnapshot = await getAdditionalBillingSnapshot(db, additionalBillingId);
@@ -1943,7 +2003,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
 
         const invalidObatItems = obatItems.filter(item => !item.obat_id);
         if (invalidObatItems.length > 0) {
-            throw createAdditionalBillingError(
+            throw additionalRefusal(400, 'STOCK',
                 `Data obat tidak valid: ${invalidObatItems.map(item => item.item_name || item.item_code || 'tanpa nama').join(', ')}.`
             );
         }
@@ -1995,7 +2055,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
             }
 
             if (insufficient.length > 0) {
-                throw createAdditionalBillingError(
+                throw additionalRefusal(400, 'STOCK',
                     `Stok tidak cukup untuk: ${insufficient.map(item => `${item.name} (butuh ${item.required}, tersedia ${item.available})`).join('; ')}`
                 );
             }
@@ -2020,6 +2080,15 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
         }
 
         const actor = getActorFromRequest(req);
+        // Same transaction as the paid status: a rollback undoes both.
+        const saldoUsed = saldoPlan.length > 0
+            ? await recordAdditionalUsage(lockConnection, {
+                additionalBillingId,
+                patientId: additionalBilling.patient_id,
+                plan: saldoPlan,
+                actor: actor.actorName
+            })
+            : 0;
         const [updateResult] = await lockConnection.query(
             `UPDATE sunday_clinic_additional_billings
              SET status = 'paid', payment_method = ?, payment_notes = ?, paid_at = NOW(), paid_by = ?,
@@ -2028,7 +2097,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
             [paymentMethod, paymentNotes || null, actor.actorName, actor.actorName, additionalBillingId]
         );
         if (!updateResult.affectedRows) {
-            throw createAdditionalBillingError('Status tagihan tambahan berubah. Muat ulang halaman dan coba lagi.', 409);
+            throw additionalRefusal(409, 'STATUS_CHANGED', 'Status tagihan tambahan berubah. Muat ulang halaman dan coba lagi.');
         }
         await lockConnection.commit();
         markPaidTransactionStarted = false;
@@ -2038,31 +2107,40 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
             additionalBillingId,
             mrId: normalizedMrId,
             action: 'additional_billing_marked_paid',
-            summary: `Tagihan tambahan ${additionalBilling.reference_number} ditandai lunas (${paymentMethod}).`,
+            summary: `Tagihan tambahan ${additionalBilling.reference_number} ditandai lunas (${paymentMethod}).`
+                + (saldoUsed > 0 ? ` Saldo Rp ${formatThousands(saldoUsed)}.` : ''),
             beforeSnapshot,
             afterSnapshot
         });
 
-        await activityLogger.logFromRequest(
-            req,
-            'Additional Billing Paid',
-            `Marked additional billing ${additionalBilling.reference_number} paid for MR: ${normalizedMrId}`
-        );
+        // activity_logs.user_id is NOT NULL: the system actor has no user id; its trail is the
+        // additional billing audit row written above.
+        if (req.user?.role !== 'system') {
+            await activityLogger.logFromRequest(
+                req,
+                'Additional Billing Paid',
+                `Marked additional billing ${additionalBilling.reference_number} paid for MR: ${normalizedMrId}`
+            );
+        }
 
-        res.json({
+        return { status: 200, body: {
             success: true,
             message: 'Pembayaran tagihan tambahan berhasil dicatat.',
             data: { ...afterSnapshot.billing, items: afterSnapshot.items }
-        });
+        } };
     } catch (error) {
         if (error.statusCode) {
-            return res.status(error.statusCode).json({ success: false, message: error.message });
+            return {
+                status: error.statusCode,
+                code: error.code || 'INVALID_INPUT',
+                body: { success: false, message: error.message }
+            };
         }
         logger.error('Failed to mark Sunday Clinic additional billing as paid', {
             mrId: normalizedMrId,
             error: error.message
         });
-        next(error);
+        throw error;
     } finally {
         if (markPaidTransactionStarted) {
             try { await lockConnection.rollback(); } catch (rollbackError) {
@@ -2081,6 +2159,29 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res
             }
         }
         if (lockConnection) lockConnection.release();
+    }
+}
+
+async function postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid(req, res, next) {
+    const normalizedMrId = normalizeMrId(req.params.mrId);
+
+    if (!normalizedMrId) {
+        return res.status(400).json({ success: false, message: 'MR ID tidak valid.' });
+    }
+    if (isPatientUser(req)) {
+        return res.status(403).json({ success: false, message: 'Pasien tidak dapat menandai tagihan tambahan lunas.' });
+    }
+
+    try {
+        const result = await markAdditionalBillingPaid({
+            mrId: req.params.mrId,
+            additionalBillingId: req.params.additionalBillingId,
+            user: req.user,
+            body: req.body || {}
+        });
+        res.status(result.status).json(result.body);
+    } catch (error) {
+        next(error);
     }
 }
 
@@ -3005,6 +3106,7 @@ module.exports = {
     putBillingByMrIdAdditionalByAdditionalBillingId,
     postBillingByMrIdAdditionalByAdditionalBillingIdConfirm,
     postBillingByMrIdAdditionalByAdditionalBillingIdMarkPaid,
+    markAdditionalBillingPaid,
     postBillingByMrIdAdditionalByAdditionalBillingIdPrintInvoice,
     postBillingByMrIdAdditionalByAdditionalBillingIdPrintEtiket,
     postBillingByMrIdPrint,
