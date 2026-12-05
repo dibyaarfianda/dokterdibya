@@ -78,7 +78,9 @@ async function bootstrapStaffShell() {
         'openBulkPatientDeleteModal',
         'togglePatientBulkSelection',
         'toggleAllManagePatientsForBulkDelete',
-        'syncWebPatients'
+        'syncWebPatients',
+        // Perhatian Khusus page: opened without visiting Kelola Pasien first
+        'loadHplRiskPatients'
     ].forEach(globalName => installLazyFeatureShim(globalName, 'patientTools'));
     [
         'showProfileCompletionModal',
