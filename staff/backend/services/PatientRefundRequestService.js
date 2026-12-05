@@ -28,7 +28,8 @@ const {
     lockLiveBalances,
     getPendingRefundRequests,
     getPendingRefundHold,
-    SOURCE_BILLING
+    SOURCE_BILLING,
+    SOURCE_ADDITIONAL_BILLING
 } = require('./PatientCreditLedger');
 const { saldoCategoryLabel } = require('../constants/saldoTopup');
 
@@ -541,6 +542,20 @@ function createPatientRefundRequestService({
             const [bills] = await db.query('SELECT id, mr_id FROM sunday_clinic_billings WHERE id IN (?)', [billingIds]);
             mrByBilling = new Map((bills || []).map(bill => [String(bill.id), bill.mr_id]));
         }
+        const additionalIds = [...new Set((rows || [])
+            .filter(row => row.source_type === SOURCE_ADDITIONAL_BILLING)
+            .map(billingIdOf)
+            .filter(billingId => Number.isSafeInteger(billingId) && billingId > 0))];
+        let mrByAdditional = new Map();
+        if (additionalIds.length) {
+            const [bills] = await db.query('SELECT id, mr_id FROM sunday_clinic_additional_billings WHERE id IN (?)', [additionalIds]);
+            mrByAdditional = new Map((bills || []).map(bill => [String(bill.id), bill.mr_id]));
+        }
+        const mrOf = row => {
+            if (row.source_type === SOURCE_BILLING) return mrByBilling.get(String(billingIdOf(row))) || null;
+            if (row.source_type === SOURCE_ADDITIONAL_BILLING) return mrByAdditional.get(String(billingIdOf(row))) || null;
+            return null;
+        };
         return {
             balances: { live, sandbox },
             available_idr: Math.max(0, live - hold),
@@ -550,7 +565,7 @@ function createPatientRefundRequestService({
                 amount_idr: toInt(row.amount_idr),
                 gateway_mode: row.gateway_mode,
                 created_at: row.created_at,
-                mr_id: row.source_type === SOURCE_BILLING ? (mrByBilling.get(String(billingIdOf(row))) || null) : null
+                mr_id: mrOf(row)
             })),
             requests: await listForPatient(patientId)
         };

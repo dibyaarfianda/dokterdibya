@@ -15,7 +15,8 @@ const {
     getPendingRefundHold,
     planUsage,
     recordRefundRows,
-    SOURCE_BILLING
+    SOURCE_BILLING,
+    SOURCE_ADDITIONAL_BILLING
 } = require('./PatientCreditLedger');
 const { orderLabel } = require('../constants/checkupPrepayProducts');
 const { isTopupOrder, topupCredit, saldoCategoryLabel } = require('../constants/saldoTopup');
@@ -133,6 +134,21 @@ async function getPatientLedger(patientId, { db = require('../db') } = {}) {
         const [bills] = await db.query('SELECT id, mr_id FROM sunday_clinic_billings WHERE id IN (?)', [[...new Set(billingIds)]]);
         mrByBilling = new Map((bills || []).map(bill => [String(bill.id), bill.mr_id]));
     }
+    const additionalIds = (rows || [])
+        .filter(row => row.source_type === SOURCE_ADDITIONAL_BILLING)
+        .map(row => Number(String(row.source_id).split(':')[0]))
+        .filter(id => Number.isSafeInteger(id) && id > 0);
+    let mrByAdditional = new Map();
+    if (additionalIds.length) {
+        const [bills] = await db.query('SELECT id, mr_id FROM sunday_clinic_additional_billings WHERE id IN (?)', [[...new Set(additionalIds)]]);
+        mrByAdditional = new Map((bills || []).map(bill => [String(bill.id), bill.mr_id]));
+    }
+    const mrOf = row => {
+        const id = String(row.source_id).split(':')[0];
+        if (row.source_type === SOURCE_BILLING) return mrByBilling.get(id) || null;
+        if (row.source_type === SOURCE_ADDITIONAL_BILLING) return mrByAdditional.get(id) || null;
+        return null;
+    };
     const split = mode => balances
         .filter(entry => entry.gateway_mode === mode)
         .map(entry => ({ category: entry.category, label: categoryLabel(entry.category), balance_idr: entry.balance_idr }));
@@ -148,7 +164,7 @@ async function getPatientLedger(patientId, { db = require('../db') } = {}) {
             gateway_mode: row.gateway_mode,
             source_type: row.source_type,
             source_id: row.source_id,
-            mr_id: row.source_type === SOURCE_BILLING ? (mrByBilling.get(String(row.source_id).split(':')[0]) || null) : null,
+            mr_id: mrOf(row),
             note: row.note,
             created_by: row.created_by,
             created_at: row.created_at

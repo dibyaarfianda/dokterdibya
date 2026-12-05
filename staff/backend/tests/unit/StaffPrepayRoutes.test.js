@@ -508,3 +508,24 @@ describe('StaffPrepayService', () => {
         });
     });
 });
+
+describe('getPatientLedger resolves the DRD of additional bill usage', () => {
+    test('usage rows from sc_additional_billing carry the additional bill mr_id', async () => {
+        const real = jest.requireActual('../../services/StaffPrepayService');
+        const rows = [
+            { id: 2, entry_type: 'usage', category: 'obstetri', amount_idr: -20000, gateway_mode: 'live', source_type: 'sc_additional_billing', source_id: '9:obstetri' },
+            { id: 1, entry_type: 'usage', category: 'obstetri', amount_idr: -10000, gateway_mode: 'live', source_type: 'sunday_clinic_billing', source_id: '55:obstetri' }
+        ];
+        const db = {
+            query: jest.fn(async (sql) => {
+                const text = String(sql).replace(/\s+/g, ' ');
+                if (text.includes('FROM patient_credit_ledger') && text.includes('ORDER BY id DESC')) return [rows];
+                if (text.startsWith('SELECT id, mr_id FROM sunday_clinic_additional_billings')) return [[{ id: 9, mr_id: 'DRD1601' }]];
+                if (text.startsWith('SELECT id, mr_id FROM sunday_clinic_billings')) return [[{ id: 55, mr_id: 'DRD1600' }]];
+                return [[]];
+            })
+        };
+        const result = await real.getPatientLedger('P1', { db });
+        expect(result.entries.map(entry => entry.mr_id)).toEqual(['DRD1601', 'DRD1600']);
+    });
+});

@@ -5,7 +5,7 @@ const db = require('../db');
 const { ROLE_NAMES } = require('../constants/roles');
 const { AppError } = require('../middleware/errorHandler');
 const { formatDateLocal } = require('../utils/date');
-const { getUsageForBillings } = require('./PatientCreditLedger');
+const { getUsageForBillings, getUsageForAdditionalBillings } = require('./PatientCreditLedger');
 
 const PRIVATE_CLINIC_LOCATION = 'klinik_private';
 const ADMIN_ITEM_CODES = new Set(['S01', 'S02', 'S03', 'S04']);
@@ -154,7 +154,9 @@ function buildClosingPreview({
     pendingRevisions = [],
     returns = [],
     // Live prepay saldo used per main bill id (Tahap 2): Map<string billingId, number>.
-    saldoUsage = new Map()
+    saldoUsage = new Map(),
+    // Same for additional bills paid with payment_method 'saldo': Map<string additionalId, number>.
+    additionalSaldoUsage = new Map()
 } = {}) {
     const closingRecords = recordsRequiredForClosing(records);
     const recordByMrId = new Map(closingRecords.map(record => [String(record.mr_id), record]));
@@ -282,8 +284,9 @@ function buildClosingPreview({
             items: normalizedItems
         };
         // Only present when > 0, so days without saldo keep their fingerprint.
-        const saldoPaid = sourceType === 'main' && status === 'paid'
-            ? normalizeMoney(saldoUsage.get(String(sourceId)) || 0)
+        const usageMap = sourceType === 'additional' ? additionalSaldoUsage : saldoUsage;
+        const saldoPaid = status === 'paid'
+            ? normalizeMoney(usageMap.get(String(sourceId)) || 0)
             : 0;
         if (saldoPaid > 0) source.saldo_amount = saldoPaid;
         if (status === 'cancelled') {
@@ -379,7 +382,7 @@ function buildClosingPreview({
     // Bayar di muka (Tahap 2). grand_total already subtracts every retur; adding back the part
     // that went to saldo leaves exactly the money that moved through the drawer or a transfer.
     const saldoPaidTotal = normalizeMoney(transactions
-        .filter(transaction => transaction.source_type === 'main')
+        .filter(transaction => transaction.source_type === 'main' || transaction.source_type === 'additional')
         .reduce((sum, transaction) => sum + (transaction.saldo_amount || 0), 0));
     const saldoReturnedTotal = normalizeMoney(transactions
         .filter(transaction => transaction.source_type === 'return')
@@ -567,8 +570,19 @@ async function loadFinancialSources(client, clinicDate, options = {}) {
         }
     }
 
+    let additionalSaldoUsage = new Map();
+    if (additionalIds.length) {
+        try {
+            const usage = await getUsageForAdditionalBillings(client, additionalIds, { forUpdate: Boolean(options.forUpdate) });
+            additionalSaldoUsage = new Map([...usage].map(([billingId, entry]) => [billingId, entry.used_idr]));
+        } catch (error) {
+            if (!error || error.code !== 'ER_NO_SUCH_TABLE') throw error;
+        }
+    }
+
     return {
         saldoUsage,
+        additionalSaldoUsage,
         returns,
         records,
         mainBillings,

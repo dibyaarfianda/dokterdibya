@@ -97,6 +97,7 @@ function harness({ ledger, requests = [], patients = { P1: 'Ny. Siti Aminah', P2
             return [{ insertId: row.id, affectedRows: 1 }];
         }
         if (sql.startsWith('SELECT id, mr_id FROM sunday_clinic_billings')) return [[{ id: 55, mr_id: 'DRD1600' }]];
+        if (sql.startsWith('SELECT id, mr_id FROM sunday_clinic_additional_billings')) return [[{ id: 9, mr_id: 'DRD1601' }]];
         if (sql.startsWith('SELECT 1 FROM patient_credit_ledger WHERE patient_id = ?')) {
             return [state.ledger.some(row => row.patient_id === params[0]) ? [{ 1: 1 }] : []];
         }
@@ -796,6 +797,15 @@ describe('lists', () => {
         });
         expect(saldo.history).toHaveLength(3);
         expect(saldo.requests).toEqual([expect.objectContaining({ id: 5, status: 'pending', account_number: ACCOUNT })]);
+    });
+
+    test('saldo history resolves the DRD of a usage row paid on an additional bill', async () => {
+        const { service } = build(harness({
+            ledger: [liveRow({ entry_type: 'usage', amount_idr: -20000, source_type: 'sc_additional_billing', source_id: '9:obstetri' })],
+            requests: []
+        }));
+        const saldo = await service.getSaldo('P1');
+        expect(saldo.history[0].mr_id).toBe('DRD1601');
     });
 
     test('saldo history labels the isi_saldo category as Isi saldo', async () => {

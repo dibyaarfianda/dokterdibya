@@ -99,3 +99,68 @@ test('closed entries keep the saldo part in their snapshot', async () => {
     const snapshot = JSON.parse(connection.query.mock.calls[0][1][13]);
     expect(snapshot.saldo_amount).toBe(255000);
 });
+
+describe('saldo used by additional bills', () => {
+    const paidAdditional = {
+        id: 9, parent_billing_id: 55, mr_id: 'DRD9001', patient_id: 'P1', patient_name: 'Pasien Uji', total: '120000',
+        status: 'paid', paid_at: `${DATE} 12:00:00`, paid_by: 'Kasir', payment_method: 'saldo'
+    };
+    const additionalItems = [
+        { id: 1, additional_billing_id: 9, item_type: 'tindakan', item_code: 'T10', item_name: 'Tindakan', quantity: 1, price: 120000, total: 120000 }
+    ];
+    const withAdditional = { ...base, additionalBillings: [paidAdditional], additionalItems };
+
+    test('counts the saldo part of a paid additional bill and subtracts it from expected cash', () => {
+        const preview = buildClosingPreview({ ...withAdditional, additionalSaldoUsage: new Map([['9', 120000]]) });
+        expect(preview.summary).toMatchObject({ grand_total: 485000, saldo_paid_total: 120000, cash_expected_total: 365000 });
+        const source = preview.transactions.find(entry => entry.source_type === 'additional');
+        expect(source.saldo_amount).toBe(120000);
+    });
+
+    test('sums main and additional saldo together', () => {
+        const preview = buildClosingPreview({
+            ...withAdditional,
+            saldoUsage: new Map([['55', 255000]]),
+            additionalSaldoUsage: new Map([['9', 120000]])
+        });
+        expect(preview.summary).toMatchObject({ saldo_paid_total: 375000, cash_expected_total: 110000 });
+    });
+
+    test('without additional usage there is no saldo key and the fingerprint is unchanged', () => {
+        const before = buildClosingPreview(withAdditional);
+        const after = buildClosingPreview({ ...withAdditional, additionalSaldoUsage: new Map() });
+        expect(after.fingerprint).toBe(before.fingerprint);
+        expect(after.summary).not.toHaveProperty('saldo_paid_total');
+        expect(after.transactions.find(entry => entry.source_type === 'additional')).not.toHaveProperty('saldo_amount');
+    });
+
+    test('loading sources reads additional usage with the same lock option and tolerates a missing table', async () => {
+        const statements = [];
+        const client = {
+            query: jest.fn(async (sql, params) => {
+                const text = String(sql).replace(/\s+/g, ' ');
+                statements.push(text);
+                if (/FROM sunday_clinic_additional_billings ab/.test(text)) return [[paidAdditional]];
+                if (/FROM patient_credit_ledger/.test(text)) {
+                    expect(params).toEqual(['9:%']);
+                    return [[{ id: 1, source_id: '9:obstetri', category: 'obstetri', amount_idr: -120000 }]];
+                }
+                return [[]];
+            })
+        };
+        const sources = await loadFinancialSources(client, DATE, { forUpdate: true });
+        expect(sources.additionalSaldoUsage).toEqual(new Map([['9', 120000]]));
+        expect(statements.find(sql => sql.includes('FROM patient_credit_ledger'))).toMatch(/FOR UPDATE/);
+
+        const missing = {
+            query: jest.fn(async (sql) => {
+                const text = String(sql).replace(/\s+/g, ' ');
+                if (/FROM sunday_clinic_additional_billings ab/.test(text)) return [[paidAdditional]];
+                if (/FROM patient_credit_ledger/.test(text)) throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' });
+                return [[]];
+            })
+        };
+        const none = await loadFinancialSources(missing, DATE);
+        expect(none.additionalSaldoUsage).toEqual(new Map());
+    });
+});
