@@ -1142,7 +1142,7 @@
         if (!tbody) return;
 
         if (!Array.isArray(items) || items.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted">Tidak ada pasien.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted">Tidak ada pasien.</td></tr>';
             return;
         }
 
@@ -1168,8 +1168,8 @@
                     <td>
                         <a href="#" onclick="${onclickCall('showPatientMRList', [patientIdRaw, fullNameRaw])}; return false;">${patientName}</a>
                         ${riskBadge}
+                        <div class="small text-muted"><i class="fas fa-phone-alt mr-1"></i>${phone}</div>
                     </td>
-                    <td>${phone}</td>
                     <td title="${diagnosis}">${diagnosisShort}</td>
                     <td>${lastControlDate}</td>
                     <td class="text-nowrap">${actionButton}</td>
@@ -1294,8 +1294,8 @@
 
         if (!nearTbody || !overdueTbody) return;
 
-        nearTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted"><i class="fas fa-spinner fa-spin mr-1"></i>Memuat data...</td></tr>';
-        overdueTbody.innerHTML = '<tr><td colspan="5" class="text-center text-muted"><i class="fas fa-spinner fa-spin mr-1"></i>Memuat data...</td></tr>';
+        nearTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted"><i class="fas fa-spinner fa-spin mr-1"></i>Memuat data...</td></tr>';
+        overdueTbody.innerHTML = '<tr><td colspan="4" class="text-center text-muted"><i class="fas fa-spinner fa-spin mr-1"></i>Memuat data...</td></tr>';
 
         try {
             const token = (window.getAuthToken ? window.getAuthToken() : '');
@@ -1326,8 +1326,8 @@
             renderHplRiskRows(overdueItems, 'overdue-hpl-patients-tbody', 'overdue');
         } catch (error) {
             console.error('Error loading HPL risk patients:', error);
-            nearTbody.innerHTML = `<tr><td colspan="5" class="text-center text-danger">${escapeHtmlSafe(error.message || 'Gagal memuat data')}</td></tr>`;
-            overdueTbody.innerHTML = `<tr><td colspan="5" class="text-center text-danger">${escapeHtmlSafe(error.message || 'Gagal memuat data')}</td></tr>`;
+            nearTbody.innerHTML = `<tr><td colspan="4" class="text-center text-danger">${escapeHtmlSafe(error.message || 'Gagal memuat data')}</td></tr>`;
+            overdueTbody.innerHTML = `<tr><td colspan="4" class="text-center text-danger">${escapeHtmlSafe(error.message || 'Gagal memuat data')}</td></tr>`;
             if (nearCount) nearCount.textContent = '0';
             if (overdueCount) overdueCount.textContent = '0';
         }
