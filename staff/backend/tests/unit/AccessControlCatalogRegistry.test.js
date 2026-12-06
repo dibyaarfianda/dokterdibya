@@ -67,4 +67,18 @@ describe('granular permission catalog and Staff route registry', () => {
             expect(permissionNames.has(STAFF_NAVIGATION_MAP[navId])).toBe(true);
         }
     });
+
+    test('every visible permission has a readable label and names the menu/page it controls', () => {
+        const { PERMISSION_CATALOG } = require('../../config/accessControlCatalog');
+        const unclear = PERMISSION_CATALOG
+            .filter(permission => !permission.internal)
+            .filter(permission => (
+                !permission.moduleLabel
+                || !permission.location
+                // A raw code name such as "analytics view" means the label was never written.
+                || permission.displayName === permission.name.replace(/[._]/g, ' ')
+            ))
+            .map(permission => permission.name);
+        expect(unclear).toEqual([]);
+    });
 });

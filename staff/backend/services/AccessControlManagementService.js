@@ -222,6 +222,8 @@ function getDelegableCatalog() {
             display_name: item.displayName,
             category: item.category,
             description: item.description,
+            module_label: item.moduleLabel || null,
+            location: item.location || null,
             action: item.action,
             dependencies: dependencyNames(item),
             mandatory_for_staff: REQUIRED_STAFF_DRD_PERMISSIONS.has(item.name)

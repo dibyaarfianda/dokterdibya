@@ -86,6 +86,7 @@ function permissionBucket(action) {
 }
 
 function moduleLabel(permission) {
+    if (permission.module_label) return permission.module_label;
     const prefix = permission.name.split('.')[0];
     const view = state.catalog.find(item => item.name === `${prefix}.view`);
     const source = view || permission;
@@ -115,7 +116,7 @@ function renderPermissionMatrix(bodyId, permissionNames) {
         const prefix = permission.name.split('.')[0];
         const key = `${permission.category}::${prefix}`;
         if (!groups.has(key)) {
-            groups.set(key, { category: permission.category, label: moduleLabel(permission), cells: { view: [], write: [], delete: [], special: [] } });
+            groups.set(key, { category: permission.category, label: moduleLabel(permission), location: permission.location || '', cells: { view: [], write: [], delete: [], special: [] } });
         }
         groups.get(key).cells[permissionBucket(permission.action)].push(permission);
     }
@@ -127,7 +128,9 @@ function renderPermissionMatrix(bodyId, permissionNames) {
         previousCategory = group.category;
         const cell = name => group.cells[name].map(permission => checkbox(permission, selectedPermissions)).join('') || '<span class="text-muted">—</span>';
         return `${categoryRow}<tr>
-            <th class="align-middle">${escapeHtml(group.label)}</th>
+            <th class="align-middle">${escapeHtml(group.label)}${group.location
+                ? `<div class="small text-muted font-weight-normal mt-1"><i class="fas fa-map-marker-alt mr-1"></i>${escapeHtml(group.location)}</div>`
+                : ''}</th>
             <td class="align-middle">${cell('view')}</td>
             <td class="align-middle">${cell('write')}</td>
             <td class="align-middle">${cell('delete')}</td>

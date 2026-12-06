@@ -66,6 +66,175 @@ const CATEGORY_LABELS = {
     visits: 'Pasien'
 };
 
+// Where each permission group lives in the staff panel. `label` is the row name in
+// Kelola Akses, `location` tells the reader which sidebar menu / page it controls.
+const MODULE_INFO = {
+    access: { label: 'Kelola Akses', location: 'Sistem → Kelola Akses' },
+    analytics: { label: 'Data grafik Analisa Keuangan', location: 'Operasional → Analisa Keuangan (grafik pendapatan, kunjungan, obat)' },
+    anamnesa: { label: 'Anamnesa', location: 'Klinik Privat dan halaman RS → bagian Anamnesa; formulir isian pasien' },
+    announcements: { label: 'Pengumuman untuk pasien', location: 'Komunikasi → Pengumuman' },
+    appointments: { label: 'Janji temu pasien', location: 'Klinik → Jadwal; riwayat janji di Klinik Privat' },
+    articles: { label: 'Artikel kesehatan', location: 'Komunikasi → Artikel Kesehatan' },
+    assistant_daf: { label: 'Asisten DAF', location: 'Aplikasi Asisten DAF (dibuka dari DocBoard)' },
+    billing: { label: 'Tagihan dan pembayaran', location: 'Klinik Privat → Tagihan; Operasional → Invoice / Keuangan, Pembayaran di Muka' },
+    birth_classes: { label: 'Kelas Dr. Dibya', location: 'Komunikasi → Kelas Dr. Dibya' },
+    booking: { label: 'Pengaturan booking', location: 'Sistem → Booking Settings' },
+    checkup_prepay: { label: 'Harga paket bayar di muka', location: 'Operasional → Pembayaran di Muka → Paket' },
+    clinic_monitor: { label: 'Bot monitoring klinik', location: 'Tidak punya halaman; laporan otomatis lewat Telegram' },
+    clinical_ai: { label: 'Bantuan AI klinis', location: 'Klinik Privat → tombol AI pada rekam medis' },
+    community_chat: { label: 'Chat Komunitas', location: 'Komunikasi → Chat Komunitas, Inbox Pasien' },
+    cost_estimates: { label: 'Estimasi biaya', location: 'Operasional → Estimasi Biaya' },
+    dashboard: { label: 'Dashboard', location: 'Beranda → Dashboard' },
+    docboard: { label: 'DocBoard', location: 'Beranda → DocBoard' },
+    drug_audit: { label: 'Audit obat', location: 'Operasional → Private → Audit Obat' },
+    finance_analysis: { label: 'Menu Analisa Keuangan', location: 'Operasional → Analisa Keuangan' },
+    greeting_cards: { label: 'Ucapan kelahiran', location: 'Komunikasi → Ucapan Kelahiran' },
+    hospital_appointments: { label: 'Pasien rumah sakit', location: 'Klinik → RSIA Melinda, RSUD Gambiran, RS Bhayangkara' },
+    integrations: { label: 'Integrasi MEDIFY', location: 'Sistem → MEDIFY Sync' },
+    inventory: { label: 'Stok dan pembelian obat', location: 'Operasional → Obat (penyesuaian stok, pesanan); data Analisa Keuangan' },
+    lab_exam: { label: 'Pemeriksaan laboratorium', location: 'Klinik Privat dan halaman RS → bagian Penunjang (hasil lab)' },
+    logs: { label: 'Log aktivitas', location: 'Monitoring → Aktivitas Staff, Aktivitas Demo' },
+    medical_import: { label: 'Import rekam medis', location: 'Sistem → Import Fields; tombol Import di Klinik Privat' },
+    medical_records: { label: 'Rekam medis (DRD)', location: 'Klinik Privat, halaman RS, Pasien → Rekam / Riwayat' },
+    medications: { label: 'Resep dan penjualan obat', location: 'Operasional → Template Resep, Penjualan Obat; Klinik Privat → Resep' },
+    notifications: { label: 'Notifikasi staff', location: 'Ikon lonceng di bagian atas panel' },
+    obat_alkes: { label: 'Daftar obat dan alkes', location: 'Operasional → Obat' },
+    obat_alkes_logs: { label: 'Riwayat obat dan alkes (lama)', location: 'Izin lama, tidak dipakai halaman mana pun' },
+    obat_logs: { label: 'Riwayat stok obat', location: 'Operasional → Obat (riwayat keluar-masuk stok)' },
+    online_queue: { label: 'Antrian online', location: 'Klinik → Antrian Online; antrian di Klinik Privat' },
+    patient_access: { label: 'Blokir akses pasien', location: 'Monitoring → Block List; Pasien → Perhatian Khusus' },
+    patient_activity: { label: 'Aktivitas pasien', location: 'Monitoring → Aktivitas Pasien' },
+    patient_demo: { label: 'Portal pasien dummy', location: 'Monitoring → Portal Pasien Dummy' },
+    patient_documents: { label: 'Dokumen untuk pasien', location: 'Klinik Privat → Kirim ke pasien, kirim resume lewat WhatsApp' },
+    patient_feedback: { label: 'Masukan pasien', location: 'Monitoring → Troubleshooting (masukan pasien)' },
+    patient_questions: { label: 'Tanya Dokter', location: 'Komunikasi → Tanya Dokter' },
+    patient_stories: { label: 'Cerita dan testimoni pasien', location: 'Komunikasi → Ruang Cerita, Testimoni Pasien' },
+    patients: { label: 'Data pasien', location: 'Pasien → Kelola Pasien, Pasien Baru' },
+    physical_exam: { label: 'Pemeriksaan fisik', location: 'Klinik Privat dan halaman RS → bagian Pemeriksaan Fisik' },
+    polls: { label: 'Voting pasien', location: 'Komunikasi → Voting Pasien' },
+    practice_schedules: { label: 'Jadwal praktik dokter', location: 'Klinik → Jadwal' },
+    r2_files: { label: 'Berkas PDF tersimpan', location: 'Unduhan invoice, etiket, dan resume medis' },
+    registration_codes: { label: 'Kode registrasi pasien', location: 'Dashboard → kartu Kode Registrasi' },
+    roles: { label: 'Peran (sistem lama)', location: 'Sistem → Kelola Akses (khusus dokter)' },
+    services: { label: 'Tindakan', location: 'Operasional → Tindakan; pilihan tindakan di tagihan' },
+    settings: { label: 'Pengaturan', location: 'Sistem → Pengaturan; Operasional → Tindakan' },
+    staff_announcements: { label: 'Pengumuman staff', location: 'Ikon lonceng → pengumuman internal staff' },
+    staff_briefing: { label: 'Briefing', location: 'Operasional → Briefing' },
+    staff_payroll: { label: 'Gajian', location: 'Operasional → Private → Gajian' },
+    staff_points: { label: 'Poin staff', location: 'Kantor Saya → Poin' },
+    staff_workdesk: { label: 'Kantor Saya', location: 'Beranda → Kantor Saya' },
+    stock: { label: 'Stok obat', location: 'Operasional → Obat (ubah jumlah stok)' },
+    sunday_clinic: { label: 'Klinik Privat', location: 'Klinik → Klinik Privat' },
+    suppliers: { label: 'Supplier', location: 'Operasional → Supplier' },
+    support_chat: { label: 'Chat Bantuan', location: 'Komunikasi → Chat Bantuan' },
+    system: { label: 'Monitoring sistem', location: 'Monitoring → Troubleshooting' },
+    tanya_finance: { label: 'Keuangan Tanya Dokter', location: 'Komunikasi → Tanya Dokter (statistik dan langganan)' },
+    users: { label: 'Peran akun (sistem lama)', location: 'Sistem → Kelola Akses (khusus dokter)' },
+    usg_exam: { label: 'Pemeriksaan USG', location: 'Klinik Privat dan halaman RS → bagian USG; Operasional → Upload USG' },
+    usg_reader: { label: 'Pembaca foto USG', location: 'Klinik Privat → bagian USG (baca foto USG otomatis)' },
+    visits: { label: 'Kunjungan pasien (DRD)', location: 'Pembuatan kunjungan di Klinik Privat dan halaman RS; Kantor Saya' }
+};
+
+// Readable labels for the permissions that predate the access catalog.
+const LEGACY_LABELS = {
+    'analytics.export': 'Ekspor data Analisa Keuangan',
+    'analytics.view': 'Lihat grafik Analisa Keuangan',
+    'anamnesa.create': 'Isi anamnesa baru',
+    'anamnesa.edit': 'Ubah anamnesa',
+    'anamnesa.view': 'Lihat anamnesa',
+    'announcements.create': 'Buat pengumuman pasien',
+    'announcements.delete': 'Hapus pengumuman pasien',
+    'announcements.edit': 'Ubah pengumuman pasien',
+    'announcements.view': 'Lihat pengumuman pasien',
+    'appointments.create': 'Buat janji temu',
+    'appointments.delete': 'Hapus janji temu',
+    'appointments.edit': 'Ubah janji temu',
+    'appointments.view': 'Lihat janji temu',
+    'billing.create': 'Buat dan ubah tagihan',
+    'billing.process_payment': 'Terima pembayaran tagihan',
+    'billing.view': 'Lihat tagihan',
+    'booking.manage': 'Ubah pengaturan booking',
+    'booking.view': 'Lihat pengaturan booking',
+    'dashboard.view': 'Buka Dashboard',
+    'finance_analysis.view': 'Buka menu Analisa Keuangan',
+    'hospital_appointments.create': 'Tambah pasien RS',
+    'hospital_appointments.edit': 'Ubah pasien RS',
+    'hospital_appointments.view': 'Lihat pasien RS',
+    'inventory.adjust': 'Sesuaikan stok obat',
+    'inventory.purchase': 'Buat pesanan pembelian obat',
+    'inventory.view': 'Lihat stok dan pesanan obat',
+    'lab_exam.create': 'Isi hasil laboratorium',
+    'lab_exam.edit': 'Ubah hasil laboratorium',
+    'lab_exam.view': 'Lihat hasil laboratorium',
+    'logs.view': 'Lihat log aktivitas',
+    'medical_import.use': 'Import data rekam medis',
+    'medical_records.anamnesa_write': 'Tulis anamnesa di rekam medis',
+    'medical_records.create': 'Buat rekam medis',
+    'medical_records.edit': 'Ubah rekam medis',
+    'medical_records.export': 'Unduh / cetak rekam medis (PDF)',
+    'medical_records.reset_section': 'Kosongkan satu bagian rekam medis',
+    'medical_records.view': 'Lihat rekam medis',
+    'medications.select': 'Pilih obat saat menulis resep',
+    'medications.view': 'Lihat template resep',
+    'obat_alkes.create': 'Tambah obat / alkes',
+    'obat_alkes.delete': 'Hapus obat / alkes',
+    'obat_alkes.edit': 'Ubah obat / alkes',
+    'obat_alkes.view': 'Lihat daftar obat / alkes',
+    'obat_alkes_logs.export': 'Ekspor riwayat obat / alkes (lama)',
+    'obat_alkes_logs.view': 'Lihat riwayat obat / alkes (lama)',
+    'obat_logs.export': 'Ekspor riwayat stok obat',
+    'obat_logs.view': 'Lihat riwayat stok obat',
+    'patients.create': 'Daftarkan pasien baru',
+    'patients.delete': 'Hapus pasien',
+    'patients.edit': 'Ubah data pasien',
+    'patients.view': 'Lihat data pasien',
+    'patient_documents.create': 'Kirim dokumen ke pasien',
+    'patient_documents.share': 'Kirim resume lewat WhatsApp',
+    'patient_documents.view': 'Lihat dokumen pasien',
+    'physical_exam.create': 'Isi pemeriksaan fisik',
+    'physical_exam.edit': 'Ubah pemeriksaan fisik',
+    'physical_exam.view': 'Lihat pemeriksaan fisik',
+    'registration_codes.create': 'Buat kode registrasi',
+    'registration_codes.delete': 'Hapus kode registrasi',
+    'registration_codes.view': 'Lihat kode registrasi',
+    'roles.create': 'Buat peran (lama)',
+    'roles.delete': 'Hapus peran (lama)',
+    'roles.edit': 'Ubah peran (lama)',
+    'roles.manage_permissions': 'Atur izin peran (lama)',
+    'roles.view': 'Lihat peran (lama)',
+    'services.select': 'Pilih tindakan di tagihan',
+    'services.view': 'Lihat daftar tindakan',
+    'settings.medications_manage': 'Kelola pengaturan obat (lama)',
+    'settings.services_manage': 'Tambah / ubah / hapus tindakan',
+    'settings.system': 'Buka menu Pengaturan',
+    'stock.update': 'Ubah jumlah stok obat',
+    'stock.view': 'Lihat stok obat (lama)',
+    'sunday_clinic.create': 'Buat kunjungan Klinik Privat',
+    'sunday_clinic.edit': 'Ubah kunjungan Klinik Privat',
+    'sunday_clinic.view': 'Buka Klinik Privat',
+    'suppliers.create': 'Tambah supplier',
+    'suppliers.delete': 'Hapus supplier',
+    'suppliers.edit': 'Ubah supplier',
+    'suppliers.view': 'Lihat supplier',
+    'users.manage_roles': 'Atur peran akun (lama)',
+    'usg_exam.create': 'Isi pemeriksaan USG',
+    'usg_exam.edit': 'Ubah pemeriksaan USG',
+    'usg_exam.view': 'Lihat pemeriksaan USG',
+    'visits.create': 'Buat kunjungan',
+    'visits.delete': 'Hapus kunjungan',
+    'visits.edit': 'Ubah kunjungan',
+    'visits.view': 'Lihat kunjungan'
+};
+
+function moduleInfo(name) {
+    return MODULE_INFO[name.split('.')[0]] || null;
+}
+
+function describe(displayName, name) {
+    const info = moduleInfo(name);
+    return info ? `${displayName}. Dipakai di: ${info.location}` : displayName;
+}
+
 function actionFromName(name) {
     const suffix = name.split('.').pop();
     if (suffix === 'view') return 'view';
@@ -80,22 +249,29 @@ function actionFromName(name) {
 
 function legacyDefinition(name) {
     const prefix = name.split('.')[0];
+    const displayName = LEGACY_LABELS[name] || name.replace(/[._]/g, ' ');
+    const info = moduleInfo(name);
     return {
         name,
-        displayName: name.replace(/[._]/g, ' '),
+        displayName,
         category: CATEGORY_LABELS[prefix] || 'Lainnya',
-        description: `Izin kompatibilitas ${name}`,
+        description: describe(displayName, name),
         action: actionFromName(name),
-        legacySources: [{ kind: 'permission', value: name }]
+        legacySources: [{ kind: 'permission', value: name }],
+        moduleLabel: info ? info.label : null,
+        location: info ? info.location : null
     };
 }
 
 function permission(name, displayName, category, action, legacySources, options = {}) {
+    const info = moduleInfo(name);
     return {
         name,
         displayName,
         category,
-        description: options.description || displayName,
+        description: options.description || describe(displayName, name),
+        moduleLabel: info ? info.label : null,
+        location: info ? info.location : null,
         action,
         legacySources,
         protected: Boolean(options.protected),
