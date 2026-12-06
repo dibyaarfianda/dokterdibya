@@ -1702,8 +1702,10 @@ async function savePlanningTerapiEdits(mrSlug) {
     }
     if (!edits.size) return true;
 
-    const isCurrent = () => window.routeMrSlug === mrSlug &&
-        (!window.stateManager || window.stateManager.getState().currentMrId === mrSlug);
+    // Visit links use a lowercase slug (?mr=drd1387); the loaded record keeps DRD1387.
+    const sameVisit = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+    const isCurrent = () => sameVisit(window.routeMrSlug, mrSlug) &&
+        (!window.stateManager || sameVisit(window.stateManager.getState().currentMrId, mrSlug));
     if (!mrSlug || !isCurrent()) throw new Error('Kunjungan berubah. Buka kembali Planning yang ingin disimpan.');
     const token = await window.getToken();
     if (!token) throw new Error('Sesi habis. Silakan login ulang.');

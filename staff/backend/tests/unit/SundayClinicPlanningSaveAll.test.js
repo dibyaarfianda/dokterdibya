@@ -138,6 +138,25 @@ test('visit changes during the billing read cannot send edits to either visit', 
     expect(f.writes).toEqual([]);
 });
 
+test('a lowercase visit URL slug is the same visit as the loaded record', async () => {
+    // Visit links open ?mr=drd1387 while the loaded record keeps DRD1387.
+    const f = fixture();
+    f.window.routeMrSlug = 'test001';
+    expect(await f.app.savePlanningObstetri()).toBe(true);
+    expect(f.writes).toHaveLength(2);
+    expect(f.app.showError).not.toHaveBeenCalled();
+    expect(f.app.showSuccess).toHaveBeenCalledTimes(1);
+});
+
+test('a real visit change is refused once with the visit-changed message', async () => {
+    const f = fixture();
+    f.window.routeMrSlug = 'test002';
+    expect(await f.app.savePlanningObstetri()).toBe(false);
+    expect(f.writes).toEqual([]);
+    expect(f.app.showError).toHaveBeenCalledTimes(1);
+    expect(f.app.showError).toHaveBeenCalledWith('Kunjungan berubah. Buka kembali Planning yang ingin disimpan.');
+});
+
 test('billing save rejection cannot save Planning or show success', async () => {
     const f = fixture();
     f.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, data: f.billing }) })
