@@ -507,7 +507,8 @@ router.post('/api/auth/set-initial-password', verifyToken, asyncHandler(async (r
 
     // Hash and update new password
     const newPasswordHash = await bcrypt.hash(newPassword, 10);
-    await db.query('UPDATE users SET password_hash = ? WHERE new_id = ?', [newPasswordHash, userId]);
+    // The new password replaces any temporary one, so the forced change is done too.
+    await db.query('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE new_id = ?', [newPasswordHash, userId]);
 
     logger.info(`Initial password set for user ID: ${userId}`);
 

@@ -222,7 +222,9 @@ document.getElementById('btn-save-completion')?.addEventListener('click', async 
         const userData = JSON.parse(localStorage.getItem('vps_auth_user') || '{}');
         userData.photo_url = window.profileCompletionData.photo;
         userData.profile_completed = true;
+        userData.must_change_password = false;
         localStorage.setItem('vps_auth_user', JSON.stringify(userData));
+        localStorage.removeItem('must_change_password');
 
         $('#profile-completion-modal').modal('hide');
 

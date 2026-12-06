@@ -2787,7 +2787,13 @@ async function initializeApp(user) {
         const mustChangePassword = localStorage.getItem('must_change_password') === 'true';
         const forcePasswordChange = new URLSearchParams(window.location.search).get('force_password_change') === '1';
 
-        if (mustChangePassword || forcePasswordChange) {
+        // The profile-completion modal (auth.js) already sets a new password. Opening
+        // both static modals at once makes Bootstrap steal focus from the inputs, so
+        // Android users cannot type in either one. Show only the completion modal then.
+        const needsProfileCompletion = !isSuperadminUser(user)
+            && (!user.photo_url || !(user.profile_completed === true || user.profile_completed === 1));
+
+        if ((mustChangePassword || forcePasswordChange) && !needsProfileCompletion) {
             console.log('[MAIN] User must change password - showing password change modal');
             // Show force password change modal after DOM is ready
             setTimeout(() => {
