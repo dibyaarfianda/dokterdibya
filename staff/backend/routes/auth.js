@@ -303,6 +303,7 @@ router.get('/api/auth/me', verifyToken, asyncHandler(async (req, res) => {
             u.is_superadmin,
             u.is_active,
             u.profile_completed,
+            u.must_change_password,
             r.name AS resolved_role_name,
             COALESCE(uap.job_label, r.display_name) AS resolved_role_display
         FROM users u
@@ -363,6 +364,7 @@ router.get('/api/auth/me', verifyToken, asyncHandler(async (req, res) => {
             user_type: user.user_type || 'patient',
             is_superadmin: user.is_superadmin || false,
             profile_completed: user.profile_completed || false,
+            must_change_password: Boolean(user.must_change_password),
             permissions: permissions,
             access_mode: accessPolicy.mode,
             access_version: accessPolicy.access_version,

@@ -2784,7 +2784,14 @@ async function initializeApp(user) {
 
     if (user) {
         // Check if user must change password
-        const mustChangePassword = localStorage.getItem('must_change_password') === 'true';
+        // /api/auth/me carries the live flag; the stored copy from login can be stale
+        // (e.g. the password was already set in the profile-completion modal).
+        let mustChangePassword = localStorage.getItem('must_change_password') === 'true';
+        if (typeof user.must_change_password === 'boolean') {
+            mustChangePassword = user.must_change_password;
+            if (mustChangePassword) localStorage.setItem('must_change_password', 'true');
+            else localStorage.removeItem('must_change_password');
+        }
         const forcePasswordChange = new URLSearchParams(window.location.search).get('force_password_change') === '1';
 
         // The profile-completion modal (auth.js) already sets a new password. Opening
