@@ -80,6 +80,17 @@ describe('POST /api/sunday-appointments/walk-in', () => {
         expect(createWalkInBooking).not.toHaveBeenCalled();
     });
 
+    test('400 for a malformed appointment_date before the closing guard is touched', async () => {
+        const res = await request(buildApp())
+            .post('/api/sunday-appointments/walk-in').set('x-test-user', STAFF)
+            .send({ patient_id: 'P1', appointment_date: 'bukan-tanggal' });
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('INVALID_DATE');
+        expect(res.body.message).toBe('Tanggal walk-in tidak valid. Pilih hari ini atau tanggal berikutnya.');
+        expect(acquireSundayClinicAccountingDateGuard).not.toHaveBeenCalled();
+        expect(createWalkInBooking).not.toHaveBeenCalled();
+    });
+
     test('409 when the accounting date is closed, and the booking is not created', async () => {
         acquireSundayClinicAccountingDateGuard.mockRejectedValue(
             new AppError('Transaksi Klinik Privat tanggal 2026-12-07 sudah di-closing dan tidak dapat diubah.', 409, true, 'SUNDAY_CLINIC_CLOSED')
@@ -266,6 +277,67 @@ describe('walk-in aware booking routes', () => {
             const note = createPatientNotification.mock.calls[0][0];
             expect(note.message).toContain('Walk-in');
             expect(note.message).not.toMatch(/null|undefined|Unknown/);
+        });
+    });
+
+    describe('re-activation keeps one active booking per patient per date', () => {
+        const MSG = 'Pasien sudah memiliki booking aktif pada tanggal tersebut.';
+        const mockRows = (row, other) => db.query.mockImplementation(async (sql) => {
+            if (/FROM sunday_appointments sa/.test(sql) || /WHERE id = \?/.test(sql)) return [[row]];
+            if (/patient_id = \? AND appointment_date = \?/.test(sql) || /id <> \?/.test(sql)) return [other];
+            return [{ affectedRows: 1 }];
+        });
+        const otherQuery = () => sqls().find(q => /id <> \?/.test(q));
+
+        test.each(['cancelled', 'no_show'])('PUT status: %s -> confirmed is refused when another active row exists', async (old) => {
+            mockRows({ ...PORTAL_ROW, status: old }, [{ id: 99 }]);
+            const res = await request(buildApp()).put('/api/sunday-appointments/5/status')
+                .set('x-test-user', STAFF).send({ status: 'confirmed' });
+            expect(res.status).toBe(409);
+            expect(res.body.message).toBe(MSG);
+            expect(sqls().some(q => /UPDATE sunday_appointments/.test(q))).toBe(false);
+            expect(otherQuery()).toContain("'pending','pending_confirmation','confirmed','completed'");
+        });
+
+        test('PUT status: reactivation passes when there is no other active row', async () => {
+            mockRows({ ...PORTAL_ROW, status: 'cancelled' }, []);
+            const res = await request(buildApp()).put('/api/sunday-appointments/5/status')
+                .set('x-test-user', STAFF).send({ status: 'pending' });
+            expect(res.status).toBe(200);
+            expect(sqls().some(q => /UPDATE sunday_appointments/.test(q))).toBe(true);
+        });
+
+        test('PUT status: an active row changing between active statuses is not checked', async () => {
+            mockRows({ ...PORTAL_ROW, status: 'confirmed' }, [{ id: 99 }]);
+            const res = await request(buildApp()).put('/api/sunday-appointments/5/status')
+                .set('x-test-user', STAFF).send({ status: 'pending_confirmation' });
+            expect(res.status).toBe(200);
+            expect(otherQuery()).toBeUndefined();
+        });
+
+        test('PUT status: cancelling is never checked', async () => {
+            mockRows({ ...PORTAL_ROW, status: 'confirmed' }, [{ id: 99 }]);
+            const res = await request(buildApp()).put('/api/sunday-appointments/5/status')
+                .set('x-test-user', STAFF).send({ status: 'no_show' });
+            expect(res.status).toBe(200);
+            expect(otherQuery()).toBeUndefined();
+        });
+
+        test('manual-confirm: an expired (auto-cancelled) row is refused when another active row exists', async () => {
+            const expired = { ...PORTAL_ROW, status: 'cancelled', cancelled_by: 'system',
+                cancellation_reason: 'Tidak konfirmasi kehadiran sebelum jam 09.00 WIB' };
+            mockRows(expired, [{ id: 99 }]);
+            const res = await request(buildApp()).post('/api/sunday-appointments/5/manual-confirm').set('x-test-user', STAFF);
+            expect(res.status).toBe(409);
+            expect(res.body.message).toBe(MSG);
+            expect(sqls().some(q => /UPDATE sunday_appointments/.test(q))).toBe(false);
+        });
+
+        test('manual-confirm: a pending row is not checked', async () => {
+            mockRows({ ...PORTAL_ROW, status: 'pending_confirmation' }, [{ id: 99 }]);
+            const res = await request(buildApp()).post('/api/sunday-appointments/5/manual-confirm').set('x-test-user', STAFF);
+            expect(res.status).toBe(200);
+            expect(otherQuery()).toBeUndefined();
         });
     });
 

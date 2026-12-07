@@ -14,6 +14,25 @@ describe('patient portal shows staff-created walk-in bookings (source contract)'
         expect(src).toContain("'Walk-in'");
     });
 
+    test('home panel picks the earliest upcoming, non-cancelled booking (local YYYY-MM-DD compare)', () => {
+        const shell = read('public/scripts/patient-menu-shell.js');
+        const modSrc = read('public/scripts/patient-shell/home-booking.js');
+        expect(shell).toContain("import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261207walkin2';");
+        expect(shell).toContain('pickHomeBooking(data.bookings)');
+        expect(read('public/sw.js')).toContain("'/scripts/patient-shell/home-booking.js'");
+        expect(modSrc).not.toContain('toISOString');
+        const pick = new Function(`${modSrc.replace(/^export /m, '')}; return pickHomeBooking;`)();
+        const b = (id, date, status = 'confirmed') => ({ id, appointment_date: date, status });
+        const at = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d, 6, 0, 0); };
+        // /my-bookings sorts by date DESC
+        const list = [b(3, '2026-12-20T00:00:00.000Z'), b(2, '2026-12-10'), b(1, '2026-12-01'), b(4, '2026-12-12', 'cancelled')];
+        expect(pick(list, at('2026-12-08')).id).toBe(2);
+        expect(pick(list, at('2026-12-10')).id).toBe(2);
+        expect(pick(list, at('2026-12-11')).id).toBe(3);
+        expect(pick([b(4, '2026-12-12', 'cancelled'), b(1, '2026-12-01')], at('2026-12-08')).id).toBe(4);
+        expect(pick([b(1, '2026-12-01'), b(0, '2026-11-01')], at('2026-12-08')).id).toBe(1);
+    });
+
     test('riwayat-kunjungan.html: Walk-in replaces Sesi/slot and cancel is hidden', () => {
         const src = read('public/riwayat-kunjungan.html');
         expect(src).toContain('booking.is_walk_in');
@@ -38,7 +57,7 @@ describe('patient portal shows staff-created walk-in bookings (source contract)'
     });
 
     test('service worker cache version', () => {
-        expect(read('public/sw.js')).toContain("const CACHE_VERSION = '20261207walkin1';");
+        expect(read('public/sw.js')).toContain("const CACHE_VERSION = '20261207walkin2';");
     });
 });
 

@@ -11,7 +11,7 @@ describe('staff panel walk-in booking (Klinik Privat page)', () => {
 
     test('creates the booking through the walk-in endpoint with the file token helper', () => {
         expect(script).toContain('`${API_BASE}/walk-in`');
-        const start = script.indexOf('window.saveWalkInBooking');
+        const start = script.indexOf('window.saveWalkInBooking = ');
         expect(start).toBeGreaterThan(-1);
         const body = script.slice(start, start + 2500);
         expect(body).toContain('getToken()');
@@ -40,8 +40,15 @@ describe('staff panel walk-in booking (Klinik Privat page)', () => {
     });
 
     test('the booking button is rendered only with online_queue.write', () => {
-        expect(script).toMatch(/addBtn\.classList\.toggle\('d-none', !hasAccountPermission\('online_queue\.write'\)\)/);
-        expect(html).toMatch(/id="walk-in-add-btn"[^>]*onclick="window\.openWalkInBookingModal/);
+        expect(script).toMatch(/addBtn\??\.classList\.toggle\('d-none', !hasAccountPermission\('online_queue\.write'\)\)/);
+        expect(script).toMatch(/id="walk-in-add-btn"[^>]*onclick="window\.openWalkInBookingModal/);
+    });
+
+    test('the booking button is un-hidden in ensureElements, not only after the list renders', () => {
+        const start = script.indexOf('function ensureElements()');
+        const end = script.indexOf('hasInitialized = true;', start);
+        expect(start).toBeGreaterThan(-1);
+        expect(script.slice(start, end)).toMatch(/addBtn\?\.classList\.toggle\('d-none', !hasAccountPermission\('online_queue\.write'\)\)/);
     });
 
     test('walk-in rows use the same Periksa handler and are registered for its lookup', () => {
@@ -58,15 +65,29 @@ describe('staff panel walk-in booking (Klinik Privat page)', () => {
         expect(script).toMatch(/getFullYear\(\)[\s\S]{0,200}getMonth\(\)[\s\S]{0,200}getDate\(\)/);
     });
 
+    test('markup is injected by klinik-private.js (idempotent), not kept in index-adminlte.html', () => {
+        expect(html).not.toContain('walk-in-card-row');
+        expect(html).not.toContain('modal-walk-in-booking');
+        expect(script).toContain("anchor.insertAdjacentHTML('afterend', WALK_IN_CARD_HTML)");
+        expect(script).toContain("body.insertAdjacentHTML('beforeend', WALK_IN_MODAL_HTML)");
+        expect(script).toMatch(/if \(!document\.getElementById\('walk-in-card-row'\)\)/);
+        expect(script).toMatch(/if \(!document\.getElementById\('modal-walk-in-booking'\)\)/);
+        const ensure = script.slice(script.indexOf('function ensureElements()'));
+        expect(ensure.indexOf('injectWalkInMarkup()')).toBeGreaterThan(-1);
+        expect(ensure.indexOf('injectWalkInMarkup()')).toBeLessThan(ensure.indexOf("getElementById(`${clinic.prefix}"));
+        expect(html.length).toBeLessThan(315000);
+    });
+
     test('markup: card, modal, fields; no vh units in the modal', () => {
         for (const id of ['walk-in-card-row', 'walk-in-tbody', 'walk-in-empty', 'walk-in-add-btn', 'modal-walk-in-booking',
             'walk-in-patient-search', 'walk-in-patient-results', 'walk-in-date', 'walk-in-category', 'walk-in-complaint', 'walk-in-save-btn']) {
-            expect(html).toContain(`id="${id}"`);
+            expect(script).toContain(`id="${id}"`);
         }
-        const modalStart = html.indexOf('id="modal-walk-in-booking"');
-        const modalEnd = html.indexOf('<!-- Toast Notification Container -->', modalStart);
+        const modalStart = script.indexOf('const WALK_IN_MODAL_HTML');
+        const modalEnd = script.indexOf('function injectWalkInMarkup', modalStart);
         expect(modalEnd).toBeGreaterThan(modalStart);
-        expect(html.slice(modalStart, modalEnd)).not.toMatch(/\d\s*vh/);
+        expect(script.slice(modalStart, modalEnd)).not.toMatch(/\d\s*vh/);
+        expect(script).toContain('style="max-height: 640px !important;"');
     });
 
     test('staff version is bumped to v529 everywhere', () => {

@@ -14,7 +14,7 @@ const patientActivityLogger = require('../services/patientActivityLogger');
 const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
 const {
     createWalkInBooking, WalkInError, WALK_IN_LABEL, WALK_IN_SOURCE, PORTAL_SOURCE,
-    WALK_IN_FORBIDDEN_STATUSES, isWalkIn
+    WALK_IN_FORBIDDEN_STATUSES, isWalkIn, isValidDateString, INVALID_WALK_IN_DATE_MESSAGE
 } = require('../services/WalkInBooking');
 const {
     getSessionBreak,
@@ -31,6 +31,21 @@ const {
 const AUTO_NO_CONFIRMATION_REASON = 'Tidak konfirmasi kehadiran sebelum jam 09.00 WIB';
 const AUTO_NO_CONFIRMATION_REASONS = [AUTO_NO_CONFIRMATION_REASON, 'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB'];
 const bookingPolicy = require('../../../public/scripts/clinic-booking-policy');
+const ACTIVE_BOOKING_STATUSES = ['pending', 'pending_confirmation', 'confirmed'];
+const REACTIVATABLE_STATUSES = ['cancelled', 'no_show'];
+const ACTIVE_BOOKING_CONFLICT_MESSAGE = 'Pasien sudah memiliki booking aktif pada tanggal tersebut.';
+
+// Another live booking of the same patient on the same date (re-activating this row would duplicate it).
+async function hasOtherActiveBooking(appointment) {
+    const [others] = await db.query(
+        `SELECT id FROM sunday_appointments
+         WHERE patient_id = ? AND appointment_date = ? AND id <> ?
+           AND status IN ('pending','pending_confirmation','confirmed','completed')
+         LIMIT 1`,
+        [appointment.patient_id, appointment.appointment_date, appointment.id]
+    );
+    return others.length > 0;
+}
 const PRIVATE_CLINIC_LOCATION = 'klinik_private';
 
 async function requireOpenSundayClinicAccountingDate(req, res, next) {
@@ -853,6 +868,9 @@ router.post('/walk-in', verifyStaffToken, async (req, res) => {
         }
         const today = formatDateLocal(new Date());
         const appointmentDate = body.appointment_date || today;
+        if (!isValidDateString(appointmentDate)) {
+            return res.status(400).json({ success: false, code: 'INVALID_DATE', message: INVALID_WALK_IN_DATE_MESSAGE });
+        }
 
         // A closed accounting date throws an AppError with status 409 (answered in the catch below).
         guard = await acquireSundayClinicAccountingDateGuard(db, { clinicDate: appointmentDate });
@@ -911,7 +929,7 @@ router.post('/:id/manual-confirm', verifyStaffToken, async (req, res) => {
 
         const { id } = req.params;
         const [rows] = await db.query(
-            `SELECT id, patient_id, patient_name, session, slot_number, status,
+            `SELECT id, patient_id, patient_name, appointment_date, session, slot_number, status,
                     cancellation_reason, cancelled_by
              FROM sunday_appointments
              WHERE id = ?
@@ -932,6 +950,10 @@ router.post('/:id/manual-confirm', verifyStaffToken, async (req, res) => {
                 success: false,
                 message: 'Hanya appointment yang belum dikonfirmasi yang dapat dikonfirmasi manual'
             });
+        }
+
+        if (REACTIVATABLE_STATUSES.includes(appointment.status) && await hasOtherActiveBooking(appointment)) {
+            return res.status(409).json({ success: false, message: ACTIVE_BOOKING_CONFLICT_MESSAGE });
         }
 
         await db.query(
@@ -1672,6 +1694,12 @@ router.put('/:id/status', verifyStaffToken, async (req, res) => {
 
         if (walkInBooking && WALK_IN_FORBIDDEN_STATUSES.includes(status)) {
             return res.status(400).json({ message: 'Booking walk-in tidak memerlukan konfirmasi kehadiran.' });
+        }
+
+        if (REACTIVATABLE_STATUSES.includes(appointment.status)
+            && ACTIVE_BOOKING_STATUSES.includes(status)
+            && await hasOtherActiveBooking(appointment)) {
+            return res.status(409).json({ message: ACTIVE_BOOKING_CONFLICT_MESSAGE });
         }
 
         await db.query(

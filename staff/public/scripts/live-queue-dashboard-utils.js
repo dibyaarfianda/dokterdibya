@@ -130,6 +130,11 @@ function renderQueueItem(item, index) {
   const slotText = item && item.slot_time ? item.slot_time : `Slot ${item?.slot_number || '-'}`;
   const complaint = item && item.chief_complaint ? item.chief_complaint : 'Keluhan belum diisi';
   const mrId = item && item.mr_id ? item.mr_id : '';
+  // A walk-in has no session or slot: show only the Walk-in label (no "Slot -", no time).
+  const isWalkIn = Boolean(item && (item.is_walk_in === true || item.session === null));
+  const sessionMeta = isWalkIn
+    ? escapeHtml(item.session_label || 'Walk-in')
+    : `${escapeHtml(sessionLabel)} &bull; ${escapeHtml(slotText)}`;
 
   return `
     <div class="list-group-item px-0 py-2">
@@ -141,7 +146,7 @@ function renderQueueItem(item, index) {
             <span class="dashboard-live-queue-status badge ${statusConfig.badge}">${escapeHtml(statusConfig.label)}</span>
           </div>
           <div class="dashboard-live-queue-meta small text-muted">
-            ${escapeHtml(sessionLabel)} &bull; ${escapeHtml(slotText)}
+            ${sessionMeta}
             ${mrId ? ` &bull; <span class="text-primary">${escapeHtml(mrId)}</span>` : ''}
           </div>
           <div class="dashboard-live-queue-meta small text-muted text-truncate">${escapeHtml(complaint)}</div>

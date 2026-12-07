@@ -81,7 +81,9 @@ describe('two private clinic lists', () => {
         const h = harness();
         vm.runInContext('setupRealtimeUpdates()', h.context);
         await h.events['booking:update']();
-        expect(h.fetch.mock.calls.filter(c => c[0].includes('/list?'))).toHaveLength(2);
+        const lists = h.fetch.mock.calls.filter(c => c[0].includes('/list?'));
+        expect(lists.filter(c => !c[0].includes('source=walk_in'))).toHaveLength(2);
+        expect(lists.filter(c => c[0].includes('source=walk_in'))).toHaveLength(1);
     });
     test('puts the upcoming Sunday first and keeps the later Saturday visible when registered', async () => {
         const h = harness(undefined, { practices: [
@@ -129,7 +131,9 @@ describe('two private clinic lists', () => {
         await h.events['sunday_clinic_closing_updated']();
 
         expect(h.fetch.mock.calls.filter(c => c[0].includes('practice-dates'))).toHaveLength(1);
-        expect(h.fetch.mock.calls.filter(c => c[0].includes('/list?'))).toHaveLength(2);
+        const lists = h.fetch.mock.calls.filter(c => c[0].includes('/list?'));
+        expect(lists.filter(c => !c[0].includes('source=walk_in'))).toHaveLength(2);
+        expect(lists.filter(c => c[0].includes('source=walk_in'))).toHaveLength(1);
     });
     test('confirmation uses the Saturday appointment ID even when Sunday finishes loading', async () => {
         const h = harness();
@@ -152,7 +156,9 @@ describe('two private clinic lists', () => {
         await h.window.klinikPrivate.reload();
         release(await original('/practice-dates'));
         await old;
-        expect(h.fetch.mock.calls.filter(c => c[0].includes('/list?'))).toHaveLength(2);
+        const lists = h.fetch.mock.calls.filter(c => c[0].includes('/list?'));
+        expect(lists.filter(c => !c[0].includes('source=walk_in'))).toHaveLength(2);
+        expect(lists.filter(c => c[0].includes('source=walk_in'))).toHaveLength(2);
         expect(h.nodes['weekend-clinic-count'].textContent).toBe('2 Pasien');
     });
 });

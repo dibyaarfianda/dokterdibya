@@ -560,9 +560,11 @@ import './booking-slot-utils.js';
                             return `
                                 <tr>
                                     <td>${formattedDate}</td>
-                                    <td><strong>${b.slot_time}</strong><br><small class="text-muted">${b.session_label}</small></td>
+                                    <td>${b.is_walk_in || b.session == null
+                                        ? '<strong>Walk-in</strong>'
+                                        : `<strong>${b.slot_time}</strong><br><small class="text-muted">${b.session_label}</small>`}</td>
                                     <td>${b.patient_name}</td>
-                                    <td><a href="tel:${b.patient_phone}">${b.patient_phone}</a></td>
+                                    <td>${b.patient_phone ? `<a href="tel:${b.patient_phone}">${b.patient_phone}</a>` : '-'}</td>
                                     <td><small>${b.chief_complaint?.substring(0, 50)}${b.chief_complaint?.length > 50 ? '...' : ''}</small></td>
                                     <td>${statusBadge(b.status)}</td>
                                     <td class="text-center">

@@ -16,6 +16,7 @@ function isWalkIn(row) {
     return row.booking_source === WALK_IN_SOURCE || row.session == null;
 }
 
+const INVALID_WALK_IN_DATE_MESSAGE = 'Tanggal walk-in tidak valid. Pilih hari ini atau tanggal berikutnya.';
 const VALID_CATEGORIES = ['obstetri', 'gyn_repro', 'gyn_special'];
 const DEFAULT_CATEGORY = 'obstetri';
 
@@ -41,7 +42,7 @@ function isValidDateString(value) {
  */
 async function createWalkInBooking(db, { patientId, appointmentDate, category, chiefComplaint, staffId, today }) {
     if (!isValidDateString(appointmentDate) || !isValidDateString(today) || appointmentDate < today) {
-        throw new WalkInError(400, 'INVALID_DATE', 'Tanggal walk-in tidak valid. Pilih hari ini atau tanggal berikutnya.');
+        throw new WalkInError(400, 'INVALID_DATE', INVALID_WALK_IN_DATE_MESSAGE);
     }
     const safeCategory = VALID_CATEGORIES.includes(category) ? category : DEFAULT_CATEGORY;
     const complaint = typeof chiefComplaint === 'string' && chiefComplaint.trim() ? chiefComplaint.trim() : '-';
@@ -111,5 +112,7 @@ module.exports = {
     PORTAL_SOURCE,
     WALK_IN_LABEL,
     WALK_IN_FORBIDDEN_STATUSES,
-    isWalkIn
+    isWalkIn,
+    isValidDateString,
+    INVALID_WALK_IN_DATE_MESSAGE
 };
