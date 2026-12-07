@@ -207,9 +207,9 @@ describe('checkTransaction', () => {
 });
 
 describe('payment methods offered to patients', () => {
-    test('QRIS uses ShopeePay QRIS (SP): Nobu QRIS (NQ) could not generate a QR in the Duitku sandbox', () => {
+    test('QRIS uses Nusapay QRIS (SQ), the only QRIS the production Duitku project offers', () => {
         const { client } = loadClient();
-        expect(client.PAYMENT_METHODS.qris).toEqual({ code: 'SP', type: 'qris', label: 'QRIS' });
+        expect(client.PAYMENT_METHODS.qris).toEqual({ code: 'SQ', type: 'qris', label: 'QRIS' });
         expect(Object.values(client.PAYMENT_METHODS).map(method => method.code)).not.toContain('NQ');
     });
 

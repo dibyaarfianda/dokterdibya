@@ -26,10 +26,11 @@ const DEFAULT_CALLBACK_URL = 'https://dokterdibya.com/api/webhooks/duitku/callba
 const DEFAULT_RETURN_URL = 'https://sisiwanita.id/patient-menu.html';
 
 // Key the patient app sends -> Duitku paymentMethod code.
-// QRIS = ShopeePay QRIS (SP; any QRIS app can pay it). Nobu QRIS (NQ) could not generate a QR in
-// the Duitku sandbox (2026-11-20); SP is enabled on the merchant project. Max expiry 60 minutes.
+// QRIS = Nusapay QRIS (SQ; any QRIS app can pay it): the only QRIS the production project offers
+// (Get Payment Method, 2026-12-07; a production inquiry returned a QR string). The sandbox project
+// used ShopeePay QRIS (SP) until then. Expiry 60 minutes.
 const PAYMENT_METHODS = Object.freeze({
-    qris: { code: 'SP', type: 'qris', label: 'QRIS' },
+    qris: { code: 'SQ', type: 'qris', label: 'QRIS' },
     va_bni: { code: 'I1', type: 'va', label: 'VA BNI' },
     va_bri: { code: 'BR', type: 'va', label: 'VA BRI' },
     va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' },
