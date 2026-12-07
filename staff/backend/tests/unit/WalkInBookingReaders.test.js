@@ -216,3 +216,29 @@ describe('dashboard stats next-practice list (behaviour, fake db)', () => {
         jest.dontMock('../../utils/cache');
     });
 });
+
+describe('archive_old_appointments migration (source contract)', () => {
+    const sql = read('migrations/20261207_walk_in_archive_procedure.sql');
+    const items = list => list.split(',').map(x => x.trim()).filter(Boolean);
+
+    test('INSERT and SELECT lists carry booking_source and created_by_staff and have equal length', () => {
+        const insertList = sql.match(/INSERT INTO sunday_appointments_archive\s*\(([\s\S]*?)\)\s*SELECT/)[1];
+        const afterInsert = sql.slice(sql.indexOf("SELECT", sql.indexOf("INSERT INTO sunday_appointments_archive")) + 6);
+        const selectList = afterInsert.slice(0, afterInsert.search(/\sFROM sunday_appointments/));
+        expect(items(insertList)).toEqual(expect.arrayContaining(['booking_source', 'created_by_staff']));
+        expect(items(selectList)).toEqual(expect.arrayContaining(['booking_source', 'created_by_staff']));
+        // CONCAT(...) is one select item; collapse it before counting
+        const selectItems = items(selectList.replace(/CONCAT\([^)]*\)/, 'archived_reason_text'));
+        expect(selectItems).toHaveLength(items(insertList).length);
+        expect(items(insertList)).toHaveLength(19);
+    });
+
+    test('is re-runnable and keeps the original conditions for the INSERT...SELECT and the DELETE', () => {
+        expect(sql).toContain('DROP PROCEDURE IF EXISTS archive_old_appointments');
+        expect(sql).toContain('IN days_old INT');
+        expect(sql).toContain('IN archive_status VARCHAR(50)');
+        const cond = /WHERE appointment_date < DATE_SUB\(CURDATE\(\), INTERVAL days_old DAY\)\s+AND status IN \('cancelled', 'completed', 'no_show'\)\s+AND \(archive_status = 'all' OR status = archive_status\);/g;
+        expect(sql.match(cond)).toHaveLength(2);
+        expect(sql).toMatch(/DELETE FROM sunday_appointments\s+WHERE appointment_date < DATE_SUB/);
+    });
+});

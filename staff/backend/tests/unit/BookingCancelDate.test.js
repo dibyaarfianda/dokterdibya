@@ -24,8 +24,7 @@ jest.mock('../../routes/patient-notifications', () => ({
 jest.mock('../../routes/sunday-appointments', () => ({}));
 jest.mock('../../services/booking-session-settings', () => ({
     invalidateSessionSettingsCache: jest.fn(),
-    getSlotTimeFromBookingRow: jest.fn(() => '09:15'),
-    getSessionLabelFromSettings: jest.requireActual('../../services/booking-session-settings').getSessionLabelFromSettings
+    getSlotTimeFromBookingRow: jest.fn(() => '09:15')
 }));
 jest.mock('../../utils/cache', () => ({ delPattern: jest.fn(), del: jest.fn() }));
 

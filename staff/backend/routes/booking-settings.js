@@ -6,16 +6,16 @@ const cache = require('../utils/cache');
 const { verifyToken, requirePermission, requireSuperadminOrAccountPermission } = require('../middleware/auth');
 const { createPatientNotification } = require('./patient-notifications');
 const sundayAppointmentsRoutes = require('./sunday-appointments');
-const { invalidateSessionSettingsCache, getSlotTimeFromBookingRow, getSessionLabelFromSettings } = require('../services/booking-session-settings');
+const { invalidateSessionSettingsCache, getSlotTimeFromBookingRow } = require('../services/booking-session-settings');
 const { schedule } = require('../../public/scripts/booking-slot-utils');
-const { isWalkIn } = require('../services/WalkInBooking');
+const { isWalkIn, WALK_IN_LABEL } = require('../services/WalkInBooking');
 
 const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
 // A walk-in has no session or slot: its label ("Walk-in") stands in for both the
 // time and the session name, so no text can say "Sesi null" or "pukul null".
 function walkInLabel() {
-    return getSessionLabelFromSettings([], null);
+    return WALK_IN_LABEL;
 }
 
 function normalizeDayOfWeek(value) {
