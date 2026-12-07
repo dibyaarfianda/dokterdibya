@@ -2847,7 +2847,7 @@
                     document.getElementById('booking-status-title').textContent =
                         booking.status === 'confirmed' ? 'Booking Dikonfirmasi' : 'Menunggu Konfirmasi';
                     document.getElementById('booking-status-desc').textContent =
-                        dateStr + ' - ' + (booking.slot_time || '-');
+                        booking.is_walk_in ? dateStr + ' · Walk-in' : dateStr + ' - ' + (booking.slot_time || '-');
 
                     if (booking.status === 'pending') {
                         document.getElementById('booking-status-card').classList.add('warning');

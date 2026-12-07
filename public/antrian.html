@@ -608,7 +608,7 @@
         .nav-home i { font-size: 20px; }
     </style>
 <link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260524p">
-    <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261205riwayat3">
+    <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261207walkin1">
     <link rel="stylesheet" href="/styles/patient-tool-retrofit.css?v=20260924realtime2">
     <style>
         body.antrian-page #reminder-modal.reminder-modal {
@@ -984,8 +984,8 @@
             color: var(--green, #5c7f72) !important;
         }
     </style>
-    <link rel="stylesheet" href="/styles/patient-queue-view.css?v=20261205riwayat3">
-    <script src="/scripts/patient-queue-view.js?v=20261205riwayat3"></script>
+    <link rel="stylesheet" href="/styles/patient-queue-view.css?v=20261207walkin1">
+    <script src="/scripts/patient-queue-view.js?v=20261207walkin1"></script>
     <script>window.__patientPortalHeaderInstalled = true;</script>
 </head>
 <body class="home-sections-locked patient-tool-shell legacy-tool-retrofit antrian-page" data-tool-shell-active="jadwal" data-tool-kicker="Live Queue" data-tool-title="Antrian hari ini." data-tool-copy="Pantau status antrian klinik secara real time dan atur pengingat saat nomor Anda sudah mendekat." data-tool-meta-label="Refresh" data-tool-meta-value="Otomatis 30 detik">
@@ -1378,6 +1378,7 @@
             const seen = new Set();
             const options = ['<option value="">Pilih sesi</option>'];
             _queueData.forEach(function(apt) {
+                if (apt.is_walk_in) return;
                 const key = String(apt.session);
                 if (seen.has(key)) return;
                 seen.add(key);
@@ -1420,7 +1421,7 @@
 
                 if (infoEl) {
                     if (_activeBooking) {
-                        infoEl.innerHTML = `<strong>Booking aktif terdeteksi.</strong> ${escHtml(_activeBooking.dateFormatted || _activeBooking.appointment_date)} • ${escHtml(_activeBooking.sessionLabel || ('Sesi ' + _activeBooking.session))} • Slot ${escHtml(_activeBooking.slot_number)}`;
+                        infoEl.innerHTML = `<strong>Booking aktif terdeteksi.</strong> ${escHtml(_activeBooking.dateFormatted || _activeBooking.appointment_date)} • ${_activeBooking.is_walk_in ? 'Walk-in' : `${escHtml(_activeBooking.sessionLabel || ('Sesi ' + _activeBooking.session))} • Slot ${escHtml(_activeBooking.slot_number)}`}`;
                     } else {
                         infoEl.innerHTML = '<strong>Tidak ada booking aktif untuk tanggal antrian ini.</strong> Anda tetap bisa pilih sesi dan nomor sendiri secara manual.';
                     }
@@ -1435,6 +1436,10 @@
         }
 
         function getReminderTarget() {
+            if (_reminderSettings.source === 'auto' && _activeBooking && _activeBooking.is_walk_in) {
+                return { walkIn: true, label: 'Walk-in' };
+            }
+
             if (_reminderSettings.source === 'auto' && _activeBooking) {
                 return {
                     session: Number(_activeBooking.session),
@@ -1464,6 +1469,30 @@
             return status === 'selesai_periksa' || status === 'lunas' || status === 'selesai';
         }
 
+        // A walk-in has no session or slot: its own row is the walk-in whose name is not masked
+        // (public queue rows carry no id) and "ahead" is the server's patients_ahead.
+        function findTargetApt(target) {
+            if (target.walkIn) {
+                return _queueData.find(function(apt) {
+                    return apt.is_walk_in && !/\*\*\*$/.test(String(apt.masked_name || ''));
+                });
+            }
+            return _queueData.find(function(apt) {
+                return Number(apt.session) === target.session && Number(apt.slot_number) === target.slot;
+            });
+        }
+
+        function countAhead(target, targetApt) {
+            if (target.walkIn) {
+                return Number(targetApt.patients_ahead) || 0;
+            }
+            return _queueData.filter(function(apt) {
+                return Number(apt.session) === target.session
+                    && Number(apt.slot_number) < target.slot
+                    && !isQueueFinished(apt.queue_status || 'menunggu');
+            }).length;
+        }
+
         function updateReminderLiveStatus() {
             const statusEl = document.getElementById('reminder-live-status');
             if (!statusEl) return;
@@ -1484,20 +1513,14 @@
                 return;
             }
 
-            const targetApt = _queueData.find(function(apt) {
-                return Number(apt.session) === target.session && Number(apt.slot_number) === target.slot;
-            });
+            const targetApt = findTargetApt(target);
 
             if (!targetApt) {
                 statusEl.innerHTML = `<strong>Target belum terlihat di live queue.</strong> Menunggu ${escHtml(target.label)} muncul di daftar hari ini.`;
                 return;
             }
 
-            const aheadCount = _queueData.filter(function(apt) {
-                return Number(apt.session) === target.session
-                    && Number(apt.slot_number) < target.slot
-                    && !isQueueFinished(apt.queue_status || 'menunggu');
-            }).length;
+            const aheadCount = countAhead(target, targetApt);
 
             const currentStatus = STATUS_LABELS[targetApt.queue_status] || targetApt.queue_status;
             statusEl.innerHTML = `<strong>Target:</strong> ${escHtml(target.label)}<br><strong>Status saat ini:</strong> ${escHtml(currentStatus)}<br><strong>Sisa antrian di depan:</strong> ${aheadCount}`;
@@ -1575,7 +1598,7 @@
         }
 
         function getReminderSignature(target) {
-            return [_queueDate || '', target.session, target.slot, _reminderSettings.threshold].join('|');
+            return [_queueDate || '', target.walkIn ? 'walk-in' : target.session, target.walkIn ? '' : target.slot, _reminderSettings.threshold].join('|');
         }
 
         function maybeTriggerReminder() {
@@ -1588,9 +1611,7 @@
                 return;
             }
 
-            const targetApt = _queueData.find(function(apt) {
-                return Number(apt.session) === target.session && Number(apt.slot_number) === target.slot;
-            });
+            const targetApt = findTargetApt(target);
 
             if (!targetApt) {
                 return;
@@ -1601,11 +1622,7 @@
                 return;
             }
 
-            const aheadCount = _queueData.filter(function(apt) {
-                return Number(apt.session) === target.session
-                    && Number(apt.slot_number) < target.slot
-                    && !isQueueFinished(apt.queue_status || 'menunggu');
-            }).length;
+            const aheadCount = countAhead(target, targetApt);
 
             if (aheadCount > Number(_reminderSettings.threshold || 0)) {
                 return;

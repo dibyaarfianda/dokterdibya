@@ -21,17 +21,27 @@ function renderDoctorStatusHtml(settings = {}) {
     return `<span class="patient-doctor-status patient-doctor-status--${state}" role="status"><span aria-hidden="true">${symbols[state]}</span>${labels[state]}</span>`;
 }
 
+// A walk-in has no session or slot; the public queue carries no id, so the viewer's own
+// walk-in row is the one whose name is not masked.
 function isMyBooking(item, myBooking) {
-    return Boolean(myBooking) && String(item.session) === String(myBooking.session)
+    if (myBooking && myBooking.session == null) {
+        return Boolean(item.is_walk_in) && !/\*\*\*$/.test(String(item.masked_name || ''));
+    }
+    return Boolean(myBooking) && !item.is_walk_in && String(item.session) === String(myBooking.session)
         && String(item.slot_number) === String(myBooking.slot_number);
+}
+
+// Walk-ins queue after every scheduled session.
+function sessionRank(item) {
+    return item.is_walk_in ? Infinity : Number(item.session);
 }
 
 function renderQueueRow(item, mine) {
     const status = Object.hasOwn(STATUS_LABELS, item.queue_status) ? item.queue_status : 'menunggu';
     return `<div class="queue-row status-${status}${mine ? ' is-mine' : ''}">
-                <div class="slot-num">${escapeHtml(item.slot_number)}</div>
+                <div class="slot-num">${escapeHtml(item.is_walk_in ? (item.queue_position ?? '') : item.slot_number)}</div>
                 <div class="queue-info"><div class="queue-name">${escapeHtml(item.masked_name || 'Pasien')}</div>
-                <div class="queue-time"><i class="fa fa-clock-o" style="font-size:10px;margin-right:3px;"></i>${escapeHtml(item.slot_time || '-')}</div></div>
+                <div class="queue-time"><i class="fa fa-clock-o" style="font-size:10px;margin-right:3px;"></i>${escapeHtml(item.is_walk_in ? 'Walk-in' : (item.slot_time || '-'))}</div></div>
                 <span class="queue-status-badge badge-${status}">${STATUS_LABELS[status]}</span></div>`;
 }
 
@@ -53,7 +63,7 @@ function renderPatientQueueHtml(data = [], { visible = true, myBooking = null, c
     if (!visible) return '<div class="state-card"><i class="fa fa-eye-slash"></i><p>Antrian belum dibuka hari ini.<br><small>Silakan coba beberapa saat lagi.</small></p></div>';
     if (!Array.isArray(data) || !data.length) return '<div class="state-card"><i class="fa fa-calendar-times"></i><p>Tidak ada antrian hari ini.<br>Klinik mungkin sedang tidak buka.</p></div>';
     const ordered = data.map((item, order) => ({ item, order, mine: isMyBooking(item, myBooking) }))
-        .sort((a, b) => (Number(a.item.session) - Number(b.item.session)) || (a.order - b.order));
+        .sort((a, b) => (sessionRank(a.item) - sessionRank(b.item)) || (a.order - b.order));
     const canCollapse = collapsible && ordered.length > previewCount;
     const windowStart = canCollapse ? collapsedWindowStart(ordered.map(entry => entry.item), previewCount) : 0;
     const shown = canCollapse && !expanded
@@ -66,7 +76,7 @@ function renderPatientQueueHtml(data = [], { visible = true, myBooking = null, c
         const index = ordered.indexOf(entry);
         if (index > lastIndex + 1) html += '<div class="queue-gap" aria-hidden="true">&middot;&middot;&middot;</div>';
         if (entry.item.session !== lastSession) {
-            html += `<div class="session-label"><i class="fa fa-clock-o"></i> Sesi ${escapeHtml(entry.item.session_label)}</div>`;
+            html += `<div class="session-label"><i class="fa fa-clock-o"></i> ${entry.item.is_walk_in ? 'Walk-in' : 'Sesi ' + escapeHtml(entry.item.session_label)}</div>`;
             lastSession = entry.item.session;
         }
         html += renderQueueRow(entry.item, entry.mine);

@@ -624,7 +624,7 @@
             };
             const status = statusMap[booking.status] || statusMap.pending;
 
-            const canCancel = booking.status === 'pending' || booking.status === 'confirmed' || booking.status === 'pending_confirmation';
+            const canCancel = !booking.is_walk_in && (booking.status === 'pending' || booking.status === 'confirmed' || booking.status === 'pending_confirmation');
 
             return `
                 <div class="visit-card">
@@ -637,7 +637,7 @@
                     <div class="visit-date">${dateStr}</div>
                     <div class="visit-info">
                         <i class="fa fa-clock-o"></i>
-                        Sesi ${booking.session || '-'} - ${booking.slot_time || '-'}
+                        ${booking.is_walk_in ? 'Walk-in' : `Sesi ${booking.session || '-'} - ${booking.slot_time || '-'}`}
                     </div>
                     ${booking.chief_complaint ? `
                         <div class="visit-info">

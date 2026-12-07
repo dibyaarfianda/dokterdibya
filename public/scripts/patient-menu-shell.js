@@ -1786,7 +1786,7 @@ import { createPatientExitController } from './patient-shell/exit-controller.js?
                 const booking = data.bookings[0];
                 const dateStr = DibyaDateTime.date(String(booking.appointment_date || '').slice(0, 10), { weekday: 'long', day: 'numeric', month: 'long' });
                 document.getElementById('booking-status-title').textContent = booking.status === 'confirmed' ? 'Booking Dikonfirmasi' : 'Menunggu Konfirmasi';
-                document.getElementById('booking-status-desc').textContent = dateStr + ' - ' + (booking.slot_time || '-');
+                document.getElementById('booking-status-desc').textContent = booking.is_walk_in ? dateStr + ' · Walk-in' : dateStr + ' - ' + (booking.slot_time || '-');
                 panel.classList.add('show');
                 requestAnimationFrame(updateHomeActionGap);
                 if (booking.status === 'pending' || booking.status === 'pending_confirmation') {
@@ -1796,7 +1796,7 @@ import { createPatientExitController } from './patient-shell/exit-controller.js?
                         confirmationReminder.hidden = false;
                     }
                 }
-                if (['confirmed', 'pending', 'pending_confirmation'].includes(booking.status)) {
+                if (['confirmed', 'pending', 'pending_confirmation'].includes(booking.status) && !booking.is_walk_in) {
                     cancelButton.dataset.appointmentId = String(booking.id);
                     cancelButton.style.display = 'inline-flex';
                 }
@@ -1889,8 +1889,14 @@ import { createPatientExitController } from './patient-shell/exit-controller.js?
                 }
 
                 const booking = queue.my_booking;
+                if (booking.session == null) {
+                    // Walk-in: no session or slot; own row = the unmasked walk-in name (public rows carry no id).
+                    const ownWalkIn = (queue.data || []).find(item => item.is_walk_in && !/\*\*\*$/.test(String(item.masked_name || '')));
+                    document.getElementById('live-queue-my-booking').textContent = 'Walk-in' + (typeof ownWalkIn?.patients_ahead === 'number' ? ' · ' + ownWalkIn.patients_ahead + ' pasien di depan Anda' : '');
+                } else {
                 const ownItem = (queue.data || []).find(item => String(item.session) === String(booking.session) && String(item.slot_number) === String(booking.slot_number));
                 document.getElementById('live-queue-my-booking').textContent = 'Nomor ' + booking.slot_number + ' · Sesi ' + (ownItem?.session_label || booking.session) + (ownItem?.slot_time ? ' · ' + ownItem.slot_time + ' WIB' : '');
+                }
                 document.getElementById('live-queue-doctor-status').innerHTML = PatientQueueView.renderDoctorStatusHtml(settings);
                 const visible = Boolean(settings.is_queue_visible);
                 document.getElementById('live-queue-meta').hidden = !visible;
@@ -2782,7 +2788,7 @@ import { createPatientExitController } from './patient-shell/exit-controller.js?
             overlay.style.zIndex = '90';
             overlay.innerHTML = '<div class="modal-card active" style="pointer-events:auto;">' +
                 '<div class="modal-head"><div><div class="section-kicker">Konfirmasi</div><h2>Kehadiran Klinik</h2></div><button class="close-btn soundable" onclick="closeAttendanceConfirmationPopup()"><i class="fa-solid fa-xmark"></i></button></div>' +
-                '<p style="color:var(--muted);font-size:12px;line-height:1.55;margin-bottom:12px;">' + dateStr + '<br>' + escapeHtml(apt.session_label || '') + ' • Slot ' + escapeHtml(apt.slot_number || '-') + ' (' + escapeHtml(apt.slot_time || '-') + ')</p>' +
+                '<p style="color:var(--muted);font-size:12px;line-height:1.55;margin-bottom:12px;">' + dateStr + '<br>' + (apt.is_walk_in ? 'Walk-in' : escapeHtml(apt.session_label || '') + ' • Slot ' + escapeHtml(apt.slot_number || '-') + ' (' + escapeHtml(apt.slot_time || '-') + ')') + '</p>' +
                 window.ClinicBookingPolicy.noticeHtml(true) +
                 '<div class="modal-actions"><button class="primary-action soundable" onclick="submitAttendanceConfirmation(' + apt.id + ',\'confirm\')"><i class="fa-solid fa-circle-check"></i> Datang</button><button class="ghost-action soundable" style="color:#b91c1c;" onclick="submitAttendanceConfirmation(' + apt.id + ',\'cancel\')"><i class="fa-solid fa-circle-xmark"></i> Batal</button></div>' +
                 '</div>';
