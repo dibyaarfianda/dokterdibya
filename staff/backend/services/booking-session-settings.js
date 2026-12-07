@@ -11,6 +11,7 @@
 
 const db = require('../db');
 const { slotTime, schedule } = require('../../public/scripts/booking-slot-utils');
+const { WALK_IN_LABEL } = require('./WalkInBooking');
 
 const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const CACHE_TTL = 60000; // 1 minute cache
@@ -114,9 +115,13 @@ function requiresAttendanceConfirmation() {
 }
 
 /**
- * Session label ("08:00 - 10:30 (Pagi)"), or null when the session is unknown.
+ * Session label ("08:00 - 10:30 (Pagi)"), 'Walk-in' when there is no session,
+ * or null when the session is unknown.
  */
 function getSessionLabelFromSettings(settings, session) {
+    if (session === null || session === undefined || session === '') {
+        return WALK_IN_LABEL;
+    }
     const found = findSessionSetting(settings, session);
     if (found) {
         return found.label;

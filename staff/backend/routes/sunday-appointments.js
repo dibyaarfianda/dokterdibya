@@ -102,6 +102,7 @@ function getNextPracticeDates(availableDays, count = 8, cutoffHour = 21) {
     return practiceDates;
 }
 
+// A null session is a walk-in: the base returns 'Walk-in'. 'Unknown' only for a non-null unknown session.
 function getSessionLabelFromSettings(settings, session) {
     return getSessionLabelFromSettingsBase(settings, session) || 'Unknown';
 }
