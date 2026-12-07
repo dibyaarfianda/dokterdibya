@@ -586,7 +586,12 @@ async function loadWalkInAppointments(sequence, options) {
         const data = await result.json();
         if (!Array.isArray(data.appointments)) throw new Error('Data booking walk-in belum termuat');
         if (sequence !== loadSequence) return;
-        walkIn.appointments = filterAndSortAppointments(data.appointments);
+        walkIn.appointments = filterAndSortAppointments(data.appointments).sort((a, b) => {
+            const dateA = String(a.appointment_date || '').slice(0, 10);
+            const dateB = String(b.appointment_date || '').slice(0, 10);
+            if (dateA !== dateB) return dateA < dateB ? -1 : 1;
+            return Number(a.id) - Number(b.id);
+        });
         syncStateAppointments();
         renderAppointments(walkIn, walkIn.appointments);
     } catch (error) {
@@ -741,7 +746,7 @@ window.saveWalkInBooking = async function() {
         }
         $('#modal-walk-in-booking').modal('hide');
         if (typeof window.showToast === 'function') {
-            window.showToast('success', 'Booking walk-in tersimpan');
+            window.showToast('Booking walk-in tersimpan', 'success');
         }
         await loadUpcomingAppointments({ force: true });
     } catch (error) {

@@ -43,16 +43,17 @@ function getSlotText(appointment) {
 
 // Slotted rows first, walk-ins last within the same date (stable for everything else).
 function sortWalkInsLast(appointments) {
-    const dateKey = apt => formatDateLocal(apt.appointment_date);
+    // Key: (rank of the date by first appearance, isWalkIn, original index) is a total order.
+    const dateRank = new Map();
+    appointments.forEach(apt => {
+        const key = formatDateLocal(apt.appointment_date);
+        if (!dateRank.has(key)) dateRank.set(key, dateRank.size);
+    });
     return appointments
-        .map((apt, index) => ({ apt, index }))
-        .sort((a, b) => {
-            if (dateKey(a.apt) === dateKey(b.apt)) {
-                const walkInDiff = Number(isWalkInAppointment(a.apt)) - Number(isWalkInAppointment(b.apt));
-                if (walkInDiff !== 0) return walkInDiff;
-            }
-            return a.index - b.index;
-        })
+        .map((apt, index) => ({ apt, index, rank: dateRank.get(formatDateLocal(apt.appointment_date)) }))
+        .sort((a, b) => (a.rank - b.rank)
+            || (Number(isWalkInAppointment(a.apt)) - Number(isWalkInAppointment(b.apt)))
+            || (a.index - b.index))
         .map(entry => entry.apt);
 }
 

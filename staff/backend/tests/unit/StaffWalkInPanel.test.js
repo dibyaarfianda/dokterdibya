@@ -23,6 +23,16 @@ describe('staff panel walk-in booking (Klinik Privat page)', () => {
         expect(script).not.toMatch(/localStorage\.getItem\(['"]vps_auth_token/);
     });
 
+    test('success toast passes the message first (toast.js signature: message, type)', () => {
+        expect(script).toContain("window.showToast('Booking walk-in tersimpan', 'success')");
+        expect(script).not.toContain("window.showToast('success', 'Booking walk-in");
+    });
+
+    test('walk-in list is sorted by date then id', () => {
+        expect(script).toMatch(/walkIn\.appointments = filterAndSortAppointments\(data\.appointments\)\.sort\(/);
+        expect(script).toContain('Number(a.id) - Number(b.id)');
+    });
+
     test('the four handlers are exported on window', () => {
         for (const name of ['openWalkInBookingModal', 'searchWalkInPatient', 'selectWalkInPatient', 'saveWalkInBooking']) {
             expect(script).toMatch(new RegExp(`window\\.${name}\\s*=`));
