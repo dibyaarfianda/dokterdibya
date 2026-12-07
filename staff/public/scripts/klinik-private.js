@@ -13,8 +13,21 @@ const clinics = [
     { key: 'weekend', prefix: 'weekend-clinic', dayOfWeek: 6, name: 'Weekend Clinic', practiceDate: null, appointments: [], loadFailed: false, elements: {} },
     { key: 'sunday', prefix: 'klinik-private', dayOfWeek: 0, name: 'Sunday Clinic', practiceDate: null, appointments: [], loadFailed: false, elements: {} }
 ];
+// Walk-in bookings have no session or slot: they get their own card, loaded separately
+// (GET /list?source=walk_in&from=today) and are registered in state.appointments so Periksa works.
+const walkIn = { key: 'walk_in', prefix: 'walk-in', name: 'Walk-in', isWalkIn: true, appointments: [], loadFailed: false, elements: {} };
 let hasInitialized = false;
 let loadSequence = 0;
+
+// Today as YYYY-MM-DD from local date parts (UTC conversion would shift the day in GMT+7).
+function todayLocalDate() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function syncStateAppointments() {
+    state.appointments = [...clinics.flatMap(c => c.appointments), ...walkIn.appointments];
+}
 
 function ensureElements() {
     if (hasInitialized) return;
@@ -26,6 +39,12 @@ function ensureElements() {
         }
         clinic.elements.refreshBtn?.addEventListener('click', () => loadUpcomingAppointments({ force: true }));
     }
+    const walkInSuffixes = { cardRow: 'card-row', dateLabel: 'date-label', countBadge: 'count', refreshBtn: 'refresh-btn',
+        loading: 'loading', tableWrapper: 'table-wrapper', tbody: 'tbody', emptyState: 'empty', errorBox: 'error', addBtn: 'add-btn' };
+    for (const [key, suffix] of Object.entries(walkInSuffixes)) {
+        walkIn.elements[key] = document.getElementById(`${walkIn.prefix}-${suffix}`);
+    }
+    walkIn.elements.refreshBtn?.addEventListener('click', () => loadUpcomingAppointments({ force: true }));
     hasInitialized = true;
 }
 
@@ -162,9 +181,12 @@ function renderAppointments(clinic, appointments) {
     }
 
     elements.tbody.innerHTML = '';
+    if (clinic.isWalkIn && elements.addBtn) {
+        elements.addBtn.classList.toggle('d-none', !hasAccountPermission('online_queue.write'));
+    }
 
     if (!appointments || appointments.length === 0) {
-        elements.emptyState.querySelector?.('p')?.replaceChildren('Belum ada pasien yang terjadwal');
+        elements.emptyState.querySelector?.('p')?.replaceChildren(clinic.isWalkIn ? 'Belum ada booking walk-in' : 'Belum ada pasien yang terjadwal');
         elements.tableWrapper.classList.add('d-none');
         elements.emptyState.classList.remove('d-none');
         updateCount(clinic, 0);
@@ -179,10 +201,13 @@ function renderAppointments(clinic, appointments) {
         // Format slot time for first column
         const time = appointment.time || '-';
         const slotNumber = appointment.slot_number || '-';
-        const slotBadge = `<span class="badge badge-info">${escapeHtml(time)}</span><div class="small text-muted mt-1">Slot ${slotNumber}</div>`;
+        // A walk-in has no time or slot: show the date and the Walk-in badge instead.
+        const slotBadge = clinic.isWalkIn
+            ? `<span class="badge badge-info">Walk-in</span><div class="small text-muted mt-1">${escapeHtml(appointment.dateFormatted || '-')}</div>`
+            : `<span class="badge badge-info">${escapeHtml(time)}</span><div class="small text-muted mt-1">Slot ${slotNumber}</div>`;
 
         // Format session info for name column
-        const sessionLabel = appointment.sessionLabel || '';
+        const sessionLabel = clinic.isWalkIn ? '' : (appointment.sessionLabel || '');
         const infoLine = sessionLabel ? `<div class="small text-muted">${escapeHtml(sessionLabel)}</div>` : '';
 
         // Category badge
@@ -463,6 +488,8 @@ function arrangeClinicCards() {
 
     if (container) {
         scheduledClinics.forEach(clinic => container.appendChild(clinic.elements.cardRow));
+        // Re-appending the clinic cards moved them to the end: keep Walk-in below them.
+        if (walkIn.elements.cardRow) container.appendChild(walkIn.elements.cardRow);
     }
 
     clinics.forEach(clinic => {
@@ -487,8 +514,13 @@ async function loadUpcomingAppointments({ force = false } = {}) {
         setLoading(clinic, true);
         updateCount(clinic, 0);
     });
+    walkIn.appointments = [];
+    walkIn.loadFailed = false;
+    setLoading(walkIn, true);
+    updateCount(walkIn, 0);
     state.appointments = [];
     const options = { headers: { 'Authorization': `Bearer ${token}`, 'Cache-Control': 'no-cache' }, cache: 'no-store' };
+    const walkInPromise = loadWalkInAppointments(sequence, options);
     try {
         const response = await fetch(`${API_BASE}/practice-dates?_t=${Date.now()}`, options);
         if (response.status === 401) window.location.href = 'login.html';
@@ -519,7 +551,7 @@ async function loadUpcomingAppointments({ force = false } = {}) {
                 }));
                 if (sequence !== loadSequence) return;
                 clinic.appointments = filterAndSortAppointments(results.flat());
-                state.appointments = clinics.flatMap(c => c.appointments);
+                syncStateAppointments();
                 renderAppointments(clinic, clinic.appointments);
             } catch (error) {
                 if (sequence !== loadSequence) return;
@@ -540,9 +572,184 @@ async function loadUpcomingAppointments({ force = false } = {}) {
         });
         arrangeClinicCards();
     } finally {
+        await walkInPromise;
         if (sequence === loadSequence) state.isLoading = false;
     }
 }
+
+// Walk-in card: upcoming walk-ins from today onward. Never rejects.
+async function loadWalkInAppointments(sequence, options) {
+    try {
+        const result = await fetch(`${API_BASE}/list?source=walk_in&from=${todayLocalDate()}&_t=${Date.now()}`, options);
+        if (result.status === 401) window.location.href = 'login.html';
+        if (!result.ok) throw new Error('Gagal memuat booking walk-in');
+        const data = await result.json();
+        if (!Array.isArray(data.appointments)) throw new Error('Data booking walk-in belum termuat');
+        if (sequence !== loadSequence) return;
+        walkIn.appointments = filterAndSortAppointments(data.appointments);
+        syncStateAppointments();
+        renderAppointments(walkIn, walkIn.appointments);
+    } catch (error) {
+        if (sequence !== loadSequence) return;
+        walkIn.loadFailed = true;
+        setError(walkIn, error.message);
+    } finally {
+        if (sequence === loadSequence) setLoading(walkIn, false);
+    }
+}
+
+function getWalkInEl(id) {
+    return document.getElementById(id);
+}
+
+function setWalkInModalError(message) {
+    const box = getWalkInEl('walk-in-modal-error');
+    if (!box) return;
+    box.textContent = message || '';
+    box.classList.toggle('d-none', !message);
+}
+
+function clearWalkInPatient() {
+    const idInput = getWalkInEl('walk-in-patient-id');
+    const selected = getWalkInEl('walk-in-selected-patient');
+    const saveBtn = getWalkInEl('walk-in-save-btn');
+    if (idInput) idInput.value = '';
+    if (selected) { selected.textContent = ''; selected.classList.add('d-none'); }
+    if (saveBtn) saveBtn.disabled = true;
+}
+
+window.openWalkInBookingModal = function() {
+    if (!hasAccountPermission('online_queue.write')) return;
+    const today = todayLocalDate();
+    const search = getWalkInEl('walk-in-patient-search');
+    const results = getWalkInEl('walk-in-patient-results');
+    const dateInput = getWalkInEl('walk-in-date');
+    const category = getWalkInEl('walk-in-category');
+    const complaint = getWalkInEl('walk-in-complaint');
+    if (search) {
+        search.value = '';
+        search.onkeydown = event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                window.searchWalkInPatient();
+            }
+        };
+    }
+    if (results) results.innerHTML = '';
+    if (dateInput) { dateInput.min = today; dateInput.value = today; }
+    if (category) category.value = 'obstetri';
+    if (complaint) complaint.value = '';
+    clearWalkInPatient();
+    setWalkInModalError('');
+    $('#modal-walk-in-booking').modal('show');
+};
+
+window.searchWalkInPatient = async function() {
+    const search = getWalkInEl('walk-in-patient-search');
+    const results = getWalkInEl('walk-in-patient-results');
+    if (!search || !results) return;
+    const query = search.value.trim();
+    if (query.length < 2) {
+        results.innerHTML = '<div class="text-muted p-2">Ketik minimal 2 karakter untuk mencari</div>';
+        return;
+    }
+    results.innerHTML = '<div class="text-center p-2"><i class="fas fa-spinner fa-spin"></i> Mencari...</div>';
+    try {
+        const token = getToken();
+        if (!token) return;
+        const response = await fetch(`/api/patients?view=basic&search=${encodeURIComponent(query)}&limit=10`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (!response.ok) throw new Error('Search failed');
+        const payload = await response.json();
+        const patients = payload.data || payload.patients || [];
+        state.walkInPatients = {};
+        if (patients.length === 0) {
+            results.innerHTML = '<div class="text-muted p-2">Pasien tidak ditemukan</div>';
+            return;
+        }
+        results.innerHTML = patients.map(p => {
+            const name = p.full_name || p.fullname || p.name || '-';
+            state.walkInPatients[String(p.id)] = name;
+            return `<button type="button" class="list-group-item list-group-item-action walk-in-patient-option" data-patient-id="${escapeHtml(p.id)}">
+                <div class="d-flex justify-content-between align-items-center">
+                    <div><strong>${escapeHtml(name)}</strong> <small class="text-muted ml-2">${escapeHtml(p.patient_id || p.id)}</small></div>
+                    <small class="text-muted">${escapeHtml(p.whatsapp || p.phone || '')}</small>
+                </div>
+            </button>`;
+        }).join('');
+        results.querySelectorAll('.walk-in-patient-option').forEach(btn => {
+            btn.addEventListener('click', () => window.selectWalkInPatient(btn.dataset.patientId));
+        });
+    } catch (error) {
+        console.error('Klinik Private: pencarian pasien walk-in gagal', error);
+        results.innerHTML = '<div class="text-danger p-2">Gagal mencari pasien</div>';
+    }
+};
+
+window.selectWalkInPatient = function(id) {
+    const name = (state.walkInPatients && state.walkInPatients[String(id)]) || String(id);
+    const idInput = getWalkInEl('walk-in-patient-id');
+    const selected = getWalkInEl('walk-in-selected-patient');
+    const results = getWalkInEl('walk-in-patient-results');
+    const saveBtn = getWalkInEl('walk-in-save-btn');
+    if (idInput) idInput.value = String(id);
+    if (selected) {
+        selected.textContent = `Pasien terpilih: ${name}`;
+        selected.classList.remove('d-none');
+    }
+    if (results) results.innerHTML = '';
+    if (saveBtn) saveBtn.disabled = false;
+    setWalkInModalError('');
+};
+
+window.saveWalkInBooking = async function() {
+    if (!hasAccountPermission('online_queue.write')) return;
+    const patientId = (getWalkInEl('walk-in-patient-id')?.value || '').trim();
+    const dateValue = getWalkInEl('walk-in-date')?.value || '';
+    const saveBtn = getWalkInEl('walk-in-save-btn');
+    if (!patientId) {
+        setWalkInModalError('Pilih pasien terlebih dahulu.');
+        return;
+    }
+    if (dateValue && dateValue < todayLocalDate()) {
+        setWalkInModalError('Tanggal tidak boleh sebelum hari ini.');
+        return;
+    }
+    setWalkInModalError('');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+        const token = getToken();
+        if (!token) return;
+        const response = await fetch(`${API_BASE}/walk-in`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                patient_id: patientId,
+                appointment_date: dateValue || undefined,
+                consultation_category: getWalkInEl('walk-in-category')?.value || 'obstetri',
+                chief_complaint: (getWalkInEl('walk-in-complaint')?.value || '').trim()
+            })
+        });
+        let data = {};
+        try { data = await response.json(); } catch (e) { data = {}; }
+        if (!response.ok || !data.success) {
+            throw new Error(data.message || 'Gagal menyimpan booking walk-in');
+        }
+        $('#modal-walk-in-booking').modal('hide');
+        if (typeof window.showToast === 'function') {
+            window.showToast('success', 'Booking walk-in tersimpan');
+        }
+        await loadUpcomingAppointments({ force: true });
+    } catch (error) {
+        console.error('Klinik Private: gagal menyimpan booking walk-in', error);
+        setWalkInModalError(error.message || 'Gagal menyimpan booking walk-in');
+        if (saveBtn) saveBtn.disabled = !(getWalkInEl('walk-in-patient-id')?.value);
+    }
+};
 
 async function loadRecentPatients() {
     const loadingEl = document.getElementById('sunday-clinic-patients-loading');

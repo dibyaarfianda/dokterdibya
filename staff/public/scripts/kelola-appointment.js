@@ -24,6 +24,38 @@ function formatDateLocal(dateValue) {
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+// A walk-in has no session, time or slot (label "Walk-in"); never print null/undefined for it.
+function isWalkInAppointment(appointment) {
+    return Boolean(appointment) && (appointment.is_walk_in === true || appointment.session === null || appointment.session === undefined);
+}
+
+function getSessionText(appointment) {
+    return isWalkInAppointment(appointment) ? 'Walk-in' : (appointment.sessionLabel || '-');
+}
+
+function getTimeText(appointment) {
+    return isWalkInAppointment(appointment) ? 'Walk-in' : (appointment.time || '-');
+}
+
+function getSlotText(appointment) {
+    return isWalkInAppointment(appointment) || !appointment.slot_number ? '-' : String(appointment.slot_number);
+}
+
+// Slotted rows first, walk-ins last within the same date (stable for everything else).
+function sortWalkInsLast(appointments) {
+    const dateKey = apt => formatDateLocal(apt.appointment_date);
+    return appointments
+        .map((apt, index) => ({ apt, index }))
+        .sort((a, b) => {
+            if (dateKey(a.apt) === dateKey(b.apt)) {
+                const walkInDiff = Number(isWalkInAppointment(a.apt)) - Number(isWalkInAppointment(b.apt));
+                if (walkInDiff !== 0) return walkInDiff;
+            }
+            return a.index - b.index;
+        })
+        .map(entry => entry.apt);
+}
+
 function isManuallyConfirmable(appointment) {
     return ['pending', 'pending_confirmation'].includes(appointment.status)
         || (appointment.status === 'cancelled'
@@ -157,8 +189,8 @@ async function loadAppointments() {
         if (!response.ok) throw new Error('Failed to load appointments');
 
         const data = await response.json();
-        allAppointments = data.appointments;
-        
+        allAppointments = sortWalkInsLast(data.appointments || []);
+
         renderAppointments(allAppointments);
         updateStatistics(allAppointments);
 
@@ -173,7 +205,7 @@ function renderAppointments(appointments) {
 
     appointments.forEach(apt => {
         const statusBadge = getStatusBadge(apt.status, apt.cancellation_reason);
-        const sessionBadge = `<span class="badge badge-info">${apt.sessionLabel}</span>`;
+        const sessionBadge = `<span class="badge badge-info">${escapeHtml(getSessionText(apt))}</span>`;
         const complaintRaw = (apt.chief_complaint || '').trim();
         const complaintPreview = complaintRaw.length > 80 ? `${complaintRaw.substring(0, 80)}...` : complaintRaw;
         const complaintHtml = complaintRaw ? escapeHtml(complaintPreview) : '-';
@@ -193,7 +225,9 @@ function renderAppointments(appointments) {
             apt.id,
             apt.dateFormatted,
             sessionBadge,
-            `<strong>${apt.time}</strong><br><small>Slot ${apt.slot_number}</small>`,
+            isWalkInAppointment(apt)
+                ? '<strong>Walk-in</strong>'
+                : `<strong>${escapeHtml(getTimeText(apt))}</strong><br><small>Slot ${escapeHtml(getSlotText(apt))}</small>`,
             `<strong>${apt.patient_name}</strong><br><small>ID: ${apt.patient_id}</small>`,
             apt.patient_phone || '-',
             `<small>${complaintHtml}</small>`,
@@ -326,9 +360,9 @@ function showDetail(appointmentId) {
                 <div class="col-md-6">
                     <p><strong>ID Appointment:</strong> ${apt.id}</p>
                     <p><strong>Tanggal:</strong> ${apt.dateFormatted}</p>
-                    <p><strong>Sesi:</strong> ${apt.sessionLabel}</p>
-                    <p><strong>Waktu:</strong> ${apt.time}</p>
-                    <p><strong>Slot:</strong> ${apt.slot_number}</p>
+                    <p><strong>Sesi:</strong> ${escapeHtml(getSessionText(apt))}</p>
+                    <p><strong>Waktu:</strong> ${escapeHtml(getTimeText(apt))}</p>
+                    <p><strong>Slot:</strong> ${escapeHtml(getSlotText(apt))}</p>
                 </div>
                 <div class="col-md-6">
                     <p><strong>Nama Pasien:</strong> ${apt.patient_name}</p>

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-    <script src="/scripts/patient-queue-view.js?v=v528"></script>
-    <script src="/staff/public/scripts/date-time-format.js?v=v528"></script>
-    <script defer src="/staff/public/scripts/date-time-inputs.js?v=v528"></script>
+    <script src="/scripts/patient-queue-view.js?v=v529"></script>
+    <script src="/staff/public/scripts/date-time-format.js?v=v529"></script>
+    <script defer src="/staff/public/scripts/date-time-inputs.js?v=v529"></script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <!-- Cache controlled via versioned URLs instead of no-cache headers -->
@@ -11,16 +11,16 @@
 
     <!-- Favicon -->
     <script>
-        window.STAFF_CACHE_VERSION = 'v528';
+        window.STAFF_CACHE_VERSION = 'v529';
         window.TOKEN_KEY = 'vps_auth_token';
     </script>
-    <link rel="icon" type="image/x-icon" href="/staff/public/favicon.ico?v=v528">
-    <link rel="apple-touch-icon" sizes="180x180" href="/staff/public/apple-touch-icon.png?v=v528">
-    <link rel="icon" type="image/png" sizes="192x192" href="/staff/public/android-chrome-192x192.png?v=v528">
-    <link rel="icon" type="image/png" sizes="512x512" href="/staff/public/android-chrome-512x512.png?v=v528">
+    <link rel="icon" type="image/x-icon" href="/staff/public/favicon.ico?v=v529">
+    <link rel="apple-touch-icon" sizes="180x180" href="/staff/public/apple-touch-icon.png?v=v529">
+    <link rel="icon" type="image/png" sizes="192x192" href="/staff/public/android-chrome-192x192.png?v=v529">
+    <link rel="icon" type="image/png" sizes="512x512" href="/staff/public/android-chrome-512x512.png?v=v529">
 
     <!-- PWA Meta Tags -->
-    <link rel="manifest" href="/staff/public/manifest.json?v=v528">
+    <link rel="manifest" href="/staff/public/manifest.json?v=v529">
     <meta name="theme-color" content="#0d6efd">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -28,7 +28,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="application-name" content="Dokter Dibya Staff">
     <meta name="msapplication-TileColor" content="#0d6efd">
-    <meta name="msapplication-TileImage" content="/staff/public/icons/icon-144x144.png?v=v528">
+    <meta name="msapplication-TileImage" content="/staff/public/icons/icon-144x144.png?v=v529">
 
     <!-- Force mobile sidebar-collapse BEFORE AdminLTE init to prevent 250px margin -->
     <script>
@@ -57,7 +57,7 @@
         })();
     </script>
     <!-- Error Handler (load first) -->
-    <script src="scripts/error-handler.js?v=v528"></script>
+    <script src="scripts/error-handler.js?v=v529"></script>
 
     <!-- DNS prefetch for CDNs -->
     <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -72,10 +72,10 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@5.15.4/css/all.min.css">
     <!-- AdminLTE 3 CSS -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2.0/dist/css/adminlte.min.css">
-    <link rel="stylesheet" href="/staff/public/styles/staff-shell.css?v=v528">
+    <link rel="stylesheet" href="/staff/public/styles/staff-shell.css?v=v529">
 
         <!-- Mobile Responsive Styles -->
-        <link id="mobile-responsive-stylesheet" rel="stylesheet" href="styles/mobile-responsive.css?v=v528">
+        <link id="mobile-responsive-stylesheet" rel="stylesheet" href="styles/mobile-responsive.css?v=v529">
 
     <!-- Mobile App Mode Detection -->
     <script>
@@ -991,6 +991,55 @@
                                                 </tr>
                                             </thead>
                                             <tbody id="klinik-private-tbody"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="row" id="walk-in-card-row">
+                        <div class="col-12">
+                            <div class="card card-primary card-outline">
+                                <div class="card-header d-flex justify-content-between align-items-center flex-wrap">
+                                    <div class="mb-2 mb-md-0">
+                                        <h3 class="card-title mb-1"><i class="fas nav-icon fa-walking mr-2"></i>Walk-in</h3>
+                                        <div class="text-muted small"><span id="walk-in-date-label">Mulai hari ini</span></div>
+                                    </div>
+                                    <div class="d-flex align-items-center flex-wrap">
+                                        <button type="button" class="btn btn-sm btn-success mr-2 d-none" id="walk-in-add-btn" onclick="window.openWalkInBookingModal && window.openWalkInBookingModal()">
+                                            <i class="fas fa-plus mr-1"></i>Booking Walk-in
+                                        </button>
+                                        <span class="badge badge-primary mr-3" id="walk-in-count">0 Pasien</span>
+                                        <button class="btn btn-sm btn-outline-primary" id="walk-in-refresh-btn">
+                                            <i class="fas fa-sync-alt mr-1"></i>Refresh
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="card-body no-padding">
+                                    <div id="walk-in-loading" class="text-center py-5 text-muted">
+                                        <i class="fas fa-spinner fa-spin fa-2x mb-2"></i>
+                                        <p class="mb-0">Memuat booking walk-in...</p>
+                                    </div>
+                                    <div id="walk-in-error" class="alert alert-danger m-3 d-none"></div>
+                                    <div id="walk-in-empty" class="text-center py-5 text-muted d-none">
+                                        <i class="fas fa-calendar-times fa-2x mb-2"></i>
+                                        <p class="mb-0">Belum ada booking walk-in</p>
+                                    </div>
+                                    <div id="walk-in-table-wrapper" class="table-responsive d-none">
+                                        <table class="table table-hover mb-0">
+                                            <thead class="thead-light">
+                                                <tr>
+                                                    <th style="width: 13%;" class="text-center">Tanggal</th>
+                                                    <th style="width: 20%;">Nama Pasien</th>
+                                                    <th style="width: 6%;">Usia</th>
+                                                    <th style="width: 10%;">Kategori</th>
+                                                    <th style="width: 29%;">Alasan</th>
+                                                    <th style="width: 10%;">Status</th>
+                                                    <th style="width: 12%;" class="text-center">Aksi</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="walk-in-tbody"></tbody>
                                         </table>
                                     </div>
                                 </div>
@@ -3574,6 +3623,57 @@
     </div>
 </div>
 
+<!-- Walk-in Booking Modal (Klinik Privat page) -->
+<div class="modal fade" id="modal-walk-in-booking" tabindex="-1" role="dialog" aria-labelledby="walk-in-modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content" style="max-height: 640px !important;">
+            <div class="modal-header">
+                <h5 class="modal-title" id="walk-in-modal-title"><i class="fas fa-walking mr-2"></i>Booking Walk-in</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body" style="max-height: 480px !important; overflow-y: auto !important;">
+                <div class="form-group">
+                    <label for="walk-in-patient-search">Pasien</label>
+                    <div class="input-group">
+                        <input type="text" id="walk-in-patient-search" class="form-control" placeholder="Nama, ID, atau nomor telepon" autocomplete="off">
+                        <div class="input-group-append">
+                            <button class="btn btn-outline-secondary" type="button" id="walk-in-patient-search-btn" onclick="window.searchWalkInPatient && window.searchWalkInPatient()">
+                                <i class="fas fa-search"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div id="walk-in-patient-results" class="list-group mt-2" style="max-height: 200px !important; overflow-y: auto !important;"></div>
+                    <div id="walk-in-selected-patient" class="alert alert-success py-2 mt-2 mb-0 d-none"></div>
+                    <input type="hidden" id="walk-in-patient-id">
+                </div>
+                <div class="form-group">
+                    <label for="walk-in-date">Tanggal</label>
+                    <input type="date" id="walk-in-date" class="form-control">
+                </div>
+                <div class="form-group">
+                    <label for="walk-in-category">Kategori</label>
+                    <select id="walk-in-category" class="form-control">
+                        <option value="obstetri">Obstetri</option>
+                        <option value="gyn_repro">Ginekologi Reproduksi</option>
+                        <option value="gyn_special">Ginekologi Khusus</option>
+                    </select>
+                </div>
+                <div class="form-group mb-0">
+                    <label for="walk-in-complaint">Keluhan (opsional)</label>
+                    <textarea id="walk-in-complaint" class="form-control" rows="3" maxlength="1000"></textarea>
+                </div>
+                <div id="walk-in-modal-error" class="alert alert-danger mt-3 mb-0 d-none"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-primary" id="walk-in-save-btn" disabled onclick="window.saveWalkInBooking && window.saveWalkInBooking()">Simpan</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Toast Notification Container -->
 <div id="toast-container" class="toast-container"></div>
 
@@ -3770,11 +3870,11 @@
 </div>
 
 <!-- Mobile Menu Functions - MUST be before the buttons -->
-<script defer src="scripts/shell/mobile-quick-menu.js?v=v528"></script>
-<script defer src="scripts/shell/actions.js?v=v528"></script>
-<script defer src="scripts/shell/compact-sidebar.js?v=v528"></script>
-<script defer src="scripts/shell/drd-links.js?v=v528"></script>
-<script defer src="scripts/patient-demo-manager.js?v=v528"></script>
+<script defer src="scripts/shell/mobile-quick-menu.js?v=v529"></script>
+<script defer src="scripts/shell/actions.js?v=v529"></script>
+<script defer src="scripts/shell/compact-sidebar.js?v=v529"></script>
+<script defer src="scripts/shell/drd-links.js?v=v529"></script>
+<script defer src="scripts/patient-demo-manager.js?v=v529"></script>
 
 <!-- Force mobile action bar visible in mobile-app-mode -->
 
@@ -3855,9 +3955,9 @@
 </div>
 
 <!-- Chat sounds (always play) -->
-<audio id="chat-send-sound" src="/staff/public/sounds/send.mp3?v=v528" preload="auto"></audio>
-<audio id="chat-incoming-sound" src="/staff/public/sounds/incoming.mp3?v=v528" preload="auto"></audio>
-<audio id="tap-feedback-sound" src="/staff/public/sounds/tap.mp3?v=v528" preload="auto"></audio>
+<audio id="chat-send-sound" src="/staff/public/sounds/send.mp3?v=v529" preload="auto"></audio>
+<audio id="chat-incoming-sound" src="/staff/public/sounds/incoming.mp3?v=v529" preload="auto"></audio>
+<audio id="tap-feedback-sound" src="/staff/public/sounds/tap.mp3?v=v529" preload="auto"></audio>
 
 
 <!-- Dependencies -->
@@ -3869,7 +3969,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25"></script>
 
 <!-- RUM (Real User Monitoring) - lightweight web vitals tracker -->
-<script defer src="scripts/rum.js?v=v528"></script>
+<script defer src="scripts/rum.js?v=v529"></script>
 
 <!-- Core app modules -->
 <script>
@@ -4132,7 +4232,7 @@
 </script>
 
 
-<script type="module" src="scripts/shell/bootstrap.js?v=v528"></script>
+<script type="module" src="scripts/shell/bootstrap.js?v=v529"></script>
 
  <!-- Socket.IO initialization for chat -->
 
@@ -4285,7 +4385,7 @@
 
 
  <!-- Mobile Helper Script -->
- <script src="scripts/mobile-helper.js?v=v528"></script>
+ <script src="scripts/mobile-helper.js?v=v529"></script>
 
     <!-- Chat FAB: injected directly in HTML for guaranteed DOM presence (not via JS) -->
     <div id="chat-popup-container" style="position:fixed;bottom:80px;right:14px;z-index:99999;display:block;">
@@ -4297,8 +4397,8 @@
     </div>
 
     <!-- Global Chat Loader: sets up window.auth.currentUser from token -->
-    <script src="/staff/public/scripts/tap-feedback.js?v=v528"></script>
-    <script src="/staff/public/scripts/global-chat-loader.js?v=v528"></script>
+    <script src="/staff/public/scripts/tap-feedback.js?v=v529"></script>
+    <script src="/staff/public/scripts/global-chat-loader.js?v=v529"></script>
     <!-- Chat Popup is imported canonically by the shell bootstrap. -->
 
 <!-- Profile Completion Modal -->
