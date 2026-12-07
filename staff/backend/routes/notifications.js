@@ -514,6 +514,7 @@ router.get('/reminder-status', verifyToken, async (req, res) => {
         const [h1Pending] = await db.query(`
             SELECT COUNT(*) as count FROM sunday_appointments
             WHERE appointment_date = ?
+              AND booking_source = 'portal'
               AND status = 'confirmed'
               AND reminder_h1_sent_at IS NULL
               AND patient_phone IS NOT NULL
@@ -523,6 +524,7 @@ router.get('/reminder-status', verifyToken, async (req, res) => {
         const [twoHPending] = await db.query(`
             SELECT COUNT(*) as count FROM sunday_appointments
             WHERE appointment_date = ?
+              AND booking_source = 'portal'
               AND status = 'confirmed'
               AND reminder_2h_sent_at IS NULL
               AND patient_phone IS NOT NULL

@@ -92,6 +92,7 @@ async function sendH1Reminders() {
                    appointment_date, session, chief_complaint
             FROM sunday_appointments
             WHERE appointment_date = ?
+              AND booking_source = 'portal'
               AND status = 'confirmed'
               AND reminder_h1_sent_at IS NULL
               AND NOT EXISTS (
@@ -172,6 +173,7 @@ async function send2HourReminders() {
                    appointment_date, session, chief_complaint
             FROM sunday_appointments
             WHERE appointment_date = ?
+              AND booking_source = 'portal'
               AND session = ?
               AND status = 'confirmed'
               AND reminder_2h_sent_at IS NULL

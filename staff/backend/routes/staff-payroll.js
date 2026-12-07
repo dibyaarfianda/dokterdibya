@@ -96,7 +96,9 @@ async function getBookingPracticeDates(cycle, queryable = db) {
     );
     const lastEnd = lastRows[0] && lastRows[0].last_end ? formatDateOnly(lastRows[0].last_end) : null;
     const baseParams = [todayLocalDate(), ...HELD_APPOINTMENT_STATUSES, ...cycle.practice_day_numbers];
+    // Walk-ins (staff-created, no session) never define a practice day.
     const baseWhere = `appointment_date <= ?
+           AND booking_source = 'portal'
            AND status IN (${statusPlaceholders})
            AND (DAYOFWEEK(appointment_date) - 1) IN (${dayPlaceholders})`;
 

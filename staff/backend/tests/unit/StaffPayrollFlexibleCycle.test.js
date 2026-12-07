@@ -73,6 +73,24 @@ describe('staff payroll cycle follows booking practice days', () => {
         expect(res.body.data.cycle_complete).toBe(false);
     });
 
+    test('a walk-in booking never adds a practice day', async () => {
+        const rows = [
+            { appointment_date: '2026-11-08', booking_source: 'walk_in' },
+            { appointment_date: '2026-11-01', booking_source: 'portal' }
+        ];
+        db.query.mockImplementation(async (sql) => {
+            if (sql.includes('MAX(cycle_end_date)')) return [[{ last_end: null }]];
+            if (sql.includes('FROM sunday_appointments')) {
+                const portalOnly = sql.includes("booking_source = 'portal'");
+                return [rows.filter(r => !portalOnly || r.booking_source === 'portal')
+                    .map(r => ({ appointment_date: r.appointment_date }))];
+            }
+            return [[]];
+        });
+        const res = await request(app).get('/api/staff-payroll/practice-dates').expect(200);
+        expect(res.body.data.practice_dates).toEqual(['2026-11-01']);
+    });
+
     test('Sunday-only booking keeps the original 4-date cycle', async () => {
         getSessionSettings.mockResolvedValue([SUNDAY_AND_SATURDAY[0]]);
         const res = await request(app).get('/api/staff-payroll/practice-dates').expect(200);

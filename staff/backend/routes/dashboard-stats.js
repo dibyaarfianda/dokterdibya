@@ -4,6 +4,7 @@ const db = require('../db');
 const cache = require('../utils/cache');
 const { getSessionSettings, getSlotTimeFromSettings } = require('../services/booking-session-settings');
 const { verifyToken } = require('../middleware/auth');
+const { isWalkIn, WALK_IN_LABEL } = require('../services/WalkInBooking');
 
 /**
  * GET /api/dashboard-stats
@@ -76,18 +77,21 @@ router.get('/', verifyToken, async (req, res) => {
                 a.chief_complaint,
                 a.session,
                 a.slot_number,
+                a.booking_source,
                 a.appointment_date
              FROM sunday_appointments a
              WHERE a.appointment_date = ?
              AND a.status NOT IN ('cancelled', 'no_show')
-             ORDER BY a.session ASC, a.slot_number ASC`,
+             ORDER BY a.session IS NULL, a.session ASC, a.slot_number ASC, a.id ASC`,
             [nextSundayStr]
         );
 
         const sessionSettings = await getSessionSettings();
         // Format appointments with slot time
         const formattedAppointments = appointments.map(apt => {
-            const slotTime = getSlotTimeFromSettings(sessionSettings, apt.session, apt.slot_number);
+            const slotTime = isWalkIn(apt)
+                ? WALK_IN_LABEL
+                : getSlotTimeFromSettings(sessionSettings, apt.session, apt.slot_number);
 
             return {
                 id: apt.id,

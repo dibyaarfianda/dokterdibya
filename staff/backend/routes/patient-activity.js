@@ -48,7 +48,7 @@ router.get('/', verifyToken, requireSuperadmin, async (req, res) => {
                     COALESCE(p.full_name, sa.patient_name) as patient_name,
                     p.email as patient_email,
                     COALESCE(p.phone, sa.patient_phone) as patient_phone,
-                    CONCAT('Booking ', DATE_FORMAT(sa.appointment_date, '%d %b %Y'), ' Sesi ', sa.session, ' - ', COALESCE(sa.chief_complaint, 'Tidak ada keluhan')) as details
+                    CONCAT('Booking ', DATE_FORMAT(sa.appointment_date, '%d %b %Y'), IF(sa.session IS NULL, ' Walk-in', CONCAT(' Sesi ', sa.session)), ' - ', COALESCE(sa.chief_complaint, 'Tidak ada keluhan')) as details
                 FROM sunday_appointments sa
                 LEFT JOIN patients p ON sa.patient_id = p.id
                 WHERE sa.created_at >= ? AND sa.created_at <= ?

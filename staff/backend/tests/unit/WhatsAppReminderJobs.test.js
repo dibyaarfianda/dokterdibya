@@ -197,4 +197,24 @@ describe('WhatsAppReminderJobs', () => {
         const b = await jobs.runJanjiH1();
         expect(a.sent + b.sent).toBe(1);
     });
+    describe('walk-in bookings are never reminder candidates', () => {
+        test('janji H-1 and belum-konfirmasi queries are limited to portal bookings', async () => {
+            const h1 = build();
+            await h1.jobs.runJanjiH1();
+            expect(h1.db.recipientCall().sql).toContain("booking_source = 'portal'");
+
+            const belum = build();
+            await belum.jobs.runJanjiBelumKonfirmasi();
+            expect(belum.db.recipientCall().sql).toContain("booking_source = 'portal'");
+        });
+
+        test('kontrol H-3 still counts any upcoming booking (walk-in included) as blocking the reminder', async () => {
+            const { jobs, db } = build();
+            await jobs.runKontrolH3();
+            const sql = db.recipientCall().sql;
+            const blocker = sql.slice(sql.indexOf('FROM sunday_appointments sa'));
+            expect(blocker).toContain("sa.status IN ('pending_confirmation','confirmed')");
+            expect(blocker).not.toContain('booking_source');
+        });
+    });
 });

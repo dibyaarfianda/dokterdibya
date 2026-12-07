@@ -6,10 +6,17 @@ const cache = require('../utils/cache');
 const { verifyToken, requirePermission, requireSuperadminOrAccountPermission } = require('../middleware/auth');
 const { createPatientNotification } = require('./patient-notifications');
 const sundayAppointmentsRoutes = require('./sunday-appointments');
-const { invalidateSessionSettingsCache, getSlotTimeFromBookingRow } = require('../services/booking-session-settings');
+const { invalidateSessionSettingsCache, getSlotTimeFromBookingRow, getSessionLabelFromSettings } = require('../services/booking-session-settings');
 const { schedule } = require('../../public/scripts/booking-slot-utils');
+const { isWalkIn } = require('../services/WalkInBooking');
 
 const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+// A walk-in has no session or slot: its label ("Walk-in") stands in for both the
+// time and the session name, so no text can say "Sesi null" or "pukul null".
+function walkInLabel() {
+    return getSessionLabelFromSettings([], null);
+}
 
 function normalizeDayOfWeek(value) {
     const parsed = Number.parseInt(value, 10);
@@ -279,6 +286,7 @@ router.get('/bookings', verifyToken, requireSuperadminOrAccountPermission('booki
                 sa.chief_complaint,
                 sa.consultation_category,
                 sa.status,
+                sa.booking_source,
                 sa.created_at,
                 bs.session_name,
                 bs.start_time,
@@ -306,17 +314,21 @@ router.get('/bookings', verifyToken, requireSuperadminOrAccountPermission('booki
             params.push(status);
         }
 
-        query += ' ORDER BY sa.appointment_date ASC, sa.session ASC, sa.slot_number ASC';
+        query += ' ORDER BY sa.appointment_date ASC, (sa.session IS NULL) ASC, sa.session ASC, sa.slot_number ASC, sa.id ASC';
 
         const [bookings] = await db.query(query, params);
 
         // Calculate slot times
         const enrichedBookings = bookings.map(b => {
+            if (isWalkIn(b)) {
+                return { ...b, is_walk_in: true, slot_time: walkInLabel(), session_label: walkInLabel() };
+            }
             const startTime = b.start_time ? b.start_time.substring(0, 5) : '09:00';
             const slotTime = getSlotTimeFromBookingRow(b);
 
             return {
                 ...b,
+                is_walk_in: false,
                 slot_time: slotTime,
                 session_label: b.session_name ? `${startTime} - ${b.end_time?.substring(0, 5)} (${b.session_name})` : `Sesi ${b.session}`
             };
@@ -362,8 +374,10 @@ router.post('/force-cancel/:id', verifyToken, requireSuperadminOrAccountPermissi
             return res.status(400).json({ success: false, message: 'Booking sudah dibatalkan sebelumnya' });
         }
 
-        // Calculate slot time
-        const slotTime = getSlotTimeFromBookingRow(booking);
+        // Calculate slot time (a walk-in has none: its label stands in for time and session)
+        const walkIn = isWalkIn(booking);
+        const slotTime = walkIn ? walkInLabel() : getSlotTimeFromBookingRow(booking);
+        const sessionText = walkIn ? walkInLabel() : (booking.session_name || 'Sesi ' + booking.session);
 
         // Update booking status
         await db.query(
@@ -391,7 +405,7 @@ router.post('/force-cancel/:id', verifyToken, requireSuperadminOrAccountPermissi
         if (notify_patient && booking.patient_phone) {
             try {
                 // Send WhatsApp notification
-                const message = `*PEMBATALAN JANJI TEMU*\n\nYth. ${booking.patient_name},\n\nDengan ini kami informasikan bahwa janji temu Anda telah dibatalkan oleh pihak klinik:\n\n📅 Tanggal: ${formattedDate}\n⏰ Waktu: ${slotTime}\n📍 Sesi: ${booking.session_name || 'Sesi ' + booking.session}\n\n📝 Alasan: ${reason}\n\nMohon maaf atas ketidaknyamanan ini. Silakan melakukan booking ulang melalui website kami.\n\nTerima kasih,\nKlinik dr. Dibya`;
+                const message = `*PEMBATALAN JANJI TEMU*\n\nYth. ${booking.patient_name},\n\nDengan ini kami informasikan bahwa janji temu Anda telah dibatalkan oleh pihak klinik:\n\n📅 Tanggal: ${formattedDate}\n⏰ Waktu: ${slotTime}\n📍 Sesi: ${sessionText}\n\n📝 Alasan: ${reason}\n\nMohon maaf atas ketidaknyamanan ini. Silakan melakukan booking ulang melalui website kami.\n\nTerima kasih,\nKlinik dr. Dibya`;
 
                 // Try to send via WhatsApp API (if configured)
                 const waResponse = await fetch(`${process.env.WA_API_URL || 'http://localhost:3001'}/send-message`, {
@@ -424,7 +438,7 @@ router.post('/force-cancel/:id', verifyToken, requireSuperadminOrAccountPermissi
                             <ul>
                                 <li><strong>Tanggal:</strong> ${formattedDate}</li>
                                 <li><strong>Waktu:</strong> ${slotTime}</li>
-                                <li><strong>Sesi:</strong> ${booking.session_name || 'Sesi ' + booking.session}</li>
+                                <li><strong>Sesi:</strong> ${sessionText}</li>
                             </ul>
                             <p><strong>Alasan pembatalan:</strong> ${reason}</p>
                             <p>Mohon maaf atas ketidaknyamanan ini. Silakan melakukan booking ulang melalui website kami.</p>
@@ -444,7 +458,9 @@ router.post('/force-cancel/:id', verifyToken, requireSuperadminOrAccountPermissi
                 patient_id: booking.patient_id,
                 type: 'appointment',
                 title: 'Janji Temu Dibatalkan',
-                message: `Janji temu Anda pada ${formattedDate} pukul ${slotTime} telah dibatalkan oleh klinik. Alasan: ${reason}`,
+                message: walkIn
+                    ? `Janji temu walk-in Anda pada ${formattedDate} telah dibatalkan oleh klinik. Alasan: ${reason}`
+                    : `Janji temu Anda pada ${formattedDate} pukul ${slotTime} telah dibatalkan oleh klinik. Alasan: ${reason}`,
                 icon: 'fa fa-times-circle',
                 icon_color: 'text-danger'
             });
@@ -499,6 +515,7 @@ router.post('/cancel-date', verifyToken, requireSuperadminOrAccountPermission('b
              FROM sunday_appointments sa
              LEFT JOIN booking_settings bs ON sa.session = bs.session_number
              WHERE sa.appointment_date = ?
+               AND sa.booking_source = 'portal'
                AND sa.status NOT IN ('cancelled', 'no_show', 'completed')
              FOR UPDATE`,
             [date]

@@ -1,6 +1,7 @@
 const pool = require('../db');
 const logger = require('../utils/logger');
 const { validateOperationalSchemaScope } = require('./OperationalSchemaValidator');
+const { isWalkIn, WALK_IN_LABEL } = require('./WalkInBooking');
 
 const LOCATIONS = ['klinik_private', 'rsia_melinda', 'rsud_gambiran', 'rs_bhayangkara'];
 
@@ -13,6 +14,11 @@ const LOCATION_NORMALIZE = {
   'rs_bhayangkara': 'rs_bhayangkara'
 };
 
+
+function walkInComplaintLabel(complaint) {
+  const text = typeof complaint === 'string' ? complaint.trim() : '';
+  return !text || text === '-' ? WALK_IN_LABEL : `${WALK_IN_LABEL}: ${text}`;
+}
 
 function formatDateLocal(date) {
   if (!date) return null;
@@ -304,7 +310,7 @@ class DocBoardService {
     const locations = [];
     for (const event of events) {
       const [patients] = await pool.query(
-        `SELECT * FROM docboard_patients WHERE event_id = ? ORDER BY slot_number, slot_time`,
+        `SELECT * FROM docboard_patients WHERE event_id = ? ORDER BY (source_record_type = 'sunday_appointment' AND slot_number IS NULL), slot_number, slot_time, id`,
         [event.id]
       );
       locations.push({
@@ -371,7 +377,7 @@ class DocBoardService {
     if (events.length === 0) return [];
 
     const [patients] = await pool.query(
-      `SELECT * FROM docboard_patients WHERE event_id = ? ORDER BY slot_number, slot_time`,
+      `SELECT * FROM docboard_patients WHERE event_id = ? ORDER BY (source_record_type = 'sunday_appointment' AND slot_number IS NULL), slot_number, slot_time, id`,
       [events[0].id]
     );
 
@@ -387,13 +393,13 @@ class DocBoardService {
     try {
       // Get appointments for this date
       const [appointments] = await pool.query(
-        `SELECT sa.id, sa.patient_name, sa.patient_id, sa.slot_number,
-                sa.chief_complaint, sa.status,
+        `SELECT sa.id, sa.patient_name, sa.patient_id, sa.session, sa.slot_number,
+                sa.chief_complaint, sa.status, sa.booking_source,
                 scr.mr_id
          FROM sunday_appointments sa
          LEFT JOIN sunday_clinic_records scr ON sa.id = scr.appointment_id
          WHERE sa.appointment_date = ?
-         ORDER BY sa.slot_number`,
+         ORDER BY sa.session IS NULL, sa.slot_number, sa.id`,
         [date]
       );
 
@@ -429,10 +435,15 @@ class DocBoardService {
           : apt.status === 'cancelled' ? 'cancelled'
           : 'scheduled';
 
+        // A walk-in has no slot (docboard_patients.slot_number is nullable); the Walk-in
+        // label travels in the complaint text because slot_time is a TIME column.
+        const walkIn = isWalkIn(apt);
+        const complaint = walkIn ? walkInComplaintLabel(apt.chief_complaint) : apt.chief_complaint;
+
         await pool.query(
           `INSERT INTO docboard_patients (event_id, patient_name, patient_id, slot_time, slot_number, chief_complaint, visit_status, source_record_type, source_record_id)
            VALUES (?, ?, ?, NULL, ?, ?, ?, 'sunday_appointment', ?)`,
-          [eventId, apt.patient_name, apt.patient_id, apt.slot_number, apt.chief_complaint, visitStatus, String(apt.id)]
+          [eventId, apt.patient_name, apt.patient_id, walkIn ? null : apt.slot_number, complaint, visitStatus, String(apt.id)]
         );
       }
 

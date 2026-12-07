@@ -47,7 +47,7 @@ router.get('/', verifyToken, async (req, res) => {
             params.push(`%${patient_name}%`);
         }
 
-        query += ' ORDER BY appointment_date DESC, session ASC, slot_number ASC';
+        query += ' ORDER BY appointment_date DESC, session IS NULL ASC, session ASC, slot_number ASC';
         query += ' LIMIT ? OFFSET ?';
         params.push(parseInt(limit), parseInt(offset));
 
@@ -140,15 +140,16 @@ router.post('/archive-single/:id', verifyToken, async (req, res) => {
             `INSERT INTO sunday_appointments_archive
             (id, patient_id, patient_name, patient_phone, appointment_date, session,
              slot_number, chief_complaint, status, notes, cancellation_reason,
-             cancelled_by, cancelled_at, created_at, updated_at, archived_at, archived_reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?)`,
+             cancelled_by, cancelled_at, created_at, updated_at, archived_at, archived_reason,
+             booking_source, created_by_staff)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?, ?)`,
             [
                 appointment.id, appointment.patient_id, appointment.patient_name,
                 appointment.patient_phone, appointment.appointment_date, appointment.session,
                 appointment.slot_number, appointment.chief_complaint, appointment.status,
                 appointment.notes, appointment.cancellation_reason, appointment.cancelled_by,
                 appointment.cancelled_at, appointment.created_at, appointment.updated_at,
-                archived_reason
+                archived_reason, appointment.booking_source || 'portal', appointment.created_by_staff || null
             ]
         );
 
@@ -229,11 +230,15 @@ router.post('/restore/:id', verifyToken, async (req, res) => {
 
         const appointment = archived[0];
 
-        // Check if slot is still available
-        const [existing] = await db.query(
-            'SELECT id FROM sunday_appointments WHERE appointment_date = ? AND session = ? AND slot_number = ?',
-            [appointment.appointment_date, appointment.session, appointment.slot_number]
-        );
+        // Check if slot is still available (a walk-in has no session or slot to collide with)
+        const hasSlot = appointment.session !== null && appointment.session !== undefined
+            && appointment.slot_number !== null && appointment.slot_number !== undefined;
+        const [existing] = hasSlot
+            ? await db.query(
+                'SELECT id FROM sunday_appointments WHERE appointment_date = ? AND session = ? AND slot_number = ?',
+                [appointment.appointment_date, appointment.session, appointment.slot_number]
+            )
+            : [[]];
 
         if (existing.length > 0) {
             return res.status(400).json({
@@ -247,14 +252,15 @@ router.post('/restore/:id', verifyToken, async (req, res) => {
             `INSERT INTO sunday_appointments
             (id, patient_id, patient_name, patient_phone, appointment_date, session,
              slot_number, chief_complaint, status, notes, cancellation_reason,
-             cancelled_by, cancelled_at, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+             cancelled_by, cancelled_at, created_at, updated_at, booking_source, created_by_staff)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), ?, ?)`,
             [
                 appointment.id, appointment.patient_id, appointment.patient_name,
                 appointment.patient_phone, appointment.appointment_date, appointment.session,
                 appointment.slot_number, appointment.chief_complaint, appointment.status,
                 appointment.notes, appointment.cancellation_reason, appointment.cancelled_by,
-                appointment.cancelled_at, appointment.created_at
+                appointment.cancelled_at, appointment.created_at,
+                appointment.booking_source || 'portal', appointment.created_by_staff || null
             ]
         );
 

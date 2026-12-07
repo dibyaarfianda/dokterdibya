@@ -14,6 +14,7 @@ function janjiSql(statusClause) {
     return `SELECT id, patient_id, patient_name, patient_phone, session, slot_number, appointment_date
             FROM sunday_appointments
             WHERE appointment_date = ?
+              AND booking_source = 'portal'
               AND ${statusClause}
               AND patient_phone IS NOT NULL AND patient_phone <> ''
               AND ${NOT_DISABLED_PRACTICE_DATE_SQL}
