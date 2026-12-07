@@ -374,7 +374,7 @@ async function getQueueToday(req, res, next) {
             slot_number: apt.slot_number,
             slot_time: getSlotTime(sessionSettings, apt.session, apt.slot_number),
             is_walk_in: isWalkIn(apt),
-            ...(isWalkIn(apt) ? { patients_ahead: aheadByWalkIn.get(apt.id) } : {}),
+            ...(isWalkIn(apt) ? { patients_ahead: (aheadByWalkIn.get(apt.id) ?? 0) } : {}),
             chief_complaint: apt.chief_complaint,
             consultation_category: apt.consultation_category,
             status: apt.status,
@@ -593,7 +593,7 @@ async function getPatientQueue(req, res, next, staffPreview) {
             masked_name: publicQueueName(apt, viewerPatientId),
             queue_status: computeQueueStatus(apt),
             appointment_date: todayStr,
-            ...(isWalkIn(apt) ? { is_walk_in: true, patients_ahead: aheadByWalkIn.get(apt.id) } : {})
+            ...(isWalkIn(apt) ? { is_walk_in: true, patients_ahead: (aheadByWalkIn.get(apt.id) ?? 0) } : {})
         }));
 
         res.json({ success: true, date: todayStr, count: publicData.length, my_booking: activeBooking, data: publicData });

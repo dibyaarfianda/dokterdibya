@@ -169,14 +169,24 @@ describe('walk-in queue', () => {
     });
 
     test('public queue from the cache gives the same walk-in fields', async () => {
-        const staffRes = makeRes();
-        await queue.getQueueToday({ query: {} }, staffRes, jest.fn());
-        const cached = makeRes();
-        await queue.getQueuePublic({ user: { id: 99 } }, cached, jest.fn());
-        mockCache.expiresAt = Date.now() + 60000;
+        // Fresh path: no cache, rows come from the database.
+        mockCache.expiresAt = 0;
+        mockCache.payload = null;
+        const fresh = makeRes();
+        await queue.getQueuePublic({ user: { id: 99 } }, fresh, jest.fn());
+        // Fill the cache (as the staff queue does), then read through it.
+        mockCache.expiresAt = 0;
+        mockCache.payload = null;
+        await queue.getQueueToday({ query: {} }, makeRes(), jest.fn());
+        expect(mockCache.payload).not.toBeNull();
+        expect(mockCache.expiresAt).toBeGreaterThan(Date.now());
+        mockQuery.mockClear();
         const fromCache = makeRes();
         await queue.getQueuePublic({ user: { id: 99 } }, fromCache, jest.fn());
-        expect(fromCache.body.data).toEqual(cached.body.data);
+        expect(mockQuery.mock.calls.some(([sql]) => /FROM sunday_appointments sa/.test(sql))).toBe(false);
+        expect(fromCache.body.data).toEqual(fresh.body.data);
+        expect(fromCache.body.data.slice(2).map(item => [item.is_walk_in, item.patients_ahead]))
+            .toEqual([[true, 2], [true, 3]]);
     });
 
     test('a walk-in own name is shown in full to its patient, others masked', async () => {
