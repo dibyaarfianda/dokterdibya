@@ -12,7 +12,10 @@ const { createPatientNotification } = require('./patient-notifications');
 const realtimeSync = require('../realtime-sync');
 const patientActivityLogger = require('../services/patientActivityLogger');
 const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
-const { createWalkInBooking, WalkInError, WALK_IN_LABEL } = require('../services/WalkInBooking');
+const {
+    createWalkInBooking, WalkInError, WALK_IN_LABEL, WALK_IN_SOURCE, PORTAL_SOURCE,
+    WALK_IN_FORBIDDEN_STATUSES, isWalkIn
+} = require('../services/WalkInBooking');
 const {
     getSessionBreak,
     getDayName,
@@ -101,6 +104,13 @@ function getNextPracticeDates(availableDays, count = 8, cutoffHour = 21) {
     }
 
     return practiceDates;
+}
+
+function isValidDateOnly(value) {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const [y, m, d] = value.split('-').map(Number);
+    const parsed = new Date(Date.UTC(y, m - 1, d));
+    return parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 && parsed.getUTCDate() === d;
 }
 
 // A null session is a walk-in: the base returns 'Walk-in'. 'Unknown' only for a non-null unknown session.
@@ -453,6 +463,7 @@ router.post('/book', verifyPatientToken, async (req, res) => {
             `SELECT id, appointment_date, session, slot_number FROM sunday_appointments 
              WHERE patient_id = ? 
              AND appointment_date >= CURDATE()
+             AND booking_source = '${PORTAL_SOURCE}'
              AND status NOT IN ('cancelled', 'no_show', 'completed')`,
             [req.user.id]
         );
@@ -465,6 +476,18 @@ router.post('/book', verifyPatientToken, async (req, res) => {
             });
         }
         
+        // A walk-in on the chosen date already covers that day for this patient.
+        const [walkInOnDate] = await db.query(
+            `SELECT id FROM sunday_appointments
+             WHERE patient_id = ? AND appointment_date = ? AND booking_source = '${WALK_IN_SOURCE}'
+             AND status NOT IN ('cancelled', 'no_show')
+             LIMIT 1`,
+            [req.user.id, appointment_date]
+        );
+        if (walkInOnDate.length > 0) {
+            return res.status(409).json({ message: 'Anda sudah terdaftar walk-in di Klinik Privat pada tanggal tersebut.' });
+        }
+
         // Validate consultation category
         const validCategories = ['obstetri', 'gyn_repro', 'gyn_special'];
         const category = validCategories.includes(consultation_category) ? consultation_category : 'obstetri';
@@ -569,7 +592,7 @@ router.get('/my-bookings', verifyPatientToken, async (req, res) => {
     try {
         let query = `SELECT id, appointment_date, session, slot_number, chief_complaint,
                             consultation_category, status, notes, created_at,
-                            booking_policy_acknowledged_at, booking_policy_version
+                            booking_policy_acknowledged_at, booking_policy_version, booking_source
                      FROM sunday_appointments
                      WHERE patient_id = ?`;
         const params = [req.user.id];
@@ -590,6 +613,7 @@ router.get('/my-bookings', verifyPatientToken, async (req, res) => {
             const appointmentDate = normalizeAppointmentDate(b.appointment_date);
             return {
                 ...b,
+                is_walk_in: isWalkIn(b),
                 appointment_date: appointmentDate,
                 slot_time: getSlotTimeFromSettings(sessionSettings, b.session, b.slot_number),
                 sessionLabel: getSessionLabelFromSettings(sessionSettings, b.session),
@@ -616,7 +640,7 @@ router.get('/patient', verifyPatientToken, async (req, res) => {
     try {
         const [appointments] = await db.query(
             `SELECT id, appointment_date, session, slot_number, chief_complaint, consultation_category, status, notes,
-                    cancellation_reason, cancelled_by, cancelled_at, created_at
+                    cancellation_reason, cancelled_by, cancelled_at, created_at, booking_source
              FROM sunday_appointments
              WHERE patient_id = ?
              ORDER BY appointment_date DESC, session ASC, slot_number ASC`,
@@ -631,7 +655,11 @@ router.get('/patient', verifyPatientToken, async (req, res) => {
             let startDateTime = null;
             let arrivalTime = null;
             let arrivalTimeFormatted = null;
-            let isPast = new Date(`${dateStr}T00:00:00+07:00`) < new Date();
+            const walkIn = isWalkIn(apt);
+            // A walk-in has no slot: it stays current for the whole day (WIB).
+            let isPast = walkIn
+                ? dateStr < formatDateLocal(new Date())
+                : new Date(`${dateStr}T00:00:00+07:00`) < new Date();
 
             if (slotTime && /^\d{2}:\d{2}$/.test(slotTime)) {
                 const start = new Date(`${dateStr}T${slotTime}:00+07:00`); // Create date in GMT+7
@@ -647,6 +675,7 @@ router.get('/patient', verifyPatientToken, async (req, res) => {
                 
             return {
                 ...apt,
+                is_walk_in: walkIn,
                 appointment_date: dateStr,
                 dateFormatted: formatAppointmentDateId(dateStr, {
                     weekday: 'long',
@@ -1277,6 +1306,10 @@ router.put('/:id/cancel', verifyPatientToken, async (req, res) => {
         }
         
         const appointment = appointments[0];
+
+        if (isWalkIn(appointment)) {
+            return res.status(403).json({ message: 'Booking walk-in hanya dapat dibatalkan oleh klinik.' });
+        }
         
         const cancellationReason = typeof reason === 'string' ? reason.trim() : '';
         if (!cancellationReason || cancellationReason.length < 10) {
@@ -1420,7 +1453,7 @@ router.post('/:id/start-clinic-record', verifyStaffToken, requireOpenSundayClini
  */
 router.get('/list', verifyStaffToken, async (req, res) => {
     try {
-        const { date, status, session } = req.query;
+        const { date, status, session, source, from } = req.query;
         
         let query = `
             SELECT a.*, p.full_name, p.phone, p.email, p.birth_date AS patient_birth_date
@@ -1433,6 +1466,12 @@ router.get('/list', verifyStaffToken, async (req, res) => {
         if (date) {
             query += ' AND a.appointment_date = ?';
             params.push(date);
+        }
+        
+        const walkInOnly = source === WALK_IN_SOURCE;
+        if (walkInOnly) {
+            query += ' AND a.booking_source = ? AND a.appointment_date >= ?';
+            params.push(WALK_IN_SOURCE, isValidDateOnly(from) ? from : formatDateLocal(new Date()));
         }
         
         if (status) {
@@ -1456,7 +1495,9 @@ router.get('/list', verifyStaffToken, async (req, res) => {
             params.push(session);
         }
         
-        query += ' ORDER BY a.appointment_date DESC, a.session ASC, a.slot_number ASC';
+        query += walkInOnly
+            ? ' ORDER BY a.appointment_date ASC, a.id ASC'
+            : ' ORDER BY a.appointment_date DESC, a.session IS NULL, a.session ASC, a.slot_number ASC, a.id ASC';
         
         const [appointments] = await db.query(query, params);
         const sessionSettings = await getSessionSettings();
@@ -1491,6 +1532,7 @@ router.get('/list', verifyStaffToken, async (req, res) => {
 
             return {
                 ...apt,
+                is_walk_in: isWalkIn(apt),
                 is_new_patient: isNewPatient,
                 patientAge,
                 patientBirthDate: birthIso,
@@ -1626,6 +1668,11 @@ router.put('/:id/status', verifyStaffToken, async (req, res) => {
         }
 
         const appointment = appointments[0];
+        const walkInBooking = isWalkIn(appointment);
+
+        if (walkInBooking && WALK_IN_FORBIDDEN_STATUSES.includes(status)) {
+            return res.status(400).json({ message: 'Booking walk-in tidak memerlukan konfirmasi kehadiran.' });
+        }
 
         await db.query(
             `UPDATE sunday_appointments
@@ -1650,18 +1697,21 @@ router.put('/:id/status', verifyStaffToken, async (req, res) => {
             });
 
             // Calculate slot time
-            const slotTime = getSlotTimeFromBookingRow(appointment);
+            // A walk-in has no slot time; name it "Walk-in" instead.
+            const atText = walkInBooking
+                ? `(${WALK_IN_LABEL})`
+                : `pukul ${getSlotTimeFromBookingRow(appointment)}`;
 
             const statusMessages = {
                 'confirmed': {
                     title: 'Janji Temu Dikonfirmasi',
-                    message: `Janji temu Anda pada ${formattedDate} pukul ${slotTime} telah dikonfirmasi. Sampai jumpa di klinik!`,
+                    message: `Janji temu Anda pada ${formattedDate} ${atText} telah dikonfirmasi. Sampai jumpa di klinik!`,
                     icon: 'fa fa-check-circle',
                     icon_color: 'text-success'
                 },
                 'cancelled': {
                     title: 'Janji Temu Dibatalkan',
-                    message: `Janji temu Anda pada ${formattedDate} pukul ${slotTime} telah dibatalkan.${cancellationReasonToSave ? ' Alasan: ' + cancellationReasonToSave : ''}`,
+                    message: `Janji temu Anda pada ${formattedDate} ${atText} telah dibatalkan.${cancellationReasonToSave ? ' Alasan: ' + cancellationReasonToSave : ''}`,
                     icon: 'fa fa-times-circle',
                     icon_color: 'text-danger'
                 },
@@ -1673,7 +1723,7 @@ router.put('/:id/status', verifyStaffToken, async (req, res) => {
                 },
                 'no_show': {
                     title: 'Tidak Hadir',
-                    message: `Anda tidak hadir pada janji temu ${formattedDate} pukul ${slotTime}. Silakan booking ulang jika masih membutuhkan konsultasi.`,
+                    message: `Anda tidak hadir pada janji temu ${formattedDate} ${atText}. Silakan booking ulang jika masih membutuhkan konsultasi.`,
                     icon: 'fa fa-user-times',
                     icon_color: 'text-warning'
                 }
