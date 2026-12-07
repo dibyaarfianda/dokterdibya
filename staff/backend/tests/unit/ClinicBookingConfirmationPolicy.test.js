@@ -306,6 +306,8 @@ describe('private clinic booking confirmation policy', () => {
     test.each(['09.00', '14.00'])('staff can manually confirm a system expiry from the %s WIB policy', async (deadline) => {
         db.query.mockImplementation(async (sql) => {
             if (sql.includes('FROM booking_settings')) return [SESSION_ROWS];
+            // Re-activation guard: no other active booking of this patient on that date.
+            if (sql.includes('FROM sunday_appointments') && sql.includes('id <> ?')) return [[]];
             if (sql.includes('FROM sunday_appointments')) return [[{
                 id: 501, patient_id: 'PATIENT-1', session: 2, slot_number: 1,
                 status: 'cancelled', cancelled_by: 'system',
