@@ -12,6 +12,7 @@ const { createPatientNotification } = require('./patient-notifications');
 const realtimeSync = require('../realtime-sync');
 const patientActivityLogger = require('../services/patientActivityLogger');
 const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
+const { createWalkInBooking, WalkInError, WALK_IN_LABEL } = require('../services/WalkInBooking');
 const {
     getSessionBreak,
     getDayName,
@@ -795,6 +796,77 @@ router.post('/:id/trigger-confirmation-popup', verifyStaffToken, async (req, res
     } catch (error) {
         console.error('Error triggering confirmation popup:', error);
         res.status(500).json({ success: false, message: 'Terjadi kesalahan' });
+    }
+});
+
+/**
+ * POST /api/sunday-appointments/walk-in (STAFF ONLY)
+ * Create a confirmed walk-in booking (no session, no slot) for a patient who came without booking.
+ */
+router.post('/walk-in', verifyStaffToken, async (req, res) => {
+    let guard = null;
+    const releaseGuard = () => {
+        if (!guard) return;
+        const current = guard;
+        guard = null;
+        Promise.resolve(current.release()).catch(() => {});
+    };
+    try {
+        if (req.user && req.user.user_type === 'patient') {
+            return res.status(403).json({ success: false, message: 'Akses hanya untuk staff' });
+        }
+
+        const body = req.body || {};
+        const patientId = body.patient_id === undefined || body.patient_id === null
+            ? '' : String(body.patient_id).trim();
+        if (!patientId) {
+            return res.status(400).json({ success: false, message: 'patient_id wajib diisi' });
+        }
+        const today = formatDateLocal(new Date());
+        const appointmentDate = body.appointment_date || today;
+
+        // A closed accounting date throws an AppError with status 409 (answered in the catch below).
+        guard = await acquireSundayClinicAccountingDateGuard(db, { clinicDate: appointmentDate });
+
+        const appointment = await createWalkInBooking(db, {
+            patientId,
+            appointmentDate,
+            category: body.consultation_category,
+            chiefComplaint: body.chief_complaint,
+            staffId: String(req.user.id),
+            today
+        });
+        releaseGuard();
+
+        try {
+            realtimeSync.broadcastNewBooking({
+                id: appointment.id,
+                patient_name: appointment.patient_name,
+                session: null,
+                session_label: WALK_IN_LABEL,
+                slot_number: null,
+                status: 'confirmed',
+                is_walk_in: true,
+                _event: 'walk_in_created'
+            });
+        } catch (rtErr) {
+            console.error('Realtime broadcast error:', rtErr.message);
+        }
+
+        return res.status(201).json({
+            success: true,
+            appointment: { ...appointment, is_walk_in: true, sessionLabel: WALK_IN_LABEL }
+        });
+    } catch (error) {
+        releaseGuard();
+        if (error instanceof WalkInError) {
+            return res.status(error.status).json({ success: false, code: error.code, message: error.message });
+        }
+        if (error && error.statusCode && error.statusCode < 500) {
+            return res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
+        }
+        console.error('Error creating walk-in booking:', error);
+        return res.status(500).json({ success: false, message: 'Terjadi kesalahan' });
     }
 });
 
