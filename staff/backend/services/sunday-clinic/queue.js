@@ -17,6 +17,7 @@ const {
     queueTodayCache
 } = require('./shared');
 const { getSessionSettingsVersion, getSessionBreak, getCachedSessionSettings } = require('../booking-session-settings');
+const { isWalkIn } = require('../WalkInBooking');
 
 /**
  * The cached payload stores slot_time already computed from booking_settings,
@@ -72,6 +73,23 @@ function isQueueClosedStatus(status) {
     return status === 'selesai_periksa' || status === 'lunas' || status === 'selesai';
 }
 
+/**
+ * Patients ahead of each walk-in: every unfinished slotted patient of the day
+ * plus the unfinished walk-ins with a lower id. Slotted patients never count
+ * walk-ins. Returns a Map of appointment id -> patients ahead (walk-ins only).
+ */
+function walkInPatientsAhead(rows) {
+    const open = (row) => !isQueueClosedStatus(computeQueueStatus(row));
+    const slottedOpen = rows.filter((row) => !isWalkIn(row) && open(row)).length;
+    const walkIns = rows.filter((row) => isWalkIn(row));
+    const result = new Map();
+    for (const row of walkIns) {
+        const lowerOpen = walkIns.filter((other) => Number(other.id) < Number(row.id) && open(other)).length;
+        result.set(row.id, slottedOpen + lowerOpen);
+    }
+    return result;
+}
+
 async function loadTodayQueueForReminderChecks() {
     const { dateStr: todayStr, startDateTime: todayStart, endDateTime: tomorrowStart } = getGmt7DayWindow();
     const [rows] = await db.query(
@@ -80,6 +98,7 @@ async function loadTodayQueueForReminderChecks() {
             sa.appointment_date,
             sa.session,
             sa.slot_number,
+            sa.booking_source,
             COALESCE(scr1.queue_status, scr2.queue_status) as queue_status
          FROM sunday_appointments sa
          LEFT JOIN sunday_clinic_records scr1
@@ -103,13 +122,15 @@ async function loadTodayQueueForReminderChecks() {
                         )
          WHERE sa.appointment_date = ?
            AND sa.status IN ('pending_confirmation', 'confirmed', 'completed')
-         ORDER BY sa.session ASC, sa.slot_number ASC`,
+         ORDER BY sa.session IS NULL, sa.session ASC, sa.slot_number ASC, sa.id ASC`,
         [todayStart, tomorrowStart, todayStr]
     );
 
+    // Walk-ins have no session or slot: they get no queue-near reminder and
+    // must not form a "session 0" group.
     return {
         dateStr: todayStr,
-        queue: rows.map((row) => ({
+        queue: rows.filter((row) => !isWalkIn(row)).map((row) => ({
             patient_id: row.patient_id,
             appointment_date: row.appointment_date,
             session: Number(row.session),
@@ -264,6 +285,7 @@ async function getQueueToday(req, res, next) {
                 sa.appointment_date,
                 sa.session,
                 sa.slot_number,
+                sa.booking_source,
                 sa.chief_complaint,
                 sa.consultation_category,
                 sa.status,
@@ -295,7 +317,7 @@ async function getQueueToday(req, res, next) {
                                 )
              WHERE sa.appointment_date = ?
                AND sa.status IN ('pending_confirmation', 'confirmed', 'completed')
-             ORDER BY sa.session ASC, sa.slot_number ASC`,
+             ORDER BY sa.session IS NULL, sa.session ASC, sa.slot_number ASC, sa.id ASC`,
                         [todayStart, tomorrowStart, todayStr]
         );
 
@@ -340,6 +362,7 @@ async function getQueueToday(req, res, next) {
 
         // Enrich with session labels and slot times from Pengaturan Booking
         const sessionSettings = await getSessionSettings();
+        const aheadByWalkIn = walkInPatientsAhead(appointments);
         const enriched = appointments.map(apt => ({
             id: apt.id,
             patient_id: apt.patient_id,
@@ -350,6 +373,8 @@ async function getQueueToday(req, res, next) {
             session_label: getSessionLabel(sessionSettings, apt.session),
             slot_number: apt.slot_number,
             slot_time: getSlotTime(sessionSettings, apt.session, apt.slot_number),
+            is_walk_in: isWalkIn(apt),
+            ...(isWalkIn(apt) ? { patients_ahead: aheadByWalkIn.get(apt.id) } : {}),
             chief_complaint: apt.chief_complaint,
             consultation_category: apt.consultation_category,
             status: apt.status,
@@ -399,7 +424,7 @@ async function getQueueSettings(req, res, next) {
         const { dateStr } = getGmt7DayWindow();
         const day = new Date(dateStr + 'T00:00:00Z').getUTCDay();
         const settings = await getSessionSettings();
-        const [bookedSessions] = await db.query("SELECT DISTINCT session FROM sunday_appointments WHERE appointment_date = ? AND status IN ('pending_confirmation', 'confirmed', 'completed')", [dateStr]);
+        const [bookedSessions] = await db.query("SELECT DISTINCT session FROM sunday_appointments WHERE appointment_date = ? AND session IS NOT NULL AND status IN ('pending_confirmation', 'confirmed', 'completed')", [dateStr]);
         const booked = new Set(bookedSessions.map(row => Number(row.session)));
         const breaks = (getCachedSessionSettings() || settings).filter(setting =>
             (setting.isActive && Number(setting.dayOfWeek) === day) || booked.has(Number(setting.session)))
@@ -517,7 +542,8 @@ async function getPatientQueue(req, res, next, staffPreview) {
                 slot_time: apt.slot_time,
                 masked_name: publicQueueName(apt, viewerPatientId),
                 queue_status: computeQueueStatus(apt),
-                appointment_date: todayStr
+                appointment_date: todayStr,
+                ...(apt.is_walk_in ? { is_walk_in: true, patients_ahead: apt.patients_ahead } : {})
             }));
             return res.json({ success: true, date: todayStr, count: publicData.length, my_booking: activeBooking, data: publicData });
         }
@@ -525,8 +551,10 @@ async function getPatientQueue(req, res, next, staffPreview) {
         // Fetch fresh data when cache is empty
         const [rows] = await db.query(
             `SELECT
+                sa.id,
                 sa.session,
                 sa.slot_number,
+                sa.booking_source,
                 sa.patient_id,
                 sa.patient_name,
                 sa.status,
@@ -550,11 +578,12 @@ async function getPatientQueue(req, res, next, staffPreview) {
                 )
              WHERE sa.appointment_date = ?
                AND sa.status IN ('pending', 'pending_confirmation', 'confirmed', 'completed')
-             ORDER BY sa.session ASC, sa.slot_number ASC`,
+             ORDER BY sa.session IS NULL, sa.session ASC, sa.slot_number ASC, sa.id ASC`,
             [todayStart, tomorrowStart, todayStr]
         );
 
         const sessionSettings = await getSessionSettings();
+        const aheadByWalkIn = walkInPatientsAhead(rows);
         const publicData = rows.map((apt, index) => ({
             queue_position: index + 1,
             session: apt.session,
@@ -563,7 +592,8 @@ async function getPatientQueue(req, res, next, staffPreview) {
             slot_time: getSlotTime(sessionSettings, apt.session, apt.slot_number),
             masked_name: publicQueueName(apt, viewerPatientId),
             queue_status: computeQueueStatus(apt),
-            appointment_date: todayStr
+            appointment_date: todayStr,
+            ...(isWalkIn(apt) ? { is_walk_in: true, patients_ahead: aheadByWalkIn.get(apt.id) } : {})
         }));
 
         res.json({ success: true, date: todayStr, count: publicData.length, my_booking: activeBooking, data: publicData });
@@ -580,6 +610,7 @@ function setupSocketHandlers() {
 
 module.exports = {
     updateQueueStatus,
+    processQueueReminderNotifications,
     getQueueToday,
     getQueueSettings,
     putQueueSettings,
