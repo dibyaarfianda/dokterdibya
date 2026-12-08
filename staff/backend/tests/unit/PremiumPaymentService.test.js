@@ -460,6 +460,17 @@ describe('handleGatewayCallback', () => {
         expect(ctx.fake.state.events.map(e => e.event_type)).toEqual(expect.arrayContaining(['callback_received', 'paid']));
     });
 
+    test('records which signature version the route matched on the callback_received event', async () => {
+        const ctx = setup();
+        const body = await orderWithCallback(ctx, { resultCode: '01' });
+        await ctx.service.handleGatewayCallback(body, { signatureVersion: 2 });
+        await ctx.service.handleGatewayCallback(body);
+
+        const received = ctx.fake.state.events.filter(e => e.event_type === 'callback_received');
+        expect(received[0].detail).toEqual({ resultCode: '01', amount: '99000', reference: 'DS-REF-1', signatureVersion: 2 });
+        expect(received[1].detail).toEqual({ resultCode: '01', amount: '99000', reference: 'DS-REF-1', signatureVersion: null });
+    });
+
     test('ignores the callback amount when it differs from the order and never asks Duitku', async () => {
         const ctx = setup();
         const body = await orderWithCallback(ctx, { amount: '10000' });

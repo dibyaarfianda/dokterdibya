@@ -1678,6 +1678,7 @@ Use the `gudang-farmasi` path for receipts; a depot path shows only that depot. 
 - **Testing keys:** Get Payment Method on `passport.duitku.com` → `00` = key OK; `404 Merchant not found` = sandbox merchant code (DS37782) on production. Merchant code and API key are checked as a pair.
 - **Never ask the user for a screenshot of `.env`** (one leaked the Anthropic and Telegram keys on 4 Dec; user chose not to rotate them).
 - **Still open:** Boss's first small real payment test (order, live ledger row, mark-paid, closing line, refund); the "255K" home price format needs Duitku's OK first.
+- **Signature V2:** see §57 (env `DUITKU_SIGNATURE_VERSION`, `DUITKU_CALLBACK_ACCEPT_V1`).
 
 ### 53. Isi Saldo Bebas (Free-Amount Saldo Top-Up, 5 December 2026)
 
@@ -1732,3 +1733,15 @@ Spec: `docs/superpowers/specs/2026-12-07-walk-in-booking-design.md`. Plan: `docs
 - **Migrations (run before the code, as root):** `20261207_walk_in_bookings.sql`, then `20261207_walk_in_archive_procedure.sql` (the archive procedure carries the two new columns). **Before rolling code back past this change**, cancel or delete rows with `booking_source='walk_in'` (older code assumes non-null session/slot).
 - **Lesson:** per-task reviews passed, but only the full unit suite compared with the base commit showed three broken older suites (size budgets, fetch counts, a mock answering a new query). Always run the full suite on base and head before deploying.
 - **Versions:** staff `v529`, patient `20261207walkin2`.
+
+### 57. Duitku Signature V2 (8 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-08-duitku-signature-v2-design.md`. Code: `staff/backend/utils/duitku-payment.js`.
+
+- **Formulas (docs.duitku.com/api/id, read 2026-12-08):** inquiry V2 = merchantCode + merchantOrderId + paymentAmount + email + paymentMethod, sent with `signatureVersion: '2'` (string); callback V2 = merchantCode + amount + merchantOrderId + reference + paymentCode + resultCode + publisherOrderId. Check Transaction and Get Payment Method have one formula (unchanged). All lowercase-hex HMAC-SHA256 with the API key, no separators. The callback is signed with the version of its own request and carries no version field.
+- **Env switches (no deploy, `pm2 reload ... --update-env`):** `DUITKU_SIGNATURE_VERSION=2` sends V2 (anything else = V1, payload byte-identical to before). The verifier `callbackSignatureVersion(body)` (0/1/2) always accepts V2 and accepts V1 unless `DUITKU_CALLBACK_ACCEPT_V1=false`, which only works while sending V2.
+- **Strict V2 rule:** `reference` non-empty and `resultCode` exactly two digits, or the callback is not V2. Without it, emptied V2 fields make the V2 text equal the V1 text, and a character shifted across the paymentCode/resultCode boundary of a success callback fakes a failure.
+- **Why turn V1 off later:** V1 does not sign `resultCode`, and a `resultCode != '00'` callback marks a pending order failed without Check Transaction. The gap closes only when `DUITKU_CALLBACK_ACCEPT_V1=false`. Paid status always goes through Check Transaction.
+- **Logs:** route logs `Callback signature accepted {orderRef, signatureVersion}`; rejects log `has*` booleans for the four V2 fields (never values). The `callback_received` event stores `signatureVersion`.
+- **Sandbox probe:** `node staff/backend/scripts/duitku-sandbox-signature-probe.js <root-only env file> listen --port N` / `inquiry --version 1|2|2num [--wrong-sig] --method <code> --amount <int> [--email x]`. Refuses anything but a `DS…` merchant on `https://sandbox.duitku.com`, never loads the app `.env`. Boss pays in the simulator; Claude never does.
+- **Rollout:** deployed with env unset (V1 out, V1+V2 in). Next: sandbox proof → `DUITKU_SIGNATURE_VERSION=2` + one small real payment → after ≥72 h with no pending pre-flip orders and 48 h of no V1 callbacks, `DUITKU_CALLBACK_ACCEPT_V1=false`. Rollback = remove the env var and reload.

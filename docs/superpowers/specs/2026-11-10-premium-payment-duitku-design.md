@@ -30,7 +30,7 @@ On 18 Nov 2026 Boss chose "bayar estimasi kunjungan di muka" as the product sold
 ## Duitku facts used (docs.duitku.com/api/en, read 10 Nov 2026)
 
 - Sandbox `https://sandbox.duitku.com/webapi/api/merchant/`, live `https://passport.duitku.com/webapi/api/merchant/`.
-- Inquiry signature `HMAC_SHA256(merchantCode + merchantOrderId + paymentAmount, apiKey)`, check signature `HMAC_SHA256(merchantCode + merchantOrderId, apiKey)`, hex lowercase.
+- (Signature V1. Superseded by V2 on 2026-12-08, see `2026-12-08-duitku-signature-v2-design.md`.) Inquiry signature `HMAC_SHA256(merchantCode + merchantOrderId + paymentAmount, apiKey)`, check signature `HMAC_SHA256(merchantCode + merchantOrderId, apiKey)`, hex lowercase.
 - Method codes: QRIS `NQ`, VA BNI `I1`, BRI `BR`, Mandiri `M2`, BCA `BC`. Minimum Rp10.000, `customerVaName` max 20.
 - Fees (needs confirmation with Duitku): QRIS 0,7%, VA Rp3.000 (BNI/BRI), Rp4.000 (Mandiri), Rp5.000 (BCA). BI policy of 0% QRIS MDR up to Rp100.000 from 1 Oct 2026 is not yet confirmed on Duitku's pricing.
 

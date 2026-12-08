@@ -303,16 +303,20 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
     /**
      * Handle a callback whose signature was already verified by the route.
      * Throws when Duitku should retry (status not confirmed yet, or a temporary failure).
+     * @param {Object} body - the callback fields
+     * @param {Object} [meta]
+     * @param {number} [meta.signatureVersion] - signature version the route matched (1 or 2), kept in the audit event
      * @returns {Promise<{handled: boolean, action: string}>}
      */
-    async function handleGatewayCallback(body) {
+    async function handleGatewayCallback(body, meta = {}) {
         const orderRef = String(body.merchantOrderId || '');
         const [orders] = await db.query('SELECT * FROM payment_orders WHERE order_ref = ? LIMIT 1', [orderRef]);
         const order = orders[0];
         await recordEvent(orderRef, order && order.patient_id, 'callback_received', {
             resultCode: body.resultCode,
             amount: body.amount,
-            reference: body.reference
+            reference: body.reference,
+            signatureVersion: (meta && meta.signatureVersion) || null
         });
 
         if (!order) return { handled: false, action: 'unknown_order' };

@@ -19,6 +19,8 @@ function loadClient(env = {}) {
     delete process.env.DUITKU_PRODUCTION;
     delete process.env.DUITKU_CALLBACK_URL;
     delete process.env.DUITKU_RETURN_URL;
+    delete process.env.DUITKU_SIGNATURE_VERSION;
+    delete process.env.DUITKU_CALLBACK_ACCEPT_V1;
     Object.assign(process.env, env);
     const axios = require('axios');
     axios.post.mockReset();
@@ -49,6 +51,24 @@ describe('Duitku signatures', () => {
     test('check signature signs merchantCode + merchantOrderId', () => {
         const { client } = loadClient();
         expect(client.signCheck('ORDER-1')).toBe(hmac(`${MERCHANT}ORDER-1`));
+    });
+
+    test('V2 inquiry signature adds email + paymentMethod after the V1 fields', () => {
+        const { client } = loadClient();
+        expect(client.signInquiryV2('ORDER-1', 99000, 'pasien@example.com', 'I1'))
+            .toBe(hmac(`${MERCHANT}ORDER-199000pasien@example.comI1`));
+    });
+
+    test('V2 callback signature adds reference + paymentCode + resultCode + publisherOrderId after the V1 fields', () => {
+        const { client } = loadClient();
+        expect(client.signCallbackV2({ amount: '99000', merchantOrderId: 'ORDER-1', reference: 'DS1', paymentCode: 'I1', resultCode: '00', publisherOrderId: 'PUB1' }))
+            .toBe(hmac(`${MERCHANT}99000ORDER-1DS1I100PUB1`));
+    });
+
+    test('the V1 and V2 signers do not depend on DUITKU_SIGNATURE_VERSION', () => {
+        const { client } = loadClient({ DUITKU_SIGNATURE_VERSION: '2' });
+        expect(client.signInquiry('ORDER-1', 99000)).toBe(hmac(`${MERCHANT}ORDER-199000`));
+        expect(client.signCallback('99000', 'ORDER-1')).toBe(hmac(`${MERCHANT}99000ORDER-1`));
     });
 });
 
@@ -89,6 +109,130 @@ describe('verifyCallbackSignature', () => {
     });
 });
 
+describe('callbackSignatureVersion', () => {
+    const V2_ONLY = { DUITKU_SIGNATURE_VERSION: '2', DUITKU_CALLBACK_ACCEPT_V1: 'false' };
+    const FIELDS = { merchantCode: MERCHANT, amount: '99000', merchantOrderId: 'ORDER-1', reference: 'DS1', paymentCode: 'I1', resultCode: '01', publisherOrderId: 'PUB1' };
+
+    function v1Body(overrides = {}) {
+        const body = { ...FIELDS, ...overrides };
+        return { ...body, signature: hmac(`${MERCHANT}${body.amount}${body.merchantOrderId}`) };
+    }
+
+    function v2Body(overrides = {}) {
+        const body = { ...FIELDS, ...overrides };
+        const text = `${MERCHANT}${body.amount}${body.merchantOrderId}${body.reference || ''}${body.paymentCode || ''}${body.resultCode || ''}${body.publisherOrderId || ''}`;
+        return { ...body, signature: hmac(text) };
+    }
+
+    test('a V2-signed callback is version 2, also while V1 is still accepted', () => {
+        expect(loadClient().client.callbackSignatureVersion(v2Body())).toBe(2);
+        expect(loadClient(V2_ONLY).client.callbackSignatureVersion(v2Body())).toBe(2);
+        expect(loadClient(V2_ONLY).client.verifyCallbackSignature(v2Body())).toBe(true);
+    });
+
+    test('a V1-signed callback is version 1 by default and while we send V2 during the transition', () => {
+        expect(loadClient().client.callbackSignatureVersion(v1Body())).toBe(1);
+        expect(loadClient({ DUITKU_SIGNATURE_VERSION: '2' }).client.callbackSignatureVersion(v1Body())).toBe(1);
+        expect(loadClient({ DUITKU_SIGNATURE_VERSION: '2', DUITKU_CALLBACK_ACCEPT_V1: 'true' }).client.callbackSignatureVersion(v1Body())).toBe(1);
+    });
+
+    test('a V1-signed callback is refused once V1 is switched off', () => {
+        const { client } = loadClient(V2_ONLY);
+        expect(client.callbackSignatureVersion(v1Body())).toBe(0);
+        expect(client.verifyCallbackSignature(v1Body())).toBe(false);
+    });
+
+    test('V1 cannot be switched off while we still send V1 requests', () => {
+        expect(loadClient({ DUITKU_CALLBACK_ACCEPT_V1: 'false' }).client.callbackSignatureVersion(v1Body())).toBe(1);
+        expect(loadClient({ DUITKU_SIGNATURE_VERSION: '1', DUITKU_CALLBACK_ACCEPT_V1: 'false' }).client.callbackSignatureVersion(v1Body())).toBe(1);
+    });
+
+    test.each([
+        ['amount', '1000'],
+        ['merchantOrderId', 'ORDER-2'],
+        ['reference', 'DS2'],
+        ['paymentCode', 'BR'],
+        ['resultCode', '00'],
+        ['publisherOrderId', 'PUB2']
+    ])('a V2 callback whose %s was changed after signing is refused', (field, value) => {
+        const { client } = loadClient(V2_ONLY);
+        expect(client.callbackSignatureVersion({ ...v2Body(), [field]: value })).toBe(0);
+    });
+
+    test('a changed resultCode still passes as version 1 only while V1 is accepted (V1 does not sign it)', () => {
+        const { client } = loadClient();
+        expect(client.callbackSignatureVersion({ ...v1Body(), resultCode: '00' })).toBe(1);
+        expect(client.callbackSignatureVersion({ ...v2Body(), resultCode: '00' })).toBe(0);
+    });
+
+    test('a V1 signature with the V2 fields emptied does not pass as V2', () => {
+        const { client } = loadClient(V2_ONLY);
+        const emptied = { reference: '', paymentCode: '', resultCode: '', publisherOrderId: '' };
+        expect(client.callbackSignatureVersion(v1Body(emptied))).toBe(0);
+        const body = v1Body();
+        delete body.reference; delete body.paymentCode; delete body.resultCode; delete body.publisherOrderId;
+        expect(client.callbackSignatureVersion(body)).toBe(0);
+    });
+
+    test.each([
+        ['empty reference', { reference: '' }],
+        ['empty resultCode', { resultCode: '' }],
+        ['missing reference', { reference: undefined }],
+        ['missing resultCode', { resultCode: undefined }]
+    ])('a correctly V2-signed callback with %s is refused', (_name, overrides) => {
+        const { client } = loadClient(V2_ONLY);
+        expect(client.callbackSignatureVersion(v2Body(overrides))).toBe(0);
+    });
+
+    test.each([
+        ['into paymentCode', { paymentCode: 'I10', resultCode: '0' }],
+        ['into publisherOrderId', { resultCode: '0', publisherOrderId: '0PUB1' }],
+        ['from paymentCode', { paymentCode: 'I', resultCode: '100' }]
+    ])('a genuine success callback with a character shifted %s is refused', (_name, shifted) => {
+        const { client } = loadClient(V2_ONLY);
+        const genuine = v2Body({ resultCode: '00' });
+        expect(client.callbackSignatureVersion(genuine)).toBe(2);
+        expect(client.callbackSignatureVersion({ ...genuine, ...shifted })).toBe(0);
+    });
+
+    test('paymentCode and publisherOrderId may be absent or empty: they sign as empty strings', () => {
+        const { client } = loadClient(V2_ONLY);
+        const noPublisher = v2Body({ publisherOrderId: undefined });
+        delete noPublisher.publisherOrderId;
+        expect(client.callbackSignatureVersion(noPublisher)).toBe(2);
+        expect(client.callbackSignatureVersion(v2Body({ paymentCode: '', publisherOrderId: '' }))).toBe(2);
+    });
+
+    test.each([
+        ['paymentCode array', { paymentCode: ['I1'] }],
+        ['publisherOrderId array', { publisherOrderId: ['PUB1'] }],
+        ['reference array', { reference: ['DS1'] }],
+        ['resultCode number', { resultCode: 1 }]
+    ])('%s is refused as V2 without throwing', (_name, overrides) => {
+        const { client } = loadClient(V2_ONLY);
+        const body = { ...v2Body(), ...overrides };
+        expect(() => client.callbackSignatureVersion(body)).not.toThrow();
+        expect(client.callbackSignatureVersion(body)).toBe(0);
+    });
+
+    test('a non-string paymentCode only blocks V2: the V1 signature still decides while V1 is accepted', () => {
+        const { client } = loadClient();
+        expect(client.callbackSignatureVersion({ ...v1Body(), paymentCode: ['I1'] })).toBe(1);
+    });
+
+    test('keeps the old guards: other merchant, missing fields, no credentials, upper-case signature', () => {
+        const { client } = loadClient();
+        expect(client.callbackSignatureVersion(undefined)).toBe(0);
+        expect(client.callbackSignatureVersion({})).toBe(0);
+        expect(client.callbackSignatureVersion({ ...v2Body(), merchantCode: 'OTHER' })).toBe(0);
+        expect(client.callbackSignatureVersion({ ...v2Body(), amount: { a: 1 } })).toBe(0);
+        expect(client.callbackSignatureVersion({ ...v2Body(), signature: ['x'] })).toBe(0);
+        const upper = v2Body();
+        expect(client.callbackSignatureVersion({ ...upper, signature: ` ${upper.signature.toUpperCase()} ` })).toBe(2);
+        expect(loadClient({ DUITKU_API_KEY: '' }).client.callbackSignatureVersion(v2Body())).toBe(0);
+    });
+});
+
 describe('createTransaction', () => {
     test('posts the signed inquiry to the sandbox by default and maps the response', async () => {
         const { client, axios } = loadClient();
@@ -111,6 +255,52 @@ describe('createTransaction', () => {
         expect(payload.customerVaName.length).toBeLessThanOrEqual(20);
         expect(result).toMatchObject({ reference: 'DS123', qrString: '000201...', paymentUrl: 'https://pay' });
         expect(result.vaNumber).toBeNull();
+    });
+
+    test('signature V1 is the default: the payload has no signatureVersion and keeps its exact shape', async () => {
+        const { client, axios } = loadClient();
+        axios.post.mockResolvedValue({ data: { statusCode: '00', reference: 'R', qrString: 'q', amount: '99000' } });
+        await client.createTransaction({ ...BASE_ORDER, phone: '0811' });
+
+        const payload = axios.post.mock.calls[0][1];
+        expect(payload).not.toHaveProperty('signatureVersion');
+        expect(Object.keys(payload)).toEqual(['merchantCode', 'paymentAmount', 'paymentMethod', 'merchantOrderId', 'productDetails',
+            'email', 'customerVaName', 'callbackUrl', 'returnUrl', 'signature', 'phoneNumber', 'expiryPeriod']);
+        expect(payload.signature).toBe(hmac(`${MERCHANT}${BASE_ORDER.orderRef}99000`));
+    });
+
+    test.each(['1', '02', 'v2', ' 2', ''])('DUITKU_SIGNATURE_VERSION=%p falls back to V1', async version => {
+        const { client, axios } = loadClient({ DUITKU_SIGNATURE_VERSION: version });
+        axios.post.mockResolvedValue({ data: { statusCode: '00', reference: 'R', qrString: 'q', amount: '99000' } });
+        await client.createTransaction(BASE_ORDER);
+
+        const payload = axios.post.mock.calls[0][1];
+        expect(payload).not.toHaveProperty('signatureVersion');
+        expect(payload.signature).toBe(hmac(`${MERCHANT}${BASE_ORDER.orderRef}99000`));
+    });
+
+    test('DUITKU_SIGNATURE_VERSION=2 sends signatureVersion "2" and signs the email and paymentMethod of the payload', async () => {
+        const { client, axios } = loadClient({ DUITKU_SIGNATURE_VERSION: '2' });
+        axios.post.mockResolvedValue({ data: { statusCode: '00', reference: 'R', vaNumber: '8888', amount: '99000' } });
+        await client.createTransaction({ ...BASE_ORDER, methodCode: 'I1' });
+
+        const payload = axios.post.mock.calls[0][1];
+        expect(payload.signatureVersion).toBe('2');
+        expect(payload.signature).toBe(hmac(`${MERCHANT}${payload.merchantOrderId}${payload.paymentAmount}${payload.email}${payload.paymentMethod}`));
+        expect(payload.signature).toBe(hmac(`${MERCHANT}${BASE_ORDER.orderRef}99000pasien@example.comI1`));
+        expect(payload.signature).not.toBe(hmac(`${MERCHANT}${BASE_ORDER.orderRef}99000`));
+        const logger = require('../../utils/logger');
+        expect(logger.info).toHaveBeenCalledWith('[Duitku] Creating transaction', expect.objectContaining({ signatureVersion: 2 }));
+    });
+
+    test.each([
+        ['empty', ''],
+        ['missing', undefined],
+        ['null', null]
+    ])('signature V2 refuses an %s email before calling Duitku', async (_name, email) => {
+        const { client, axios } = loadClient({ DUITKU_SIGNATURE_VERSION: '2' });
+        await expect(client.createTransaction({ ...BASE_ORDER, email })).rejects.toThrow(/email/i);
+        expect(axios.post).not.toHaveBeenCalled();
     });
 
     test('returns patients to the sisiwanita.id portal by default, or to the page the caller asks for', async () => {

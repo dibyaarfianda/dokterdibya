@@ -3,10 +3,17 @@
  *
  * Used for premium patient packages and for the optional prepayment of the estimated cost of a
  * Klinik Privat visit (CheckupPrepayService). Clinic bills themselves stay on Xendit
- * (see xendit-payment.js). Written against docs.duitku.com/api/en (Apr 2026):
- *   - inquiry signature    = HMAC_SHA256(merchantCode + merchantOrderId + paymentAmount, apiKey)
- *   - callback signature   = HMAC_SHA256(merchantCode + amount + merchantOrderId, apiKey)
- *   - check signature      = HMAC_SHA256(merchantCode + merchantOrderId, apiKey)
+ * (see xendit-payment.js). Written against docs.duitku.com/api/en (Apr 2026; signature V2 added
+ * Dec 2026). Every signature is lowercase hex HMAC_SHA256(text, apiKey), fields joined without a
+ * separator:
+ *   - inquiry signature V1  = merchantCode + merchantOrderId + paymentAmount
+ *   - inquiry signature V2  = V1 text + email + paymentMethod (request carries signatureVersion: '2')
+ *   - callback signature V1 = merchantCode + amount + merchantOrderId
+ *   - callback signature V2 = V1 text + reference + paymentCode + resultCode + publisherOrderId
+ *   - check signature       = merchantCode + merchantOrderId (one version only)
+ * DUITKU_SIGNATURE_VERSION=2 makes new requests use V2 (anything else: V1). Duitku signs a callback
+ * with the version of its request and does not say which one, so callbacks are checked against V2
+ * first and then V1. V1 callbacks are refused only when we send V2 and DUITKU_CALLBACK_ACCEPT_V1=false.
  * Check Transaction must not be called repeatedly (Duitku blocks the caller for
  * about an hour), so callers have to throttle it.
  */
@@ -64,10 +71,14 @@ function enabledPaymentMethods() {
 function readConfig() {
     const isProduction = process.env.DUITKU_PRODUCTION === 'true';
     const host = isProduction ? 'https://passport.duitku.com' : 'https://sandbox.duitku.com';
+    const signatureVersion = process.env.DUITKU_SIGNATURE_VERSION === '2' ? 2 : 1;
     return {
         merchantCode: String(process.env.DUITKU_MERCHANT_CODE || '').trim(),
         apiKey: String(process.env.DUITKU_API_KEY || '').trim(),
         isProduction,
+        signatureVersion,
+        // V1 callbacks cannot be switched off while we still send V1 requests (no self lock-out).
+        acceptV1Callbacks: signatureVersion !== 2 || process.env.DUITKU_CALLBACK_ACCEPT_V1 !== 'false',
         inquiryUrl: `${host}/webapi/api/merchant/v2/inquiry`,
         statusUrl: `${host}/webapi/api/merchant/transactionStatus`,
         paymentMethodUrl: `${host}/webapi/api/merchant/paymentmethod/getpaymentmethod`,
@@ -95,9 +106,40 @@ function signInquiry(merchantOrderId, paymentAmount) {
     return hmacHex(`${merchantCode}${merchantOrderId}${paymentAmount}`, apiKey);
 }
 
+/**
+ * Signature V2 of a Request Transaction (the request must also carry signatureVersion: '2').
+ * email and paymentMethod must be exactly the values sent in the request body.
+ * @param {string} merchantOrderId
+ * @param {number} paymentAmount
+ * @param {string} email
+ * @param {string} paymentMethod - Duitku paymentMethod code
+ * @returns {string}
+ */
+function signInquiryV2(merchantOrderId, paymentAmount, email, paymentMethod) {
+    const { merchantCode, apiKey } = readConfig();
+    return hmacHex(`${merchantCode}${merchantOrderId}${paymentAmount}${email}${paymentMethod}`, apiKey);
+}
+
 function signCallback(amount, merchantOrderId) {
     const { merchantCode, apiKey } = readConfig();
     return hmacHex(`${merchantCode}${amount}${merchantOrderId}`, apiKey);
+}
+
+/**
+ * Signature V2 of a callback: the V1 fields plus reference, paymentCode, resultCode and
+ * publisherOrderId, so the payment result itself is signed.
+ * @param {Object} fields
+ * @param {string} fields.amount
+ * @param {string} fields.merchantOrderId
+ * @param {string} fields.reference
+ * @param {string} fields.paymentCode
+ * @param {string} fields.resultCode
+ * @param {string} fields.publisherOrderId
+ * @returns {string}
+ */
+function signCallbackV2({ amount, merchantOrderId, reference, paymentCode, resultCode, publisherOrderId }) {
+    const { merchantCode, apiKey } = readConfig();
+    return hmacHex(`${merchantCode}${amount}${merchantOrderId}${reference}${paymentCode}${resultCode}${publisherOrderId}`, apiKey);
 }
 
 function signCheck(merchantOrderId) {
@@ -106,25 +148,64 @@ function signCheck(merchantOrderId) {
 }
 
 /**
- * Verify the signature of a callback Duitku posted to us. Never throws.
+ * The four extra fields a V2 callback signs, or null when the body cannot be a V2 callback.
+ * reference and resultCode must be non-empty strings: with all four fields empty the V2 text
+ * equals the V1 text, and a V1 signature would pass as V2. paymentCode and publisherOrderId may
+ * be absent (signed as ''), but a value that is not a string is never signed.
+ * resultCode must be exactly two digits (docs: "00 - Success 01 - Failed"). The fields are joined
+ * without separators, so this stops a character being shifted across the paymentCode/resultCode
+ * boundary of a genuine success callback to fake a failure (e.g. "I1"+"00" -> "I10"+"0").
+ */
+function callbackV2Fields(body) {
+    const { reference, resultCode } = body;
+    if (typeof reference !== 'string' || !reference || typeof resultCode !== 'string' || !/^\d{2}$/.test(resultCode)) return null;
+    const optional = {};
+    for (const name of ['paymentCode', 'publisherOrderId']) {
+        const value = body[name];
+        if (value === undefined || value === null) optional[name] = '';
+        else if (typeof value === 'string') optional[name] = value;
+        else return null;
+    }
+    return { reference, resultCode, paymentCode: optional.paymentCode, publisherOrderId: optional.publisherOrderId };
+}
+
+/**
+ * Which signature version a callback Duitku posted to us was signed with. Never throws.
+ * V2 is checked first; V1 only while it is still accepted (see readConfig).
+ * @param {Object} body - parsed application/x-www-form-urlencoded body
+ * @returns {0|1|2} 0 = no valid signature
+ */
+function callbackSignatureVersion(body) {
+    try {
+        const { merchantCode, apiKey, acceptV1Callbacks } = readConfig();
+        if (!merchantCode || !apiKey || !body || typeof body !== 'object') return 0;
+        if (typeof body.signature !== 'string' || typeof body.merchantOrderId !== 'string') return 0;
+        if (String(body.merchantCode || '') !== merchantCode) return 0;
+        if (body.amount === undefined || body.amount === null || typeof body.amount === 'object') return 0;
+
+        const amount = String(body.amount);
+        const received = Buffer.from(body.signature.trim().toLowerCase(), 'utf8');
+        const matches = signature => {
+            const expected = Buffer.from(signature, 'utf8');
+            return expected.length === received.length && crypto.timingSafeEqual(expected, received);
+        };
+
+        const v2Fields = callbackV2Fields(body);
+        if (v2Fields && matches(signCallbackV2({ amount, merchantOrderId: body.merchantOrderId, ...v2Fields }))) return 2;
+        if (acceptV1Callbacks && matches(signCallback(amount, body.merchantOrderId))) return 1;
+        return 0;
+    } catch (_error) {
+        return 0;
+    }
+}
+
+/**
+ * Verify the signature of a callback Duitku posted to us (V2, or V1 while accepted). Never throws.
  * @param {Object} body - parsed application/x-www-form-urlencoded body
  * @returns {boolean}
  */
 function verifyCallbackSignature(body) {
-    try {
-        const { merchantCode, apiKey } = readConfig();
-        if (!merchantCode || !apiKey || !body || typeof body !== 'object') return false;
-        if (typeof body.signature !== 'string' || typeof body.merchantOrderId !== 'string') return false;
-        if (String(body.merchantCode || '') !== merchantCode) return false;
-        if (body.amount === undefined || body.amount === null || typeof body.amount === 'object') return false;
-
-        const expected = Buffer.from(signCallback(String(body.amount), body.merchantOrderId), 'utf8');
-        const received = Buffer.from(body.signature.trim().toLowerCase(), 'utf8');
-        if (expected.length !== received.length) return false;
-        return crypto.timingSafeEqual(expected, received);
-    } catch (_error) {
-        return false;
-    }
+    return callbackSignatureVersion(body) > 0;
 }
 
 function sanitizeVaName(name) {
@@ -160,7 +241,7 @@ function requireConfigured() {
  * @param {number} params.amount - integer IDR, at least 10.000
  * @param {string} params.methodCode - Duitku paymentMethod code (see PAYMENT_METHODS)
  * @param {string} params.productDetails
- * @param {string} params.email
+ * @param {string} params.email - required (and signed) when DUITKU_SIGNATURE_VERSION=2
  * @param {string} [params.customerName]
  * @param {string} [params.phone]
  * @param {number} [params.expiryMinutes]
@@ -181,6 +262,11 @@ async function createTransaction({ orderRef, amount, methodCode, productDetails,
     }
 
     const config = readConfig();
+    const useV2 = config.signatureVersion === 2;
+    if (useV2 && (typeof email !== 'string' || !email)) {
+        throw new Error('Email wajib diisi untuk transaksi Duitku');
+    }
+
     const payload = {
         merchantCode: config.merchantCode,
         paymentAmount: amount,
@@ -195,8 +281,13 @@ async function createTransaction({ orderRef, amount, methodCode, productDetails,
     };
     if (phone) payload.phoneNumber = String(phone);
     if (expiryMinutes) payload.expiryPeriod = Math.round(expiryMinutes);
+    if (useV2) {
+        // Sign the very values that are sent; signatureVersion is a string in Duitku's docs.
+        payload.signature = signInquiryV2(payload.merchantOrderId, payload.paymentAmount, payload.email, payload.paymentMethod);
+        payload.signatureVersion = '2';
+    }
 
-    logger.info('[Duitku] Creating transaction', { orderRef, amount, methodCode });
+    logger.info('[Duitku] Creating transaction', { orderRef, amount, methodCode, signatureVersion: config.signatureVersion });
 
     let data;
     try {
@@ -321,8 +412,11 @@ module.exports = {
     isConfigured,
     isProduction,
     signInquiry,
+    signInquiryV2,
     signCallback,
+    signCallbackV2,
     signCheck,
+    callbackSignatureVersion,
     verifyCallbackSignature,
     createTransaction,
     checkTransaction,
