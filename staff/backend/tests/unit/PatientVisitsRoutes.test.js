@@ -365,8 +365,9 @@ describe('patient invoice routes', () => {
 
 describe('PatientVisitHistory.getVisitInvoice', () => {
     const SHOWN = new Date('2026-12-10T09:00:00');
+    const ITEM = { id: 1, item_name: 'USG', quantity: 1, price: 100000, total: 100000, item_data: '{"x":1}' };
     function build({ record = { mr_id: 'DRD1700', visit_location: 'klinik_private' }, billing, additional = null } = {}) {
-        const state = { billing, additional };
+        const state = { billing, additional, items: [ITEM], now: new Date(2026, 11, 10, 9, 0, 0) };
         const db = {
             query: jest.fn(async sql => {
                 const query = String(sql).replace(/\s+/g, ' ');
@@ -374,7 +375,7 @@ describe('PatientVisitHistory.getVisitInvoice', () => {
                 if (query.includes('FROM sunday_clinic_records')) return [record ? [record] : []];
                 if (query.includes('FROM sunday_clinic_additional_billing_items')) return [[{ id: 1, item_name: 'Obat', quantity: 1, price: 20000, total: 20000, item_data: '{"a":1}' }]];
                 if (query.includes('FROM sunday_clinic_additional_billings')) return [state.additional ? [state.additional] : []];
-                if (query.includes('FROM sunday_clinic_billing_items')) return [[{ id: 1, item_name: 'USG', quantity: 1, price: 100000, total: 100000, item_data: '{"x":1}' }]];
+                if (query.includes('FROM sunday_clinic_billing_items')) return [state.items];
                 if (query.includes('FROM sunday_clinic_billings')) return [state.billing ? [state.billing] : []];
                 if (query.includes('FROM patients')) return [[{ full_name: 'Test Pasien', birth_date: '1990-01-01', phone: '08' }]];
                 throw new Error(`unexpected sql ${query}`);
@@ -383,7 +384,7 @@ describe('PatientVisitHistory.getVisitInvoice', () => {
         const pdfGenerator = { generateInvoice: jest.fn(async (bill, patient, rec) => ({ r2Key: `invoices/10122026/${rec.invoiceReference || rec.mrId}inv-${bill.updated_at}.pdf`, filename: `${rec.invoiceReference || rec.mrId}inv.pdf` })) };
         const r2Storage = { getSignedDownloadUrl: jest.fn(async (key, ttl) => `https://signed/${key}?ttl=${ttl}`) };
         const forBilling = jest.fn(async () => ({ mode: 'preview', deduct_idr: 30000 }));
-        const service = createPatientVisitHistory({ db, prepay: {}, ledger: {}, logger, pdfGenerator, r2Storage, forBilling });
+        const service = createPatientVisitHistory({ db, prepay: {}, ledger: {}, logger, pdfGenerator, r2Storage, forBilling, now: () => state.now });
         return { db, state, pdfGenerator, r2Storage, forBilling, service };
     }
     const mainBill = extra => ({ id: 7, mr_id: 'DRD1700', patient_id: 'P0001', total: 100000, status: 'confirmed', portal_shown_at: SHOWN, updated_at: 'u1', ...extra });
@@ -427,6 +428,35 @@ describe('PatientVisitHistory.getVisitInvoice', () => {
         await service.getVisitInvoice('P0001', 'DRD1700');
         expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(2);
         expect(pdfGenerator.generateInvoice.mock.calls[1][2].prepay).toEqual({ mode: 'preview', deduct_idr: 80000 });
+    });
+
+    test('items swapped with the same updated_at and total build a new PDF', async () => {
+        const { state, service, pdfGenerator } = build({ billing: mainBill() });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        state.items = [{ id: 2, item_name: 'Konsul', quantity: 2, price: 50000, total: 100000, item_data: '{}' }];
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(2);
+        expect(pdfGenerator.generateInvoice.mock.calls[1][0].items).toEqual([expect.objectContaining({ id: 2, item_name: 'Konsul' })]);
+    });
+
+    test('the same WIB day reuses the PDF; the next day builds a new one (the PDF prints the date)', async () => {
+        const { state, service, pdfGenerator } = build({ billing: mainBill() });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        state.now = new Date(2026, 11, 10, 23, 59, 0);
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(1);
+        state.now = new Date(2026, 11, 11, 0, 1, 0);
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(2);
+    });
+
+    test('bad item_data JSON is logged and printed with empty data', async () => {
+        const { state, service, pdfGenerator } = build({ billing: mainBill() });
+        state.items = [{ ...ITEM, item_data: '{bad' }];
+        logger.warn.mockClear();
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice.mock.calls[0][0].items[0].item_data).toEqual({});
+        expect(logger.warn).toHaveBeenCalledWith('Patient invoice: bad item_data JSON', expect.objectContaining({ kind: 'main', billId: 7, itemId: 1 }));
     });
 
     test("another patient's visit is VISIT_NOT_FOUND", async () => {

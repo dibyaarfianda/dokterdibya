@@ -9,6 +9,7 @@
  * The patient id always comes from the session; a visit that is not hers is VISIT_NOT_FOUND (404).
  */
 
+const crypto = require('crypto');
 const { PremiumError } = require('./PremiumPaymentService');
 const { DEFAULT_VISIT_LOCATION, locationDisplay } = require('../constants/visitLocations');
 const { billPaidByVa } = require('../constants/clinicBillPay');
@@ -92,7 +93,8 @@ function billPaymentLabel({ status, paymentMethod, saldoUsed, totalIdr, orderInf
     });
 }
 
-// Patient invoice PDFs already uploaded, keyed by `${kind}:${billId}:${status}:${updated_at}:${saldoShownIdr}`,
+// Patient invoice PDFs already uploaded, keyed by
+// `${kind}:${billId}:${status}:${updated_at}:${saldoShownIdr}:${itemsHash}:${todayWib}` (the PDF prints today's date),
 // so a repeat view reuses the file instead of leaving a new R2 object each time. The saldo the PDF shows as
 // deducted is in the key because it follows the live balance, which does not touch the bill's updated_at.
 // Bounded: the oldest entry goes first.
@@ -107,23 +109,43 @@ function saldoShownIdr(recordData) {
     return deduct > 0 ? deduct : 0;
 }
 
-function parseItemData(value) {
+function parseItemData(value, warn) {
     if (value && typeof value === 'object') return value;
     if (typeof value !== 'string' || !value) return {};
     try {
         return JSON.parse(value) || {};
     } catch (error) {
+        if (warn) warn(error);
         return {};
     }
 }
 
-function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r2Storage, forBilling }) {
+/** Short fingerprint of the loaded items: swapping items can keep the total, so updated_at may not move. */
+function itemsHash(items) {
+    const text = (items || [])
+        .map(item => [item.id, Number(item.quantity) || 0, Number(item.price) || 0, Number(item.total) || 0].join(','))
+        .join('|');
+    return crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
+}
+
+/** Today's date in WIB (server time zone) as YYYY-MM-DD from local date parts: the PDF prints it. */
+function localDateKey(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r2Storage, forBilling, now = () => new Date() }) {
     const prepayService = () => (typeof prepay === 'function' ? prepay() : prepay);
     const ledgerApi = () => ledger || require('./PatientCreditLedger');
     const pdfApi = () => pdfGenerator || require('../utils/pdf-generator');
     const r2Api = () => r2Storage || require('./r2Storage');
     const coverageFor = (executor, billing) => (forBilling || require('./CheckupPrepayCoverage').forBilling)(executor, billing);
     const invoiceCache = new Map();
+    const parseItem = (item, kind, billId) => ({
+        ...item,
+        item_data: parseItemData(item.item_data, error => {
+            if (logger && logger.warn) logger.warn('Patient invoice: bad item_data JSON', { kind, billId, itemId: item.id, message: error.message });
+        })
+    });
 
     async function listVisits(patientId) {
         const [visits] = await db.query(
@@ -370,7 +392,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
                FROM sunday_clinic_billing_items WHERE billing_id = ? ORDER BY id`,
             [billing.id]
         );
-        billing.items = (items || []).map(item => ({ ...item, item_data: parseItemData(item.item_data) }));
+        billing.items = (items || []).map(item => parseItem(item, 'main', billing.id));
         return {
             kind: 'main',
             billing,
@@ -401,7 +423,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
               ORDER BY id ASC`,
             [additionalId]
         );
-        billing.items = (items || []).map(item => ({ ...item, item_data: parseItemData(item.item_data) }));
+        billing.items = (items || []).map(item => parseItem(item, 'additional', billing.id));
         return {
             kind: 'additional',
             billing,
@@ -433,7 +455,10 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
             ? await loadMainInvoice(patientId, mrId)
             : await loadAdditionalInvoice(patientId, mrId, Number(additionalId));
         const { billing } = doc;
-        const key = `${doc.kind}:${billing.id}:${billing.status}:${billing.updated_at}:${saldoShownIdr(doc.recordData)}`;
+        const key = [
+            doc.kind, billing.id, billing.status, billing.updated_at, saldoShownIdr(doc.recordData),
+            itemsHash(billing.items), localDateKey(now())
+        ].join(':');
 
         let file = invoiceCache.get(key);
         if (!file) {
