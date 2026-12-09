@@ -62,7 +62,7 @@ function fakeDb() {
                 // A fixture without portal_shown_at counts as shown; an explicit null hides a confirmed bill.
                 return [state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1] && ['confirmed', 'paid'].includes(b.status) && (b.status === 'paid' || b.portal_shown_at !== null)).slice(0, 1)];
             }
-            if (/^SELECT ab\.id, ab\.parent_billing_id, ab\.mr_id, ab\.patient_id, ab\.reference_number, ab\.total, ab\.status, ab\.paid_at, ab\.portal_shown_at, ab\.patient_cash_chosen_at, b\.status AS parent_status FROM sunday_clinic_additional_billings ab LEFT JOIN sunday_clinic_billings b ON b\.id = ab\.parent_billing_id WHERE ab\.id = \? AND ab\.mr_id = \? AND ab\.patient_id = \? AND ab\.status IN \('confirmed', 'paid', 'cancelled'\) AND \(ab\.status = 'paid' OR \(ab\.status IN \('confirmed','cancelled'\) AND ab\.portal_shown_at IS NOT NULL\)\) LIMIT 1$/.test(sql)) {
+            if (/^SELECT ab\.id, ab\.parent_billing_id, ab\.mr_id, ab\.patient_id, ab\.reference_number, ab\.total, ab\.status, ab\.paid_at, ab\.payment_method, ab\.portal_shown_at, ab\.patient_cash_chosen_at, b\.status AS parent_status FROM sunday_clinic_additional_billings ab LEFT JOIN sunday_clinic_billings b ON b\.id = ab\.parent_billing_id WHERE ab\.id = \? AND ab\.mr_id = \? AND ab\.patient_id = \? AND ab\.status IN \('confirmed', 'paid', 'cancelled'\) AND \(ab\.status = 'paid' OR \(ab\.status IN \('confirmed','cancelled'\) AND ab\.portal_shown_at IS NOT NULL\)\) LIMIT 1$/.test(sql)) {
                 return [state.additionals
                     .filter(a => a.id === params[0] && a.mr_id === params[1] && a.patient_id === params[2] && ['confirmed', 'paid', 'cancelled'].includes(a.status) && (a.status === 'paid' || a.portal_shown_at !== null))
                     .slice(0, 1)
@@ -1028,7 +1028,7 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         ctx.ledger.getPendingRefundHold.mockResolvedValue(10000);
         const bill = await ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', '7');
         expect(bill).toEqual({
-            mr_id: 'DRD0042', additional_billing_id: 7, reference_number: REF, status: 'confirmed', paid_at: null, portal_shown_at: null, cash_chosen_at: null,
+            mr_id: 'DRD0042', additional_billing_id: 7, reference_number: REF, status: 'confirmed', paid_at: null, payment_method: null, portal_shown_at: null, cash_chosen_at: null,
             total_idr: 150001,
             items: [
                 { name: 'Obat A', quantity: 2, price_idr: 50000, total_idr: 100000 },

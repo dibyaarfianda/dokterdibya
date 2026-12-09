@@ -1108,11 +1108,12 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
             `UPDATE sunday_clinic_billings
              SET status = 'paid',
                  paid_at = NOW(),
+                 payment_method = ?,
                  paid_by = ?,
                  last_modified_by = ?,
                  last_modified_at = NOW()
               WHERE mr_id = ? AND status = 'confirmed'`,
-            [paidBy, paidBy, normalizedMrId]
+            [requireFullSaldo ? 'online' : 'cash', paidBy, paidBy, normalizedMrId]
         );
         if (paidResult.affectedRows !== 1) {
             return { status: 409, code: 'STATUS_CHANGED', body: { success: false, message: 'Status tagihan berubah saat pembayaran diproses.' } };

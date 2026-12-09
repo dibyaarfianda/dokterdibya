@@ -94,7 +94,8 @@ describe('markMainBillingPaid (system actor, full-saldo mode)', () => {
         expect(InventoryService.deductStockFIFO).toHaveBeenCalledWith(103, 1, 'sunday_clinic_billing', 55, 'Sistem (VA BNI)');
         expect(Ledger.recordUsage).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ actor: 'Sistem (VA BNI)' }));
         const paidUpdate = lockConnection.query.mock.calls.find(([sql]) => sqlOf(sql).startsWith('UPDATE sunday_clinic_billings'));
-        expect(paidUpdate[1]).toEqual(['Sistem (VA BNI)', 'Sistem (VA BNI)', 'DRD1600']);
+        expect(sqlOf(paidUpdate[0])).toContain('payment_method = ?');
+        expect(paidUpdate[1]).toEqual(['online', 'Sistem (VA BNI)', 'Sistem (VA BNI)', 'DRD1600']);
         expect(writeBillingAudit).toHaveBeenCalledWith(expect.anything(),
             expect.objectContaining({ user: expect.objectContaining({ name: 'Sistem (VA BNI)' }) }),
             expect.objectContaining({ action: 'billing_marked_paid' }));
@@ -103,6 +104,18 @@ describe('markMainBillingPaid (system actor, full-saldo mode)', () => {
         // activity_logs.user_id is NOT NULL: no activity row for the system actor.
         expect(activityLogger.logFromRequest).not.toHaveBeenCalled();
         expect(lockConnection.release).toHaveBeenCalled();
+    });
+
+    test('the cashier path (no full-saldo requirement) records the main bill as cash', async () => {
+        const lockConnection = setup();
+        Ledger.lockLiveBalances.mockImplementation(async () => []);
+        Ledger.planUsage.mockReturnValue([]);
+
+        const result = await markMainBillingPaid({ mrId: 'DRD1600', user: { id: 7, name: 'Kasir' }, body: {} });
+
+        expect(result.status).toBe(200);
+        const paidUpdate = lockConnection.query.mock.calls.find(([sql]) => sqlOf(sql).startsWith('UPDATE sunday_clinic_billings'));
+        expect(paidUpdate[1]).toEqual(['cash', 'Kasir', 'Kasir', 'DRD1600']);
     });
 
     test('a total with cents is paid with the rounded-up VA amount, nothing left due', async () => {

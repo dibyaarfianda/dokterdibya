@@ -18,6 +18,51 @@ const VISIBLE_BILL_STATUSES = ['confirmed', 'paid', 'cancelled'];
 
 const wholeRupiah = value => Math.ceil(Number(value) || 0);
 
+const STATUS_LABELS = { paid: 'Lunas', confirmed: 'Belum dibayar', cancelled: 'Dibatalkan' };
+const METHOD_LABELS = { cash: 'Tunai', debit: 'Kartu debit', transfer: 'Transfer bank', saldo: 'Saldo' };
+
+function statusLabel(status) {
+    return STATUS_LABELS[status] || null;
+}
+
+function rupiah(amount) {
+    return `Rp${wholeRupiah(amount).toLocaleString('id-ID')}`;
+}
+
+// "VA BNI" -> "Virtual Account BNI"; "QRIS" and labels already spelled out stay as they are.
+function orderMethodLabel(label) {
+    const text = String(label || '').trim();
+    if (!text) return null;
+    if (/^(virtual account|qris)/i.test(text)) return text;
+    if (/^va\s/i.test(text)) return `Virtual Account ${text.slice(3).trim()}`;
+    return text;
+}
+
+/**
+ * How a paid bill was paid, in words for the patient. Not paid -> null.
+ * An online payment (main bill 'online', or a VA/QRIS order that paid the bill) shows the order's method;
+ * its saldo is just the VA credit, so no "Saldo + ..." split there. Otherwise a bill fully covered by
+ * saldo is "Saldo", and part saldo is "Saldo Rp50.000 + <rest>".
+ */
+function paymentLabel({ status, paymentMethod = null, saldoUsed = 0, totalIdr = null, paidOrderLabel = null, paidByOrder = false }) {
+    if (status !== 'paid') return null;
+    const orderLabel = paidByOrder ? orderMethodLabel(paidOrderLabel) : null;
+    if (orderLabel) return orderLabel;
+    if (paymentMethod === 'online') return 'Pembayaran online';
+    const saldo = Math.max(0, Number(saldoUsed) || 0);
+    if (paymentMethod === 'saldo') return 'Saldo';
+    if (saldo > 0 && Number(totalIdr) > 0 && saldo >= Number(totalIdr)) return 'Saldo';
+    const rest = METHOD_LABELS[paymentMethod] || 'Dibayar di kasir';
+    return saldo > 0 ? `Saldo ${rupiah(saldo)} + ${rest}` : rest;
+}
+
+/** Order label of the paid VA/QRIS order, only when that order is what paid this bill. */
+function paidOrderFor(paidAt, paidOrder) {
+    return paidOrder && billPaidByVa(paidAt, paidOrder.paid_at)
+        ? (paidOrder.method_label || null)
+        : null;
+}
+
 function createPatientVisitHistory({ db, prepay, ledger, logger }) {
     const prepayService = () => (typeof prepay === 'function' ? prepay() : prepay);
     const ledgerApi = () => ledger || require('./PatientCreditLedger');
@@ -40,7 +85,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         let usable = 0;
         if (clinicMrIds.length) {
             const [billRows] = await db.query(
-                `SELECT mr_id, total, status, paid_at, portal_shown_at
+                `SELECT id, mr_id, total, status, paid_at, portal_shown_at, payment_method
                    FROM sunday_clinic_billings
                   WHERE patient_id = ? AND mr_id IN (?) AND status IN (?)`,
                 [patientId, clinicMrIds, VISIBLE_BILL_STATUSES]
@@ -67,6 +112,21 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             }
         }
 
+        // Paid main bills: saldo actually spent and the order that paid them, for the payment label.
+        const paidMain = [...billByMr.values()].filter(bill => bill.status === 'paid');
+        const usageById = paidMain.length
+            ? await ledgerApi().getUsageForBillings(db, paidMain.map(bill => bill.id))
+            : new Map();
+        const orderLabelByMr = new Map();
+        for (const bill of paidMain) {
+            try {
+                const detail = await prepayService().getBillForPatient(patientId, bill.mr_id);
+                orderLabelByMr.set(bill.mr_id, paidOrderFor(bill.paid_at, detail && detail.paid_order));
+            } catch (error) {
+                if (logger && logger.warn) logger.warn('Visit history: paid order lookup failed', { mrId: bill.mr_id, message: error.message });
+            }
+        }
+
         return rows.map(visit => {
             const display = locationDisplay(visit.visit_location);
             const row = {
@@ -90,6 +150,15 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
                 const { total, amountDue } = prepayService().billAmounts(main, usable);
                 row.bill = {
                     status: main.status,
+                    status_label: statusLabel(main.status),
+                    payment_label: paymentLabel({
+                        status: main.status,
+                        paymentMethod: main.payment_method || null,
+                        saldoUsed: usageById.get(String(main.id)) ? usageById.get(String(main.id)).used_idr : 0,
+                        totalIdr: total,
+                        paidOrderLabel: orderLabelByMr.get(main.mr_id) || null,
+                        paidByOrder: Boolean(orderLabelByMr.get(main.mr_id))
+                    }),
                     total_idr: total,
                     amount_due_idr: main.status === 'confirmed' ? amountDue : 0,
                     paid_at: main.status === 'paid' ? (main.paid_at || null) : null,
@@ -112,7 +181,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
 
     async function loadMainBill(patientId, mrId) {
         const [rows] = await db.query(
-            `SELECT id, mr_id, total, status, paid_at, portal_shown_at
+            `SELECT id, mr_id, total, status, paid_at, portal_shown_at, payment_method
                FROM sunday_clinic_billings
               WHERE mr_id = ? AND patient_id = ?
               ORDER BY created_at DESC LIMIT 1`,
@@ -144,7 +213,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
 
         const items = await loadItems(row.id);
         if (row.status === 'cancelled') {
-            return { status: 'cancelled', total_idr: wholeRupiah(row.total), items };
+            return { status: 'cancelled', status_label: statusLabel('cancelled'), total_idr: wholeRupiah(row.total), items };
         }
 
         // Same amounts as the VA page (usable saldo, ceil totals); paid bills show the saldo actually spent.
@@ -157,8 +226,18 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             saldoUsed = entry ? Math.max(0, Number(entry.used_idr) || 0) : 0;
             amountDue = 0;
         }
+        const paidOrderLabel = row.status === 'paid' ? paidOrderFor(row.paid_at, bill.paid_order) : null;
         return {
             status: bill.status,
+            status_label: statusLabel(bill.status),
+            payment_label: paymentLabel({
+                status: bill.status,
+                paymentMethod: row.payment_method || null,
+                saldoUsed,
+                totalIdr: bill.total_idr,
+                paidOrderLabel,
+                paidByOrder: Boolean(paidOrderLabel)
+            }),
             total_idr: bill.total_idr,
             items,
             saldo_used_idr: saldoUsed,
@@ -168,9 +247,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             va_reason: bill.va_reason || null,
             // The bill row records no payment method; a paid VA order names it only when that VA paid this bill
             // (bill lunas at/after the VA was paid). A VA paid after a cash payment only became saldo.
-            payment_method_label: row.status === 'paid' && bill.paid_order && billPaidByVa(row.paid_at, bill.paid_order.paid_at)
-                ? (bill.paid_order.method_label || null)
-                : null
+            payment_method_label: paidOrderLabel
         };
     }
 
@@ -191,7 +268,21 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             );
             additional = [];
             for (const row of rows || []) {
-                additional.push(await prepayService().getAdditionalBillForPatient(patientId, mrId, Number(row.id)));
+                const bill = await prepayService().getAdditionalBillForPatient(patientId, mrId, Number(row.id));
+                const orderLabel = bill.status === 'paid' ? paidOrderFor(bill.paid_at, bill.paid_order) : null;
+                additional.push({
+                    ...bill,
+                    status_label: statusLabel(bill.status),
+                    payment_method_label: orderLabel,
+                    payment_label: paymentLabel({
+                        status: bill.status,
+                        paymentMethod: bill.payment_method || null,
+                        saldoUsed: bill.saldo_used_idr,
+                        totalIdr: bill.total_idr,
+                        paidOrderLabel: orderLabel,
+                        paidByOrder: Boolean(orderLabel)
+                    })
+                });
             }
         }
         return { mr_id: mrId, main, additional };
@@ -213,4 +304,4 @@ function getPatientVisitHistory() {
     return defaultService;
 }
 
-module.exports = { createPatientVisitHistory, getPatientVisitHistory };
+module.exports = { createPatientVisitHistory, getPatientVisitHistory, paymentLabel, statusLabel };

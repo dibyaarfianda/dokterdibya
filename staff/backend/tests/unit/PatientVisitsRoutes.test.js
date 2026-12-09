@@ -121,7 +121,7 @@ describe('PatientVisitHistory service', () => {
         });
         const data = await service.getVisitBill('P0001', 'DRD1700');
         expect(data.main).toEqual({
-            status: 'cancelled', total_idr: 100001,
+            status: 'cancelled', status_label: 'Dibatalkan', total_idr: 100001,
             items: [{ name: 'Konsul', quantity: 1, price_idr: 50001, total_idr: 50001 }]
         });
         expect(prepay.getBillForPatient).not.toHaveBeenCalled();
@@ -142,7 +142,10 @@ describe('PatientVisitHistory service', () => {
         expect(prepay.getAdditionalBillForPatient.mock.calls.map(call => call.slice(0, 3))).toEqual([
             ['P0001', 'DRD1700', 5], ['P0001', 'DRD1700', 6]
         ]);
-        expect(data.additional).toEqual([{ additional_billing_id: 5 }, { additional_billing_id: 6 }]);
+        expect(data.additional).toEqual([
+            expect.objectContaining({ additional_billing_id: 5 }),
+            expect.objectContaining({ additional_billing_id: 6 })
+        ]);
     });
 
     test('a paid main bill shows the saldo actually spent from the ledger and nothing due', async () => {
@@ -177,7 +180,7 @@ describe('PatientVisitHistory service', () => {
         const service = createPatientVisitHistory({ db, prepay, ledger: {}, logger });
         const list = await service.listVisits('P0001');
         expect(list.map(v => v.mr_id)).toEqual(['DRD3', 'DRD2', 'DRD1']);
-        expect(list[0].bill).toEqual({ status: 'confirmed', total_idr: 100000, amount_due_idr: 60000, paid_at: null, additional_count: 2, additional_unpaid_count: 1 });
+        expect(list[0].bill).toEqual({ status: 'confirmed', status_label: 'Belum dibayar', payment_label: null, total_idr: 100000, amount_due_idr: 60000, paid_at: null, additional_count: 2, additional_unpaid_count: 1 });
         expect(list[1].bill).toBeNull();
         expect(list[2].bill).toBeNull();
         expect(list[1]).toMatchObject({ location_short: 'RSIA Melinda', location_color: '#e91e63' });
@@ -257,7 +260,7 @@ describe('PatientVisitHistory service', () => {
                 return { total, saldoUsed: Math.min(total, saldo), amountDue: Math.max(0, total - saldo) };
             }
         };
-        const list = await createPatientVisitHistory({ db, prepay, ledger: {}, logger }).listVisits('P0001');
+        const list = await createPatientVisitHistory({ db, prepay: { ...prepay, getBillForPatient: jest.fn() }, ledger: { getUsageForBillings: async () => new Map() }, logger }).listVisits('P0001');
         // Each confirmed bill previews all 80.000 (whichever is paid first spends it), matching getVisitBill.
         expect(list.find(v => v.mr_id === 'DRD1').bill).toMatchObject({ total_idr: 60000, amount_due_idr: 0 });
         expect(list.find(v => v.mr_id === 'DRD3').bill).toMatchObject({ total_idr: 50001, amount_due_idr: 0 });
@@ -284,7 +287,7 @@ describe('PatientVisitHistory: bills are shown only after the first invoice prin
             getBillForPatient: jest.fn(),
             getAdditionalBillForPatient: jest.fn(async (p, mr, id) => ({ additional_billing_id: id }))
         };
-        return { db, prepay, service: createPatientVisitHistory({ db, prepay, ledger: {}, logger }) };
+        return { db, prepay, service: createPatientVisitHistory({ db, prepay, ledger: { getUsageForBillings: async () => new Map() }, logger }) };
     }
 
     test('list: a confirmed main bill that was not printed has no bill summary; its additional bills are not counted', async () => {

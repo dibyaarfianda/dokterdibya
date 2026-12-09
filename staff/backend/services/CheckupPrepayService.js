@@ -751,7 +751,7 @@ function createCheckupPrepayService({
         const id = parseAdditionalId(additionalId);
         if (!id) throw new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
         const [rows] = await db.query(
-            `SELECT ab.id, ab.parent_billing_id, ab.mr_id, ab.patient_id, ab.reference_number, ab.total, ab.status, ab.paid_at,
+            `SELECT ab.id, ab.parent_billing_id, ab.mr_id, ab.patient_id, ab.reference_number, ab.total, ab.status, ab.paid_at, ab.payment_method,
                     ab.portal_shown_at, ab.patient_cash_chosen_at, b.status AS parent_status
                FROM sunday_clinic_additional_billings ab
                LEFT JOIN sunday_clinic_billings b ON b.id = ab.parent_billing_id
@@ -832,6 +832,7 @@ function createCheckupPrepayService({
             reference_number: row.reference_number,
             status: row.status,
             paid_at: row.status === 'paid' ? (row.paid_at || null) : null,
+            payment_method: row.status === 'paid' ? (row.payment_method || null) : null,
             portal_shown_at: row.portal_shown_at || null,
             cash_chosen_at: row.patient_cash_chosen_at || null,
             total_idr: total,
