@@ -382,7 +382,7 @@ describe('PatientVisitHistory.getVisitInvoice', () => {
         };
         const pdfGenerator = { generateInvoice: jest.fn(async (bill, patient, rec) => ({ r2Key: `invoices/10122026/${rec.invoiceReference || rec.mrId}inv-${bill.updated_at}.pdf`, filename: `${rec.invoiceReference || rec.mrId}inv.pdf` })) };
         const r2Storage = { getSignedDownloadUrl: jest.fn(async (key, ttl) => `https://signed/${key}?ttl=${ttl}`) };
-        const forBilling = jest.fn(async () => ({ mode: 'preview', deduct: 30000 }));
+        const forBilling = jest.fn(async () => ({ mode: 'preview', deduct_idr: 30000 }));
         const service = createPatientVisitHistory({ db, prepay: {}, ledger: {}, logger, pdfGenerator, r2Storage, forBilling });
         return { db, state, pdfGenerator, r2Storage, forBilling, service };
     }
@@ -398,7 +398,7 @@ describe('PatientVisitHistory.getVisitInvoice', () => {
         const [bill, patient, rec] = pdfGenerator.generateInvoice.mock.calls[0];
         expect(bill).toMatchObject({ id: 7, status: 'confirmed', items: [expect.objectContaining({ item_name: 'USG', item_data: { x: 1 } })] });
         expect(patient).toEqual({ fullName: 'Test Pasien', birthDate: '1990-01-01', phone: '08' });
-        expect(rec).toMatchObject({ mrId: 'DRD1700', status: 'confirmed', prepay: { mode: 'preview', deduct: 30000 } });
+        expect(rec).toMatchObject({ mrId: 'DRD1700', status: 'confirmed', prepay: { mode: 'preview', deduct_idr: 30000 } });
         expect(rec.invoiceTitle).toBeUndefined();
         expect(Object.keys(rec)).not.toEqual(expect.arrayContaining(['qris']));
         expect(forBilling).toHaveBeenCalledWith(db, expect.objectContaining({ id: 7 }));
@@ -416,6 +416,17 @@ describe('PatientVisitHistory.getVisitInvoice', () => {
         await service.getVisitInvoice('P0001', 'DRD1700');
         expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(2);
         expect(pdfGenerator.generateInvoice.mock.calls[1][2]).toMatchObject({ status: 'paid' });
+    });
+
+    test('a saldo change alone (bill row unchanged) builds a new PDF with the new deduction', async () => {
+        const { service, pdfGenerator, forBilling } = build({ billing: mainBill() });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(1);
+        forBilling.mockResolvedValue({ mode: 'preview', deduct_idr: 80000 });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(2);
+        expect(pdfGenerator.generateInvoice.mock.calls[1][2].prepay).toEqual({ mode: 'preview', deduct_idr: 80000 });
     });
 
     test("another patient's visit is VISIT_NOT_FOUND", async () => {

@@ -92,10 +92,20 @@ function billPaymentLabel({ status, paymentMethod, saldoUsed, totalIdr, orderInf
     });
 }
 
-// Patient invoice PDFs already uploaded, keyed by `${kind}:${billId}:${status}:${updated_at}`, so a repeat
-// view reuses the file instead of leaving a new R2 object each time. Bounded: the oldest entry goes first.
+// Patient invoice PDFs already uploaded, keyed by `${kind}:${billId}:${status}:${updated_at}:${saldoShownIdr}`,
+// so a repeat view reuses the file instead of leaving a new R2 object each time. The saldo the PDF shows as
+// deducted is in the key because it follows the live balance, which does not touch the bill's updated_at.
+// Bounded: the oldest entry goes first.
 const INVOICE_CACHE_LIMIT = 500;
 const ADDITIONAL_INVOICE_TITLE = 'Invoice Tagihan Tambahan';
+
+/** Saldo amount the invoice PDF prints (pdf-generator prints prepay only when not cancelled and > 0). */
+function saldoShownIdr(recordData) {
+    const prepay = recordData && recordData.prepay;
+    if (!prepay || recordData.status === 'cancelled') return 0;
+    const deduct = Number(prepay.deduct_idr) || 0;
+    return deduct > 0 ? deduct : 0;
+}
 
 function parseItemData(value) {
     if (value && typeof value === 'object') return value;
@@ -423,7 +433,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
             ? await loadMainInvoice(patientId, mrId)
             : await loadAdditionalInvoice(patientId, mrId, Number(additionalId));
         const { billing } = doc;
-        const key = `${doc.kind}:${billing.id}:${billing.status}:${billing.updated_at}`;
+        const key = `${doc.kind}:${billing.id}:${billing.status}:${billing.updated_at}:${saldoShownIdr(doc.recordData)}`;
 
         let file = invoiceCache.get(key);
         if (!file) {
