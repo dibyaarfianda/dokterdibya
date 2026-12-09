@@ -97,8 +97,8 @@ const COORDINATOR_CATEGORIES = new Set([
     'Komunikasi dan Konten',
     'Pasien',
     'Rekam Medis',
-    'Tim',
-    'Tindakan'
+    'Tarif',
+    'Tim'
 ]);
 const COORDINATOR_BLOCKED_ACTIONS = new Set([
     'bulk_delete',

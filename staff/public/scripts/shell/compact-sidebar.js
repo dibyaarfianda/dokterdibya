@@ -6,7 +6,7 @@
         { key: 'pasien', label: 'Pasien', icon: 'fa-users' },
         { key: 'percakapan', label: 'Percakapan', icon: 'fa-comments' },
         { key: 'konten', label: 'Konten Pasien', icon: 'fa-book-open' },
-        { key: 'operasional', label: 'Obat & Tindakan', icon: 'fa-capsules' },
+        { key: 'operasional', label: 'Obat & Tarif', icon: 'fa-capsules' },
         { key: 'keuangan', label: 'Keuangan & Tim', icon: 'fa-wallet' },
         { key: 'monitoring', label: 'Monitoring', icon: 'fa-chart-line' },
         { key: 'sistem', label: 'Sistem', icon: 'fa-cog' }

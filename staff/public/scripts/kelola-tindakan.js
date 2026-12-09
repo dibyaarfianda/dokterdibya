@@ -112,7 +112,7 @@ function bindFormSubmit() {
                     body: JSON.stringify({ name, category, price })
                 });
                 if (response.ok) {
-                    showSuccess('Tindakan berhasil diperbarui');
+                    showSuccess('Tarif berhasil diperbarui');
                     resetForm();
                 } else {
                     const errorData = await response.json();
@@ -129,7 +129,7 @@ function bindFormSubmit() {
                     body: JSON.stringify({ name, category, price })
                 });
                 if (response.ok) {
-                    showSuccess('Tindakan berhasil ditambahkan');
+                    showSuccess('Tarif berhasil ditambahkan');
                 } else {
                     const errorData = await response.json();
                     throw new Error(errorData.message || 'Failed to add tindakan');
@@ -140,7 +140,7 @@ function bindFormSubmit() {
             loadServices();
         } catch (error) {
             console.error('Error saving service:', error);
-            showError('Gagal menyimpan tindakan: ' + error.message);
+            showError('Gagal menyimpan tarif: ' + error.message);
         }
     });
 }
@@ -211,7 +211,7 @@ async function loadServices() {
         } else {
             allServices = [];
             if (response.status === 403) {
-                showError('Anda tidak memiliki izin untuk melihat data tindakan');
+                showError('Anda tidak memiliki izin untuk melihat data tarif');
             }
         }
 
@@ -228,7 +228,7 @@ async function loadServices() {
             document.getElementById('tindakan-filter-category')?.value || '');
     } catch (error) {
         console.error('Error loading services:', error);
-        showError('Gagal memuat data tindakan: ' + error.message);
+        showError('Gagal memuat data tarif: ' + error.message);
         
         // Show empty state
         const tbody = document.getElementById('tindakan-list-body');
@@ -283,7 +283,7 @@ function renderServiceTable(services) {
             <tr>
                 <td colspan="5" class="text-center text-muted py-4">
                     <i class="fas fa-inbox fa-2x mb-2"></i>
-                    <p class="mb-0">Tidak ada data tindakan</p>
+                    <p class="mb-0">Tidak ada data tarif</p>
                 </td>
             </tr>
         `;
@@ -366,11 +366,11 @@ async function deleteService(serviceId) {
     
     if (!service) {
         console.error('❌ [DELETE] Service not found with ID:', serviceId);
-        showError('Tindakan tidak ditemukan');
+        showError('Tarif tidak ditemukan');
         return;
     }
 
-    const confirmDelete = confirm(`Hapus tindakan "${service.name}"?\n\nTindakan ini tidak dapat dibatalkan.`);
+    const confirmDelete = confirm(`Hapus tarif "${service.name}"?\n\nPenghapusan ini tidak dapat dibatalkan.`);
     console.log('❓ [DELETE] User confirmed:', confirmDelete);
     
     if (!confirmDelete) return;
@@ -397,7 +397,7 @@ async function deleteService(serviceId) {
         console.log('📥 [DELETE] Response status:', response.status);
         
         if (response.ok) {
-            showSuccess('Tindakan berhasil dihapus');
+            showSuccess('Tarif berhasil dihapus');
             console.log('✅ [DELETE] Delete successful, reloading services...');
             
             // Wait a moment for database to update, then reload
@@ -413,7 +413,7 @@ async function deleteService(serviceId) {
     } catch (error) {
         console.error('❌ [DELETE] Error:', error);
         console.error('Error deleting service:', error);
-        showError('Gagal menghapus tindakan: ' + error.message);
+        showError('Gagal menghapus tarif: ' + error.message);
     }
 }
 

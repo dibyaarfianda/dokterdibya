@@ -436,9 +436,9 @@ class PDFGenerator {
                     size: 'A4',
                     margin: 40,
                     info: {
-                        Title: 'Daftar Harga Tindakan',
+                        Title: 'Daftar Tarif',
                         Author: 'Dr. Dibya Private Clinic',
-                        Subject: 'Price List - Tindakan',
+                        Subject: 'Price List - Tarif',
                         Creator: 'Sunday Clinic System'
                     }
                 });
@@ -456,7 +456,7 @@ class PDFGenerator {
                 // Header
                 doc.fontSize(18)
                    .font('Helvetica-Bold')
-                   .text('DAFTAR HARGA TINDAKAN', leftMargin, y, { width: contentWidth, align: 'center' });
+                   .text('DAFTAR TARIF', leftMargin, y, { width: contentWidth, align: 'center' });
 
                 y += 25;
                 doc.fontSize(12)
@@ -507,7 +507,7 @@ class PDFGenerator {
                        .font('Helvetica-Bold');
                     doc.text('No', leftMargin, y, { width: 25 });
                     doc.text('Kode', leftMargin + 25, y, { width: 60 });
-                    doc.text('Nama Tindakan', leftMargin + 85, y, { width: 280 });
+                    doc.text('Nama Tarif', leftMargin + 85, y, { width: 280 });
                     doc.text('Harga', leftMargin + 365, y, { width: 100, align: 'right' });
 
                     y += 12;

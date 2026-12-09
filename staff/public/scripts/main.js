@@ -1778,7 +1778,7 @@ async function updateHospitalAppointmentStatus(id, status) {
 function showTindakanPage() {
     hideAllPages();
     pages.tindakan?.classList.remove('d-none');
-    setTitleAndActive('Tindakan', 'nav-tindakan', 'tindakan');
+    setTitleAndActive('Tarif', 'nav-tindakan', 'tindakan');
     // Load billing module
     importWithVersion('./billing.js').then(module => {
         module.updatePatientDisplay?.();
@@ -2118,7 +2118,7 @@ function showDocboardPage() {
 
 function showKelolaTindakanPage() {
     showPengaturanPage();
-    setTitleAndActive('Kelola Tindakan', 'management-nav-kelola-tindakan', 'kelola-tindakan');
+    setTitleAndActive('Kelola Tarif', 'management-nav-kelola-tindakan', 'kelola-tindakan');
 }
 function showKelolaObatManagementPage() {
     showKelolaObatPage();

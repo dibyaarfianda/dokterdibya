@@ -377,7 +377,7 @@ router.get('/api/tindakan/download/price-list', verifyToken, async (req, res) =>
         const pdfBuffer = await pdfGenerator.generateTindakanPriceList(rows);
 
         // Send PDF
-        const filename = `Daftar_Harga_Tindakan_${formatDateLocal(new Date())}.pdf`;
+        const filename = `Daftar_Tarif_${formatDateLocal(new Date())}.pdf`;
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
         res.setHeader('Content-Length', pdfBuffer.length);
