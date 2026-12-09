@@ -77,6 +77,18 @@ function createGuidedTour(win) {
         return box;
     }
 
+    // Ring and bubble are position:fixed inside the page. When the page is CSS-zoomed
+    // (staff "browser-zoom-80"), their lengths are zoomed too: measure that scale on the ring.
+    function fixedScale() {
+        var style = current.ring.style;
+        style.top = '0px';
+        style.left = '0px';
+        style.width = '100px';
+        style.height = '100px';
+        var width = current.ring.getBoundingClientRect().width;
+        return width > 0 ? width / 100 : 1;
+    }
+
     function place() {
         frame = 0;
         if (!current) return;
@@ -86,6 +98,7 @@ function createGuidedTour(win) {
             return;
         }
         var box = unionRect(targets);
+        var scale = fixedScale();
         var viewWidth = win.innerWidth || doc.documentElement.clientWidth;
         var viewHeight = win.innerHeight || doc.documentElement.clientHeight;
         var top = clamp(box.top - 6, 4, viewHeight - 12);
@@ -93,20 +106,20 @@ function createGuidedTour(win) {
         var bottom = clamp(box.bottom + 6, top + 8, viewHeight - 4);
         var right = clamp(box.right + 6, left + 8, viewWidth - 4);
         var ring = current.ring.style;
-        ring.top = top + 'px';
-        ring.left = left + 'px';
-        ring.width = (right - left) + 'px';
-        ring.height = (bottom - top) + 'px';
+        ring.top = (top / scale) + 'px';
+        ring.left = (left / scale) + 'px';
+        ring.width = ((right - left) / scale) + 'px';
+        ring.height = ((bottom - top) / scale) + 'px';
         var bubble = current.bubble;
-        var width = Math.min(300, viewWidth - 24);
-        bubble.style.width = width + 'px';
-        var height = bubble.offsetHeight || 120;
+        var width = Math.min(300 * scale, viewWidth - 24);
+        bubble.style.width = (width / scale) + 'px';
+        var height = bubble.getBoundingClientRect().height || 120;
         var bubbleTop;
         if (viewHeight - bottom >= height + 20) bubbleTop = bottom + 10;
         else if (top >= height + 20) bubbleTop = top - height - 10;
         else bubbleTop = viewHeight - height - 12;
-        bubble.style.top = clamp(bubbleTop, 12, Math.max(12, viewHeight - height - 12)) + 'px';
-        bubble.style.left = clamp((left + right) / 2 - width / 2, 12, Math.max(12, viewWidth - width - 12)) + 'px';
+        bubble.style.top = (clamp(bubbleTop, 12, Math.max(12, viewHeight - height - 12)) / scale) + 'px';
+        bubble.style.left = (clamp((left + right) / 2 - width / 2, 12, Math.max(12, viewWidth - width - 12)) / scale) + 'px';
     }
 
     function schedule() {
