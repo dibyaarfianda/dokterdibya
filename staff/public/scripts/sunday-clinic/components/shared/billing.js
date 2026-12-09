@@ -1037,7 +1037,7 @@ function billPaymentMethodName(va) {
 }
 
 /**
- * One status line for a bill: paid > open online payment > cash chosen > shown with no choice > not shown.
+ * One status line for a bill: paid > online paid into saldo > open online payment > cash chosen > shown with no choice > not shown.
  * qr is set only for an open, unexpired QRIS (the server sends qr_string only then).
  */
 function billPortalStatus(bill, now = new Date()) {
@@ -1051,6 +1051,10 @@ function billPortalStatus(bill, now = new Date()) {
         return none;
     }
     if (status !== 'confirmed') return none;
+    if (va && va.status === 'paid') {
+        // Paid online but not lunas (auto-lunas failed): the money is in saldo; never collect again.
+        return { text: 'Pembayaran online sudah diterima dan masuk saldo pasien. Tandai lunas di kasir (pilih Saldo pasien bila tersedia).', tone: 'warning', qr: null };
+    }
     if (va && va.status === 'pending') {
         const expires = va.expires_at ? new Date(va.expires_at) : null;
         const openQris = va.method_type === 'qris' && Boolean(va.qr_string)
@@ -1088,7 +1092,8 @@ function renderBillPortalStatus(bill) {
 }
 
 /** Draws every QRIS placeholder on the page with the staff vendor QR library (loaded only when needed). */
-async function hydrateBillQrisImages(root = document) {
+async function hydrateBillQrisImages(root) {
+    if (!root) return;
     const images = Array.from(root.querySelectorAll('img[data-qris-string]')).filter(img => !img.getAttribute('src'));
     if (images.length === 0) return;
     let QRCode = null;
@@ -2059,11 +2064,15 @@ export default {
             if (!value) return '';
             const date = new Date(value);
             if (Number.isNaN(date.getTime())) return '';
-            return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }).format(date);
+            // Same "HH.MM" WIB format as the portal status line (wibTime).
+            return wibTime(date);
         };
         let vaHtml = '';
         // Patient's choice / open online payment / paid online (one line; QR while a QRIS is open).
-        const portalStatusHtml = renderBillPortalStatus(billing);
+        // A confirmed bill already paid online keeps only the vaHtml warning below (no duplicate line).
+        const portalStatusHtml = status === 'confirmed' && vaOrder && vaOrder.status === 'paid'
+            ? ''
+            : renderBillPortalStatus(billing);
         if (vaOrder && vaOrder.status === 'pending') {
             vaHtml = `<div class="small text-muted mb-2 sc-billing-va">${escapeHtml(billPaymentMethodName(vaOrder))} dibuat ${escapeHtml(vaTime(vaOrder.created_at))}, menunggu pembayaran Rp${escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }))}</div>`;
         } else if (vaOrder && vaOrder.status === 'paid') {
@@ -2260,7 +2269,7 @@ export default {
     async afterRender(state) {
         // Setup billing button handlers
         setTimeout(() => {
-            hydrateBillQrisImages();
+            hydrateBillQrisImages(document.querySelector('.sc-billing-section'));
             bindBillingReturns(this.returnData, state.recordData?.mrId || state.recordData?.mr_id || state.currentMrId);
             const additionalBillingsById = new Map(
                 (this.additionalBillings || []).map(billing => [Number(billing.id), billing])

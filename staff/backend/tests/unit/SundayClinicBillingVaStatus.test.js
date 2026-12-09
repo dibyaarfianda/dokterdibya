@@ -205,7 +205,7 @@ describe('staff UI copy', () => {
         expect(block).toContain('dibuat ');
         expect(block).toContain(', menunggu pembayaran Rp');
         // Paid by the online payment: the portal status line says "Lunas otomatis, dibayar online (...) HH.MM".
-        expect(block).toContain('const portalStatusHtml = renderBillPortalStatus(billing);');
+        expect(block).toContain(': renderBillPortalStatus(billing);');
         expect(component).toContain('Lunas otomatis, dibayar online (');
         expect(block).toContain(' dibayar ');
         expect(block).toContain('— masuk saldo, tandai lunas di kasir');

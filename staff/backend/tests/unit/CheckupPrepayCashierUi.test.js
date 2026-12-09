@@ -146,7 +146,41 @@ describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
         expect(component).toContain('${portalStatusHtml}');
         expect(component).toMatch(/renderBillPortalStatus\(billing\)/);
         expect(component).toContain("import('../../../vendor/qrcode.esm.js')");
-        expect(component).toContain('hydrateBillQrisImages()');
+        expect(component).toContain("hydrateBillQrisImages(document.querySelector('.sc-billing-section'))");
+        expect(component).not.toMatch(/hydrateBillQrisImages\(\s*\)/);
+        expect(component).not.toContain('async function hydrateBillQrisImages(root = document)');
+    });
+
+    const PAID_INTO_SALDO = 'Pembayaran online sudah diterima dan masuk saldo pasien. Tandai lunas di kasir (pilih Saldo pasien bila tersedia).';
+
+    test('confirmed bill whose own newest order is paid (auto-lunas failed): saldo line, never "belum memilih"', () => {
+        const paid = { status: 'paid', method_type: 'va', method_label: 'VA BNI', paid_at: '2026-12-10T03:47:00Z', bill_paid_by_va: false };
+        // Main bill shape and additional bill shape (additional rows have no other line).
+        for (const bill of [
+            { status: 'confirmed', portal_shown_at: shown, va_payment: paid },
+            { id: 12, reference_number: 'ADD-1', status: 'confirmed', portal_shown_at: shown, patient_cash_chosen_at: shown, va_payment: paid }
+        ]) {
+            const result = billPortalStatus(bill);
+            expect(result.text).toBe(PAID_INTO_SALDO);
+            expect(result.tone).toBe('warning');
+            expect(result.qr).toBeNull();
+        }
+    });
+
+    test('additional rows render the status line; the main card drops it when the vaHtml saldo warning shows', () => {
+        const panelStart = component.indexOf('function renderAdditionalBillingPanel(');
+        const panel = component.slice(panelStart, component.indexOf('export default', panelStart));
+        expect(panel).toContain('const portalStatusHtml = renderBillPortalStatus(billing);');
+        expect(panel).toContain('${portalStatusRow}');
+        expect(component).toMatch(/const portalStatusHtml = status === 'confirmed' && vaOrder && vaOrder\.status === 'paid'\s*\? ''\s*: renderBillPortalStatus\(billing\);/);
+        expect(component).toContain('— masuk saldo, tandai lunas di kasir');
+    });
+
+    test('the main card VA times use the same HH.MM WIB format as the status line', () => {
+        const start = component.indexOf('const vaTime = (value) => {');
+        const block = component.slice(start, component.indexOf('};', start));
+        expect(block).toContain('return wibTime(date);');
+        expect(block).not.toContain('Intl.DateTimeFormat');
     });
 
     test('the print handlers toast only when portal_sent is true', () => {

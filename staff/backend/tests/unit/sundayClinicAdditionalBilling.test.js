@@ -340,6 +340,36 @@ describe('markAdditionalBillingPaid core', () => {
         expect(eight.va_payment).toBeNull();
     });
 
+    test('a paid additional bill: the snapshot paid_at drives bill_paid_by_va ("Lunas otomatis, dibayar online")', async () => {
+        const orderPaid = new Date('2026-12-10T03:47:00Z');
+        mockDb.query.mockImplementation(async sql => {
+            const query = sqlOf(sql);
+            if (query.startsWith('SELECT id, patient_id FROM sunday_clinic_billings')) return [[{ id: 55, patient_id: 'P1' }]];
+            if (query.includes('FROM sunday_clinic_additional_billings')) return [[{ id: 7, portal_shown_at: orderPaid, patient_cash_chosen_at: null }]];
+            if (query.includes('FROM payment_orders')) {
+                return [[{ order_ref: 'DPK-7', status: 'paid', payment_method: 'qris', amount_idr: 50000, created_at: orderPaid, expires_at: orderPaid,
+                    paid_at: orderPaid, qr_string: 'QR7', item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD1600', additional_billing_id: 7 }) }]];
+            }
+            return [[]];
+        });
+        shared.getAdditionalBillingSnapshot.mockImplementation(async (_db, id) => ({
+            billing: { id, status: 'paid', paid_at: new Date('2026-12-10T03:47:01Z') }, items: []
+        }));
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+
+        await billing.getBillingByMrIdAdditional({ params: { mrId: 'DRD1600' }, user: { name: 'Kasir', role: 'admin' } }, res, jest.fn());
+
+        const [seven] = res.json.mock.calls[0][0].data;
+        expect(seven.va_payment).toEqual(expect.objectContaining({ status: 'paid', bill_paid_by_va: true, method_type: 'qris', qr_string: null }));
+    });
+
+    test('getAdditionalBillingSnapshot selects paid_at (needed for bill_paid_by_va on additional rows)', () => {
+        const audit = require('fs').readFileSync(require('path').join(__dirname, '../../services/SundayClinicBillingAuditService.js'), 'utf8');
+        const start = audit.indexOf('async function getAdditionalBillingSnapshot');
+        const select = audit.slice(start, audit.indexOf('FROM sunday_clinic_additional_billings', start));
+        expect(select).toMatch(/\bpaid_at\b/);
+    });
+
     test('the additional bill list exposes usable saldo and saldo used per bill', async () => {
         mockDb.query.mockImplementation(async sql => {
             const query = sqlOf(sql);
