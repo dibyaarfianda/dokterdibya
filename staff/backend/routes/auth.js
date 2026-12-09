@@ -1,4 +1,5 @@
 // Auth API for VPS (save as /var/www/dokterdibya/staff/backend/routes/auth.js)
+const { findIntakeForPatient } = require('../services/StaffPatientIntakeLookup');
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
@@ -628,44 +629,7 @@ router.get('/api/admin/web-patients/:id', verifyToken, asyncHandler(async (req, 
     // Get patient intake submission from database
     let intake = null;
     try {
-        // Priority 1: Match by patient_id (most reliable)
-        let [intakeRows] = await db.query(
-            `SELECT submission_id, quick_id, payload, status, high_risk, created_at, updated_at
-             FROM patient_intake_submissions
-             WHERE patient_id = ?
-             ORDER BY created_at DESC
-             LIMIT 1`,
-            [patientId]
-        );
-
-        // Priority 2: Match by phone number (fallback for legacy data)
-        if (intakeRows.length === 0) {
-            const patientPhone = patients[0].phone;
-            if (patientPhone) {
-                const normalizedPhone = patientPhone.replace(/\D/g, '').slice(-10);
-                [intakeRows] = await db.query(
-                    `SELECT submission_id, quick_id, payload, status, high_risk, created_at, updated_at
-                     FROM patient_intake_submissions
-                     WHERE RIGHT(REPLACE(phone, '-', ''), 10) = ?
-                     ORDER BY created_at DESC
-                     LIMIT 1`,
-                    [normalizedPhone]
-                );
-            }
-        }
-
-        if (intakeRows.length > 0) {
-            const row = intakeRows[0];
-            intake = {
-                submissionId: row.submission_id,
-                quickId: row.quick_id,
-                payload: typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload,
-                status: row.status,
-                highRisk: row.high_risk,
-                createdAt: row.created_at,
-                updatedAt: row.updated_at
-            };
-        }
+        intake = await findIntakeForPatient(db, { id: patientId, phone: patients[0].phone });
     } catch (intakeError) {
         logger.error('Failed to load patient intake', { patientId, error: intakeError.message });
         // Don't fail the whole request, just don't include intake data
