@@ -19,7 +19,7 @@
     var REASON_COPY = {
         paid: 'Tagihan ini sudah lunas. Terima kasih.',
         pending_changes: 'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.',
-        covered_by_saldo: 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.',
+        covered_by_saldo: 'Saldo Anda cukup untuk tagihan ini.',
         below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
         not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
         not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
@@ -37,6 +37,9 @@
         va: 'Virtual Account (transfer bank)',
         qris: 'QRIS (scan dari aplikasi bank atau e-wallet)',
         cash: 'Bayar tunai di kasir',
+        saldo: 'Bayar dengan saldo',
+        saldoPaid: 'Tagihan lunas dibayar dengan saldo.',
+        saldoError: 'Gagal membayar dengan saldo. Silakan coba lagi.',
         cashTitle: 'Silakan bayar di kasir.',
         cashBody: 'Sebutkan nama Anda ke kasir. Jumlah yang dibayar: ',
         onlineInstead: 'Bayar online saja',
@@ -309,6 +312,11 @@
         return Boolean(bill) && bill.status === 'confirmed' && Number(bill.amount_due_idr) > 0;
     }
 
+    // Saldo covers the whole bill: the patient can pay it here, and it is lunas at once.
+    function canPaySaldo(bill) {
+        return Boolean(bill) && bill.status === 'confirmed' && bill.va_reason === 'covered_by_saldo' && Number(bill.total_idr) > 0;
+    }
+
     function itemPrice(item) {
         if (item.price_idr != null) return item.price_idr;
         var qty = Number(item.quantity) || 0;
@@ -366,6 +374,8 @@
         }
         if (canPay(bill)) {
             html += '<button type="button" class="cbm-btn primary" data-cbm="pay" data-tour="bill-pay">Bayar</button>';
+        } else if (canPaySaldo(bill)) {
+            html += '<button type="button" class="cbm-btn primary" data-cbm="saldo" data-tour="bill-pay">' + escapeHtml(COPY.saldo) + '</button>';
         }
         if (bill.status === 'confirmed' || bill.status === 'paid') {
             html += '<button type="button" class="cbm-btn" data-cbm="invoice"' + (state.busy ? ' disabled' : '') + '>' + escapeHtml(COPY.invoice) + '</button>';
@@ -433,6 +443,14 @@
             '<button type="button" class="cbm-btn primary" data-cbm="close">Tutup</button>';
     }
 
+    function renderSaldoConfirm() {
+        var bill = state.bill;
+        return noticeHtml() + '<p class="cbm-note strong">Bayar ' + escapeHtml(rupiah(bill.total_idr)) + ' dengan saldo?</p>' +
+            '<p class="cbm-note">Tagihan langsung lunas.</p>' +
+            '<button type="button" class="cbm-btn primary" data-cbm="saldo-pay"' + (state.busy ? ' disabled' : '') + '>' + escapeHtml(COPY.saldo) + '</button>' +
+            '<button type="button" class="cbm-btn" data-cbm="details"' + (state.busy ? ' disabled' : '') + '>Kembali</button>';
+    }
+
     function render() {
         var root = ensureRoot();
         var title = document.getElementById('cbm-title');
@@ -449,6 +467,8 @@
             body = renderBanks();
         } else if (state.screen === 'cash' && state.bill) {
             body = renderCash();
+        } else if (state.screen === 'saldo' && canPaySaldo(state.bill)) {
+            body = renderSaldoConfirm();
         } else {
             state.screen = 'details';
             body = renderDetails();
@@ -540,6 +560,30 @@
         }
     }
 
+    async function paySaldo() {
+        if (state.busy) return;
+        state.busy = true;
+        state.notice = '';
+        render();
+        var opened = state.token;
+        try {
+            await api(PREPAY_API + billBase(state.mrId, state.additionalId) + '/saldo', { method: 'POST' });
+            state.busy = false;
+            if (opened !== state.token) return;
+            toast(COPY.saldoPaid);
+            await reload('');
+        } catch (error) {
+            state.busy = false;
+            if (opened !== state.token) return;
+            if (error.status === 409 || error.status === 404) {
+                await reload(error.message || COPY.changed);
+                return;
+            }
+            state.notice = error.message || COPY.saldoError;
+            render();
+        }
+    }
+
     async function openInvoice(options) {
         var mrId = options && MR_PATTERN.test(options.mrId || '') ? options.mrId : '';
         var additionalId = options && ID_PATTERN.test(String(options.additionalId || '')) ? String(options.additionalId) : '';
@@ -597,6 +641,10 @@
             window.location.href = payPageUrl('');
         } else if (action === 'cash') {
             chooseCash();
+        } else if (action === 'saldo') {
+            show('saldo');
+        } else if (action === 'saldo-pay') {
+            paySaldo();
         }
     }
 

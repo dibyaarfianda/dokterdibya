@@ -46,7 +46,10 @@ describe('clinic bill modal (public/scripts/clinic-bill-modal.js)', () => {
         'Tagihan berubah. Muat ulang halaman.',
         // va_reason copy, same words as the pay page
         'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.',
-        'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.',
+        'Saldo Anda cukup untuk tagihan ini.',
+        'Bayar dengan saldo',
+        'Tagihan lunas dibayar dengan saldo.',
+        'Tagihan langsung lunas.',
         'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
         'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
         'Selesaikan dulu pembayaran tagihan sebelumnya.'
@@ -212,5 +215,23 @@ describe('bill pop up while the portal is already open', () => {
     test('an automatic check never repeats a pop up or covers another dialog', () => {
         expect(controller).toContain('if (options.auto && (shownPopups.has(String(item.id)) || anotherDialogOpen())) return;');
         expect(controller).toContain("#modal-overlay.active, #clinic-bill-modal[aria-hidden=\"false\"], #attendance-confirm-overlay");
+    });
+});
+
+describe('Bayar dengan saldo (spec 2026-12-10 payment choice)', () => {
+    const source = () => read(...modalPath);
+    test('offered only when saldo covers a confirmed bill, and posts to the saldo route', () => {
+        const script = source();
+        expect(script).toMatch(/bill\.status === 'confirmed' && bill\.va_reason === 'covered_by_saldo'/);
+        expect(script).toContain("data-cbm=\"saldo\"");
+        expect(script).toContain("billBase(state.mrId, state.additionalId) + '/saldo', { method: 'POST' }");
+        expect(script).toMatch(/action === 'saldo-pay'\) \{\s*paySaldo\(\);/);
+    });
+
+    test('a 409 (saldo changed, day closed, already paid) reloads the bill with the server message', () => {
+        const script = source();
+        const body = script.slice(script.indexOf('async function paySaldo()'), script.indexOf('async function openInvoice('));
+        expect(body).toMatch(/error\.status === 409 \|\| error\.status === 404/);
+        expect(body).toContain('await reload(error.message || COPY.changed);');
     });
 });
