@@ -118,8 +118,10 @@ describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
             .toBe('Pasien memilih bayar tunai (10.42)');
     });
 
-    test('an open online payment wins over the cash choice; QR only for QRIS', () => {
-        const va = { status: 'pending', method_type: 'va', method_label: 'VA BNI', amount_idr: 155000, expires_at: future };
+    test('an open online payment wins over an older cash choice; a newer cash choice wins; QR only for QRIS', () => {
+        const va = { status: 'pending', method_type: 'va', method_label: 'VA BNI', amount_idr: 155000, expires_at: future, created_at: '2026-12-10T03:05:00Z' };
+        expect(billPortalStatus({ status: 'confirmed', portal_shown_at: shown, patient_cash_chosen_at: '2026-12-10T03:10:00Z', va_payment: va }).text)
+            .toBe('Pasien memilih bayar tunai (10.10)');
         const vaStatus = billPortalStatus({ status: 'confirmed', portal_shown_at: shown, patient_cash_chosen_at: shown, va_payment: va });
         expect(vaStatus.text).toBe('Pasien sedang membayar online (VA BNI), belum masuk. Tanyakan dulu sebelum menerima tunai.');
         expect(vaStatus.qr).toBeNull();
@@ -153,7 +155,7 @@ describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
         expect(component).not.toContain('async function hydrateBillQrisImages(root = document)');
     });
 
-    const PAID_INTO_SALDO = 'Pembayaran online sudah diterima dan masuk saldo pasien. Tandai lunas di kasir (pilih Saldo pasien bila tersedia).';
+    const PAID_INTO_SALDO = 'Pembayaran online sudah diterima dan masuk saldo pasien. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.';
 
     test('confirmed bill whose own newest order is paid (auto-lunas failed): saldo line, never "belum memilih"', () => {
         const paid = { status: 'paid', method_type: 'va', method_label: 'VA BNI', paid_at: '2026-12-10T03:47:00Z', bill_paid_by_va: false };
@@ -172,10 +174,10 @@ describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
     test('additional rows render the status line; the main card drops it when the vaHtml saldo warning shows', () => {
         const panelStart = component.indexOf('function renderAdditionalBillingPanel(');
         const panel = component.slice(panelStart, component.indexOf('export default', panelStart));
-        expect(panel).toContain('const portalStatusHtml = renderBillPortalStatus(billing);');
+        expect(panel).toContain('const portalStatusHtml = renderBillPortalStatus(billing)');
         expect(panel).toContain('${portalStatusRow}');
         expect(component).toMatch(/const portalStatusHtml = status === 'confirmed' && vaOrder && vaOrder\.status === 'paid'\s*\? ''\s*: renderBillPortalStatus\(billing\);/);
-        expect(component).toContain('— masuk saldo, tandai lunas di kasir');
+        expect(component).toContain('— masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.');
     });
 
     test('the main card VA times use the same HH.MM WIB format as the status line', () => {
@@ -218,5 +220,65 @@ describe('paid bill line: online payment shown as QRIS/VA, not saldo', () => {
         ]);
         // VA money that arrived after a cash payment is not the bill's payment.
         expect(paidSplitParts(50000, 155000, { ...qris, bill_paid_by_va: false })[0].label).toBe('Dibayar dari saldo');
+    });
+});
+
+describe('bill card button follows the patient choice (spec 2026-12-10 payment choice)', () => {
+    const start = component.indexOf('function wibTime(');
+    const end = component.indexOf('// --- end bill portal status ---', start);
+    const { billPaymentAction, switchPaymentConfirmText } = new Function(component.slice(start, end) + '\nreturn { billPaymentAction, switchPaymentConfirmText };')();
+    const now = new Date('2026-12-10T03:30:00Z');
+    const openVa = { status: 'pending', method_type: 'va', method_label: 'VA BNI', amount_idr: 155000, created_at: '2026-12-10T03:10:00Z', expires_at: '2026-12-10T06:10:00Z' };
+    const openQris = { ...openVa, method_type: 'qris', method_label: 'QRIS' };
+
+    test('no choice: disabled "Pilih pembayaran", link shown', () => {
+        expect(billPaymentAction({ status: 'confirmed', portal_shown_at: now }, {}, now))
+            .toEqual({ state: 'choose', label: 'Pilih pembayaran', enabled: false, note: '', canSwitch: true });
+    });
+
+    test('cash: "Tandai Lunas" with note Tunai, no link', () => {
+        expect(billPaymentAction({ status: 'confirmed', patient_cash_chosen_at: '2026-12-10T03:00:00Z' }, {}, now))
+            .toEqual({ state: 'cash', label: 'Tandai Lunas', enabled: true, note: 'Tunai', canSwitch: false });
+    });
+
+    test('cash with partial saldo, and saldo covering the bill', () => {
+        const cash = { status: 'confirmed', patient_cash_chosen_at: '2026-12-10T03:00:00Z' };
+        expect(billPaymentAction(cash, { deduct: 50000, remaining: 155000 }, now).note).toBe('Saldo Rp50.000 + Tunai Rp155.000');
+        expect(billPaymentAction(cash, { deduct: 205000, remaining: 0 }, now).note).toBe('Saldo');
+    });
+
+    test('open VA / QRIS: disabled "Menunggu pembayaran pasien" with the method; bank name without "VA" and note', () => {
+        const va = billPaymentAction({ status: 'confirmed', va_payment: openVa }, {}, now);
+        expect(va).toMatchObject({ state: 'waiting', label: 'Menunggu pembayaran pasien', enabled: false, note: 'Virtual Account BNI', canSwitch: true });
+        expect(billPaymentAction({ status: 'confirmed', va_payment: openQris }, {}, now).note).toBe('QRIS');
+        const maybank = { ...openVa, method_label: 'VA Maybank (bisa dari bank lain)' };
+        expect(billPaymentAction({ status: 'confirmed', va_payment: maybank }, { deduct: 50000, remaining: 155000 }, now).note)
+            .toBe('Saldo Rp50.000 + Virtual Account Maybank');
+    });
+
+    test('cash newer than the open VA wins (staff switch); older cash does not', () => {
+        expect(billPaymentAction({ status: 'confirmed', patient_cash_chosen_at: '2026-12-10T03:20:00Z', va_payment: openVa }, {}, now).state).toBe('cash');
+        expect(billPaymentAction({ status: 'confirmed', patient_cash_chosen_at: '2026-12-10T03:00:00Z', va_payment: openVa }, {}, now).state).toBe('waiting');
+    });
+
+    test('an expired VA falls back to the choice; paid and other states return null', () => {
+        const expired = { ...openVa, expires_at: '2026-12-10T03:20:00Z' };
+        expect(billPaymentAction({ status: 'confirmed', va_payment: expired }, {}, now).state).toBe('choose');
+        expect(billPaymentAction({ status: 'paid' }, {}, now)).toBeNull();
+        expect(billPaymentAction({ status: 'draft' }, {}, now)).toBeNull();
+    });
+
+    test('the switch confirm text warns about the open online payment', () => {
+        expect(switchPaymentConfirmText({ state: 'choose' })).toBe('Ubah ke bayar di kasir?');
+        const waiting = billPaymentAction({ status: 'confirmed', va_payment: openVa }, {}, now);
+        expect(switchPaymentConfirmText(waiting)).toBe('Ubah ke bayar di kasir?\n\nVA BNI masih bisa dibayar sampai 13.10. Kalau pasien tetap membayarnya, uang masuk ke saldo pasien.');
+    });
+
+    test('the card wires the button, note and link', () => {
+        expect(component).toContain('Pasien mengganti pembayaran');
+        expect(component).toContain('id="btn-mark-paid-waiting"');
+        expect(component).toContain("data-additional-billing-action=\"switch-pay\"");
+        expect(component).toContain('/payment-choice');
+        expect(component).toMatch(/if \(action === 'switch-pay'\)/);
     });
 });

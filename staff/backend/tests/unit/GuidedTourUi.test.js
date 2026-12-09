@@ -25,11 +25,11 @@ const PATIENT_STEPS = {
 
 const STAFF_STEPS = [
     'Konfirmasi tagihan setelah dicek.',
-    'Cetak invoice: cetakan pertama mengirim tagihan ke HP pasien.',
+    'Konfirmasi sudah mengirim tagihan ke HP pasien. Cetak invoice bila perlu; QR QRIS ikut tercetak.',
     'Minta pasien membuka portal dan memilih cara bayar.',
     'Di sini terlihat pilihan pasien: tunai, atau sedang membayar online.',
     'Kalau pasien memilih QRIS, QR tampil di sini. Cetak ulang invoice bila pasien ingin memfoto QR.',
-    'Tandai Lunas hanya untuk pembayaran tunai. VA dan QRIS lunas otomatis.'
+    'Tombol ini mengikuti pilihan pasien. Tandai Lunas muncul bila pasien bayar tunai; VA dan QRIS lunas otomatis. Pasien berubah pikiran di kasir? Pakai "Pasien mengganti pembayaran".'
 ];
 
 function coreOf(source) {

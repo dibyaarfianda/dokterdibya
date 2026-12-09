@@ -208,7 +208,7 @@ describe('staff UI copy', () => {
         expect(block).toContain(': renderBillPortalStatus(billing);');
         expect(component).toContain('Lunas otomatis, dibayar online (');
         expect(block).toContain(' dibayar ');
-        expect(block).toContain('— masuk saldo, tandai lunas di kasir');
+        expect(block).toContain('— masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.');
         expect(block).toContain('text-warning');
         expect(block).toContain("vaOrder.bill_paid_by_va === true");
         expect(block).toContain('setelah tagihan lunas — Rp');

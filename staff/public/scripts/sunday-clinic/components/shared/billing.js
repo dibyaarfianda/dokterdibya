@@ -788,6 +788,29 @@ function openAdditionalBillingPaymentModal(billing) {
     showModal(modal);
 }
 
+/** "Pasien mengganti pembayaran": record cash for this bill, then redraw. additionalId null = main bill. */
+async function switchBillToCash(mrId, additionalId, action) {
+    const token = getAdditionalBillingToken();
+    if (!mrId || !token) return;
+    if (!window.confirm(switchPaymentConfirmText(action))) return;
+    const path = additionalId
+        ? `/api/sunday-clinic/billing/${encodeURIComponent(mrId)}/additional/${additionalId}/payment-choice`
+        : `/api/sunday-clinic/billing/${encodeURIComponent(mrId)}/payment-choice`;
+    try {
+        const response = await fetch(path, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ choice: 'cash' })
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || !result.success) throw new Error(result.message || 'Gagal mengubah pembayaran.');
+        window.showSuccess?.('Pembayaran diubah ke bayar di kasir.');
+    } catch (error) {
+        window.showError?.(error.message || 'Gagal mengubah pembayaran.');
+    }
+    refreshBillingSection();
+}
+
 async function runAdditionalBillingAction(action, billing) {
     const mrId = window.routeMrSlug;
     const token = getAdditionalBillingToken();
@@ -801,6 +824,10 @@ async function runAdditionalBillingAction(action, billing) {
     }
     if (action === 'mark-paid') {
         openAdditionalBillingPaymentModal(billing);
+        return;
+    }
+    if (action === 'switch-pay') {
+        await switchBillToCash(mrId, billing.id, billPaymentAction(billing));
         return;
     }
 
@@ -832,8 +859,8 @@ async function runAdditionalBillingAction(action, billing) {
         if (result.downloadUrl) {
             window.open(result.downloadUrl, '_blank');
         }
-        window.showSuccess?.(action === 'print-invoice' && result.portal_sent === true
-            ? PORTAL_SENT_TOAST
+        window.showSuccess?.(result.portal_sent === true
+            ? (action === 'confirm' ? CONFIRM_SENT_TOAST : PORTAL_SENT_TOAST)
             : (result.message || 'Tagihan tambahan berhasil diproses.'));
         refreshBillingSection();
     } catch (error) {
@@ -1053,9 +1080,9 @@ function billPortalStatus(bill, now = new Date()) {
     if (status !== 'confirmed') return none;
     if (va && va.status === 'paid') {
         // Paid online but not lunas (auto-lunas failed): the money is in saldo; never collect again.
-        return { text: 'Pembayaran online sudah diterima dan masuk saldo pasien. Tandai lunas di kasir (pilih Saldo pasien bila tersedia).', tone: 'warning', qr: null };
+        return { text: 'Pembayaran online sudah diterima dan masuk saldo pasien. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.', tone: 'warning', qr: null };
     }
-    if (va && va.status === 'pending') {
+    if (va && va.status === 'pending' && !cashChoiceWins(bill, va)) {
         const expires = va.expires_at ? new Date(va.expires_at) : null;
         const openQris = va.method_type === 'qris' && Boolean(va.qr_string)
             && Boolean(expires) && !Number.isNaN(expires.getTime()) && expires > now;
@@ -1072,6 +1099,61 @@ function billPortalStatus(bill, now = new Date()) {
         return { text: 'Pasien belum memilih cara bayar. Minta pasien membuka portal dan memilih cara bayar.', tone: 'muted', qr: null };
     }
     return { text: 'Belum terlihat di HP pasien. Cetak invoice untuk mengirim tagihan ke pasien.', tone: 'muted', qr: null };
+}
+
+/** True when the patient's cash choice is newer than this open online order (or the order time is unknown). */
+function cashChoiceWins(bill, va) {
+    const chosen = bill && bill.patient_cash_chosen_at ? new Date(bill.patient_cash_chosen_at) : null;
+    if (!chosen || Number.isNaN(chosen.getTime())) return false;
+    const created = va && va.created_at ? new Date(va.created_at) : null;
+    return !created || Number.isNaN(created.getTime()) || chosen >= created;
+}
+
+function rupiahText(value) {
+    return 'Rp' + Math.max(0, Math.round(Number(value) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 });
+}
+
+/**
+ * The cashier's main button follows the patient's choice (spec 2026-12-10 payment choice), confirmed bills only:
+ * choose (disabled "Pilih pembayaran") / cash ("Tandai Lunas", note Tunai or Saldo) / waiting (disabled
+ * "Menunggu pembayaran pasien", note the online method). saldo = { deduct, remaining } for the main bill's
+ * partial saldo, {} for additional bills (their saldo is whole-bill only). canSwitch shows "Pasien mengganti pembayaran".
+ */
+function billPaymentAction(bill, saldo = {}, now = new Date()) {
+    if (!bill || bill.status !== 'confirmed') return null;
+    const va = bill.va_payment || null;
+    const deduct = Math.max(0, Math.round(Number(saldo.deduct) || 0));
+    const remaining = Math.max(0, Math.round(Number(saldo.remaining) || 0));
+    const expires = va && va.expires_at ? new Date(va.expires_at) : null;
+    const vaOpen = Boolean(va) && va.status === 'pending' && Boolean(expires) && !Number.isNaN(expires.getTime()) && expires > now;
+    if (bill.patient_cash_chosen_at && (!vaOpen || cashChoiceWins(bill, va))) {
+        const note = deduct > 0 && remaining <= 0
+            ? 'Saldo'
+            : deduct > 0 ? `Saldo ${rupiahText(deduct)} + Tunai ${rupiahText(remaining)}` : 'Tunai';
+        return { state: 'cash', label: 'Tandai Lunas', enabled: true, note, canSwitch: false };
+    }
+    if (vaOpen) {
+        const method = va.method_type === 'qris'
+            ? 'QRIS'
+            : `Virtual Account ${billPaymentMethodName(va).replace(/^VA\s+/i, '')}`;
+        return {
+            state: 'waiting',
+            label: 'Menunggu pembayaran pasien',
+            enabled: false,
+            note: (deduct > 0 ? `Saldo ${rupiahText(deduct)} + ` : '') + method,
+            canSwitch: true,
+            openMethod: billPaymentMethodName(va),
+            openUntil: wibTime(va.expires_at)
+        };
+    }
+    return { state: 'choose', label: 'Pilih pembayaran', enabled: false, note: '', canSwitch: true };
+}
+
+/** Confirm text before "Pasien mengganti pembayaran" records cash. */
+function switchPaymentConfirmText(action) {
+    const base = 'Ubah ke bayar di kasir?';
+    if (!action || action.state !== 'waiting') return base;
+    return `${base}\n\n${action.openMethod} masih bisa dibayar sampai ${action.openUntil}. Kalau pasien tetap membayarnya, uang masuk ke saldo pasien.`;
 }
 
 /**
@@ -1094,6 +1176,17 @@ function paidSplitParts(deduct, remaining, va) {
 // --- end bill portal status ---
 
 const PORTAL_SENT_TOAST = 'Invoice dicetak. Tagihan sudah dikirim ke HP pasien.';
+const CONFIRM_SENT_TOAST = 'Tagihan dikonfirmasi dan dikirim ke HP pasien.';
+
+/** Note beside the pay button ("Tunai", "Virtual Account BNI", ...) and the "Pasien mengganti pembayaran" link. */
+function renderPaymentNote(action, linkAttrs) {
+    if (!action) return '';
+    const note = action.note ? `<span class="sc-billing-pay-note font-weight-bold">${escapeHtml(action.note)}</span>` : '';
+    const link = action.canSwitch
+        ? `<a href="#" class="sc-billing-switch-pay ml-2" role="button" ${linkAttrs}>Pasien mengganti pembayaran</a>`
+        : '';
+    return note || link ? `<div class="small mb-2 sc-billing-pay-choice">${note}${link}</div>` : '';
+}
 
 // data-tour marks are read only inside the main card's .sc-billing-main-status (never the additional bill rows).
 function renderBillPortalStatus(bill) {
@@ -1118,11 +1211,11 @@ function renderBillPortalStatus(bill) {
 const STAFF_BILL_TOUR_ID = 'staff-bill';
 const STAFF_BILL_TOUR_STEPS = [
     { selector: '.sc-billing-section [data-tour="staff-bill-confirm"]', text: 'Konfirmasi tagihan setelah dicek.' },
-    { selector: '.sc-billing-section [data-tour="staff-bill-print"]', text: 'Cetak invoice: cetakan pertama mengirim tagihan ke HP pasien.' },
+    { selector: '.sc-billing-section [data-tour="staff-bill-print"]', text: 'Konfirmasi sudah mengirim tagihan ke HP pasien. Cetak invoice bila perlu; QR QRIS ikut tercetak.' },
     { selector: '.sc-billing-main-status [data-tour~="staff-bill-not-chosen"]', text: 'Minta pasien membuka portal dan memilih cara bayar.' },
     { selector: '.sc-billing-main-status [data-tour~="staff-bill-status"]', text: 'Di sini terlihat pilihan pasien: tunai, atau sedang membayar online.' },
     { selector: '.sc-billing-main-status [data-tour="staff-bill-qris"]', text: 'Kalau pasien memilih QRIS, QR tampil di sini. Cetak ulang invoice bila pasien ingin memfoto QR.' },
-    { selector: '.sc-billing-section [data-tour="staff-bill-mark-paid"]', text: 'Tandai Lunas hanya untuk pembayaran tunai. VA dan QRIS lunas otomatis.' }
+    { selector: '.sc-billing-section [data-tour="staff-bill-mark-paid"]', text: 'Tombol ini mengikuti pilihan pasien. Tandai Lunas muncul bila pasien bayar tunai; VA dan QRIS lunas otomatis. Pasien berubah pikiran di kasir? Pakai "Pasien mengganti pembayaran".' }
 ];
 
 async function attachStaffBillTour() {
@@ -1180,7 +1273,10 @@ function renderAdditionalBillingPanel(additionalBillings) {
         if (billing.status === 'draft' && hasAccountPermission('billing.finalize')) {
             actionButtons.push(`<button type="button" class="btn btn-sm btn-outline-success" data-additional-billing-action="confirm" data-additional-billing-id="${billing.id}" title="Konfirmasi tagihan" aria-label="Konfirmasi tagihan"><i class="fas fa-check"></i></button>`);
         } else if (billing.status === 'confirmed' && hasAccountPermission('billing.process_payment')) {
-            actionButtons.push(`<button type="button" class="btn btn-sm btn-outline-primary" data-additional-billing-action="mark-paid" data-additional-billing-id="${billing.id}" title="Tandai lunas" aria-label="Tandai lunas"><i class="fas fa-money-bill-wave"></i></button>`);
+            const payAction = billPaymentAction(billing);
+            actionButtons.push(payAction && payAction.enabled
+                ? `<button type="button" class="btn btn-sm btn-outline-primary" data-additional-billing-action="mark-paid" data-additional-billing-id="${billing.id}" title="Tandai lunas" aria-label="Tandai lunas"><i class="fas fa-money-bill-wave"></i></button>`
+                : `<button type="button" class="btn btn-sm btn-outline-secondary" disabled title="${escapeHtml(payAction ? payAction.label : 'Pilih pembayaran')}" aria-label="${escapeHtml(payAction ? payAction.label : 'Pilih pembayaran')}"><i class="fas fa-hourglass-half"></i></button>`);
         }
 
         if (canCancelBilling(billing)) {
@@ -1194,7 +1290,8 @@ function renderAdditionalBillingPanel(additionalBillings) {
             }
         }
 
-        const portalStatusHtml = renderBillPortalStatus(billing);
+        const rowAction = billing.status === 'confirmed' && hasAccountPermission('billing.process_payment') ? billPaymentAction(billing) : null;
+        const portalStatusHtml = renderBillPortalStatus(billing) + (rowAction ? renderPaymentNote(rowAction, `data-additional-billing-action="switch-pay" data-additional-billing-id="${billing.id}"`) : '');
         const portalStatusRow = portalStatusHtml
             ? `<tr class="additional-billing-portal-row"><td colspan="5">${portalStatusHtml}</td></tr>`
             : '';
@@ -2139,10 +2236,15 @@ export default {
                 const vaAmount = escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }));
                 vaHtml = `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${paidTime} setelah tagihan lunas — Rp${vaAmount} masuk saldo pasien</div>`;
             } else {
-                vaHtml = `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${paidTime} — masuk saldo, tandai lunas di kasir</div>`;
+                vaHtml = `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${paidTime} — masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.</div>`;
             }
         }
         const markPaidLabel = prepayPreview ? `Tandai Lunas (sisa ${formatRupiahLocal(prepayInfo.remaining)})` : 'Tandai Lunas';
+        // The main button follows the patient's choice; note + "Pasien mengganti pembayaran" go under the status line.
+        const mainPayAction = status === 'confirmed' ? billPaymentAction(billing, prepayPreview ? prepayInfo : {}) : null;
+        const mainPayNoteHtml = mainPayAction && hasAccountPermission('billing.process_payment')
+            ? renderPaymentNote(mainPayAction, 'data-switch-pay-main="1"')
+            : '';
 
         // Action buttons
         let actionsHtml = '';
@@ -2164,9 +2266,13 @@ export default {
         } else if (status === 'confirmed') {
             actionsHtml = `
                 <div class="d-flex flex-wrap align-items-center sc-billing-actions" style="gap:6px;">
-                    ${hasAccountPermission('billing.process_payment') ? `<button type="button" class="btn btn-primary btn-sm flex-fill" id="btn-mark-paid" data-tour="staff-bill-mark-paid" data-expected-prepay="${prepayPreview ? prepayInfo.deduct : 0}" data-label="${escapeHtml(markPaidLabel)}">
+                    ${hasAccountPermission('billing.process_payment') ? (mainPayAction && !mainPayAction.enabled
+                        ? `<button type="button" class="btn btn-secondary btn-sm flex-fill" id="btn-mark-paid-waiting" data-tour="staff-bill-mark-paid" disabled>
+                        <i class="fas fa-hourglass-half mr-1"></i>${escapeHtml(mainPayAction.label)}
+                    </button>`
+                        : `<button type="button" class="btn btn-primary btn-sm flex-fill" id="btn-mark-paid" data-tour="staff-bill-mark-paid" data-expected-prepay="${prepayPreview ? prepayInfo.deduct : 0}" data-label="${escapeHtml(markPaidLabel)}">
                         <i class="fas fa-money-bill-wave mr-1"></i>${escapeHtml(markPaidLabel)}
-                    </button>` : ''}
+                    </button>`) : ''}
                     ${cancelButtonHtml}
                     ${hasAccountPermission('billing.export') ? `<button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-etiket">
                         <i class="fas fa-tag mr-1"></i>Cetak Etiket
@@ -2296,7 +2402,7 @@ export default {
                     </div>
 
                     ${prepayHtml}
-                    <div class="sc-billing-main-status">${portalStatusHtml}</div>
+                    <div class="sc-billing-main-status">${portalStatusHtml}${mainPayNoteHtml}</div>
                     ${vaHtml}
 
                     <div class="sc-billing-meta-stack">
@@ -2560,7 +2666,7 @@ export default {
                                 const result = await response.json();
 
                                 if (window.showSuccess) {
-                                    window.showSuccess('Tagihan berhasil dikonfirmasi!');
+                                    window.showSuccess(result.portal_sent === true ? CONFIRM_SENT_TOAST : 'Tagihan berhasil dikonfirmasi!');
                                 }
 
                                 // Backend will broadcast via Socket.IO
@@ -2769,6 +2875,19 @@ export default {
                                 console.error('Error loading billing audit history:', error);
                                 content.innerHTML = `<div class="alert alert-danger mb-0">${escapeHtml(error.message || 'Gagal memuat riwayat perubahan')}</div>`;
                             }
+                        });
+                    }
+
+                    // 4b. "Pasien mengganti pembayaran" (main bill)
+                    const switchPayLink = document.querySelector('[data-switch-pay-main="1"]');
+                    if (switchPayLink && switchPayLink.dataset.bound !== '1') {
+                        switchPayLink.dataset.bound = '1';
+                        switchPayLink.addEventListener('click', event => {
+                            event.preventDefault();
+                            switchBillToCash(window.routeMrSlug, null, billPaymentAction(this.currentBilling || {},
+                                this.currentBilling && this.currentBilling.prepay && this.currentBilling.prepay.mode === 'preview'
+                                    ? { deduct: this.currentBilling.prepay.deduct_idr, remaining: this.currentBilling.prepay.remaining_due_idr }
+                                    : {}));
                         });
                     }
 
