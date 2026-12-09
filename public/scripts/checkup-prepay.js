@@ -679,7 +679,15 @@
             // ATM Bersama: any bank pays by interbank transfer to the VA at the target bank.
             return '<ol class="pm-steps"><li>Buka aplikasi mobile banking atau ATM bank Anda.</li>' +
                 '<li>Pilih transfer antarbank (ke bank lain), bank tujuan ' + escapeHtml(interbank.bank) + ' (kode ' + escapeHtml(interbank.code) + ').</li>' +
+                '<li>Pilih layanan transfer <strong>Realtime Online</strong>. Jangan pilih BI-FAST: nomor virtual account tidak dapat menerima transfer BI-FAST.</li>' +
                 '<li>Masukkan nomor di atas sebagai rekening tujuan. Di menu ATM Bersama, ketik ' + escapeHtml(interbank.code) + ' lalu nomor tersebut.</li>' +
+                '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + ', lalu konfirmasi. Bank Anda dapat mengenakan biaya transfer antarbank.</li></ol>';
+        }
+        if (order.payment_method === 'va_maybank') {
+            // Verified 2026-12-10: a Maybank VA accepts a BCA interbank transfer via Realtime Online (not BI-FAST).
+            return '<ol class="pm-steps"><li>Nasabah Maybank: buka aplikasi Maybank, pilih transfer ke virtual account, lalu masukkan nomor di atas.</li>' +
+                '<li>Dari bank lain: pilih transfer antarbank (ke bank lain), bank tujuan Maybank, lalu masukkan nomor di atas sebagai rekening tujuan.</li>' +
+                '<li>Pilih layanan transfer <strong>Realtime Online</strong>. Jangan pilih BI-FAST: nomor virtual account tidak dapat menerima transfer BI-FAST.</li>' +
                 '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + ', lalu konfirmasi. Bank Anda dapat mengenakan biaya transfer antarbank.</li></ol>';
         }
         return '<ol class="pm-steps"><li>Buka aplikasi mobile banking atau ATM ' + escapeHtml(order.method_label.replace('VA ', '')) + '.</li>' +

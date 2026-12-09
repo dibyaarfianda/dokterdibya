@@ -1,1 +1,1 @@
-importScripts('/sw.js?v=20261209tarif1');
+importScripts('/sw.js?v=20261210maybank1');

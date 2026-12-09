@@ -47,7 +47,8 @@ const PAYMENT_METHODS = Object.freeze({
     va_cimb: { code: 'B1', type: 'va', label: 'VA CIMB Niaga' },
     va_permata: { code: 'BT', type: 'va', label: 'VA Permata' },
     va_danamon: { code: 'DM', type: 'va', label: 'VA Danamon' },
-    va_maybank: { code: 'VA', type: 'va', label: 'VA Maybank' },
+    // A Maybank VA also takes interbank transfers from other banks via Realtime Online (not BI-FAST), verified 2026-12-10.
+    va_maybank: { code: 'VA', type: 'va', label: 'VA Maybank (bisa dari bank lain)' },
     // ATM Bersama: patients of any other bank pay by interbank transfer to Maybank (bank code 016)
     // followed by the VA number (Duitku hosted page, 2026-12-05).
     va_atm_bersama: { code: 'A1', type: 'va', label: 'ATM Bersama (bank lain)', interbank: { code: '016', bank: 'Maybank' } }
