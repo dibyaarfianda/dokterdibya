@@ -83,6 +83,22 @@ function fakeDb() {
             if (/^SELECT status FROM sunday_clinic_billings WHERE mr_id = \? AND patient_id = \? ORDER BY created_at DESC LIMIT 1$/.test(sql)) {
                 return [state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1]).slice(0, 1).map(b => ({ status: b.status }))];
             }
+            if (/^UPDATE sunday_clinic_billings SET patient_cash_chosen_at = COALESCE\(patient_cash_chosen_at, NOW\(\)\) WHERE id = \? AND patient_id = \? AND status = 'confirmed'$/.test(sql)) {
+                state.billings.filter(b => b.id === params[0] && b.patient_id === params[1] && b.status === 'confirmed').forEach(b => { b.patient_cash_chosen_at = b.patient_cash_chosen_at || T0; });
+                return [{}];
+            }
+            if (/^UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = COALESCE\(patient_cash_chosen_at, NOW\(\)\) WHERE id = \? AND patient_id = \? AND status = 'confirmed'$/.test(sql)) {
+                state.additionals.filter(a => a.id === params[0] && a.patient_id === params[1] && a.status === 'confirmed').forEach(a => { a.patient_cash_chosen_at = a.patient_cash_chosen_at || T0; });
+                return [{}];
+            }
+            if (/^UPDATE sunday_clinic_billings SET patient_cash_chosen_at = NULL WHERE mr_id = \? AND patient_id = \?$/.test(sql)) {
+                state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1]).forEach(b => { b.patient_cash_chosen_at = null; });
+                return [{}];
+            }
+            if (/^UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = NULL WHERE id = \? AND patient_id = \?$/.test(sql)) {
+                state.additionals.filter(a => a.id === params[0] && a.patient_id === params[1]).forEach(a => { a.patient_cash_chosen_at = null; });
+                return [{}];
+            }
             if (/^SELECT id FROM patients WHERE id = \? FOR UPDATE$/.test(sql)) {
                 return [state.missingPatient ? [] : [{ id: params[0] }]];
             }
@@ -1290,5 +1306,94 @@ describe('portal visibility rule (shown after the first invoice print)', () => {
     test('additional bill: paid is visible even with portal_shown_at null', async () => {
         const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 }, additional: { status: 'paid', paid_at: T0, portal_shown_at: null } });
         await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ status: 'paid', portal_shown_at: null, cash_chosen_at: null });
+    });
+});
+
+describe('chooseCash (patient pays cash at the cashier)', () => {
+    const SHOWN_AT = new Date('2026-12-10T03:00:00.000Z');
+    const ctxWith = ({ main = {}, additional = {} } = {}) => {
+        const ctx = setup({ methods: { ...PAYMENT_METHODS, va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' } }, production: true, live: true, envExtra: { CLINIC_BILL_PAY_LIVE: 'true' } });
+        ctx.fake.state.billings.push({ id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, total: '300000.00', status: 'confirmed', pending_changes: 0, created_at: T0, portal_shown_at: SHOWN_AT, ...main });
+        ctx.fake.state.additionals.push({ id: 7, parent_billing_id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, reference_number: 'DRD0042-T1', total: '150000.00', status: 'confirmed', paid_at: null, portal_shown_at: SHOWN_AT, ...additional });
+        return ctx;
+    };
+
+    test('main bill: sets the choice on that bill row with the patient id, keeps the first time on a repeat', async () => {
+        const ctx = ctxWith();
+        const first = await ctx.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042' });
+        expect(first).toEqual({ cash_chosen_at: T0, open_order: null });
+        const updates = ctx.fake.db.query.mock.calls.filter(call => /^\s*UPDATE sunday_clinic_billings/.test(call[0]));
+        expect(updates).toHaveLength(1);
+        expect(updates[0][1]).toEqual([77, PATIENT.id]);
+        expect(updates[0][0].replace(/\s+/g, ' ')).toMatch(/SET patient_cash_chosen_at = COALESCE\(patient_cash_chosen_at, NOW\(\)\)/);
+        const earlier = new Date('2026-12-10T01:00:00.000Z');
+        const again = ctxWith({ main: { patient_cash_chosen_at: earlier } });
+        await expect(again.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042' })).resolves.toMatchObject({ cash_chosen_at: earlier });
+    });
+
+    test('additional bill: sets the choice on that additional row', async () => {
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 } });
+        await expect(ctx.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042', additionalId: 7 })).resolves.toEqual({ cash_chosen_at: T0, open_order: null });
+        const updates = ctx.fake.db.query.mock.calls.filter(call => /^\s*UPDATE sunday_clinic_additional_billings/.test(call[0]));
+        expect(updates).toHaveLength(1);
+        expect(updates[0][1]).toEqual([7, PATIENT.id]);
+        expect(ctx.fake.state.billings[0].patient_cash_chosen_at).toBeUndefined();
+    });
+
+    test('returns the open online order so the portal can warn, and does not cancel it', async () => {
+        const ctx = ctxWith();
+        ctx.fake.state.liveBalances = [];
+        const order = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        const result = await ctx.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042' });
+        expect(result.open_order).toMatchObject({ order_ref: order.order_ref });
+        expect(ctx.fake.state.orders[0].status).toBe('pending');
+    });
+
+    test('paid is 409, nothing due is 409, cancelled additional and not shown are 404, other patient is 404', async () => {
+        const paid = ctxWith({ main: { status: 'paid', paid_at: T0 } });
+        await expect(paid.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'BILL_NOT_PAYABLE', status: 409, message: 'Tagihan ini sudah lunas.' });
+        const paidAdd = ctxWith({ main: { status: 'paid', paid_at: T0 }, additional: { status: 'paid', paid_at: T0 } });
+        await expect(paidAdd.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042', additionalId: 7 })).rejects.toMatchObject({ code: 'BILL_NOT_PAYABLE', status: 409, message: 'Tagihan ini sudah lunas.' });
+
+        const covered = ctxWith();
+        covered.fake.state.liveBalances = [{ category: 'obstetri', gateway_mode: 'live', balance_idr: 400000 }];
+        await expect(covered.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'BILL_NOT_PAYABLE', status: 409, message: 'Tidak ada yang perlu dibayar.' });
+
+        const cancelled = ctxWith({ main: { status: 'paid', paid_at: T0 }, additional: { status: 'cancelled' } });
+        await expect(cancelled.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042', additionalId: 7 })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+
+        const hidden = ctxWith({ main: { portal_shown_at: null } });
+        await expect(hidden.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+
+        const other = ctxWith();
+        await expect(other.service.chooseCash({ patientId: 'P9999', mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        await expect(other.service.chooseCash({ patientId: 'P9999', mrId: 'DRD0042', additionalId: 7 })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        expect(other.fake.db.query.mock.calls.some(call => /^\s*UPDATE/.test(call[0]))).toBe(false);
+    });
+
+    test('a NEW online order clears the cash choice inside the same transaction; a reused order does not', async () => {
+        const chosen = new Date('2026-12-10T01:00:00.000Z');
+        const ctx = ctxWith({ main: { patient_cash_chosen_at: chosen } });
+        ctx.fake.state.liveBalances = [];
+        await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        expect(ctx.fake.state.billings[0].patient_cash_chosen_at).toBeNull();
+        const log = ctx.fake.state.log;
+        const clear = log.findIndex(entry => /^query:UPDATE sunday_clinic_billings SET/.test(entry));
+        expect(clear).toBeGreaterThan(log.indexOf('insert_order'));
+        expect(clear).toBeLessThan(log.lastIndexOf('commit'));
+
+        ctx.fake.state.billings[0].patient_cash_chosen_at = chosen;
+        await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_mandiri' });
+        expect(ctx.fake.state.orders).toHaveLength(1);
+        expect(ctx.fake.state.billings[0].patient_cash_chosen_at).toEqual(chosen);
+    });
+
+    test('a NEW additional order clears only that additional bill', async () => {
+        const chosen = new Date('2026-12-10T01:00:00.000Z');
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0, patient_cash_chosen_at: chosen }, additional: { patient_cash_chosen_at: chosen } });
+        ctx.fake.state.liveBalances = [];
+        await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
+        expect(ctx.fake.state.additionals[0].patient_cash_chosen_at).toBeNull();
+        expect(ctx.fake.state.billings[0].patient_cash_chosen_at).toEqual(chosen);
     });
 });

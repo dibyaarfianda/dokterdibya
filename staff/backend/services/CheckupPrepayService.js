@@ -626,6 +626,12 @@ function createCheckupPrepayService({
                      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
                     [orderRef, ORDER_TYPE, BILL_PRODUCT_CODE, patient.id, amountDue, paymentMethod, availability.mode, expiresAt, JSON.stringify(snapshot)]
                 );
+                // Latest choice wins: paying online for this bill withdraws an earlier 'pay cash' choice.
+                if (additionalId) {
+                    await connection.query('UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = NULL WHERE id = ? AND patient_id = ?', [additionalId, patient.id]);
+                } else {
+                    await connection.query('UPDATE sunday_clinic_billings SET patient_cash_chosen_at = NULL WHERE mr_id = ? AND patient_id = ?', [mrId, patient.id]);
+                }
             }
             await connection.commit();
         } catch (error) {
@@ -903,6 +909,37 @@ function createCheckupPrepayService({
         });
     }
 
+    /**
+     * The patient says she will pay this bill at the cashier. Only a visible, confirmed bill with something due;
+     * repeat calls keep the first time. An open online order is returned (not cancelled: Duitku cannot cancel it)
+     * so the portal can warn. Creating a new online order later clears the choice (insertBillOrderLocked).
+     */
+    async function chooseCash({ patientId, mrId, additionalId = null }) {
+        const isAdditional = additionalId !== null && additionalId !== undefined;
+        const row = isAdditional
+            ? await findAdditionalBillRow(patientId, mrId, additionalId)
+            : await findBillRow(patientId, mrId);
+        if (row.status === 'cancelled') throw new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
+        if (row.status === 'paid') throw new PremiumError('BILL_NOT_PAYABLE', 'Tagihan ini sudah lunas.', 409);
+        const { amountDue } = isAdditional
+            ? await additionalAmounts(row, patientId)
+            : billAmounts(row, await usableLiveSaldo(patientId));
+        if (amountDue <= 0) throw new PremiumError('BILL_NOT_PAYABLE', 'Tidak ada yang perlu dibayar.', 409);
+
+        await db.query(
+            isAdditional
+                ? "UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = COALESCE(patient_cash_chosen_at, NOW()) WHERE id = ? AND patient_id = ? AND status = 'confirmed'"
+                : "UPDATE sunday_clinic_billings SET patient_cash_chosen_at = COALESCE(patient_cash_chosen_at, NOW()) WHERE id = ? AND patient_id = ? AND status = 'confirmed'",
+            [row.id, patientId]
+        );
+        const fresh = isAdditional
+            ? await findAdditionalBillRow(patientId, mrId, additionalId)
+            : await findBillRow(patientId, mrId);
+        const availability = await getBillPayAvailability(patientId);
+        const { open } = pickBillOrders(await loadBillOrders(patientId), row.mr_id, isAdditional ? row.id : null, availability);
+        return { cash_chosen_at: fresh.patient_cash_chosen_at || null, open_order: toPublicOrder(open, methods) };
+    }
+
     async function getOrderForPatient(patientId, orderRef) {
         const [rows] = await db.query(
             'SELECT * FROM payment_orders WHERE order_ref = ? AND patient_id = ? AND order_type = ? LIMIT 1',
@@ -970,6 +1007,7 @@ function createCheckupPrepayService({
         createBillOrder,
         getAdditionalBillForPatient,
         createAdditionalBillOrder,
+        chooseCash,
         usableLiveSaldo,
         billAmounts,
         getOrderForPatient,

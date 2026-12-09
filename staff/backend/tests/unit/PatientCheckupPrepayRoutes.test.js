@@ -201,6 +201,42 @@ describe('patient checkup prepay routes', () => {
             expect(res.body.code).toBe('BILL_NOT_PAYABLE');
         });
 
+        test('cash choice: main bill passes the session patient and mr id only, never cached', async () => {
+            const result = { cash_chosen_at: '2026-12-10T03:30:00.000Z', open_order: null };
+            const service = { chooseCash: jest.fn().mockResolvedValue(result) };
+            const res = await request(buildApp({ service }))
+                .post('/api/patient/checkup-prepay/bill/DRD1700/cash').set('x-test-patient', 'P0001')
+                .send({ patient_id: 'P9999', mr_id: 'DRD0001', payment_method: 'va_bni' });
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ success: true, ...result });
+            expect(service.chooseCash).toHaveBeenCalledWith({ patientId: 'P0001', mrId: 'DRD1700' });
+            expect(res.headers['cache-control']).toMatch(/no-store/);
+        });
+
+        test('cash choice: additional bill passes a parsed integer id; a bad id is 404 before the service', async () => {
+            const open = { order_ref: REF, status: 'pending' };
+            const service = { chooseCash: jest.fn().mockResolvedValue({ cash_chosen_at: 'x', open_order: open }) };
+            const res = await request(buildApp({ service })).post('/api/patient/checkup-prepay/bill/DRD1700/additional/5/cash').set('x-test-patient', 'P0001');
+            expect(res.status).toBe(200);
+            expect(res.body).toEqual({ success: true, cash_chosen_at: 'x', open_order: open });
+            expect(service.chooseCash).toHaveBeenCalledWith({ patientId: 'P0001', mrId: 'DRD1700', additionalId: 5 });
+
+            const bad = await request(buildApp({ service })).post('/api/patient/checkup-prepay/bill/DRD1700/additional/abc/cash').set('x-test-patient', 'P0001');
+            expect(bad.status).toBe(404);
+            expect(service.chooseCash).toHaveBeenCalledTimes(1);
+        });
+
+        test('cash choice: service errors pass through (404 and 409)', async () => {
+            const notFound = { chooseCash: jest.fn().mockRejectedValue(new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404)) };
+            const res404 = await request(buildApp({ service: notFound })).post('/api/patient/checkup-prepay/bill/DRD0001/cash').set('x-test-patient', 'P0002');
+            expect(res404.status).toBe(404);
+            expect(res404.body).toEqual({ success: false, code: 'BILL_NOT_FOUND', message: 'Tagihan tidak ditemukan' });
+            const paid = { chooseCash: jest.fn().mockRejectedValue(new PremiumError('BILL_NOT_PAYABLE', 'Tagihan ini sudah lunas.', 409)) };
+            const res409 = await request(buildApp({ service: paid })).post('/api/patient/checkup-prepay/bill/DRD1700/additional/5/cash').set('x-test-patient', 'P0001');
+            expect(res409.status).toBe(409);
+            expect(res409.body.code).toBe('BILL_NOT_PAYABLE');
+        });
+
         test('GET additional bill passes the session patient, mr id and a parsed integer id, never cached', async () => {
             const bill = { mr_id: 'DRD1700', additional_billing_id: 5, status: 'confirmed', va_allowed: true };
             const service = {

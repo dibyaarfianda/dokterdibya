@@ -12,6 +12,8 @@
  * POST /api/patient/checkup-prepay/bill/:mrId/checkout   { payment_method } -> VA order for the bill (amount priced on the server)
  * GET  /api/patient/checkup-prepay/bill/:mrId/additional/:id   one additional bill and whether a VA can pay it
  * POST /api/patient/checkup-prepay/bill/:mrId/additional/:id/checkout   { payment_method } -> VA order for the additional bill
+ * POST /api/patient/checkup-prepay/bill/:mrId/cash   the patient will pay this bill at the cashier
+ * POST /api/patient/checkup-prepay/bill/:mrId/additional/:id/cash   same, for an additional bill
  * GET  /api/patient/checkup-prepay/orders/:orderRef  one of the patient's own prepay orders (polled)
  * GET  /api/patient/checkup-prepay/saldo             live/sandbox saldo, withdrawable amount, history, requests
  * POST /api/patient/checkup-prepay/refund-requests   { amount_idr, bank_name, account_number, account_holder, request_key }
@@ -242,6 +244,27 @@ function createPatientCheckupPrepayRouter({
             res.status(201).json({ success: true, order });
         } catch (error) {
             fail(res, error, 'Gagal membuat pembayaran');
+        }
+    });
+
+    router.post('/bill/:mrId/cash', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            const result = await prepay().chooseCash({ patientId: req.patient.id, mrId: req.params.mrId });
+            res.json({ success: true, cash_chosen_at: result.cash_chosen_at, open_order: result.open_order });
+        } catch (error) {
+            fail(res, error, 'Gagal menyimpan pilihan pembayaran');
+        }
+    });
+
+    router.post('/bill/:mrId/additional/:id/cash', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            if (!ADDITIONAL_ID_PATTERN.test(req.params.id)) {
+                return res.status(404).json({ success: false, code: 'BILL_NOT_FOUND', message: 'Tagihan tidak ditemukan' });
+            }
+            const result = await prepay().chooseCash({ patientId: req.patient.id, mrId: req.params.mrId, additionalId: Number(req.params.id) });
+            res.json({ success: true, cash_chosen_at: result.cash_chosen_at, open_order: result.open_order });
+        } catch (error) {
+            fail(res, error, 'Gagal menyimpan pilihan pembayaran');
         }
     });
 
