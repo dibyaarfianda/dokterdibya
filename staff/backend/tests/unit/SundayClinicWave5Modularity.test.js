@@ -41,6 +41,8 @@ const EXPECTED_ROUTES = Object.freeze({
     billing: [
         'get /billing/pending',
         'get /billing/:mrId',
+        'post /billing/:mrId/payment-choice',
+        'post /billing/:mrId/additional/:additionalBillingId/payment-choice',
         'post /billing/:mrId/cancel',
         'post /billing/:mrId',
         'post /billing/:mrId/obat',
