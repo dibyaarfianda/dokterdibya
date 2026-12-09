@@ -27,7 +27,7 @@ Boss's words (10 Dec 2026): staff only confirm the bill; printing the invoice tr
 Everything in this design is live for **every patient** at deploy, online methods included: the print-time notification, the visibility rule, VA + QRIS, "Bayar tunai di kasir", the cashier labels and the history.
 
 - Opening VA/QRIS to everyone is an env change at deploy: remove `CLINIC_BILL_PAY_PATIENTS` from the production `.env` (backup first), keep `CLINIC_BILL_PAY_LIVE=true`, `pm2 reload ... --update-env`. The pilot-list code stays (it can be set again as a quick rollback to Test Pasien only).
-- The gate code still exists, so the builder keeps a cash-only path: when online payment is not allowed for a bill (gate off, covered by saldo, below the minimum, pending changes, day closed, another bill's payment open), the pay page shows the reason text as today plus "Bayar tunai di kasir", and the main-bill notification uses a cash-only text (today `notifyBillConfirmed` sends nothing in that case): "Tagihan Klinik Privat Rp… sudah siap. Silakan bayar di kasir." The cash option is offered whenever an amount is due and the bill is not paid.
+- The gate code still exists, so the builder keeps a cash-only path: when online payment is not allowed for a bill (gate off, covered by saldo, below the minimum, pending changes, day closed, another bill's payment open), the pay page shows the reason text as today plus "Bayar tunai di kasir", and the main-bill notification is still sent (today `notifyBillConfirmed` sends nothing in that case), with the same title-only pop up The cash option is offered whenever an amount is due and the bill is not paid.
 - Risk accepted by Boss: no real bill has been paid by VA/QRIS yet (the Test Pasien bill test never ran). The first real bill payments will be by real patients; Claude watches the first ones (order, callback, saldo, auto-lunas, closing line) and the rollback is setting `CLINIC_BILL_PAY_PATIENTS=P2026669` again.
 
 ## Anti-goals
@@ -82,7 +82,7 @@ Bill views (`getBillForPatient`, `getAdditionalBillForPatient`, staff billing vi
 
 ### 4. Patient flow: pop up → bill modal → Bayar → payment choice (Boss decision 10 Dec 2026)
 
-1. **Pop up** (sent at the first invoice print): title "Tagihan Klinik Privat". Tapping it opens the **bill modal** (not a page jump).
+1. **Pop up** (sent at the first invoice print): only "Tagihan Klinik Privat dr. Dibya". Tapping it opens the **bill modal** (not a page jump).
 2. **Bill modal** = the invoice in the portal: visit date, invoice number/MR, every item (name, qty, price, line total), total, "Dipotong dari saldo", **"Yang perlu dibayar"**, status. Same numbers as the printed invoice (same source: bill items + saldo preview). Buttons: **Bayar** (only when an amount is due and the bill is not paid) and **Lihat Invoice (PDF)**.
 3. **Tap Bayar** → the modal shows **"Pilih cara bayar"** with three choices: **Virtual Account**, **QRIS**, **Tunai**.
    - **Virtual Account** → bank list (enabled VA banks), then the existing pay page (`/bayar-estimasi.html?tagihan=…`, with the chosen method) shows the VA number and steps, as today.
@@ -96,8 +96,7 @@ Builder's call: the modal is a module under `public/scripts/` loaded by the port
 ### 4a. Copy (plain language, agreed 10 Dec 2026)
 
 Portal:
-- Pop up, online allowed: "Tagihan Anda Rp155.000 sudah siap. Bayar dari HP dengan virtual account atau QRIS, atau bayar tunai di kasir."
-- Pop up, online not allowed: "Tagihan Anda Rp155.000 sudah siap. Silakan bayar di kasir." Additional bill: same, starting "Tagihan tambahan Anda Rp50.000 …".
+- Pop up (Boss decision 10 Dec 2026): only the title **"Tagihan Klinik Privat dr. Dibya"** (additional bill: "Tagihan Tambahan Klinik Privat dr. Dibya"), no amount or other sentence. Tap opens the bill modal with the details. The push notification uses the same title; its body may stay empty or repeat the title (builder checks what the push service requires). Online allowed or not makes no difference to the pop up.
 - Choice labels: "Virtual Account (transfer bank)", "QRIS (scan dari aplikasi bank atau e-wallet)", "Bayar tunai di kasir".
 - After Tunai: **"Silakan bayar di kasir."** "Sebutkan nama Anda ke kasir. Jumlah yang dibayar: Rp155.000." Button "Bayar online saja" returns to the choice.
 - Online payment still open: "Anda sudah membuat pembayaran VA BNI untuk tagihan ini. Kalau membayar tunai, jangan bayar VA BNI itu, supaya tidak terbayar dua kali."
