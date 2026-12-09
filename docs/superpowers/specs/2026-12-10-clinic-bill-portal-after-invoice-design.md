@@ -134,6 +134,35 @@ Boss: "Debit tidak perlu dulu. Untuk kasir, pasif saja, sesuai pilihan pasien. K
 - **Virtual Account in the portal (Boss decision 10 Dec 2026):** after the patient picks a bank, the VA number must always show, large, with a **"Salin nomor"** button (copies the number; on failure the toast "Salin manual nomor di layar"), the amount (with a "Salin" for the amount too), "Berlaku sampai …", and the payment steps for that bank (`instructionsFor`, incl. Realtime Online for interbank). This already exists on `/bayar-estimasi.html` (`checkup-prepay.js` ~708, ~957); this work must keep it on the bill flow and cover it with a test that a bill VA order renders number, copy button and steps. If the VA number is missing from the gateway answer, show "Nomor VA belum tersedia. Muat ulang halaman." instead of a dash.
 - **QRIS in the staff panel:** while the bill has an open QRIS payment, the staff bill card shows that QR code (with amount and expiry), so the patient can scan or photograph it from the cashier screen. **Printing the invoice while a QRIS payment is open adds the QR to the invoice PDF** (amount, "Berlaku sampai …", "Scan dengan aplikasi bank atau e-wallet"). The first print happens before the patient chooses, so the QR appears on a reprint after the patient picked QRIS. An expired or paid QRIS is never printed. The patient's invoice from the portal ("Lihat Invoice") does not include the QR (the portal already shows it).
 
+### 7. In-app tutorial for patients and staff (Boss request 10 Dec 2026)
+
+Boss: "selain tulis panduan, buat tutorial langsung dengan mengarahkan pasien/staff step by step tombol mana saja". Besides the written guides (`docs/operations/pembayaran-tagihan-klinik-privat/`), the app itself walks the user through the real buttons.
+
+**Form (my call):** a small guided tour ("coach marks"): the page dims, one real button is highlighted with a ring, and a short bubble next to it says what to tap, with "Lanjut" / "Lewati" and a step counter ("2 dari 5"). Built as one small module of our own (no external library, no CDN), one copy for the portal (`public/scripts/guided-tour.js`) and one for the staff panel (`staff/public/scripts/shell/guided-tour.js`), driven by a list of steps `{ selector, text }`. A step whose button is not on screen is skipped, so the tour never points at nothing.
+
+**When it shows:**
+- Automatically the **first time** the user reaches that screen, once per account (seen state stored server-side when a store exists, otherwise `localStorage` per browser; builder's call, failure to store = show again next time, never an error).
+- Always replayable from a small **"Lihat panduan"** link on the same screen.
+
+**Patient tour (bill modal → payment):**
+1. Bill modal: "Ini rincian tagihan Anda, sama dengan invoice dari kasir." (highlights the item list)
+2. "Yang perlu dibayar: jumlah setelah dipotong saldo." (highlights the amount)
+3. "Ketuk Bayar untuk memilih cara bayar." (highlights **Bayar**)
+4. Payment choice: "Pilih satu: Virtual Account, QRIS, atau tunai di kasir." (highlights the three choices)
+5. On the VA screen: "Ketuk Salin nomor, lalu bayar dari m-banking. Dari bank lain pilih Realtime Online, bukan BI-FAST." (highlights **Salin nomor** and the steps)
+6. On the QRIS screen: "Scan kode ini, atau ketuk Unduh QRIS lalu pilih QRIS dari galeri di aplikasi bank Anda." (highlights the QR and **Unduh QRIS**)
+7. Riwayat Kunjungan (first visit): "Di sini Anda melihat status, cara bayar, dan invoice setiap kunjungan." (highlights a bill and **Lihat Invoice**)
+
+**Staff tour (Klinik Privat bill card):**
+1. "Konfirmasi tagihan setelah dicek." (highlights **Konfirmasi**)
+2. "Cetak invoice: cetakan pertama mengirim tagihan ke HP pasien." (highlights **Cetak Invoice**)
+3. "Minta pasien membuka portal dan memilih cara bayar." (highlights the status line "Pasien belum memilih cara bayar")
+4. "Di sini terlihat pilihan pasien: tunai, atau sedang membayar online." (highlights the status line)
+5. "Kalau pasien memilih QRIS, QR tampil di sini. Cetak ulang invoice bila pasien ingin memfoto QR." (highlights the QR area)
+6. "Tandai Lunas hanya untuk pembayaran tunai. VA dan QRIS lunas otomatis." (highlights **Tandai Lunas**)
+
+Copy follows section 4a (plain words, no technical terms). Mind the byte budgets: the tour modules are separate files loaded on demand, never inlined into `index-adminlte.html` or `patient-menu-shell.js`.
+
 ## Constraints
 
 - Migration file only (`migrations/20261210_clinic_bill_portal_shown.sql`), no runtime ALTER (StaffPanelWave6StartupSchema). Run before the ff-merge.
@@ -152,4 +181,5 @@ Boss: "Debit tidak perlu dulu. Untuk kasir, pasif saja, sesuai pilihan pasien. K
 
 - Unit tests for the visibility rule, first-print notification (once), approve-changes re-notify, cash choice set/clear, invoice route ownership (other patient → 404).
 - Full unit suite base vs head.
+- Tour: each step highlights an element that exists on that screen (test the selectors against the rendered markup); "Lihat panduan" replays it; a missing element is skipped.
 - Live: Test Pasien bill — confirm (not visible), print invoice (notification + visible), choose cash (cashier label), then pay by QRIS on a second bill; history shows both with working invoices.
