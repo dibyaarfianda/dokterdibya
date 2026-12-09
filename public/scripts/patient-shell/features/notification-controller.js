@@ -70,6 +70,52 @@ export function createPatientNotificationController(options = {}) {
         return data.success && Array.isArray(data.notifications) ? data.notifications : [];
     }
 
+    const BILL_LINK_PREFIX = '/riwayat-kunjungan.html?tagihan=';
+    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261210qris1';
+    let billModalLoading = null;
+
+    function isBillLink(link) {
+        return String(link || '').indexOf(BILL_LINK_PREFIX) === 0;
+    }
+
+    // '/riwayat-kunjungan.html?tagihan=<mr>[&tambahan=<id>]' -> { mrId, additionalId }, else null.
+    function billFromLink(link) {
+        if (!isBillLink(link)) return null;
+        const query = new URL(link, window.location.origin).searchParams;
+        const mrId = query.get('tagihan') || '';
+        if (!/^[A-Za-z0-9-]{3,20}$/.test(mrId)) return null;
+        const additionalId = /^[0-9]{1,12}$/.test(query.get('tambahan') || '') ? query.get('tambahan') : '';
+        return { mrId, additionalId };
+    }
+
+    // The bill modal is a plain script loaded only when a bill pop up is tapped.
+    function loadBillModal() {
+        if (window.ClinicBillModal) return Promise.resolve(window.ClinicBillModal);
+        if (billModalLoading) return billModalLoading;
+        billModalLoading = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = CLINIC_BILL_MODAL_URL;
+            script.async = true;
+            script.onload = () => (window.ClinicBillModal ? resolve(window.ClinicBillModal) : reject(new Error('missing')));
+            script.onerror = () => reject(new Error('load'));
+            document.head.appendChild(script);
+        }).catch(error => {
+            billModalLoading = null;
+            throw error;
+        });
+        return billModalLoading;
+    }
+
+    async function openBillModal(bill) {
+        try {
+            await loadBillModal();
+            window.ClinicBillModal.open({ mrId: bill.mrId, additionalId: bill.additionalId });
+        } catch (_error) {
+            window.location.assign(BILL_LINK_PREFIX + encodeURIComponent(bill.mrId) +
+                (bill.additionalId ? '&tambahan=' + encodeURIComponent(bill.additionalId) : ''));
+        }
+    }
+
     async function showPendingPopup() {
         if (!getToken()) return;
         try {
@@ -82,6 +128,23 @@ export function createPatientNotificationController(options = {}) {
             const item = data.success && data.notification;
             if (!item || document.getElementById('attendance-confirm-overlay')) return;
             const link = String(item.link || '');
+            const bill = billFromLink(link);
+            if (bill) {
+                // Klinik Privat bill: the title only; the amount and items are in the bill modal.
+                openTopbarModal(item.title || 'Tagihan Klinik Privat dr. Dibya', 'Klinik Privat',
+                    '<div class="modal-actions"><button type="button" class="primary-action soundable" data-clinic-bill-popup="' + escapeHtml(item.id) + '">Lihat tagihan</button></div>');
+                const button = document.querySelector('[data-clinic-bill-popup]');
+                if (button) {
+                    button.addEventListener('click', async event => {
+                        stopEvent(event);
+                        button.disabled = true;
+                        await dismissPopup(item.id);
+                        if (typeof window.closeTopbarModal === 'function') window.closeTopbarModal();
+                        openBillModal(bill);
+                    });
+                }
+                return;
+            }
             const bookingLink = link === '/booking-klinik.html'
                 ? '<button type="button" class="primary-action soundable" data-shell-action="book-after-patient-popup" data-notification-id="' + escapeHtml(item.id) + '">Booking ulang</button>'
                 : '';
@@ -144,6 +207,9 @@ export function createPatientNotificationController(options = {}) {
         if (item?.link) {
             const destination = new URL(item.link, window.location.origin);
             if (destination.origin === window.location.origin && destination.pathname === '/community-chat.html') {
+                window.location.assign(destination.href);
+            } else if (destination.origin === window.location.origin && isBillLink(item.link)) {
+                // Riwayat Kunjungan opens the bill modal from ?tagihan=.
                 window.location.assign(destination.href);
             }
         }

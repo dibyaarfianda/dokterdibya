@@ -39,6 +39,10 @@
     var billRequested = BILL_MR_PATTERN.test(query.get('tagihan') || '') ? query.get('tagihan') : '';
     // ?tambahan=<id> (digits) with ?tagihan= switches the bill mode to one additional bill.
     var additionalRequested = billRequested && /^[0-9]{1,12}$/.test(query.get('tambahan') || '') ? query.get('tambahan') : '';
+    // ?method=<key> with ?tagihan=: the method the patient already picked in the bill modal. Checkout starts
+    // once on its own (the patient never picks twice); the key is dropped from the address right away.
+    var methodRequested = billRequested && /^[a-z0-9_]{2,30}$/.test(query.get('method') || '') ? query.get('method') : '';
+    var autoCheckoutStarted = false;
     if (billRequested) {
         // The static hero describes package prepayment; a bill is not a down payment.
         var heroTitle = document.querySelector('.hero-title');
@@ -465,6 +469,23 @@
         }
     }
 
+    // The bill modal handed over a method: start that checkout once, unless a payment is already open
+    // (then the open payment shows, above) or the method is not offered for this bill.
+    function startRequestedCheckout() {
+        if (!methodRequested || autoCheckoutStarted) return false;
+        autoCheckoutStarted = true;
+        try {
+            query.delete('method');
+            var rest = query.toString();
+            window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
+        } catch (error) { /* a reload may then start again; the server returns the same open payment */ }
+        if (!state.bill || !state.bill.va_allowed || state.bill.open_order) return false;
+        if (!state.billMethods.some(function (method) { return method.key === methodRequested; })) return false;
+        state.billMethod = methodRequested;
+        billCheckout();
+        return true;
+    }
+
     function stopBillWatch() {
         if (state.billWatchTimer) window.clearTimeout(state.billWatchTimer);
         state.billWatchTimer = null;
@@ -698,23 +719,31 @@
     function renderPayment() {
         var order = state.order;
         var target;
-        if (order.method_type === 'qris') {
-            target = '<div class="pm-qr" id="pm-qr-holder"><p class="pm-note">Menyiapkan kode QR...</p></div>';
+        var isQris = order.method_type === 'qris';
+        if (isQris) {
+            target = '<div class="pm-qr" id="pm-qr-holder"><p class="pm-note">Menyiapkan kode QR...</p></div>' +
+                (order.qr_string ? '<button type="button" class="pm-btn secondary" data-action="download-qris">Unduh QRIS</button>' +
+                    '<p class="pm-note">Unduh, lalu buka aplikasi bank atau e-wallet Anda dan pilih QRIS dari galeri.</p>' : '');
         } else {
             var vaTitle = order.method_interbank
                 ? 'Nomor virtual account (transfer ke ' + order.method_interbank.bank + ', kode bank ' + order.method_interbank.code + ')'
                 : 'Nomor virtual account ' + order.method_label.replace('VA ', '');
             target = '<div class="pm-va"><span class="pm-label">' + escapeHtml(vaTitle) + '</span>' +
-                '<strong id="pm-va-number">' + escapeHtml(order.va_number || '-') + '</strong>' +
-                '<button type="button" class="pm-btn secondary small" data-action="copy">Salin nomor</button></div>';
+                (order.va_number
+                    ? '<strong id="pm-va-number">' + escapeHtml(order.va_number) + '</strong>' +
+                        '<button type="button" class="pm-btn secondary small" data-action="copy">Salin nomor</button>'
+                    : '<p class="pm-note" id="pm-va-number" role="status">Nomor VA belum tersedia. Muat ulang halaman.</p>') +
+                '</div>';
         }
         root.innerHTML = '<section class="section reveal">' +
             '<div class="section-head"><div><div class="section-kicker">' + escapeHtml(order.method_label) + '</div><h2 class="section-title">Selesaikan pembayaran</h2></div></div>' +
             '<div class="tool-panel pm-panel">' +
             '<div class="pm-total first"><span>' + escapeHtml(order.kind === 'topup' ? 'Total pembayaran' : (order.kind === 'clinic_bill' ? (additionalRequested ? 'Sisa tagihan tambahan' : 'Sisa tagihan Klinik Privat') : 'Estimasi ' + order.category_label)) + '</span><strong>' + escapeHtml(rupiah(order.amount_idr)) + '</strong></div>' +
+            (isQris ? '' : '<button type="button" class="pm-btn secondary small" data-action="copy-amount">Salin</button>') +
             (order.kind === 'topup' ? '<p class="pm-note">Saldo yang masuk ' + escapeHtml(rupiah(order.credit_idr)) + '. Biaya pembayaran tidak dikembalikan bila saldo dicairkan.</p>' : '') +
             target +
             '<div class="pm-countdown"><span>Selesaikan dalam</span><strong id="pm-countdown">--:--</strong></div>' +
+            (wibTime(order.expires_at) ? '<p class="pm-note">' + escapeHtml('Berlaku sampai ' + wibTime(order.expires_at)) + '</p>' : '') +
             '<p class="pm-waiting"><i class="fa-solid fa-spinner fa-spin"></i> Menunggu pembayaran. Halaman ini diperbarui otomatis.</p>' +
             instructionsFor(order) +
             // One open VA per bill (the server returns the same order): no method change for a bill.
@@ -911,6 +940,7 @@
                 showPayment(state.bill.open_order);
                 return;
             }
+            if (startRequestedCheckout()) return;
         } else if (topupRequested && state.topup.available) {
             await loadTopupFees();
         }
@@ -964,6 +994,84 @@
         }
     }
 
+    function copyAmount() {
+        var amount = state.order ? Math.round(Number(state.order.amount_idr) || 0) : 0;
+        if (!amount) return;
+        var done = function () { toast('Jumlah disalin'); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(String(amount)).then(done, function () { toast('Salin manual jumlah di layar'); });
+        } else {
+            toast('Salin manual jumlah di layar');
+        }
+    }
+
+    // "11.47": hour and minute in WIB, whatever the phone's time zone.
+    function wibTime(value) {
+        var date = new Date(value);
+        if (!value || !Number.isFinite(date.getTime())) return '';
+        var parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+        var part = function (type) {
+            var found = parts.find(function (item) { return item.type === type; });
+            return found ? found.value : '';
+        };
+        return part('hour') + '.' + part('minute');
+    }
+
+    function qrisFileName(order) {
+        var name = String(order.mr_id || billRequested || 'pembayaran').replace(/[^A-Za-z0-9-]/g, '');
+        return 'qris-' + (name || 'pembayaran') + '.jpg';
+    }
+
+    // "Unduh QRIS": a white JPG made in the browser (QR, amount, expiry, clinic name) for the bank app's
+    // "scan from gallery". Some WebViews ignore downloads, so the QR also stays on screen.
+    function downloadQris() {
+        var order = state.order;
+        if (!order || !order.qr_string) return;
+        ensureQrLibrary().then(function (QRCode) {
+            var qr = document.createElement('canvas');
+            return new Promise(function (resolve, reject) {
+                QRCode.toCanvas(qr, order.qr_string, { width: 480, margin: 2, errorCorrectionLevel: 'M' }, function (error) {
+                    if (error) reject(error); else resolve(qr);
+                });
+            });
+        }).then(function (qr) {
+            var width = 600;
+            var top = 40;
+            var canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = top + qr.height + 200;
+            var context = canvas.getContext('2d');
+            context.fillStyle = '#ffffff';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(qr, Math.round((width - qr.width) / 2), top);
+            context.fillStyle = '#111111';
+            context.textAlign = 'center';
+            var y = top + qr.height + 60;
+            context.font = 'bold 44px sans-serif';
+            context.fillText(rupiah(order.amount_idr), width / 2, y);
+            var expiry = wibTime(order.expires_at);
+            context.font = '28px sans-serif';
+            if (expiry) context.fillText('Berlaku sampai ' + expiry, width / 2, y + 50);
+            context.fillText('Klinik Privat dr. Dibya', width / 2, y + 95);
+            return new Promise(function (resolve, reject) {
+                canvas.toBlob(function (blob) {
+                    if (blob) resolve(blob); else reject(new Error('blob'));
+                }, 'image/jpeg', 0.92);
+            });
+        }).then(function (blob) {
+            var url = URL.createObjectURL(blob);
+            var link = document.createElement('a');
+            link.href = url;
+            link.download = qrisFileName(order);
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+        }).catch(function () {
+            toast('QRIS belum dapat diunduh. Simpan kode di layar dengan tangkapan layar.');
+        });
+    }
+
     // ---------------------------------------------------------------- Events
 
     root.addEventListener('click', function (event) {
@@ -1001,6 +1109,10 @@
             if (order) showPayment(order);
         } else if (action === 'copy') {
             copyVaNumber();
+        } else if (action === 'copy-amount') {
+            copyAmount();
+        } else if (action === 'download-qris') {
+            downloadQris();
         } else if (action === 'back') {
             stopTimers();
             state.view = 'overview';
