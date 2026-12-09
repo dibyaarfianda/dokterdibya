@@ -677,14 +677,15 @@ async function postBillingByMrIdObat(req, res, next) {
     }
 }
 
-// Portal notice that a confirmed bill can be paid by VA: fire-and-forget after the commit/update.
+// Portal pop up + push for a bill the patient can now see (first invoice print, or approve-changes on a
+// bill already shown): fire-and-forget after the commit/update.
 function notifyBillConfirmedSafely(mrId) {
     Promise.resolve()
         .then(() => require('../ClinicBillAutoPay').getClinicBillAutoPay().notifyBillConfirmed(mrId))
         .catch(error => logger.warn('Bill confirmed notification failed', { mr_id: mrId, error: error && error.message }));
 }
 
-// Portal pop up + push that an additional bill was confirmed: fire-and-forget after the commit.
+// Portal pop up + push for an additional bill at its first invoice print: fire-and-forget after the commit.
 function notifyAdditionalBillConfirmedSafely(mrId, additionalBillingId) {
     Promise.resolve()
         .then(() => require('../ClinicBillAutoPay').getClinicBillAutoPay().notifyAdditionalBillConfirmed(mrId, additionalBillingId))
@@ -766,7 +767,7 @@ async function postBillingByMrIdConfirm(req, res, next) {
         await connection.commit();
         connection.release();
         connection = null;
-        notifyBillConfirmedSafely(normalizedMrId);
+        // The portal bill is sent at the first invoice print (portal_shown_at), not here.
 
         // NOTE: Stock deduction moved to payment completion endpoint
         // Stock will be deducted when billing is marked as 'paid'
@@ -1535,6 +1536,19 @@ async function postBillingByMrIdPrintInvoice(req, res, next) {
             );
         }
 
+        // The first invoice print of a confirmed bill shows it in the patient portal (once; reprints never
+        // set it again). The etiket print also sets printed_at, so it cannot be used for this.
+        let firstShown = false;
+        if (billing.status === 'confirmed') {
+            const [shown] = await connection.query(
+                `UPDATE sunday_clinic_billings
+                 SET portal_shown_at = NOW()
+                 WHERE mr_id = ? AND portal_shown_at IS NULL AND status = 'confirmed'`,
+                [normalizedMrId]
+            );
+            firstShown = Boolean(shown && shown.affectedRows === 1);
+        }
+
         // Get signed URL for download (valid for 1 hour)
         const r2Storage = require('../r2Storage');
         const signedUrl = await r2Storage.getSignedDownloadUrl(result.r2Key, 3600);
@@ -1543,12 +1557,15 @@ async function postBillingByMrIdPrintInvoice(req, res, next) {
         return {
             success: true,
             downloadUrl: signedUrl,
-            filename: result.filename
+            filename: result.filename,
+            firstShown
         };
         });
+        const { firstShown, ...body } = payload;
+        if (firstShown) notifyBillConfirmedSafely(normalizedMrId);
         await activityLogger.logFromRequest(req, 'Print Invoice',
             `Printed invoice for MR: ${normalizedMrId}`);
-        return res.json(payload);
+        return res.json({ ...body, portal_sent: firstShown });
     } catch (error) {
         if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
         logger.error('Failed to print invoice', { error: error.message });
@@ -1864,7 +1881,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdConfirm(req, res,
 
         await connection.commit();
         transactionStarted = false;
-        notifyAdditionalBillConfirmedSafely(normalizedMrId, additionalBillingId);
+        // The portal bill is sent at the first invoice print (portal_shown_at), not here.
 
         res.json({
             success: true,
@@ -2242,17 +2259,30 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdPrintInvoice(req,
             );
         }
 
+        // The first invoice print of a confirmed additional bill shows it in the patient portal (once).
+        let firstShown = false;
+        if (billing.status === 'confirmed') {
+            const [shown] = await connection.query(
+                `UPDATE sunday_clinic_additional_billings
+                 SET portal_shown_at = NOW()
+                 WHERE id = ? AND portal_shown_at IS NULL AND status = 'confirmed'`,
+                [additionalBillingId]
+            );
+            firstShown = Boolean(shown && shown.affectedRows === 1);
+        }
+
         const r2Storage = require('../r2Storage');
         const signedUrl = await r2Storage.getSignedDownloadUrl(result.r2Key, 3600);
-        return { success: true, downloadUrl: signedUrl, filename: result.filename, referenceNumber: billing.reference_number };
+        return { success: true, downloadUrl: signedUrl, filename: result.filename, referenceNumber: billing.reference_number, firstShown };
         });
+        if (payload.firstShown) notifyAdditionalBillConfirmedSafely(normalizedMrId, additionalBillingId);
         await activityLogger.logFromRequest(
             req,
             'Print Additional Billing Invoice',
             `Printed additional billing invoice ${payload.referenceNumber} for MR: ${normalizedMrId}`
         );
 
-        res.json({ success: true, downloadUrl: payload.downloadUrl, filename: payload.filename });
+        res.json({ success: true, downloadUrl: payload.downloadUrl, filename: payload.filename, portal_sent: payload.firstShown });
     } catch (error) {
         if (error.statusCode) {
             return res.status(error.statusCode).json({ success: false, message: error.message });
@@ -3018,7 +3048,13 @@ async function postBillingByMrIdApproveChanges(req, res, next) {
             });
         }
 
-        notifyBillConfirmedSafely(normalizedMrId);
+        // Sent again only when the patient already sees this bill (the amount changed after she saw it);
+        // a bill not yet shown is sent at its first invoice print.
+        const [[shownRow]] = await db.query(
+            `SELECT portal_shown_at FROM sunday_clinic_billings WHERE mr_id = ? LIMIT 1`,
+            [normalizedMrId]
+        );
+        if (shownRow && shownRow.portal_shown_at) notifyBillConfirmedSafely(normalizedMrId);
 
         res.json({
             success: true,

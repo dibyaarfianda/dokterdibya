@@ -12,14 +12,11 @@
 const { PremiumError } = require('./PremiumPaymentService');
 const { DEFAULT_VISIT_LOCATION, locationDisplay } = require('../constants/visitLocations');
 const { billPaidByVa } = require('../constants/clinicBillPay');
-const { PORTAL_VISIBLE_SQL } = require('../constants/clinicBillPortal');
+const { PORTAL_VISIBLE_SQL, isPortalShown } = require('../constants/clinicBillPortal');
 
 const VISIBLE_BILL_STATUSES = ['confirmed', 'paid', 'cancelled'];
 
 const wholeRupiah = value => Math.ceil(Number(value) || 0);
-
-/** Same rule as PORTAL_VISIBLE_SQL: paid bills always show; confirmed/cancelled only after the first invoice print. */
-const isPortalShown = row => row.status === 'paid' || Boolean(row.portal_shown_at);
 
 function createPatientVisitHistory({ db, prepay, ledger, logger }) {
     const prepayService = () => (typeof prepay === 'function' ? prepay() : prepay);

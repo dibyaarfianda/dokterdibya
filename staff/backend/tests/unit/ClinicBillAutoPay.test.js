@@ -294,68 +294,68 @@ describe('realtime wiring', () => {
 });
 
 describe('ClinicBillAutoPay.notifyBillConfirmed', () => {
-    const VIEW = { mr_id: 'DRD1700', status: 'confirmed', total_idr: 1255000, saldo_used_idr: 55000, amount_due_idr: 1200000, va_allowed: true, va_reason: null };
-
-    function notifySetup({ rows = [{ patient_id: 'P0001' }], view = VIEW, notifyError = null } = {}) {
+    function notifySetup({ rows = [{ patient_id: 'P0001' }], notifyError = null, created = 1 } = {}) {
         const db = { query: jest.fn(async () => [rows]) };
         const createPatientNotification = jest.fn(async () => {
             if (notifyError) throw notifyError;
-            return 1;
+            return created;
         });
-        const prepay = { getBillForPatient: jest.fn(async () => view) };
+        const prepay = { getBillForPatient: jest.fn(async () => ({ va_allowed: false, va_reason: 'not_available' })) };
         const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
         const autoPay = createClinicBillAutoPay({ db, createPatientNotification, prepay, logger, realtime: { broadcast: jest.fn() } });
         return { autoPay, db, createPatientNotification, prepay, logger };
     }
 
-    test('a payable bill gets one portal notification with the amount still due after saldo (R7)', async () => {
-        const { autoPay, createPatientNotification, prepay } = notifySetup();
-        await expect(autoPay.notifyBillConfirmed('DRD1700')).resolves.toEqual({ sent: true });
-        expect(prepay.getBillForPatient).toHaveBeenCalledWith('P0001', 'DRD1700');
+    test('a confirmed, shown bill gets one title-only pop up + push linking to the bill', async () => {
+        const { autoPay, db, createPatientNotification } = notifySetup();
+        await expect(autoPay.notifyBillConfirmed('DRD1')).resolves.toEqual({ sent: true });
         expect(createPatientNotification).toHaveBeenCalledTimes(1);
         expect(createPatientNotification).toHaveBeenCalledWith({
             patient_id: 'P0001',
             type: 'system',
-            title: 'Tagihan Klinik Privat',
-            message: 'Sisa tagihan Rp1.200.000. Bayar sekarang dari portal sebelum meninggalkan klinik.',
-            link: '/bayar-estimasi.html?tagihan=DRD1700',
+            title: 'Tagihan Klinik Privat dr. Dibya',
+            message: '',
+            push_body: 'Tagihan Klinik Privat dr. Dibya',
+            link: '/riwayat-kunjungan.html?tagihan=DRD1',
             icon: 'fa fa-file-invoice',
             popup_on_open: true,
             send_push: true
         });
+        expect(db.query.mock.calls[0][1]).toEqual(['DRD1']);
     });
 
-    test.each(['not_available', 'covered_by_saldo', 'below_minimum', 'pending_changes'])(
-        'a bill the portal would not let her pay by VA (%s) sends nothing', async reason => {
-            const { autoPay, createPatientNotification } = notifySetup({ view: { ...VIEW, va_allowed: false, va_reason: reason } });
-            await expect(autoPay.notifyBillConfirmed('DRD1700')).resolves.toEqual({ sent: false, reason });
-            expect(createPatientNotification).not.toHaveBeenCalled();
-        });
+    test('reads the bill row directly: confirmed and shown in the portal', async () => {
+        const { autoPay, db } = notifySetup();
+        await autoPay.notifyBillConfirmed('DRD1');
+        const sql = db.query.mock.calls[0][0];
+        expect(sql).toMatch(/FROM sunday_clinic_billings/);
+        expect(sql).toMatch(/status = 'confirmed'/);
+        expect(sql).toMatch(/portal_shown_at IS NOT NULL/);
+    });
 
-    test('a bill that is not confirmed sends nothing', async () => {
+    test('sent even when online payment is not allowed; never asks the portal view (va_allowed)', async () => {
+        const { autoPay, createPatientNotification, prepay } = notifySetup();
+        await expect(autoPay.notifyBillConfirmed('DRD1')).resolves.toEqual({ sent: true });
+        expect(prepay.getBillForPatient).not.toHaveBeenCalled();
+        expect(createPatientNotification).toHaveBeenCalledTimes(1);
+    });
+
+    test('a bill not yet shown (portal_shown_at null) or not confirmed sends nothing', async () => {
         const { autoPay, createPatientNotification } = notifySetup({ rows: [] });
-        const result = await autoPay.notifyBillConfirmed('DRD1700');
-        expect(result.sent).toBe(false);
+        await expect(autoPay.notifyBillConfirmed('DRD1')).resolves.toEqual({ sent: false, reason: 'bill_not_shown' });
         expect(createPatientNotification).not.toHaveBeenCalled();
+    });
+
+    test('a failed insert (success false) resolves as not sent', async () => {
+        const { autoPay } = notifySetup({ created: { success: false, error: 'enum' } });
+        await expect(autoPay.notifyBillConfirmed('DRD1')).resolves.toEqual({ sent: false, reason: 'notification_failed' });
     });
 
     test('a failing notification resolves as not sent and logs a warning', async () => {
         const { autoPay, logger } = notifySetup({ notifyError: new Error('db down') });
-        await expect(autoPay.notifyBillConfirmed('DRD1700')).resolves.toEqual({ sent: false, reason: 'error' });
+        await expect(autoPay.notifyBillConfirmed('DRD1')).resolves.toEqual({ sent: false, reason: 'error' });
         expect(logger.warn).toHaveBeenCalled();
     });
-});
-
-test('notifyBillConfirmed reports a failed insert (success false) as not sent', async () => {
-    const createPatientNotification = jest.fn(async () => ({ success: false, error: 'enum' }));
-    const autoPay = createClinicBillAutoPay({
-        db: { query: jest.fn(async () => [[{ patient_id: 'P0001' }]]) },
-        createPatientNotification,
-        prepay: { getBillForPatient: jest.fn(async () => ({ amount_due_idr: 255000, va_allowed: true, va_reason: null })) },
-        logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
-        realtime: { broadcast: jest.fn() }
-    });
-    await expect(autoPay.notifyBillConfirmed('DRD1700')).resolves.toEqual({ sent: false, reason: 'notification_failed' });
 });
 
 describe('ClinicBillAutoPay.handlePaidOrder for an additional bill', () => {
@@ -542,67 +542,54 @@ describe('ClinicBillAutoPay.handlePaidOrder for an additional bill', () => {
 });
 
 describe('ClinicBillAutoPay.notifyAdditionalBillConfirmed', () => {
-    const VIEW = {
-        mr_id: 'DRD1700', additional_billing_id: 12, reference_number: 'ADD-DRD1700-01', status: 'confirmed',
-        total_idr: 175000, saldo_used_idr: 0, amount_due_idr: 150000, va_allowed: true, va_reason: null
-    };
-
-    function notifySetup({ rows = [{ patient_id: 'P0001' }], view = VIEW, notifyError = null, created = 1 } = {}) {
+    function notifySetup({ rows = [{ patient_id: 'P0001' }], notifyError = null, created = 1 } = {}) {
         const db = { query: jest.fn(async () => [rows]) };
         const createPatientNotification = jest.fn(async () => {
             if (notifyError) throw notifyError;
             return created;
         });
-        const prepay = { getAdditionalBillForPatient: jest.fn(async () => view) };
+        const prepay = { getAdditionalBillForPatient: jest.fn(async () => ({ va_allowed: false, va_reason: 'day_closed' })) };
         const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
         const autoPay = createClinicBillAutoPay({ db, createPatientNotification, prepay, logger, realtime: { broadcast: jest.fn() } });
         return { autoPay, db, createPatientNotification, prepay, logger };
     }
 
-    test('VA allowed: pop up + push with the amount due and the VA link', async () => {
+    test('a confirmed, shown additional bill gets a title-only pop up + push with the tambahan link', async () => {
         const { autoPay, db, createPatientNotification, prepay } = notifySetup();
-        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: true });
-        expect(db.query.mock.calls[0][1]).toEqual([12, 'DRD1700']);
-        expect(prepay.getAdditionalBillForPatient).toHaveBeenCalledWith('P0001', 'DRD1700', 12);
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1', 12)).resolves.toEqual({ sent: true });
+        expect(db.query.mock.calls[0][1]).toEqual([12, 'DRD1']);
+        const sql = db.query.mock.calls[0][0];
+        expect(sql).toMatch(/FROM sunday_clinic_additional_billings/);
+        expect(sql).toMatch(/status = 'confirmed'/);
+        expect(sql).toMatch(/portal_shown_at IS NOT NULL/);
+        expect(prepay.getAdditionalBillForPatient).not.toHaveBeenCalled();
         expect(createPatientNotification).toHaveBeenCalledWith({
             patient_id: 'P0001',
             type: 'system',
-            title: 'Tagihan Tambahan Klinik Privat',
-            message: 'Tagihan tambahan Rp150.000. Bayar dari portal dengan virtual account atau QRIS.',
-            link: '/bayar-estimasi.html?tagihan=DRD1700&tambahan=12',
+            title: 'Tagihan Tambahan Klinik Privat dr. Dibya',
+            message: '',
+            push_body: 'Tagihan Tambahan Klinik Privat dr. Dibya',
+            link: '/riwayat-kunjungan.html?tagihan=DRD1&tambahan=12',
             icon: 'fa fa-file-invoice',
             popup_on_open: true,
             send_push: true
         });
     });
 
-    test.each(['not_available', 'day_closed', 'covered_by_saldo', 'below_minimum'])(
-        'VA not allowed (%s): still sent, pointing to the cashier with the total', async reason => {
-            const { autoPay, createPatientNotification } = notifySetup({ view: { ...VIEW, va_allowed: false, va_reason: reason } });
-            await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: true });
-            expect(createPatientNotification).toHaveBeenCalledWith(expect.objectContaining({
-                title: 'Tagihan Tambahan Klinik Privat',
-                message: 'Tagihan tambahan Rp175.000. Silakan bayar di kasir.',
-                link: '/riwayat-kunjungan.html?mr=DRD1700',
-                popup_on_open: true,
-                send_push: true
-            }));
-        });
-
-    test('an additional bill that is not confirmed sends nothing', async () => {
+    test('an additional bill not yet shown or not confirmed sends nothing', async () => {
         const { autoPay, createPatientNotification } = notifySetup({ rows: [] });
-        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: false, reason: 'bill_not_confirmed' });
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1', 12)).resolves.toEqual({ sent: false, reason: 'bill_not_shown' });
         expect(createPatientNotification).not.toHaveBeenCalled();
     });
 
     test('a failing insert resolves as not sent', async () => {
         const { autoPay } = notifySetup({ created: { success: false } });
-        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: false, reason: 'notification_failed' });
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1', 12)).resolves.toEqual({ sent: false, reason: 'notification_failed' });
     });
 
     test('a throw resolves as not sent and logs a warning', async () => {
         const { autoPay, logger } = notifySetup({ notifyError: new Error('db down') });
-        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1700', 12)).resolves.toEqual({ sent: false, reason: 'error' });
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1', 12)).resolves.toEqual({ sent: false, reason: 'error' });
         expect(logger.warn).toHaveBeenCalled();
     });
 });

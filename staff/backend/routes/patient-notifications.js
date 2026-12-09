@@ -475,7 +475,9 @@ async function createPatientNotification({
     icon = 'fa fa-bell',
     icon_color = 'text-primary',
     popup_on_open = false,
-    send_push = true
+    send_push = true,
+    // Optional push text when the stored message is empty or differs (defaults to message).
+    push_body = null
 }) {
     try {
         const [result] = popup_on_open
@@ -509,7 +511,7 @@ async function createPatientNotification({
         try {
             if (send_push) {
                 const pushService = require('../services/pushNotificationService');
-                pushService.sendToPatient(patient_id, title, message, {
+                pushService.sendToPatient(patient_id, title, push_body || message, {
                     notification_id: String(result.insertId),
                     type: type,
                     link: link || '',

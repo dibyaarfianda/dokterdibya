@@ -20,6 +20,7 @@ const {
     billPaidByVa
 } = require('../constants/clinicBillPay');
 const { parseOrderSnapshot } = require('../constants/checkupPrepayProducts');
+const { TITLE_MAIN, TITLE_ADDITIONAL } = require('../constants/clinicBillPortal');
 
 const LOCK_BUSY_RETRY_MS = 5000;
 // Same action string the cashier route broadcasts (`${req.method} ${req.route.path}`).
@@ -99,8 +100,7 @@ function createClinicBillAutoPay({
     readAdditionalPaidTimes = defaultReadAdditionalPaidTimes,
     normalizeMrId = require('./SundayClinicRouteHelpers').normalizeMrId,
     db = null,
-    createPatientNotification = (...args) => require('../routes/patient-notifications').createPatientNotification(...args),
-    prepay = null
+    createPatientNotification = (...args) => require('../routes/patient-notifications').createPatientNotification(...args)
 } = {}) {
     function safeBroadcast(event) {
         try {
@@ -309,37 +309,43 @@ function createClinicBillAutoPay({
     }
 
     /**
-     * Tells the patient in the portal that her confirmed bill can be paid by VA. Called after the
-     * confirm / approve-changes commit; never throws, so the staff response is never affected.
+     * Portal pop up + push for a Klinik Privat bill the patient can now see: title only, no amount
+     * (the bill modal shows the details), whether or not online payment is allowed. Sent only for a
+     * confirmed bill already shown in the portal (portal_shown_at, set at the first invoice print).
+     * Called after the print / approve-changes commit; never throws, so the staff response is never affected.
      */
+    async function sendBillNotification({ patientId, title, link }) {
+        const created = await createPatientNotification({
+            patient_id: patientId,
+            type: 'system',
+            title,
+            message: '',
+            // The stored message stays empty; the push repeats the title so the device never shows a generic body.
+            push_body: title,
+            link,
+            icon: 'fa fa-file-invoice',
+            popup_on_open: true,
+            send_push: true
+        });
+        if (created && created.success === false) return { sent: false, reason: 'notification_failed' };
+        return { sent: true };
+    }
+
     async function notifyBillConfirmed(mrId) {
         try {
             const database = db || require('../db');
             const [rows] = await database.query(
                 `SELECT patient_id FROM sunday_clinic_billings
-                  WHERE mr_id = ? AND status = 'confirmed' LIMIT 1`,
+                  WHERE mr_id = ? AND status = 'confirmed' AND portal_shown_at IS NOT NULL LIMIT 1`,
                 [mrId]
             );
             const bill = rows && rows[0];
-            if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_confirmed' };
-            const service = prepay || require('./CheckupPrepayService').getCheckupPrepayService();
-            // Same view the portal shows: amount due after saldo, and whether a VA may be opened.
-            const view = await service.getBillForPatient(bill.patient_id, mrId);
-            if (!view || !view.va_allowed) {
-                return { sent: false, reason: (view && view.va_reason) || 'not_available' };
-            }
-            const created = await createPatientNotification({
-                patient_id: bill.patient_id,
-                type: 'system',
-                title: 'Tagihan Klinik Privat',
-                message: `Sisa tagihan Rp${formatThousands(view.amount_due_idr)}. Bayar sekarang dari portal sebelum meninggalkan klinik.`,
-                link: `/bayar-estimasi.html?tagihan=${mrId}`,
-                icon: 'fa fa-file-invoice',
-                popup_on_open: true,
-                send_push: true
+            if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_shown' };
+            return await sendBillNotification({
+                patientId: bill.patient_id,
+                title: TITLE_MAIN,
+                link: `/riwayat-kunjungan.html?tagihan=${mrId}`
             });
-            if (created && created.success === false) return { sent: false, reason: 'notification_failed' };
-            return { sent: true };
         } catch (error) {
             try {
                 logger.warn('[clinic-bill-autopay] bill notification failed', { mr_id: mrId, error: error && error.message });
@@ -350,45 +356,21 @@ function createClinicBillAutoPay({
         }
     }
 
-    /**
-     * Tells the patient in the portal (pop up + push) that an additional bill was confirmed. Sent for
-     * every confirmed additional bill: with the VA link when the portal lets her pay it by VA, else
-     * pointing to the cashier. Called after the confirm commit; never throws.
-     */
     async function notifyAdditionalBillConfirmed(mrId, additionalId) {
         try {
             const database = db || require('../db');
             const [rows] = await database.query(
                 `SELECT patient_id FROM sunday_clinic_additional_billings
-                  WHERE id = ? AND mr_id = ? AND status = 'confirmed' LIMIT 1`,
+                  WHERE id = ? AND mr_id = ? AND status = 'confirmed' AND portal_shown_at IS NOT NULL LIMIT 1`,
                 [additionalId, mrId]
             );
             const bill = rows && rows[0];
-            if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_confirmed' };
-            const service = prepay || require('./CheckupPrepayService').getCheckupPrepayService();
-            const view = await service.getAdditionalBillForPatient(bill.patient_id, mrId, additionalId);
-            if (!view) return { sent: false, reason: 'not_available' };
-            const payload = view.va_allowed
-                ? {
-                    message: `Tagihan tambahan Rp${formatThousands(view.amount_due_idr)}. Bayar dari portal dengan virtual account atau QRIS.`,
-                    link: `/bayar-estimasi.html?tagihan=${mrId}&tambahan=${additionalId}`
-                }
-                : {
-                    message: `Tagihan tambahan Rp${formatThousands(view.total_idr)}. Silakan bayar di kasir.`,
-                    link: `/riwayat-kunjungan.html?mr=${mrId}`
-                };
-            const created = await createPatientNotification({
-                patient_id: bill.patient_id,
-                type: 'system',
-                title: 'Tagihan Tambahan Klinik Privat',
-                message: payload.message,
-                link: payload.link,
-                icon: 'fa fa-file-invoice',
-                popup_on_open: true,
-                send_push: true
+            if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_shown' };
+            return await sendBillNotification({
+                patientId: bill.patient_id,
+                title: TITLE_ADDITIONAL,
+                link: `/riwayat-kunjungan.html?tagihan=${mrId}&tambahan=${additionalId}`
             });
-            if (created && created.success === false) return { sent: false, reason: 'notification_failed' };
-            return { sent: true };
         } catch (error) {
             try {
                 logger.warn('[clinic-bill-autopay] additional bill notification failed', {

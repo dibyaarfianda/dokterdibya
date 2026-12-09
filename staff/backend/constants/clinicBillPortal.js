@@ -16,4 +16,11 @@ function portalVisibleSql(alias) {
 
 const PORTAL_VISIBLE_SQL = portalVisibleSql();
 
-module.exports = { PORTAL_VISIBLE_SQL, portalVisibleSql, TITLE_MAIN, TITLE_ADDITIONAL };
+/** The same rule in JS, for a bill row already read (needs status and portal_shown_at). */
+function isPortalShown(row) {
+    if (!row) return false;
+    if (row.status === 'paid') return true;
+    return (row.status === 'confirmed' || row.status === 'cancelled') && Boolean(row.portal_shown_at);
+}
+
+module.exports = { PORTAL_VISIBLE_SQL, portalVisibleSql, isPortalShown, TITLE_MAIN, TITLE_ADDITIONAL };

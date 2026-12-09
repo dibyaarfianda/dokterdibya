@@ -51,3 +51,18 @@ test('special notification is stored with popup flag and patient push', async ()
         'owner-1', 'Jadwal Berubah', 'Silakan booking ulang', expect.any(Object)
     );
 });
+
+test('push_body replaces only the push text; the stored message stays as given (empty)', async () => {
+    const push = require('../../services/pushNotificationService');
+    push.sendToPatient.mockClear();
+    db.query.mockResolvedValueOnce([{ insertId: 44 }]);
+    const result = await notifications.createPatientNotification({
+        patient_id: 'owner-1', type: 'system', title: 'Tagihan Klinik Privat dr. Dibya',
+        message: '', push_body: 'Tagihan Klinik Privat dr. Dibya', link: '/riwayat-kunjungan.html?tagihan=DRD1', popup_on_open: true
+    });
+    expect(result).toEqual({ success: true, id: 44 });
+    expect(db.query.mock.calls[0][1][3]).toBe('');
+    expect(push.sendToPatient).toHaveBeenCalledWith(
+        'owner-1', 'Tagihan Klinik Privat dr. Dibya', 'Tagihan Klinik Privat dr. Dibya', expect.any(Object)
+    );
+});

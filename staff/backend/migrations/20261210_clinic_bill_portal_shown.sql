@@ -1,6 +1,9 @@
 -- Klinik Privat bills appear in the patient portal only after the first invoice print (portal_shown_at),
 -- and the patient can choose to pay cash (patient_cash_chosen_at). The main bill also records how it was paid.
--- Additive and re-runnable: ALTERs are guarded by information_schema checks; the backfill only touches NULL rows.
+-- Additive: ALTERs are guarded by information_schema checks.
+-- Run once, never re-run after deploy: the backfill must run exactly once, BEFORE the code is deployed.
+-- Re-running it after deploy would mark bills confirmed but not yet printed as shown, so they would
+-- appear in the patient portal before the first invoice print.
 
 DELIMITER $$
 
@@ -35,7 +38,7 @@ DROP PROCEDURE IF EXISTS clinic_bill_portal_add_column_if_missing$$
 
 DELIMITER ;
 
--- One-time backfill: bills confirmed under the old rule were already visible (and may have an open or paid
+-- One-time backfill (run once, never re-run after deploy): bills confirmed under the old rule were already visible (and may have an open or paid
 -- online payment), so none may disappear. The print rule applies only to bills confirmed after the deploy.
 UPDATE sunday_clinic_billings
    SET portal_shown_at = COALESCE(confirmed_at, NOW())
