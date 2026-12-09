@@ -1,6 +1,6 @@
 # Panduan Staff: Tagihan Klinik Privat dengan Pembayaran dari Portal Pasien
 
-Berlaku mulai: **[tanggal fitur live]**. Untuk dokter, bidan, dan kasir Klinik Privat.
+Berlaku mulai: **10 Desember 2026**. Untuk dokter, bidan, dan kasir Klinik Privat.
 
 Inti perubahannya: **pasien memilih sendiri cara bayarnya di HP** (Virtual Account, QRIS, atau tunai). Kasir cukup mengonfirmasi tagihan, mencetak invoice, mengingatkan pasien untuk membuka portal, dan menerima uang tunai kalau pasien memilih tunai.
 

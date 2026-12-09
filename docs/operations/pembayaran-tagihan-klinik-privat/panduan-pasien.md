@@ -1,6 +1,6 @@
 # Panduan Pasien: Bayar Tagihan Klinik Privat dari HP
 
-Berlaku mulai: **[tanggal fitur live]**. Untuk pasien Klinik Privat dr. Dibya.
+Berlaku mulai: **10 Desember 2026**. Untuk pasien Klinik Privat dr. Dibya.
 
 Sekarang Anda bisa melihat rincian tagihan dan memilih cara bayar langsung dari HP, lewat portal pasien di **sisiwanita.id**. Tidak perlu antre lama di kasir.
 
