@@ -1,6 +1,6 @@
 # Tagihan Klinik Privat di Portal: Muncul Setelah Cetak Invoice, Pilihan Tunai, Riwayat Transaksi
 
-Date: 2026-12-10. Status: draft, builder check done, waiting for Boss approval.
+Date: 2026-12-10. Status: approved by Boss 10 Dec 2026 ("Setuju, lanjut").
 
 ## Intent
 
@@ -27,7 +27,7 @@ Boss's words (10 Dec 2026): staff only confirm the bill; printing the invoice tr
 Everything in this design is live for **every patient** at deploy, online methods included: the print-time notification, the visibility rule, VA + QRIS, "Bayar tunai di kasir", the cashier labels and the history.
 
 - Opening VA/QRIS to everyone is an env change at deploy: remove `CLINIC_BILL_PAY_PATIENTS` from the production `.env` (backup first), keep `CLINIC_BILL_PAY_LIVE=true`, `pm2 reload ... --update-env`. The pilot-list code stays (it can be set again as a quick rollback to Test Pasien only).
-- The gate code still exists, so the builder keeps a cash-only path: when online payment is not allowed for a bill (gate off, covered by saldo, below the minimum, pending changes, day closed, another bill's payment open), the pay page shows the reason text as today plus "Bayar tunai di kasir", and the main-bill notification is still sent (today `notifyBillConfirmed` sends nothing in that case), with the same title-only pop up The cash option is offered whenever an amount is due and the bill is not paid.
+- The gate code still exists, so the builder keeps a cash-only path: when online payment is not allowed for a bill (gate off, covered by saldo, below the minimum, pending changes, day closed, another bill's payment open), the pay page shows the reason text as today plus "Bayar tunai di kasir", and the main-bill notification is still sent (today `notifyBillConfirmed` sends nothing in that case), with the same title-only pop up. The cash option is offered whenever an amount is due and the bill is not paid.
 - Risk accepted by Boss: no real bill has been paid by VA/QRIS yet (the Test Pasien bill test never ran). The first real bill payments will be by real patients; Claude watches the first ones (order, callback, saldo, auto-lunas, closing line) and the rollback is setting `CLINIC_BILL_PAY_PATIENTS=P2026669` again.
 
 ## Anti-goals
@@ -102,7 +102,7 @@ Portal:
 - Online payment still open: "Anda sudah membuat pembayaran VA BNI untuk tagihan ini. Kalau membayar tunai, jangan bayar VA BNI itu, supaya tidak terbayar dua kali."
 - Not yet printed: "Tagihan sedang disiapkan. Silakan tunggu dipanggil kasir."
 - Paid: "Tagihan sudah lunas. Terima kasih."
-- Statuses: Lunas / Belum dibayar / Dibatalkan. Methods: Tunai, Kartu debit, Transfer bank, Saldo, Virtual Account {bank}, QRIS; split shown as "Saldo Rp50.000 + Tunai Rp155.000".
+- Statuses: Lunas / Belum dibayar / Dibatalkan. Methods: Tunai, Saldo, Virtual Account {bank}, QRIS, Dibayar di kasir (old bills), plus Kartu debit / Transfer bank for additional bills paid that way; split shown as "Saldo Rp50.000 + Tunai Rp155.000".
 
 Staff panel (Klinik Privat bill card, main and additional):
 - Confirmed, not printed: "Belum terlihat di HP pasien. Cetak invoice untuk mengirim tagihan ke pasien."
@@ -116,11 +116,22 @@ Staff panel (Klinik Privat bill card, main and additional):
 
 Per bill (main and each additional), shown when visible by rule 2:
 - status in words: Lunas / Belum dibayar / Dibatalkan;
-- how it was paid, in words: Tunai, Debit, Transfer, Saldo, Virtual Account {bank}, QRIS (from the bill's `payment_method`, or the Duitku order when the bill was paid by VA/QRIS through saldo — today only the VA case is labelled);
+- how it was paid, in words: Tunai, Saldo, Virtual Account {bank}, QRIS, or "Dibayar di kasir" for old bills (main bill: new `payment_method` column, see section 6; additional bill: its `payment_method`, where Debit/Transfer can still appear; online: the paid Duitku order);
 - paid date and time;
 - **Lihat Invoice** for confirmed/paid bills.
 
 Invoice: new patient routes `GET /api/patient/visits/:mrId/invoice` and `GET /api/patient/visits/:mrId/additional/:id/invoice` return `{ downloadUrl, filename }` (JSON + `window.open`, per CLAUDE.md §10; no-cache headers per §12). The PDF must reflect the bill's current status (an invoice printed before payment says unpaid), so the route generates the PDF from current data with the existing `pdfGenerator.generateInvoice` and returns a signed URL; it does not overwrite `invoice_url` or `printed_at`. The broken `dokumen-medis.html?type=invoice` link is replaced.
+
+### 6. Cashier is passive; QRIS download and QRIS on the invoice (Boss decisions 10 Dec 2026)
+
+Boss: "Debit tidak perlu dulu. Untuk kasir, pasif saja, sesuai pilihan pasien. Kasir mengingatkan pasien untuk membuka portal dan memilih pembayaran, bila QRIS otomatis kode QRIS muncul di portal pasien (serta bisa diunduh langsung kode QRIS bentuk jpg ke hp pasien dan dibuka di aplikasi bank masing-masing) dan di staff juga tetap dimunculkan di invoice print untuk jaga-jaga bila pasien ingin foto QRIS."
+
+- **No payment-method choice for the cashier on the main bill.** The cashier does not pick Tunai/Debit/Transfer. The main bill's "Tandai Lunas" stays one button; it is used only when the patient pays cash at the desk. Online payments (VA/QRIS) mark the bill lunas by themselves.
+- **Main bill records how it was paid** (new column `sunday_clinic_billings.payment_method VARCHAR(20) NULL`, same migration): the cashier's Tandai Lunas writes `'cash'`; the system auto-lunas after a VA/QRIS payment writes `'online'` (the bank/QRIS name comes from the paid order). Bills paid before the deploy keep NULL and the history shows "Dibayar di kasir" for them (unless a VA/QRIS order paid them, labelled as today). Saldo used is shown as its own part ("Saldo Rp50.000 + Tunai Rp155.000").
+- **Debit is not offered** in the patient choice. The additional-bill cashier modal (cash/debit/transfer/saldo) is unchanged in this work.
+- **Staff bill card, patient has not chosen yet:** "Pasien belum memilih cara bayar. Minta pasien membuka portal dan memilih cara bayar." Shown on confirmed bills whose invoice is printed, with no cash choice and no open online payment.
+- **QRIS in the portal:** after the patient picks QRIS, the QR code shows (as today) with a button **"Simpan QRIS (JPG)"**. It saves a JPG made in the browser from the QR string: white background, the QR, "Rp155.000", "Berlaku sampai 11.47", "Klinik Privat dr. Dibya". Copy under it: "Simpan, lalu buka aplikasi bank atau e-wallet Anda dan pilih QRIS dari galeri." (Not every bank app reads a QR from the gallery; the copy stays general.)
+- **QRIS in the staff panel:** while the bill has an open QRIS payment, the staff bill card shows that QR code (with amount and expiry), so the patient can scan or photograph it from the cashier screen. **Printing the invoice while a QRIS payment is open adds the QR to the invoice PDF** (amount, "Berlaku sampai …", "Scan dengan aplikasi bank atau e-wallet"). The first print happens before the patient chooses, so the QR appears on a reprint after the patient picked QRIS. An expired or paid QRIS is never printed. The patient's invoice from the portal ("Lihat Invoice") does not include the QR (the portal already shows it).
 
 ## Constraints
 
