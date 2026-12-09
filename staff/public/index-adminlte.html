@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-    <script src="/scripts/patient-queue-view.js?v=v530"></script>
-    <script src="/staff/public/scripts/date-time-format.js?v=v530"></script>
-    <script defer src="/staff/public/scripts/date-time-inputs.js?v=v530"></script>
+    <script src="/scripts/patient-queue-view.js?v=v531"></script>
+    <script src="/staff/public/scripts/date-time-format.js?v=v531"></script>
+    <script defer src="/staff/public/scripts/date-time-inputs.js?v=v531"></script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <!-- Cache controlled via versioned URLs instead of no-cache headers -->
@@ -11,16 +11,16 @@
 
     <!-- Favicon -->
     <script>
-        window.STAFF_CACHE_VERSION = 'v530';
+        window.STAFF_CACHE_VERSION = 'v531';
         window.TOKEN_KEY = 'vps_auth_token';
     </script>
-    <link rel="icon" type="image/x-icon" href="/staff/public/favicon.ico?v=v530">
-    <link rel="apple-touch-icon" sizes="180x180" href="/staff/public/apple-touch-icon.png?v=v530">
-    <link rel="icon" type="image/png" sizes="192x192" href="/staff/public/android-chrome-192x192.png?v=v530">
-    <link rel="icon" type="image/png" sizes="512x512" href="/staff/public/android-chrome-512x512.png?v=v530">
+    <link rel="icon" type="image/x-icon" href="/staff/public/favicon.ico?v=v531">
+    <link rel="apple-touch-icon" sizes="180x180" href="/staff/public/apple-touch-icon.png?v=v531">
+    <link rel="icon" type="image/png" sizes="192x192" href="/staff/public/android-chrome-192x192.png?v=v531">
+    <link rel="icon" type="image/png" sizes="512x512" href="/staff/public/android-chrome-512x512.png?v=v531">
 
     <!-- PWA Meta Tags -->
-    <link rel="manifest" href="/staff/public/manifest.json?v=v530">
+    <link rel="manifest" href="/staff/public/manifest.json?v=v531">
     <meta name="theme-color" content="#0d6efd">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -28,7 +28,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="application-name" content="Dokter Dibya Staff">
     <meta name="msapplication-TileColor" content="#0d6efd">
-    <meta name="msapplication-TileImage" content="/staff/public/icons/icon-144x144.png?v=v530">
+    <meta name="msapplication-TileImage" content="/staff/public/icons/icon-144x144.png?v=v531">
 
     <!-- Force mobile sidebar-collapse BEFORE AdminLTE init to prevent 250px margin -->
     <script>
@@ -57,7 +57,7 @@
         })();
     </script>
     <!-- Error Handler (load first) -->
-    <script src="scripts/error-handler.js?v=v530"></script>
+    <script src="scripts/error-handler.js?v=v531"></script>
 
     <!-- DNS prefetch for CDNs -->
     <link rel="dns-prefetch" href="https://cdn.jsdelivr.net">
@@ -72,10 +72,10 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@5.15.4/css/all.min.css">
     <!-- AdminLTE 3 CSS -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2.0/dist/css/adminlte.min.css">
-    <link rel="stylesheet" href="/staff/public/styles/staff-shell.css?v=v530">
+    <link rel="stylesheet" href="/staff/public/styles/staff-shell.css?v=v531">
 
         <!-- Mobile Responsive Styles -->
-        <link id="mobile-responsive-stylesheet" rel="stylesheet" href="styles/mobile-responsive.css?v=v530">
+        <link id="mobile-responsive-stylesheet" rel="stylesheet" href="styles/mobile-responsive.css?v=v531">
 
     <!-- Mobile App Mode Detection -->
     <script>
@@ -1106,11 +1106,11 @@
                         <div class="col-lg-6">
                             <div class="card card-primary card-outline">
                                 <div class="card-header">
-                                    <h3 class="card-title"><i class="fas fa-stethoscope mr-2"></i>Daftar Layanan Tindakan <small class="text-muted">(Opsional)</small></h3>
+                                    <h3 class="card-title"><i class="fas fa-stethoscope mr-2"></i>Daftar Tarif <small class="text-muted">(Opsional)</small></h3>
                                 </div>
                                 <div class="card-body">
                                     <div class="input-group mb-3">
-                                        <input type="text" id="tindakanSearchInput" class="form-control" placeholder="Cari layanan tindakan...">
+                                        <input type="text" id="tindakanSearchInput" class="form-control" placeholder="Cari tarif...">
                                         <div class="input-group-append">
                                             <span class="input-group-text"><i class="fas fa-search"></i></span>
                                         </div>
@@ -1122,7 +1122,7 @@
                         <div class="col-lg-6">
                             <div class="card card-success card-outline">
                                 <div class="card-header">
-                                    <h3 class="card-title"><i class="fas fa-clipboard-list mr-2"></i>Tindakan Terpilih</h3>
+                                    <h3 class="card-title"><i class="fas fa-clipboard-list mr-2"></i>Tarif Terpilih</h3>
                                     <div class="card-tools">
                                         <button id="new-bill-btn" class="btn btn-danger btn-sm"><i class="fas fa-redo mr-1"></i>Reset</button>
                                     </div>
@@ -1131,7 +1131,7 @@
                                     <ul id="selectedServicesList" class="list-unstyled mb-0" style="min-height:300px;">
                                         <li id="empty-state-tindakan" class="text-center text-muted py-5">
                                             <i class="fas fa-hand-pointer fa-3x mb-3 opacity-25"></i>
-                                            <p>Pilih layanan tindakan di sebelah kiri<br><small>(atau langsung lanjut ke Obat)</small></p>
+                                            <p>Pilih tarif di sebelah kiri<br><small>(atau langsung lanjut ke Obat)</small></p>
                                         </li>
                                     </ul>
                                 </div>
@@ -1267,7 +1267,7 @@
                                 <div class="card-body">
                                     <table class="table table-sm">
                                         <tr>
-                                            <td><strong>Total Tindakan</strong></td>
+                                            <td><strong>Total Tarif</strong></td>
                                             <td class="text-right"><span id="summary-tindakan-total">Rp 0</span></td>
                                         </tr>
                                         <tr>
@@ -1289,11 +1289,11 @@
                         <div class="col-12">
                             <div class="card card-info card-outline">
                                 <div class="card-header">
-                                    <h3 class="card-title"><i class="fas fa-stethoscope mr-2"></i>Rincian Tindakan</h3>
+                                    <h3 class="card-title"><i class="fas fa-stethoscope mr-2"></i>Rincian Tarif</h3>
                                 </div>
                                 <div class="card-body">
                                     <div id="summary-tindakan-list">
-                                        <p class="text-muted">Tidak ada tindakan</p>
+                                        <p class="text-muted">Tidak ada tarif</p>
                                     </div>
                                 </div>
                             </div>
@@ -3393,7 +3393,7 @@
                             <button id="resetObatButton" class="btn btn-sm btn-danger">Reset Obat</button>
                         </div>
                         <div id="summary-tindakan-section" class="mb-3">
-                            <h6 class="font-weight-bold">Layanan & Tindakan</h6>
+                            <h6 class="font-weight-bold">Tarif</h6>
                             <div id="summary-tindakan-list" class="border rounded p-2" style="max-height:120px; overflow-y:auto; background:white;"></div>
                         </div>
                         <h6 class="font-weight-bold">Obat & Alkes</h6>
@@ -3408,7 +3408,7 @@
                         </div>
                         <div class="border-top pt-3">
                             <div class="d-flex flex-column small mb-2">
-                                <div class="d-flex justify-content-between mb-1"><span class="text-muted">Total Biaya Tindakan:</span><span id="subtotalTindakanDisplay" class="font-weight-bold">Rp 0</span></div>
+                                <div class="d-flex justify-content-between mb-1"><span class="text-muted">Total Biaya Tarif:</span><span id="subtotalTindakanDisplay" class="font-weight-bold">Rp 0</span></div>
                                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Total Biaya Obat & Alkes:</span><span id="subtotalObatDisplay" class="font-weight-bold">Rp 0</span></div>
                                 <div class="d-flex justify-content-between h4 border-top pt-2 mt-2 mb-0"><span>GRAND TOTAL:</span><span id="grandTotalDisplay" class="text-primary">Rp 0</span></div>
                             </div>
@@ -3770,11 +3770,11 @@
 </div>
 
 <!-- Mobile Menu Functions - MUST be before the buttons -->
-<script defer src="scripts/shell/mobile-quick-menu.js?v=v530"></script>
-<script defer src="scripts/shell/actions.js?v=v530"></script>
-<script defer src="scripts/shell/compact-sidebar.js?v=v530"></script>
-<script defer src="scripts/shell/drd-links.js?v=v530"></script>
-<script defer src="scripts/patient-demo-manager.js?v=v530"></script>
+<script defer src="scripts/shell/mobile-quick-menu.js?v=v531"></script>
+<script defer src="scripts/shell/actions.js?v=v531"></script>
+<script defer src="scripts/shell/compact-sidebar.js?v=v531"></script>
+<script defer src="scripts/shell/drd-links.js?v=v531"></script>
+<script defer src="scripts/patient-demo-manager.js?v=v531"></script>
 
 <!-- Force mobile action bar visible in mobile-app-mode -->
 
@@ -3855,9 +3855,9 @@
 </div>
 
 <!-- Chat sounds (always play) -->
-<audio id="chat-send-sound" src="/staff/public/sounds/send.mp3?v=v530" preload="auto"></audio>
-<audio id="chat-incoming-sound" src="/staff/public/sounds/incoming.mp3?v=v530" preload="auto"></audio>
-<audio id="tap-feedback-sound" src="/staff/public/sounds/tap.mp3?v=v530" preload="auto"></audio>
+<audio id="chat-send-sound" src="/staff/public/sounds/send.mp3?v=v531" preload="auto"></audio>
+<audio id="chat-incoming-sound" src="/staff/public/sounds/incoming.mp3?v=v531" preload="auto"></audio>
+<audio id="tap-feedback-sound" src="/staff/public/sounds/tap.mp3?v=v531" preload="auto"></audio>
 
 
 <!-- Dependencies -->
@@ -3869,7 +3869,7 @@
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11.26.25"></script>
 
 <!-- RUM (Real User Monitoring) - lightweight web vitals tracker -->
-<script defer src="scripts/rum.js?v=v530"></script>
+<script defer src="scripts/rum.js?v=v531"></script>
 
 <!-- Core app modules -->
 <script>
@@ -4132,7 +4132,7 @@
 </script>
 
 
-<script type="module" src="scripts/shell/bootstrap.js?v=v530"></script>
+<script type="module" src="scripts/shell/bootstrap.js?v=v531"></script>
 
  <!-- Socket.IO initialization for chat -->
 
@@ -4285,7 +4285,7 @@
 
 
  <!-- Mobile Helper Script -->
- <script src="scripts/mobile-helper.js?v=v530"></script>
+ <script src="scripts/mobile-helper.js?v=v531"></script>
 
     <!-- Chat FAB: injected directly in HTML for guaranteed DOM presence (not via JS) -->
     <div id="chat-popup-container" style="position:fixed;bottom:80px;right:14px;z-index:99999;display:block;">
@@ -4297,8 +4297,8 @@
     </div>
 
     <!-- Global Chat Loader: sets up window.auth.currentUser from token -->
-    <script src="/staff/public/scripts/tap-feedback.js?v=v530"></script>
-    <script src="/staff/public/scripts/global-chat-loader.js?v=v530"></script>
+    <script src="/staff/public/scripts/tap-feedback.js?v=v531"></script>
+    <script src="/staff/public/scripts/global-chat-loader.js?v=v531"></script>
     <!-- Chat Popup is imported canonically by the shell bootstrap. -->
 
 <!-- Profile Completion Modal -->
@@ -4840,24 +4840,24 @@
         <div class="modal-content">
             <div class="modal-header bg-primary text-white">
                 <h5 class="modal-title" id="tindakanModalLabel">
-                    <i class="fas fa-stethoscope mr-2"></i>Pilih Tindakan
+                    <i class="fas fa-stethoscope mr-2"></i>Pilih Tarif
                 </h5>
                 <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
                     <span aria-hidden="true">&times;</span>
                 </button>
             </div>
             <div class="modal-body">
-                <input type="text" id="sc-tindakan-search" class="form-control mb-3" placeholder="Cari tindakan...">
+                <input type="text" id="sc-tindakan-search" class="form-control mb-3" placeholder="Cari tarif...">
                 <div id="tindakan-modal-body" style="min-height: 200px; max-height: 400px; overflow-y: auto; border: 2px dashed #007bff; background: #e3f2fd;">
                     <div class="text-center py-4">
                         <i class="fas fa-spinner fa-spin fa-2x text-primary"></i>
-                        <p class="mt-2 text-primary font-weight-bold">Memuat data tindakan...</p>
+                        <p class="mt-2 text-primary font-weight-bold">Memuat data tarif...</p>
                     </div>
                 </div>
             </div>
             <div class="modal-footer justify-content-between">
                 <div id="selected-tindakan-count">
-                    <small>0 tindakan dipilih</small>
+                    <small>0 tarif dipilih</small>
                 </div>
                 <div>
                     <button type="button" class="btn btn-secondary" data-dismiss="modal">

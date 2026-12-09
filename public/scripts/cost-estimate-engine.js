@@ -35,7 +35,7 @@
             const visits = scenario.visits?.[key];
             const activeItems = items.some(item => item.repeats > 0);
             const visitIssue = fees && validRepeat(visits) && Number(visits) === 0 && activeItems
-                ? 'Jumlah kunjungan minimal 1 bila ada resep atau layanan yang dihitung.' : null;
+                ? 'Jumlah kunjungan minimal 1 bila ada resep atau tarif yang dihitung.' : null;
             const adminTotal = !fees ? 0 : validRepeat(visits) && !visitIssue && fees.admin.ready
                 ? Math.round(Number(visits) * fees.admin.price * 100) / 100 : null;
             const adminValid = adminTotal != null && Number.isFinite(adminTotal) && adminTotal <= Number.MAX_SAFE_INTEGER;

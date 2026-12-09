@@ -13,7 +13,6 @@ require('dotenv').config({ quiet: true });
 const db = require('../db');
 const {
     ADMIN_TINDAKAN_ID,
-    ALLOWED_SERVICE_CATEGORIES,
     createCheckupEstimateService
 } = require('../services/CheckupEstimateService');
 
@@ -36,9 +35,8 @@ async function main() {
     if (command === 'list-tindakan') {
         const [rows] = await db.query(
             `SELECT id, code, name, category, price FROM tindakan
-              WHERE is_active = 1 AND (category IN (?) OR id = ?)
-              ORDER BY category, name`,
-            [[...ALLOWED_SERVICE_CATEGORIES], ADMIN_TINDAKAN_ID]
+              WHERE is_active = 1
+              ORDER BY category, name`
         );
         rows.forEach(row => {
             const note = Number(row.id) === ADMIN_TINDAKAN_ID ? '  (admin, otomatis)' : '';

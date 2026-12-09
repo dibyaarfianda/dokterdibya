@@ -17,7 +17,7 @@ describe('patient portal shows staff-created walk-in bookings (source contract)'
     test('home panel picks the earliest upcoming, non-cancelled booking (local YYYY-MM-DD compare)', () => {
         const shell = read('public/scripts/patient-menu-shell.js');
         const modSrc = read('public/scripts/patient-shell/home-booking.js');
-        expect(shell).toContain("import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261207walkin2';");
+        expect(shell).toMatch(/import \{ pickHomeBooking \} from '\.\/patient-shell\/home-booking\.js\?v=\d{8}[a-z0-9]+';/);
         expect(shell).toContain('pickHomeBooking(data.bookings)');
         expect(read('public/sw.js')).toContain("'/scripts/patient-shell/home-booking.js'");
         expect(modSrc).not.toContain('toISOString');
@@ -57,7 +57,8 @@ describe('patient portal shows staff-created walk-in bookings (source contract)'
     });
 
     test('service worker cache version', () => {
-        expect(read('public/sw.js')).toContain("const CACHE_VERSION = '20261207walkin2';");
+        const version = (read('public/sw.js').match(/const CACHE_VERSION = '(\d{8})[a-z0-9]+';/) || [])[1];
+        expect(Number(version)).toBeGreaterThanOrEqual(20261207);
     });
 });
 

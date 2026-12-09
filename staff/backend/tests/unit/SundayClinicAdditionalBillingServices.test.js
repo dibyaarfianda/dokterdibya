@@ -45,13 +45,13 @@ describe('Sunday Clinic additional billing service catalog', () => {
         }]);
     });
 
-    test('loads and exposes pelayanan in the additional billing editor', () => {
+    test('loads and exposes tarif in the additional billing editor', () => {
         const source = fs.readFileSync(
             path.join(repoRoot, 'staff', 'public', 'scripts', 'sunday-clinic', 'components', 'shared', 'billing.js'),
             'utf8'
         ).replace(/\r\n/g, '\n');
 
-        expect(source).toContain('<option value="tindakan">Pelayanan</option>');
+        expect(source).toContain('<option value="tindakan">Tarif</option>');
         expect(source).toContain("fetch('/api/tindakan?active=true'");
         expect(source).toContain('additionalBillingModalState.tindakanList');
         expect(source).toContain("item_type: 'tindakan'");

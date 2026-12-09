@@ -206,7 +206,7 @@ export function updateCashierSummary(patientData, tindakanData, obatData) {
     // Render tindakan list
     const tindakanListEl = document.getElementById('summary-tindakan-list');
     if (safeTindakan.length === 0) {
-        tindakanListEl.innerHTML = '<p class="text-muted">Tidak ada tindakan</p>';
+        tindakanListEl.innerHTML = '<p class="text-muted">Tidak ada tarif</p>';
     } else {
         let html = '<table class="table table-sm table-hover">';
         html += '<thead><tr><th>No</th><th>Layanan</th><th class="text-right">Harga</th></tr></thead><tbody>';
@@ -654,7 +654,7 @@ async function printInvoice() {
             y += 1; // Reduced from 2 to 1
             doc.setFontSize(9);
             doc.setFont("helvetica", "bold");
-            doc.text("Rincian Layanan & Tindakan", leftMargin, y);
+            doc.text("Rincian Tarif", leftMargin, y);
             y += 3.5; // Reduced from 5 to 3.5
             
             doc.setFontSize(7.2);
@@ -675,7 +675,7 @@ async function printInvoice() {
             
             y += 1.5; // Reduced from 2 to 1.5
             doc.setFont("helvetica", "bold");
-            doc.text("Subtotal Tindakan", rightEdge - 25, y, { align: 'right' });
+            doc.text("Subtotal Tarif", rightEdge - 25, y, { align: 'right' });
             doc.text(formatCurrency(tindakanTotal), rightEdge, y, { align: 'right' });
             y += 3.5; // Reduced from 5 to 3.5
         }

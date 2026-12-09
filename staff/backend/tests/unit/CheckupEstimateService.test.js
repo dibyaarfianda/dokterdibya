@@ -9,8 +9,6 @@ const {
     normalizeMapping,
     toPublicEstimate,
     createCheckupEstimateService,
-    CONSULTATION_PATTERN,
-    isConsultationTindakan,
     normalizePackageInput,
     pricePackage
 } = require('../../services/CheckupEstimateService');
@@ -75,15 +73,6 @@ const maps = ({ tindakan = [ADMIN, USG4D], obat = [KALSIUM] } = {}) => ({
     obat: new Map(obat.map(row => [row.id, row]))
 });
 
-describe('consultation pattern', () => {
-    test('matches konsul and konseling names only', () => {
-        expect(CONSULTATION_PATTERN.test('Konsul Singkat')).toBe(true);
-        expect(isConsultationTindakan(KONSELING)).toBe(true);
-        expect(isConsultationTindakan(USG4D)).toBe(false);
-        expect(isConsultationTindakan(null)).toBe(false);
-    });
-});
-
 describe('pricePackage', () => {
     test('prices tindakan and obat with the admin fee first', () => {
         const priced = pricePackage(pkg([T(9), O(7, 30)]), maps());
@@ -95,11 +84,11 @@ describe('pricePackage', () => {
     test.each([
         ['Konsul Singkat', KONSUL_SINGKAT],
         ['Konseling Prapersalinan', KONSELING]
-    ])('a consultation tindakan (%s) makes the package not ready', (_name, row) => {
+    ])('a consultation tindakan (%s) is priced like any other item', (_name, row) => {
         const priced = pricePackage(pkg([T(row.id)]), maps({ tindakan: [ADMIN, row] }));
-        expect(priced.ready).toBe(false);
-        expect(priced.amount_idr).toBeNull();
-        expect(priced.issues.join('\n')).toMatch(/konsultasi tidak boleh di paket/);
+        expect(priced.ready).toBe(true);
+        expect(priced.issues).toEqual([]);
+        expect(priced.amount_idr).toBe(15000 + Number(row.price));
     });
 
     test.each([
@@ -113,7 +102,6 @@ describe('pricePackage', () => {
 
     test.each([
         ['a missing tindakan', { tindakan: [ADMIN] }, /Tindakan 9: tidak ada atau nonaktif/],
-        ['a tindakan of the wrong category', { tindakan: [ADMIN, { ...USG4D, category: 'VAKSINASI' }] }, /kategori VAKSINASI tidak diizinkan/],
         ['a missing admin fee', { tindakan: [USG4D] }, /Biaya admin \(tindakan 1\) belum tersedia atau nonaktif/]
     ])('%s', (_name, rows, pattern) => {
         const priced = pricePackage(pkg([T(9)]), maps(rows));
@@ -121,8 +109,8 @@ describe('pricePackage', () => {
         expect(priced.issues.join('\n')).toMatch(pattern);
     });
 
-    test('a LAYANAN, TINDAKAN MEDIS or LABORATORIUM tindakan is allowed', () => {
-        ['LAYANAN', 'TINDAKAN MEDIS', 'LABORATORIUM'].forEach(category => {
+    test('a tindakan of any category is allowed', () => {
+        ['ADMINISTRATIF', 'KONTRASEPSI', 'LABORATORIUM', 'LAYANAN', 'TINDAKAN MEDIS', 'VAKSINASI'].forEach(category => {
             const priced = pricePackage(pkg([T(9)]), maps({ tindakan: [ADMIN, { ...USG4D, category }] }));
             expect(priced.ready).toBe(true);
             expect(priced.issues).toEqual([]);
@@ -180,9 +168,8 @@ describe('normalizePackageInput', () => {
         expect(normalizePackageInput(base({ items: [{ item_type: 'tindakan', ref_id: 7, quantity: 1 }, { item_type: 'obat', ref_id: 7, quantity: 1 }] })).errors).toEqual([]);
     });
 
-    test.each([['Konsul Singkat', KONSUL_SINGKAT], ['Konseling Prapersalinan', KONSELING]])('refuses %s when the row is known', (_name, row) => {
+    test.each([['Konsul Singkat', KONSUL_SINGKAT], ['Konseling Prapersalinan', KONSELING]])('accepts %s as an item', (_name, row) => {
         const input = base({ items: [{ item_type: 'tindakan', ref_id: row.id, quantity: 1 }] });
-        expect(normalizePackageInput(input, { tindakan: new Map([[row.id, row]]) }).errors.join('\n')).toMatch(/konsultasi/);
         expect(normalizePackageInput(input).errors).toEqual([]);
     });
 });
@@ -286,7 +273,7 @@ describe('createCheckupEstimateService', () => {
         expect(db.query).toHaveBeenCalledTimes(8);
     });
 
-    test('loadCatalog returns bookable tindakan and priced obat', async () => {
+    test('loadCatalog returns every active tindakan (consultation included) and priced obat', async () => {
         const db = {
             query: jest.fn(async sql => {
                 if (/FROM tindakan/.test(sql)) return [[USG4D, KONSUL_SINGKAT, { ...USG4D, id: 11, name: 'Konseling X' }]];
@@ -296,8 +283,10 @@ describe('createCheckupEstimateService', () => {
         };
         const catalog = await createCheckupEstimateService({ db, repository: {} }).loadCatalog();
         const tindakanCall = db.query.mock.calls.find(([sql]) => /FROM tindakan/.test(sql));
-        expect(tindakanCall[1][0]).toEqual(['LAYANAN', 'TINDAKAN MEDIS', 'LABORATORIUM']);
-        expect(catalog.tindakan).toEqual([{ id: 9, code: 'U4D', name: 'USG 4 Dimensi', category: 'LAYANAN', price: 250000 }]);
+        expect(tindakanCall[0]).not.toMatch(/category IN/);
+        expect(tindakanCall[1]).toEqual([ADMIN_TINDAKAN_ID]);
+        expect(catalog.tindakan.map(row => row.name)).toEqual(['USG 4 Dimensi', 'Konsul Singkat', 'Konseling X']);
+        expect(catalog.tindakan[0]).toEqual({ id: 9, code: 'U4D', name: 'USG 4 Dimensi', category: 'LAYANAN', price: 250000 });
         expect(catalog.obat).toEqual([{ id: 7, code: 'OBT7', name: 'Kalsium', unit: 'tablet', price: 1500 }]);
     });
 });

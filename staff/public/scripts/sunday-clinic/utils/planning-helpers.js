@@ -135,7 +135,7 @@ async function addQuickTindakan(quickKey, button) {
             const response = await fetch('/api/tindakan?active=true', {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
-            if (!response.ok) throw new Error(`Gagal memuat tindakan (HTTP ${response.status})`);
+            if (!response.ok) throw new Error(`Gagal memuat tarif (HTTP ${response.status})`);
 
             const result = await response.json();
             const availableItems = result.data || result;
@@ -145,13 +145,13 @@ async function addQuickTindakan(quickKey, button) {
 
         const tindakan = findQuickTindakan(quickKey, tindakanList);
 
-        if (!tindakan) throw new Error(`Tindakan ${aliases[0].toUpperCase()} tidak ditemukan`);
+        if (!tindakan) throw new Error(`Tarif ${aliases[0].toUpperCase()} tidak ditemukan`);
 
         return await addTindakan(tindakan.name, tindakan.code, tindakan.id, {
             addToTextarea: false,
             hideModal: false,
             refreshList: true,
-            successMessage: `Tindakan "${tindakan.name}" ditambahkan ke Tagihan`
+            successMessage: `Tarif "${tindakan.name}" ditambahkan ke Tagihan`
         });
     } catch (error) {
         console.error('Error adding quick tindakan:', error);
@@ -206,7 +206,7 @@ async function openTindakanModal() {
     console.log('[Planning v11] modalBody found:', !!modalBody);
 
     if (modalBody) {
-        showLoadingStatus(modalBody, '<i class="fas fa-spinner fa-spin"></i> Memuat data tindakan...');
+        showLoadingStatus(modalBody, '<i class="fas fa-spinner fa-spin"></i> Memuat data tarif...');
     } else {
         console.error('[Planning v11] tindakan-modal-body NOT FOUND!');
         alert('ERROR: Modal body element not found!');
@@ -233,7 +233,7 @@ async function openTindakanModal() {
             return;
         }
 
-        showLoadingStatus(modalBody, '<i class="fas fa-spinner fa-spin"></i> Mengambil data tindakan dari server...');
+        showLoadingStatus(modalBody, '<i class="fas fa-spinner fa-spin"></i> Mengambil data tarif dari server...');
         console.log('[Planning v11] Fetching tindakan data...');
 
         const response = await fetch('/api/tindakan?active=true', {
@@ -249,14 +249,14 @@ async function openTindakanModal() {
         const tindakanList = result.data || result;
         console.log('[Planning v11] Tindakan loaded:', tindakanList.length, 'items');
 
-        showLoadingStatus(modalBody, `<i class="fas fa-check"></i> Diterima ${tindakanList.length} tindakan, memproses...`);
+        showLoadingStatus(modalBody, `<i class="fas fa-check"></i> Diterima ${tindakanList.length} tarif, memproses...`);
 
         // Filter out ADMINISTRATIF category
         const filteredTindakan = tindakanList.filter(item => item.category !== 'ADMINISTRATIF');
         console.log('[Planning v11] After filter:', filteredTindakan.length, 'items');
 
         if (filteredTindakan.length === 0) {
-            showLoadingStatus(modalBody, '<i class="fas fa-info-circle"></i> Tidak ada data tindakan tersedia.', '#cce5ff');
+            showLoadingStatus(modalBody, '<i class="fas fa-info-circle"></i> Tidak ada data tarif tersedia.', '#cce5ff');
             window._tindakanModalLoading = false;
             return;
         }
@@ -268,7 +268,7 @@ async function openTindakanModal() {
     } catch (error) {
         window._tindakanModalLoading = false;
         console.error('[Planning v11] Error loading tindakan:', error);
-        const errorMsg = 'Gagal memuat data tindakan: ' + error.message;
+        const errorMsg = 'Gagal memuat data tarif: ' + error.message;
 
         // Show error in modal body with debug info
         showLoadingStatus(modalBody, `<i class="fas fa-exclamation-triangle"></i> ${errorMsg}`, '#ffcccb');
@@ -356,7 +356,7 @@ function showTindakanModal(tindakanList) {
         });
 
         if (Object.keys(byCategory).length === 0) {
-            html = '<div class="text-center text-muted py-3">Tidak ada tindakan ditemukan</div>';
+            html = '<div class="text-center text-muted py-3">Tidak ada tarif ditemukan</div>';
         }
 
         console.log('[Planning v11] Rendering', Object.keys(byCategory).length, 'categories, HTML length:', html.length);
@@ -411,7 +411,7 @@ function updateTindakanCount() {
     const selectedCount = window.selectedTindakanKeys.size;
     const countEl = document.getElementById('selected-tindakan-count');
     if (countEl) {
-        countEl.innerHTML = `<small>${selectedCount} tindakan dipilih</small>`;
+        countEl.innerHTML = `<small>${selectedCount} tarif dipilih</small>`;
     }
 }
 
@@ -426,9 +426,9 @@ async function addSelectedTindakan() {
 
     if (selectedTindakan.length === 0) {
         if (typeof showError === 'function') {
-            showError('Silakan pilih minimal satu tindakan');
+            showError('Silakan pilih minimal satu tarif');
         } else {
-            window.showToast('warning', 'Silakan pilih minimal satu tindakan');
+            window.showToast('warning', 'Silakan pilih minimal satu tarif');
         }
         return;
     }
@@ -528,7 +528,7 @@ async function addTindakan(tindakanName, tindakanCode, tindakanId, options = {})
         addToTextarea = true,
         hideModal = true,
         refreshList = false,
-        successMessage = `Tindakan "${tindakanName}" ditambahkan ke Planning dan Tagihan`
+        successMessage = `Tarif "${tindakanName}" ditambahkan ke Planning dan Tagihan`
     } = options;
     const textarea = document.getElementById('planning-tindakan');
     if (!textarea) return false;
@@ -629,7 +629,7 @@ async function addTindakan(tindakanName, tindakanCode, tindakanId, options = {})
 }
 
 async function resetTindakan() {
-    if (!confirm('Hapus semua tindakan dari Planning dan Tagihan?\n\nTindakan ini akan menghapus semua item tindakan dari billing.')) {
+    if (!confirm('Hapus semua tarif dari Planning dan Tagihan?\n\nIni akan menghapus semua item tarif dari billing.')) {
         return;
     }
 
@@ -653,7 +653,7 @@ async function resetTindakan() {
 
             if (!response.ok) {
                 const errorData = await response.json().catch(() => ({}));
-                throw new Error(errorData.message || 'Gagal menghapus tindakan dari billing');
+                throw new Error(errorData.message || 'Gagal menghapus tarif dari billing');
             }
 
             const result = await response.json();
@@ -670,7 +670,7 @@ async function resetTindakan() {
             }
         } else {
             if (typeof showSuccess === 'function') {
-                showSuccess('Tindakan dihapus dari textarea');
+                showSuccess('Tarif dihapus dari textarea');
             }
         }
     } catch (error) {
@@ -690,7 +690,7 @@ async function resetTindakan() {
  * @param {string} itemName - Tindakan name for display
  */
 async function deleteIndividualTindakan(itemId, itemName) {
-    if (!confirm(`Hapus tindakan "${itemName}" dari Planning dan Tagihan?`)) {
+    if (!confirm(`Hapus tarif "${itemName}" dari Planning dan Tagihan?`)) {
         return;
     }
 
@@ -714,7 +714,7 @@ async function deleteIndividualTindakan(itemId, itemName) {
 
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.message || 'Gagal menghapus tindakan');
+            throw new Error(errorData.message || 'Gagal menghapus tarif');
         }
 
         const result = await response.json();
@@ -764,7 +764,7 @@ async function renderTindakanItemsList(options = {}) {
                 headers: { 'Authorization': `Bearer ${token}` }
             });
             if (!response.ok) {
-                if (!options.isCurrent || options.isCurrent()) container.innerHTML = '<p class="text-muted small">Belum ada tindakan dari billing.</p>';
+                if (!options.isCurrent || options.isCurrent()) container.innerHTML = '<p class="text-muted small">Belum ada tarif dari billing.</p>';
                 return false;
             }
             const result = await response.json();
@@ -775,7 +775,7 @@ async function renderTindakanItemsList(options = {}) {
         const isDraft = billing.status === 'draft';
 
         if (tindakanItems.length === 0) {
-            container.innerHTML = '<p class="text-muted small">Belum ada tindakan. Klik "Input Tindakan" untuk menambahkan.</p>';
+            container.innerHTML = '<p class="text-muted small">Belum ada tarif. Klik "Input Tarif" untuk menambahkan.</p>';
             return true;
         }
 
@@ -798,7 +798,7 @@ async function renderTindakanItemsList(options = {}) {
                     ${isDraft ? `
                         <button type="button" class="btn btn-sm btn-outline-danger mr-2 tindakan-delete-btn"
                                 onclick="window.deleteIndividualTindakan(${item.id}, '${escapedName.replace(/'/g, "\\'")}')"
-                                title="Hapus tindakan ini">
+                                title="Hapus tarif ini">
                             <i class="fas fa-times"></i>
                         </button>
                     ` : ''}
@@ -812,7 +812,7 @@ async function renderTindakanItemsList(options = {}) {
 
     } catch (error) {
         console.error('Error rendering tindakan items:', error);
-        if (!options.isCurrent || options.isCurrent()) container.innerHTML = '<p class="text-muted small">Gagal memuat daftar tindakan.</p>';
+        if (!options.isCurrent || options.isCurrent()) container.innerHTML = '<p class="text-muted small">Gagal memuat daftar tarif.</p>';
         return false;
     }
 }
@@ -1511,7 +1511,7 @@ async function deletePrescriptionTemplate(templateId) {
 }
 
 async function resetTerapi() {
-    if (!confirm('Hapus semua terapi dari Planning dan Tagihan?\n\nTindakan ini akan menghapus semua obat dari billing.')) {
+    if (!confirm('Hapus semua terapi dari Planning dan Tagihan?\n\nIni akan menghapus semua obat dari billing.')) {
         return;
     }
 

@@ -306,9 +306,9 @@ export default {
                 </div>
                 <div class="sc-card">
                     <div class="mb-3">
-                        <label class="font-weight-bold">Tindakan</label>
+                        <label class="font-weight-bold">Tarif</label>
 
-                        <div id="planning-tindakan-quick-select" class="mb-2" aria-label="Pilih cepat tindakan USG">
+                        <div id="planning-tindakan-quick-select" class="mb-2" aria-label="Pilih cepat tarif USG">
                             <small class="text-muted d-block mb-1">Pilih cepat</small>
                             <button type="button" class="btn btn-sm btn-outline-primary mr-2 mb-2"
                                     onclick="window.addQuickTindakan('usg_2d', this)">USG 2D</button>
@@ -323,16 +323,16 @@ export default {
 
                         <!-- Item list with individual delete buttons (synced with billing) -->
                         <div id="tindakan-items-container" class="mb-2">
-                            <p class="text-muted small">Memuat daftar tindakan...</p>
+                            <p class="text-muted small">Memuat daftar tarif...</p>
                         </div>
 
                         <!-- Textarea for custom entries only -->
                         <textarea class="form-control" id="planning-tindakan" rows="2"
-                                  placeholder="Tulis tindakan manual di sini (untuk tindakan yang tidak ada di daftar)...">${escapeHtml(planData.tindakan)}</textarea>
+                                  placeholder="Tulis item manual di sini (untuk yang tidak ada di daftar tarif)...">${escapeHtml(planData.tindakan)}</textarea>
                         <div class="mt-2">
                             <button type="button" class="btn btn-sm btn-outline-primary mr-2" id="btn-input-tindakan"
                                     onclick="if(window.openTindakanModal)window.openTindakanModal();else alert('Fungsi belum siap');">
-                                <i class="fas fa-plus-circle mr-1"></i>Input Tindakan
+                                <i class="fas fa-plus-circle mr-1"></i>Input Tarif
                             </button>
                             <button type="button" class="btn btn-sm btn-outline-danger" id="btn-reset-tindakan"
                                     onclick="if(window.resetTindakan){window.resetTindakan()}else{alert('Fungsi belum siap');}">

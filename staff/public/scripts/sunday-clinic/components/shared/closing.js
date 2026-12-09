@@ -339,7 +339,7 @@ function renderPreview(data) {
             </div>
         ` : ''}
         <div class="sc-closing-breakdown-grid">
-            <div><span>Tindakan</span><strong>${formatCurrency(breakdown.tindakan)}</strong></div>
+            <div><span>Tarif</span><strong>${formatCurrency(breakdown.tindakan)}</strong></div>
             <div><span>Obat</span><strong>${formatCurrency(breakdown.obat)}</strong></div>
             <div><span>Administratif</span><strong>${formatCurrency(breakdown.administratif)}</strong></div>
             ${Number(summary.return_count) ? `<div><span>Retur / Pengembalian</span><strong>${formatCurrency(-summary.return_total)}</strong></div>` : ''}

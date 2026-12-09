@@ -257,7 +257,7 @@ export async function initBilling() {
     // Disable service selection if no permission (but still show list in read-only mode)
     if (!canSelectServices) {
         if (serviceListContainer) {
-            serviceListContainer.innerHTML = '<div class="alert alert-info"><i class="fas fa-eye"></i> Mode Lihat Saja - Anda dapat melihat tindakan yang dipilih tetapi tidak dapat mengubahnya</div>';
+            serviceListContainer.innerHTML = '<div class="alert alert-info"><i class="fas fa-eye"></i> Mode Lihat Saja - Anda dapat melihat tarif yang dipilih tetapi tidak dapat mengubahnya</div>';
         }
         if (tindakanSearchInput) {
             tindakanSearchInput.disabled = true;

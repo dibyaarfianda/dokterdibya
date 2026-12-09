@@ -5,7 +5,8 @@
  * checkup_prepay_package_items, read through PrepayPackageRepository). A package lists tindakan and
  * obat with quantities; prices always come live from the tindakan/obat master tables, so a price
  * change there changes the estimate. The admin fee (MANDATORY_SERVICE_IDS.admin) is added once per
- * package automatically and is never an item. Consultation tindakan can never be in a package.
+ * package automatically and is never an item. Any active tindakan (every category, consultation
+ * included since 9 Dec 2026) may be an item.
  *
  * The settings-mapping helpers at the bottom are the legacy model, kept only for the deploy-time migration script.
  */
@@ -16,12 +17,10 @@ const { MIN_AMOUNT_IDR } = require('../utils/duitku-payment');
 const { CONSULTATION_CATEGORY_CODES } = require('../constants/consultationCategories');
 
 const SETTINGS_KEY = 'checkup_prepay_estimate_v1';
-const ALLOWED_SERVICE_CATEGORIES = Object.freeze(['LAYANAN', 'TINDAKAN MEDIS', 'LABORATORIUM']);
 const MAX_ITEMS_PER_CATEGORY = 20;
 const MAX_QUANTITY = 10;
 const PUBLIC_CACHE_MS = 60 * 1000;
 
-const CONSULTATION_PATTERN = /\bkonsul|konseling/i;
 const NAME_MAX = 120;
 const DESCRIPTION_MAX = 255;
 const WEEK_MAX = 45;
@@ -35,10 +34,6 @@ const ADMIN_TINDAKAN_ID = MANDATORY_SERVICE_IDS.admin;
 function hasUsablePrice(row) {
     return !!row && row.price !== null && row.price !== undefined && row.price !== ''
         && Number.isFinite(Number(row.price)) && Number(row.price) >= 0;
-}
-
-function isConsultationTindakan(row) {
-    return !!row && CONSULTATION_PATTERN.test(String(row.name || ''));
 }
 
 const isBlank = value => value === null || value === undefined || value === '';
@@ -56,10 +51,10 @@ function toActiveFlag(value) {
 }
 
 /**
- * Validate a package form. `tindakan` (optional Map<id,row>) lets the consultation rule see names.
+ * Validate a package form.
  * @returns {{value: Object, errors: string[]}}
  */
-function normalizePackageInput(input, { tindakan } = {}) {
+function normalizePackageInput(input) {
     const errors = [];
     const source = input && typeof input === 'object' ? input : {};
 
@@ -121,10 +116,6 @@ function normalizePackageInput(input, { tindakan } = {}) {
             return;
         }
         seen.add(key);
-        if (type === 'tindakan' && tindakan && isConsultationTindakan(tindakan.get(refId))) {
-            errors.push(`${prefix}: konsultasi tidak boleh di paket`);
-            return;
-        }
         items.push({ item_type: type, ref_id: refId, quantity, sort_order: items.length });
     });
 
@@ -166,8 +157,6 @@ function pricePackage(pkgInput, { tindakan = new Map(), obat = new Map() } = {},
         const master = (isObat ? obat : tindakan).get(Number(item.ref_id));
         const problems = [];
         if (!isActiveRow(master)) problems.push('tidak ada atau nonaktif');
-        if (master && !isObat && !ALLOWED_SERVICE_CATEGORIES.includes(master.category)) problems.push(`kategori ${master.category || '-'} tidak diizinkan`);
-        if (master && !isObat && isConsultationTindakan(master)) problems.push('konsultasi tidak boleh di paket');
         if (master && !hasUsablePrice(master)) problems.push('harga belum tersedia');
         if (problems.length) {
             issues.push(`${isObat ? 'Obat' : 'Tindakan'} ${item.ref_id}: ${problems.join('; ')}`);
@@ -286,16 +275,15 @@ function createCheckupEstimateService({ db, repository = require('./PrepayPackag
     async function loadCatalog() {
         const [tindakanRows] = await db.query(
             `SELECT id, code, name, category, price FROM tindakan
-              WHERE is_active = 1 AND category IN (?) AND id <> ?
+              WHERE is_active = 1 AND id <> ?
               ORDER BY category, name`,
-            [[...ALLOWED_SERVICE_CATEGORIES], ADMIN_TINDAKAN_ID]
+            [ADMIN_TINDAKAN_ID]
         );
         const [obatRows] = await db.query(
             'SELECT id, code, name, unit, price FROM obat WHERE is_active = 1 AND price IS NOT NULL ORDER BY name'
         );
         return {
             tindakan: tindakanRows
-                .filter(row => !isConsultationTindakan(row))
                 .map(row => ({ id: Number(row.id), code: row.code || null, name: row.name, category: row.category, price: row.price === null ? null : Number(row.price) })),
             obat: obatRows.map(row => ({ id: Number(row.id), code: row.code || null, name: row.name, unit: row.unit || null, price: Number(row.price) }))
         };
@@ -378,13 +366,10 @@ function getCheckupEstimateService() {
 }
 
 module.exports = {
-    CONSULTATION_PATTERN,
-    isConsultationTindakan,
     normalizePackageInput,
     pricePackage,
     SETTINGS_KEY,
     ADMIN_TINDAKAN_ID,
-    ALLOWED_SERVICE_CATEGORIES,
     MAX_ITEMS_PER_CATEGORY,
     MAX_QUANTITY,
     normalizeMapping,

@@ -82,11 +82,11 @@ describe('Pembayaran di Muka page shell', () => {
         expect(mod).toContain('/refund-requests');
         expect(mod).toContain('dihitung dari harga saat ini');
         expect(mod).toContain('Paket lain di minggu yang sama');
-        expect(mod).toContain('+ Tambah layanan');
-        expect(mod).toContain('+ Tambah tindakan');
-        expect(mod).toContain('+ Tambah lab');
+        expect(mod).toContain('+ Tambah tarif');
         expect(mod).toContain('+ Tambah obat');
-        expect(mod).toContain("category: 'LABORATORIUM'");
+        expect(mod).not.toContain('+ Tambah tindakan');
+        expect(mod).toContain('<optgroup label=');
+        expect(frag).not.toContain('Konsultasi tidak boleh masuk paket');
         const bootstrap = read('staff', 'public', 'scripts', 'shell', 'bootstrap.js');
         for (const name of ['prepayLoadPackages', 'prepayEditPackage', 'prepayAddPackageItem', 'prepayRemovePackageItem',
             'prepaySavePackage', 'prepayTogglePackage', 'prepayLoadRefundRequests', 'prepayStartRefundRequest', 'prepayCompleteRefundRequest', 'prepayRejectRefundRequest']) {

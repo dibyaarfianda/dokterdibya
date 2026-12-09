@@ -242,7 +242,7 @@ function getAdditionalBillingItemMeta(item) {
             entry => Number(entry.id) === Number(item.tindakan_id ?? item.tindakanId)
         );
         return {
-            name: tindakan?.name || item.item_name || 'Pelayanan',
+            name: tindakan?.name || item.item_name || 'Tarif',
             price: Number(tindakan?.price ?? item.price ?? 0)
         };
     }
@@ -289,7 +289,7 @@ function renderAdditionalBillingTindakanOptions(filterText = '') {
         .map(item => `<option value="${Number(item.id)}">${escapeHtml(item.name)}${item.code ? ` (${escapeHtml(item.code)})` : ''} - ${formatRupiah(item.price)}</option>`)
         .join('');
 
-    select.innerHTML = '<option value="">Pilih pelayanan</option>' + options;
+    select.innerHTML = '<option value="">Pilih tarif</option>' + options;
     if (previousValue && select.querySelector(`option[value="${previousValue}"]`)) {
         select.value = previousValue;
     }
@@ -297,7 +297,7 @@ function renderAdditionalBillingTindakanOptions(filterText = '') {
 
 function getAdditionalBillingItemTypeLabel(itemType) {
     if (itemType === 'obat') return 'Obat';
-    if (itemType === 'tindakan') return 'Pelayanan';
+    if (itemType === 'tindakan') return 'Tarif';
     return 'Surat/Buku';
 }
 
@@ -372,7 +372,7 @@ function ensureAdditionalBillingEditorModal() {
                                         <label for="additional-billing-item-type">Jenis</label>
                                         <select id="additional-billing-item-type" class="form-control">
                                             <option value="obat">Obat</option>
-                                            <option value="tindakan">Pelayanan</option>
+                                            <option value="tindakan">Tarif</option>
                                             <option value="admin">Surat / Buku</option>
                                         </select>
                                     </div>
@@ -423,13 +423,13 @@ function ensureAdditionalBillingEditorModal() {
                                 <div class="row">
                                     <div class="col-md-4">
                                         <div class="form-group">
-                                            <label for="additional-billing-tindakan-search">Cari Pelayanan</label>
+                                            <label for="additional-billing-tindakan-search">Cari Tarif</label>
                                             <input id="additional-billing-tindakan-search" class="form-control" type="search" placeholder="Nama, kode, atau kategori">
                                         </div>
                                     </div>
                                     <div class="col-md-8">
                                         <div class="form-group">
-                                            <label for="additional-billing-tindakan-select">Pelayanan</label>
+                                            <label for="additional-billing-tindakan-select">Tarif</label>
                                             <select id="additional-billing-tindakan-select" class="form-control"></select>
                                         </div>
                                     </div>
@@ -513,7 +513,7 @@ function ensureAdditionalBillingEditorModal() {
             const tindakanId = Number(document.getElementById('additional-billing-tindakan-select')?.value || 0);
             const tindakan = additionalBillingModalState.tindakanList.find(item => Number(item.id) === tindakanId);
             if (!tindakan) {
-                setAdditionalBillingModalError('Pilih pelayanan terlebih dahulu.');
+                setAdditionalBillingModalError('Pilih tarif terlebih dahulu.');
                 return;
             }
             additionalBillingModalState.items.push({
@@ -654,7 +654,7 @@ async function openAdditionalBillingEditor(billing = null) {
             throw new Error(obatResult.message || 'Gagal memuat daftar obat.');
         }
         if (!tindakanResponse.ok || !tindakanResult.success) {
-            throw new Error(tindakanResult.message || 'Gagal memuat daftar pelayanan.');
+            throw new Error(tindakanResult.message || 'Gagal memuat daftar tarif.');
         }
         additionalBillingModalState.obatList = Array.isArray(obatResult.data) ? obatResult.data : [];
         const tindakanRows = Array.isArray(tindakanResult.data) ? tindakanResult.data : [];

@@ -332,17 +332,8 @@ async function savePackage(input, actor, {
     const id = isUpdate ? Number(source.id) : null;
     if (isUpdate && (!Number.isSafeInteger(id) || id < 1)) throw serviceError('Paket tidak ditemukan.', 404);
 
-    const tindakanIds = [...new Set((Array.isArray(source.items) ? source.items : [])
-        .filter(item => item && item.item_type === 'tindakan')
-        .map(item => Number(item.ref_id))
-        .filter(ref => Number.isSafeInteger(ref) && ref > 0))];
-    const tindakan = new Map();
-    if (tindakanIds.length) {
-        const [rows] = await db.query('SELECT id, name, category FROM tindakan WHERE id IN (?)', [tindakanIds]);
-        (rows || []).forEach(row => tindakan.set(Number(row.id), row));
-    }
     const { normalizePackageInput } = require('./CheckupEstimateService');
-    const { value, errors } = normalizePackageInput(source, { tindakan });
+    const { value, errors } = normalizePackageInput(source);
     if (errors.length) throw serviceError(errors.join('; '));
 
     const connection = await db.getConnection();

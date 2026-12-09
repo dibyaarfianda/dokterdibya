@@ -435,10 +435,17 @@ describe('StaffPrepayService', () => {
         }
         const form = (items, extra = {}) => ({ name: 'Baru', category: 'obstetri', week_min: 20, week_max: 26, items, ...extra });
 
-        test('a save with a consultation item is refused with 400 and the message, before any write', async () => {
+        test('a consultation item can be saved (allowed since 9 Dec 2026)', async () => {
             const h = harness();
-            await expect(real.savePackage(form([{ item_type: 'tindakan', ref_id: 56, quantity: 1 }]), actor, h.opts))
-                .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('konsultasi tidak boleh di paket') });
+            await real.savePackage(form([{ item_type: 'tindakan', ref_id: 56, quantity: 1 }]), actor, h.opts);
+            expect(h.repository.savePackage).toHaveBeenCalledWith(h.connection, expect.objectContaining({ items: [expect.objectContaining({ item_type: 'tindakan', ref_id: 56 })] }), actor);
+            expect(h.connection.commit).toHaveBeenCalled();
+        });
+
+        test('an invalid form is refused with 400 before any write', async () => {
+            const h = harness();
+            await expect(real.savePackage(form([{ item_type: 'tindakan', ref_id: 1, quantity: 1 }]), actor, h.opts))
+                .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('biaya admin') });
             expect(h.db.getConnection).not.toHaveBeenCalled();
             expect(h.activityLogger.log).not.toHaveBeenCalled();
         });
