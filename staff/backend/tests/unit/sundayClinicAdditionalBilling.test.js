@@ -136,11 +136,11 @@ describe('markAdditionalBillingPaid core', () => {
     let shared;
     let billing;
 
-    function setup({ total = 120000, status = 'confirmed', balances = [], hold = 0, obat = [] } = {}) {
+    function setup({ total = 120000, status = 'confirmed', balances = [], hold = 0, obat = [], chosen = true } = {}) {
         const state = { ledgerReads: 0, inserts: [], updates: [] };
         const additional = {
             id: 7, mr_id: 'DRD1600', patient_id: 'P1', parent_billing_id: 55, reference_number: 'DRD1600-T01',
-            status, total, parent_billing_status: 'paid'
+            status, total, parent_billing_status: 'paid', patient_cash_chosen_at: chosen ? new Date('2026-12-10T09:00:00+07:00') : null
         };
         const lockConnection = {
             beginTransaction: jest.fn().mockResolvedValue(),
@@ -193,6 +193,14 @@ describe('markAdditionalBillingPaid core', () => {
         shared = require('../../services/sunday-clinic/shared');
         billing = require('../../services/sunday-clinic/billing');
         InventoryService.deductStockFIFO.mockResolvedValue({ success: true });
+    });
+
+    test('cashier path without a recorded payment choice is refused (CHOICE_REQUIRED)', async () => {
+        const { state } = setup({ chosen: false, obat: OBAT });
+        const result = await run({ payment_method: 'cash' });
+        expect(result).toEqual({ status: 409, code: 'CHOICE_REQUIRED', body: { success: false, message: 'Pasien belum memilih cara bayar. Pakai "Pasien mengganti pembayaran" bila pasien membayar di kasir.' } });
+        expect(state.updates).toHaveLength(0);
+        expect(InventoryService.deductStockFIFO).not.toHaveBeenCalled();
     });
 
     test('saldo method pays the whole bill from saldo, tagihan category first', async () => {

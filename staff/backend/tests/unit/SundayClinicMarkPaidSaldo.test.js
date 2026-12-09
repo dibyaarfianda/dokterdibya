@@ -55,6 +55,7 @@ function setup({ total = 365000, lines = [], mrCategory = 'obstetri' } = {}) {
         query: jest.fn(async sql => {
             const query = sqlOf(sql);
             if (query.startsWith('SELECT GET_LOCK')) return [[{ acquired: 1 }]];
+            if (query.startsWith('SELECT patient_cash_chosen_at')) return [[{ patient_cash_chosen_at: new Date('2026-12-10T09:00:00+07:00') }]];
             if (query.includes('FROM sunday_clinic_billings') && query.includes('FOR UPDATE')) return [[billing]];
             if (query.startsWith('SELECT mr_category FROM sunday_clinic_records')) return [[{ mr_category: mrCategory }]];
             if (query.startsWith('UPDATE sunday_clinic_billings')) { calls.push('paid-update'); return [{ affectedRows: 1 }]; }
@@ -160,6 +161,7 @@ describe('mark-paid with prepay saldo', () => {
         lockConnection.query.mockImplementation(async sql => {
             const query = sqlOf(sql);
             if (query.startsWith('SELECT GET_LOCK')) return [[{ acquired: 1 }]];
+            if (query.startsWith('SELECT patient_cash_chosen_at')) return [[{ patient_cash_chosen_at: new Date('2026-12-10T09:00:00+07:00') }]];
             if (query.includes('FROM sunday_clinic_billings') && query.includes('FOR UPDATE')) return [[{ id: 55, mr_id: 'DRD1600', patient_id: 'P1', status: 'confirmed', total: 365000 }]];
             if (query.startsWith('SELECT mr_category FROM sunday_clinic_records')) return [[{ mr_category: 'obstetri' }]];
             if (query.startsWith('UPDATE sunday_clinic_billings')) throw new Error('lost connection');

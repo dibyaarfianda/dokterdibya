@@ -894,6 +894,9 @@ async function postBillingByMrIdMarkPaid(req, res, next) {
 }
 
 const SALDO_SHORT_MESSAGE = 'Saldo pasien tidak cukup untuk melunasi tagihan.';
+// Spec 2026-12-10 payment choice: the cashier marks a bill paid only after a choice is recorded
+// (the patient chose cash in the portal, or staff used "Pasien mengganti pembayaran").
+const CHOICE_REQUIRED_MESSAGE = 'Pasien belum memilih cara bayar. Pakai "Pasien mengganti pembayaran" bila pasien membayar di kasir.';
 const PENDING_CHANGES_MESSAGE = 'Tagihan sedang menunggu persetujuan perubahan.';
 
 /**
@@ -964,6 +967,16 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
                 success: false,
                 message: 'Billing harus dikonfirmasi terlebih dahulu sebelum pembayaran'
             } };
+        }
+
+        if (!requireFullSaldo) {
+            const [[choiceRow]] = await lockConnection.query(
+                'SELECT patient_cash_chosen_at FROM sunday_clinic_billings WHERE id = ?',
+                [billingLocked.id]
+            );
+            if (!choiceRow || !choiceRow.patient_cash_chosen_at) {
+                return { status: 409, code: 'CHOICE_REQUIRED', body: { success: false, message: CHOICE_REQUIRED_MESSAGE } };
+            }
         }
 
         // Live prepay saldo (bayar di muka, Tahap 2) pays this bill first. Planned under the
@@ -2074,6 +2087,9 @@ async function markAdditionalBillingPaid({ mrId, additionalBillingId: rawAdditio
         }
         if (additionalBilling.status !== 'confirmed') {
             throw additionalRefusal(400, 'NOT_CONFIRMED', 'Tagihan tambahan harus dikonfirmasi sebelum pembayaran.');
+        }
+        if (!requireFullSaldo && !additionalBilling.patient_cash_chosen_at) {
+            throw additionalRefusal(409, 'CHOICE_REQUIRED', CHOICE_REQUIRED_MESSAGE);
         }
 
         // Saldo is planned under the patient's saldo lock BEFORE any stock movement (stock is

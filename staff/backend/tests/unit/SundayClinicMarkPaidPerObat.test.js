@@ -46,6 +46,7 @@ function setup({ lines, alreadyDeducted = 0 }) {
         query: jest.fn(async sql => {
             const query = sqlOf(sql);
             if (query.startsWith('SELECT GET_LOCK')) return [[{ acquired: 1 }]];
+            if (query.startsWith('SELECT patient_cash_chosen_at')) return [[{ patient_cash_chosen_at: new Date('2026-12-10T09:00:00+07:00') }]];
             if (query.includes('FROM sunday_clinic_billings') && query.includes('FOR UPDATE')) return [[billing]];
             // Stop the flow right after stock deduction: the paid update "loses" a race.
             if (query.startsWith('UPDATE sunday_clinic_billings')) return [{ affectedRows: 0 }];

@@ -48,6 +48,7 @@ function setup({ total = 255000, status = 'confirmed', pendingChanges = 0, lines
         query: jest.fn(async sql => {
             const query = sqlOf(sql);
             if (query.startsWith('SELECT GET_LOCK')) return [[{ acquired: 1 }]];
+            if (query.startsWith('SELECT patient_cash_chosen_at')) return [[{ patient_cash_chosen_at: new Date('2026-12-10T09:00:00+07:00') }]];
             if (query.includes('FROM sunday_clinic_billings') && query.includes('FOR UPDATE')) return [[billing]];
             if (query.startsWith('SELECT mr_category FROM sunday_clinic_records')) return [[{ mr_category: 'obstetri' }]];
             if (query.startsWith('UPDATE sunday_clinic_billings')) { calls.push('paid-update'); return [{ affectedRows: 1 }]; }
@@ -221,5 +222,40 @@ describe('markMainBillingPaid (system actor, full-saldo mode)', () => {
         expect(res.statusCode).toBe(409);
         expect(res.json).toHaveBeenCalledWith({ success: false, message: 'Saldo pasien berubah. Muat ulang tagihan.' });
         expect(InventoryService.deductStockFIFO).not.toHaveBeenCalled();
+    });
+});
+
+describe('cashier mark-paid needs a recorded payment choice (spec 2026-12-10)', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        InventoryService.deductStockFIFO.mockResolvedValue({ success: true, totalCost: 0 });
+    });
+
+    function withoutChoice(lockConnection) {
+        const original = lockConnection.query.getMockImplementation();
+        lockConnection.query.mockImplementation(async (sql, params) => (sqlOf(sql).startsWith('SELECT patient_cash_chosen_at')
+            ? [[{ patient_cash_chosen_at: null }]]
+            : original(sql, params)));
+    }
+
+    test('no choice: 409 CHOICE_REQUIRED before any saldo lock, stock or paid update', async () => {
+        const lockConnection = setup();
+        withoutChoice(lockConnection);
+        const result = await markMainBillingPaid({ mrId: 'DRD1600', user: { id: 7, name: 'Kasir' }, body: {} });
+        expect(result.status).toBe(409);
+        expect(result.code).toBe('CHOICE_REQUIRED');
+        expect(result.body.message).toBe('Pasien belum memilih cara bayar. Pakai "Pasien mengganti pembayaran" bila pasien membayar di kasir.');
+        expect(calls).not.toContain('lock-saldo');
+        expect(calls).not.toContain('paid-update');
+        expect(InventoryService.deductStockFIFO).not.toHaveBeenCalled();
+    });
+
+    test('the system path (VA/QRIS/saldo auto-lunas) never needs a cash choice', async () => {
+        const lockConnection = setup();
+        withoutChoice(lockConnection);
+        Ledger.planUsage.mockImplementation((_balances, amount) => [{ category: 'obstetri', amount_idr: amount }]);
+        const result = await runSystem();
+        expect(result.status).toBe(200);
+        expect(lockConnection.query.mock.calls.some(([sql]) => sqlOf(sql).startsWith('SELECT patient_cash_chosen_at'))).toBe(false);
     });
 });
