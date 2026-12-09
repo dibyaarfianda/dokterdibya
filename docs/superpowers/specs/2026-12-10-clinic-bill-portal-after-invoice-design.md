@@ -20,12 +20,15 @@ Boss's words (10 Dec 2026): staff only confirm the bill; printing the invoice tr
 - No clinic QRIS ("Transfer QRIS") option, no proof upload.
 - No change to the closing formula. (Pre-existing: debit/transfer at the cashier are counted in `cash_expected_total`; out of scope.)
 - Package prepay, top-up and premium orders stay in Saldo Saya; the history covers Klinik Privat bills only (they are the only ones with an invoice).
-- No change to the Duitku gates: VA/QRIS for bills still follow `CLINIC_BILL_PAY_LIVE` and the pilot list `CLINIC_BILL_PAY_PATIENTS`. Opening VA/QRIS to everyone is a separate env change after the Test Pasien live test.
-
-## Who gets it (Boss decision 10 Dec 2026: "Semua pasien")
-
-Everything new in this design is live for **every patient** at deploy: the print-time notification, the visibility rule, "Bayar tunai di kasir", the cashier labels and the history. Only the online methods (VA/QRIS) stay behind the existing pilot gate. A patient outside the pilot therefore sees the bill with only "Bayar tunai di kasir" (no online methods), and the main-bill notification needs a cash-only text (today `notifyBillConfirmed` sends nothing when online payment is not allowed): "Tagihan Klinik Privat Rp… sudah siap. Silakan bayar di kasir." Bills the patient cannot pay online for another reason (covered by saldo, below the minimum, pending changes) keep today's reason texts; the cash option is offered whenever an amount is due and the bill is not paid.
 - The Android native app is not updated.
+
+## Who gets it (Boss decisions 10 Dec 2026: "Semua pasien", then "semua pasien perbolehkan juga untuk VA dan QRIS")
+
+Everything in this design is live for **every patient** at deploy, online methods included: the print-time notification, the visibility rule, VA + QRIS, "Bayar tunai di kasir", the cashier labels and the history.
+
+- Opening VA/QRIS to everyone is an env change at deploy: remove `CLINIC_BILL_PAY_PATIENTS` from the production `.env` (backup first), keep `CLINIC_BILL_PAY_LIVE=true`, `pm2 reload ... --update-env`. The pilot-list code stays (it can be set again as a quick rollback to Test Pasien only).
+- The gate code still exists, so the builder keeps a cash-only path: when online payment is not allowed for a bill (gate off, covered by saldo, below the minimum, pending changes, day closed, another bill's payment open), the pay page shows the reason text as today plus "Bayar tunai di kasir", and the main-bill notification uses a cash-only text (today `notifyBillConfirmed` sends nothing in that case): "Tagihan Klinik Privat Rp… sudah siap. Silakan bayar di kasir." The cash option is offered whenever an amount is due and the bill is not paid.
+- Risk accepted by Boss: no real bill has been paid by VA/QRIS yet (the Test Pasien bill test never ran). The first real bill payments will be by real patients; Claude watches the first ones (order, callback, saldo, auto-lunas, closing line) and the rollback is setting `CLINIC_BILL_PAY_PATIENTS=P2026669` again.
 
 ## Anti-goals
 
