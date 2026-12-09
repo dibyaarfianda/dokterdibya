@@ -592,7 +592,7 @@ function createCheckupPrepayService({
      * bill (main or additional, any visit) is a 409, since both would spend the same saldo and the second
      * auto lunas would fail. Otherwise the pending cap is checked and the new order inserted.
      */
-    async function insertBillOrderLocked({ patient, availability, mrId, additionalId, orderRef, amountDue, paymentMethod, expiresAt, snapshot, rollbackLogLabel }) {
+    async function insertBillOrderLocked({ patient, availability, mrId, additionalId, billRowId, orderRef, amountDue, paymentMethod, expiresAt, snapshot, rollbackLogLabel }) {
         const now = clock();
         const connection = await db.getConnection();
         let reusable = null;
@@ -626,12 +626,13 @@ function createCheckupPrepayService({
                      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
                     [orderRef, ORDER_TYPE, BILL_PRODUCT_CODE, patient.id, amountDue, paymentMethod, availability.mode, expiresAt, JSON.stringify(snapshot)]
                 );
-                // Latest choice wins: paying online for this bill withdraws an earlier 'pay cash' choice.
-                if (additionalId) {
-                    await connection.query('UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = NULL WHERE id = ? AND patient_id = ?', [additionalId, patient.id]);
-                } else {
-                    await connection.query('UPDATE sunday_clinic_billings SET patient_cash_chosen_at = NULL WHERE mr_id = ? AND patient_id = ?', [mrId, patient.id]);
-                }
+            }
+            // Latest choice wins: paying online for this bill (new order or the open one reused) withdraws an
+            // earlier 'pay cash' choice. Guarded by the row id, so the bill row is only locked when there is a choice to clear.
+            if (additionalId) {
+                await connection.query('UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = NULL WHERE id = ? AND patient_id = ? AND patient_cash_chosen_at IS NOT NULL', [additionalId, patient.id]);
+            } else {
+                await connection.query('UPDATE sunday_clinic_billings SET patient_cash_chosen_at = NULL WHERE id = ? AND patient_id = ? AND patient_cash_chosen_at IS NOT NULL', [billRowId, patient.id]);
             }
             await connection.commit();
         } catch (error) {
@@ -722,7 +723,7 @@ function createCheckupPrepayService({
         };
 
         const reusable = await insertBillOrderLocked({
-            patient, availability, mrId: row.mr_id, additionalId: null, orderRef, amountDue, paymentMethod, expiresAt, snapshot,
+            patient, availability, mrId: row.mr_id, additionalId: null, billRowId: row.id, orderRef, amountDue, paymentMethod, expiresAt, snapshot,
             rollbackLogLabel: '[CheckupPrepay] Bill order rollback failed'
         });
         if (reusable) return toPublicOrder(reusable, methods);

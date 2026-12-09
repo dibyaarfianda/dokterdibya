@@ -91,12 +91,12 @@ function fakeDb() {
                 state.additionals.filter(a => a.id === params[0] && a.patient_id === params[1] && a.status === 'confirmed').forEach(a => { a.patient_cash_chosen_at = a.patient_cash_chosen_at || T0; });
                 return [{}];
             }
-            if (/^UPDATE sunday_clinic_billings SET patient_cash_chosen_at = NULL WHERE mr_id = \? AND patient_id = \?$/.test(sql)) {
-                state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1]).forEach(b => { b.patient_cash_chosen_at = null; });
+            if (/^UPDATE sunday_clinic_billings SET patient_cash_chosen_at = NULL WHERE id = \? AND patient_id = \? AND patient_cash_chosen_at IS NOT NULL$/.test(sql)) {
+                state.billings.filter(b => b.id === params[0] && b.patient_id === params[1] && b.patient_cash_chosen_at).forEach(b => { b.patient_cash_chosen_at = null; });
                 return [{}];
             }
-            if (/^UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = NULL WHERE id = \? AND patient_id = \?$/.test(sql)) {
-                state.additionals.filter(a => a.id === params[0] && a.patient_id === params[1]).forEach(a => { a.patient_cash_chosen_at = null; });
+            if (/^UPDATE sunday_clinic_additional_billings SET patient_cash_chosen_at = NULL WHERE id = \? AND patient_id = \? AND patient_cash_chosen_at IS NOT NULL$/.test(sql)) {
+                state.additionals.filter(a => a.id === params[0] && a.patient_id === params[1] && a.patient_cash_chosen_at).forEach(a => { a.patient_cash_chosen_at = null; });
                 return [{}];
             }
             if (/^SELECT id FROM patients WHERE id = \? FOR UPDATE$/.test(sql)) {
@@ -835,6 +835,16 @@ describe('clinic bill VA (tagihan klinik)', () => {
         await expect(read(paid, null)).resolves.toMatchObject({ status: 'paid', va_allowed: false, va_reason: 'paid' });
     });
 
+    test('the view still returns the open order when va_allowed is false (pending changes), main and additional', async () => {
+        const open = { production: true, live: true, envExtra: { CLINIC_BILL_PAY_LIVE: 'true' } };
+        const ctx = billSetup(open);
+        ctx.fake.state.liveBalances = [];
+        const order = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        ctx.fake.state.billings[0].pending_changes = 1;
+        const bill = await ctx.service.getBillForPatient(PATIENT.id, 'DRD0042');
+        expect(bill).toMatchObject({ va_allowed: false, va_reason: 'pending_changes', open_order: { order_ref: order.order_ref } });
+    });
+
     test('cents in the total are rounded up before the saldo is deducted (R2)', async () => {
         const ctx = billSetup({ production: true, live: true, envExtra: { CLINIC_BILL_PAY_LIVE: 'true' } });
         ctx.fake.state.billings[0].total = '300000.40';
@@ -1382,10 +1392,38 @@ describe('chooseCash (patient pays cash at the cashier)', () => {
         expect(clear).toBeGreaterThan(log.indexOf('insert_order'));
         expect(clear).toBeLessThan(log.lastIndexOf('commit'));
 
-        ctx.fake.state.billings[0].patient_cash_chosen_at = chosen;
+    });
+
+    test('reusing the open main order clears the cash choice (latest choice wins)', async () => {
+        const ctx = ctxWith();
+        ctx.fake.state.liveBalances = [];
+        await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        ctx.fake.state.billings[0].patient_cash_chosen_at = new Date('2026-12-10T01:00:00.000Z');
         await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_mandiri' });
         expect(ctx.fake.state.orders).toHaveLength(1);
+        expect(ctx.fake.state.billings[0].patient_cash_chosen_at).toBeNull();
+    });
+
+    test('reusing the open additional order clears only that additional bill choice', async () => {
+        const chosen = new Date('2026-12-10T01:00:00.000Z');
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0, patient_cash_chosen_at: chosen } });
+        ctx.fake.state.liveBalances = [];
+        await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
+        ctx.fake.state.additionals[0].patient_cash_chosen_at = chosen;
+        await ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_mandiri' });
+        expect(ctx.fake.state.orders).toHaveLength(1);
+        expect(ctx.fake.state.additionals[0].patient_cash_chosen_at).toBeNull();
         expect(ctx.fake.state.billings[0].patient_cash_chosen_at).toEqual(chosen);
+    });
+
+    test('the clear is one guarded update by bill row id (never matches on mr_id), so a bill with no choice is not written', async () => {
+        const ctx = ctxWith();
+        ctx.fake.state.liveBalances = [];
+        await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        const sqls = ctx.fake.connection.query.mock.calls.map(call => call[0].replace(/\s+/g, ' ').trim()).filter(text => /SET patient_cash_chosen_at = NULL/.test(text));
+        expect(sqls).toEqual(['UPDATE sunday_clinic_billings SET patient_cash_chosen_at = NULL WHERE id = ? AND patient_id = ? AND patient_cash_chosen_at IS NOT NULL']);
+        const params = ctx.fake.connection.query.mock.calls.filter(call => /SET patient_cash_chosen_at = NULL/.test(call[0])).map(call => call[1]);
+        expect(params).toEqual([[77, PATIENT.id]]);
     });
 
     test('a NEW additional order clears only that additional bill', async () => {

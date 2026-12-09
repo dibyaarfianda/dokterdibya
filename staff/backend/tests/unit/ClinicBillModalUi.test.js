@@ -171,6 +171,13 @@ describe('pay page: method hand-off, VA copy buttons and Unduh QRIS', () => {
         expect(script).toContain('Salin manual nomor di layar');
     });
 
+    test('an open bill order is shown whatever va_allowed is; checkout stays gated by va_allowed', () => {
+        const script = source();
+        expect(script).toContain('if (state.bill && state.bill.open_order) {');
+        expect(script).not.toContain('state.bill.va_allowed && state.bill.open_order');
+        expect(script).toContain('if (state.busy || !state.billMethod || !state.bill || !state.bill.va_allowed) return;');
+    });
+
     test('a missing VA number says so instead of a dash', () => {
         const script = source();
         expect(script).toContain('Nomor VA belum tersedia. Muat ulang halaman.');

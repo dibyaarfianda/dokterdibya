@@ -959,8 +959,8 @@
         }
         if (billRequested) {
             await loadBill();
-            // An open VA for this bill goes straight to its payment screen instead of creating a new one.
-            if (state.bill && state.bill.va_allowed && state.bill.open_order) {
+            // An open payment for this bill goes straight to its payment screen (also while new checkouts are blocked, e.g. pending changes).
+            if (state.bill && state.bill.open_order) {
                 showPayment(state.bill.open_order);
                 return;
             }
