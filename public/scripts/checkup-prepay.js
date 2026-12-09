@@ -40,14 +40,14 @@
     // ?tambahan=<id> (digits) with ?tagihan= switches the bill mode to one additional bill.
     var additionalRequested = billRequested && /^[0-9]{1,12}$/.test(query.get('tambahan') || '') ? query.get('tambahan') : '';
     if (billRequested) {
-        // The static hero describes package prepayment; a bill has no QRIS and is not a down payment.
+        // The static hero describes package prepayment; a bill is not a down payment.
         var heroTitle = document.querySelector('.hero-title');
         var heroCopy = document.querySelector('.hero-copy');
         if (heroTitle) heroTitle.textContent = additionalRequested ? 'Bayar tagihan tambahan.' : 'Bayar tagihan.';
         if (heroCopy) {
             heroCopy.textContent = additionalRequested
-                ? 'Bayar sisa tagihan tambahan Klinik Privat Anda dengan virtual account bank. Saldo Anda dipotong lebih dulu.'
-                : 'Bayar sisa tagihan Klinik Privat Anda dengan virtual account bank. Saldo Anda dipotong lebih dulu.';
+                ? 'Bayar sisa tagihan tambahan Klinik Privat Anda dengan virtual account bank atau QRIS. Saldo Anda dipotong lebih dulu.'
+                : 'Bayar sisa tagihan Klinik Privat Anda dengan virtual account bank atau QRIS. Saldo Anda dipotong lebih dulu.';
         }
     }
 
@@ -372,7 +372,7 @@
         not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
         not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
         day_closed: 'Silakan bayar di kasir.',
-        other_bill_va_open: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.'
+        other_bill_va_open: 'Selesaikan dulu pembayaran tagihan sebelumnya.'
     };
 
     function billPortalButton() {
@@ -498,7 +498,7 @@
             root.innerHTML = '<section class="section reveal"><div class="tool-panel pm-panel pm-done">' +
                 '<span class="pm-status-icon on large"><i class="fa-solid fa-circle-check"></i></span>' +
                 '<h3 class="pm-heading">Tagihan lunas</h3>' +
-                '<p class="pm-note">' + escapeHtml('Tagihan ini sudah lunas sebelum pembayaran VA Anda diterima. Pembayaran ' +
+                '<p class="pm-note">' + escapeHtml('Tagihan ini sudah lunas sebelum pembayaran Anda diterima. Pembayaran ' +
                     rupiah(order.amount_idr) + ' masuk ke saldo Anda dan dapat dicairkan dari menu Saldo Saya.') + '</p>' +
                 billPortalButton() +
                 '</div></section>';

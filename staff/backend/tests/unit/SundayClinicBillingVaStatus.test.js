@@ -162,20 +162,20 @@ describe('staff UI copy', () => {
         const body = source.replace(/^export /gm, '') + '\nreturn { billAutopayFailedToastText };';
         const { billAutopayFailedToastText } = new Function(body)();
         expect(billAutopayFailedToastText({ mrId: 'DRD1700', reason: 'Saldo berubah' }))
-            .toBe('Pembayaran VA diterima untuk DRD1700, tagihan belum lunas otomatis: Saldo berubah. Tandai lunas di kasir.');
+            .toBe('Pembayaran online diterima untuk DRD1700, tagihan belum lunas otomatis: Saldo berubah. Tandai lunas di kasir.');
         expect(billAutopayFailedToastText({ mrId: null, reason: 'Saldo berubah' }))
-            .toBe('Pembayaran VA diterima, tagihan belum lunas otomatis: Saldo berubah. Tandai lunas di kasir.');
+            .toBe('Pembayaran online diterima, tagihan belum lunas otomatis: Saldo berubah. Tandai lunas di kasir.');
         // A reason that already ends with a period gets no second one (Minor 1).
         expect(billAutopayFailedToastText({ mrId: 'DRD1700', reason: 'Saldo pasien tidak cukup untuk melunasi tagihan.' }))
-            .toBe('Pembayaran VA diterima untuk DRD1700, tagihan belum lunas otomatis: Saldo pasien tidak cukup untuk melunasi tagihan. Tandai lunas di kasir.');
+            .toBe('Pembayaran online diterima untuk DRD1700, tagihan belum lunas otomatis: Saldo pasien tidak cukup untuk melunasi tagihan. Tandai lunas di kasir.');
         expect(billAutopayFailedToastText({ mrId: 'DRD1700' }))
-            .toBe('Pembayaran VA diterima untuk DRD1700, tagihan belum lunas otomatis: Tagihan belum dapat dilunasi otomatis. Tandai lunas di kasir.');
+            .toBe('Pembayaran online diterima untuk DRD1700, tagihan belum lunas otomatis: Tagihan belum dapat dilunasi otomatis. Tandai lunas di kasir.');
         // A VA paid after the bill was already lunas never says "belum lunas" or "Tandai lunas".
         const already = billAutopayFailedToastText({ kind: 'already_paid', mrId: 'DRD1700', reason: 'Rp255.000 masuk saldo pasien. Tawarkan pencairan saldo.' });
-        expect(already).toBe('Pembayaran VA untuk DRD1700 diterima setelah tagihan lunas: Rp255.000 masuk saldo pasien. Tawarkan pencairan saldo.');
+        expect(already).toBe('Pembayaran online untuk DRD1700 diterima setelah tagihan lunas: Rp255.000 masuk saldo pasien. Tawarkan pencairan saldo.');
         expect(already).not.toMatch(/belum lunas|Tandai lunas/);
         expect(billAutopayFailedToastText({ kind: 'already_paid', mrId: null }))
-            .toBe('Pembayaran VA diterima setelah tagihan lunas: Periksa saldo pasien.');
+            .toBe('Pembayaran online diterima setelah tagihan lunas: Periksa saldo pasien.');
     });
 
     test('the auto-pay failure toast is a warning that stays until clicked (Minor 1)', () => {

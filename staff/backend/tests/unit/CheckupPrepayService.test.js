@@ -936,17 +936,24 @@ describe('clinic bill VA (tagihan klinik)', () => {
         expect(ctx.fake.state.orders).toHaveLength(0);
     });
 
-    test('bills are paid by VA only: QRIS is never offered or accepted, even when enabled', async () => {
-        const ctx = billSetup({ methods: { ...BILL_METHODS, qris: { code: 'SP', type: 'qris', label: 'QRIS' } } });
-        expect(ctx.service.paymentMethodList().map(method => method.key)).toContain('qris');
+    test('bills offer and accept QRIS when it is enabled (Boss decision 2026-12-10), with the 60-minute QRIS expiry', async () => {
+        const ctx = billSetup({ methods: { ...BILL_METHODS, qris: { code: 'SQ', type: 'qris', label: 'QRIS' } } });
         const billMethods = ctx.service.billPaymentMethodList();
-        expect(billMethods.map(method => method.key)).not.toContain('qris');
-        expect(billMethods.length).toBeGreaterThan(0);
-        expect(billMethods.every(method => method.type === 'va')).toBe(true);
-        await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'qris' }))
-            .rejects.toMatchObject({ code: 'INVALID_METHOD', status: 400 });
-        expect(ctx.fake.state.orders).toHaveLength(0);
-        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+        expect(billMethods.map(method => method.key)).toEqual(ctx.service.paymentMethodList().map(method => method.key));
+        expect(billMethods.map(method => method.key)).toContain('qris');
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 100000 }];
+        const order = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'qris' });
+        expect(order).toMatchObject({ payment_method: 'qris', amount_idr: 200000, kind: 'clinic_bill' });
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ amount: 200000, expiryMinutes: 60 }));
+        expect(new Date(ctx.fake.state.orders[0].expires_at).getTime() - T0.getTime()).toBe(60 * 60 * 1000);
+    });
+
+    test('a bill VA keeps the 180-minute bill expiry', async () => {
+        const ctx = billSetup();
+        ctx.fake.state.liveBalances = [{ category: 'obstetri', balance_idr: 100000 }];
+        await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ expiryMinutes: 180 }));
+        expect(new Date(ctx.fake.state.orders[0].expires_at).getTime() - T0.getTime()).toBe(180 * 60 * 1000);
     });
 
     test('a gateway refusal marks the inserted order failed (502)', async () => {
@@ -1079,13 +1086,17 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
     });
 
-    test('checkout: gate closed -> 403, QRIS -> 400, unexpected guard error propagates with no order', async () => {
+    test('checkout: gate closed -> 403, unknown method -> 400, unexpected guard error propagates with no order', async () => {
         const closed = addSetup({ production: true, live: true });
         await expect(closed.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
             .rejects.toMatchObject({ code: 'BILL_PAY_NOT_AVAILABLE', status: 403 });
-        const qris = addSetup({ methods: { ...BILL_METHODS, qris: { code: 'SP', type: 'qris', label: 'QRIS' } } });
-        await expect(qris.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'qris' }))
+        const unknown = addSetup();
+        await expect(unknown.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'gopay' }))
             .rejects.toMatchObject({ code: 'INVALID_METHOD', status: 400 });
+        const qris = addSetup({ methods: { ...BILL_METHODS, qris: { code: 'SQ', type: 'qris', label: 'QRIS' } } });
+        const qrisOrder = await qris.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'qris' });
+        expect(qrisOrder).toMatchObject({ payment_method: 'qris' });
+        expect(qris.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ expiryMinutes: 60 }));
         const broken = addSetup();
         broken.accountingGuard.mockRejectedValue(Object.assign(new Error('schema'), { code: 'SUNDAY_CLINIC_CLOSING_SCHEMA_MISSING', status: 503 }));
         await expect(broken.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
@@ -1134,7 +1145,7 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         ctx.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '220000', status: 'confirmed', pending_changes: 0, created_at: T0 });
         mainOpenOrder(ctx, { item_snapshot: JSON.stringify({ kind: 'clinic_bill', billing_id: 90, mr_id: 'DRD0050', credit_idr: 200000, bill_total_idr: 220000, saldo_used_idr: 20000 }) });
         await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' }))
-            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409, message: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.' });
+            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409, message: 'Selesaikan dulu pembayaran tagihan sebelumnya.' });
         expect(ctx.fake.state.orders).toHaveLength(1);
         expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
         expect(ctx.fake.state.log).toContain('rollback');
@@ -1151,7 +1162,7 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         main.fake.state.billings.push({ id: 90, mr_id: 'DRD0050', patient_id: PATIENT.id, total: '120000', status: 'confirmed', pending_changes: 0, created_at: T0 });
         await main.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' });
         await expect(main.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0050', paymentMethod: 'va_bni' }))
-            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409, message: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.' });
+            .rejects.toMatchObject({ code: 'BILL_VA_OPEN', status: 409, message: 'Selesaikan dulu pembayaran tagihan sebelumnya.' });
         expect(main.fake.state.orders).toHaveLength(1);
     });
 

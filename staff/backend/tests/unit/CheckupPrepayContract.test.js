@@ -440,7 +440,7 @@ describe('Klinik Privat bill payment mode on the payment page', () => {
 
     test('a VA paid after the bill was already lunas says the money went to saldo (R6c)', () => {
         const script = source();
-        expect(script).toContain('Tagihan ini sudah lunas sebelum pembayaran VA Anda diterima. Pembayaran ');
+        expect(script).toContain('Tagihan ini sudah lunas sebelum pembayaran Anda diterima. Pembayaran ');
         expect(script).toContain(' masuk ke saldo Anda dan dapat dicairkan dari menu Saldo Saya.');
         const start = script.indexOf('var BILL_PAID_ROUNDING_MS');
         const end = script.indexOf('function renderBillPaid', start);
@@ -468,7 +468,7 @@ describe('Klinik Privat bill payment mode on the payment page', () => {
     test('bill mode replaces the package hero copy', () => {
         const script = source();
         expect(script).toContain("'Bayar tagihan.'");
-        expect(script).toContain('Bayar sisa tagihan Klinik Privat Anda dengan virtual account bank. Saldo Anda dipotong lebih dulu.');
+        expect(script).toContain('Bayar sisa tagihan Klinik Privat Anda dengan virtual account bank atau QRIS. Saldo Anda dipotong lebih dulu.');
     });
 
     test('keeps no-cache fetches and no vh units', () => {

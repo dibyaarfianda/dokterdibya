@@ -156,10 +156,15 @@ function createCheckupPrepayService({
         return Object.entries(enabledMethods()).map(([key, method]) => ({ key, label: method.label, type: method.type }));
     }
 
-    // Klinik Privat bills are paid by VA only (Boss decision 2026-12-05): the bill page copy and the
-    // clinic-paid fee assume a flat VA fee, so QRIS stays off here even once it is enabled at Duitku.
+    // Klinik Privat bills accept every enabled method, QRIS included (Boss decision 2026-12-10; it was VA only
+    // since 2026-12-05). The clinic pays the Duitku fee either way (flat for VA, a percentage for QRIS).
     function billPaymentMethodList() {
-        return paymentMethodList().filter(method => method.type === 'va');
+        return paymentMethodList();
+    }
+
+    /** A bill order lives 180 minutes by VA; QRIS keeps its usual 60-minute expiry. */
+    function billExpiryMinutes(method) {
+        return method.type === 'qris' ? QRIS_EXPIRY_MINUTES : BILL_EXPIRY_MINUTES;
     }
 
     // `category` is the prepay product code (constants/checkupPrepayProducts.js), e.g. 'obstetri' or
@@ -471,7 +476,7 @@ function createCheckupPrepayService({
         not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
         not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
         day_closed: 'Silakan bayar di kasir.',
-        other_bill_va_open: 'Selesaikan dulu pembayaran VA tagihan sebelumnya.'
+        other_bill_va_open: 'Selesaikan dulu pembayaran tagihan sebelumnya.'
     };
 
     const BILL_VA_OPEN_MESSAGE = BILL_NOT_PAYABLE_MESSAGES.other_bill_va_open;
@@ -673,14 +678,13 @@ function createCheckupPrepayService({
     }
 
     /**
-     * VA for a confirmed bill: the patient pays bill total minus usable live saldo; the money lands as
+     * VA or QRIS for a confirmed bill: the patient pays bill total minus usable live saldo; the money lands as
      * saldo (category 'tagihan') and a later step marks the bill paid. No fee is added; fee_idr is left
      * to the callback. The pending cap is shared with packages and top-ups, counted under the patient row lock.
      * One open bill VA per patient (insertBillOrderLocked): another bill's open VA is a 409 BILL_VA_OPEN.
      */
     async function createBillOrder({ patient, mrId, paymentMethod }) {
-        const enabled = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
-        const method = enabled && enabled.type === 'va' ? enabled : null;
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
 
         const availability = await getBillPayAvailability(patient.id);
@@ -698,7 +702,7 @@ function createCheckupPrepayService({
 
         const now = clock();
         const orderRef = `${ORDER_PREFIX}${uuid()}`;
-        const expiresAt = new Date(now.getTime() + BILL_EXPIRY_MINUTES * MS_PER_MINUTE);
+        const expiresAt = new Date(now.getTime() + billExpiryMinutes(method) * MS_PER_MINUTE);
         const snapshot = {
             kind: 'clinic_bill',
             billing_id: row.id,
@@ -722,7 +726,7 @@ function createCheckupPrepayService({
             paymentMethod,
             productDetails: `Tagihan Klinik Privat ${row.mr_id}`,
             returnUrl: `${portalOrigin()}/bayar-estimasi.html?tagihan=${encodeURIComponent(row.mr_id)}&order=${encodeURIComponent(orderRef)}`,
-            expiryMinutes: BILL_EXPIRY_MINUTES,
+            expiryMinutes: billExpiryMinutes(method),
             refusedLogLabel: '[CheckupPrepay] Gateway refused bill order',
             eventDetail: { category: BILL_CATEGORY, product: BILL_PRODUCT_CODE, mr_id: row.mr_id, credit_idr: amountDue, gateway_mode: availability.mode }
         });
@@ -835,13 +839,12 @@ function createCheckupPrepayService({
     }
 
     /**
-     * VA for a confirmed additional bill, same rules as createBillOrder (gate, VA only, no fee, minimum, 180 min,
+     * VA for a confirmed additional bill, same rules as createBillOrder (gate, VA or QRIS, no fee, minimum, expiry,
      * pending cap, one open bill VA per patient). The snapshot names the additional bill so the paid callback
      * marks that bill, not the main one.
      */
     async function createAdditionalBillOrder({ patient, mrId, additionalId, paymentMethod }) {
-        const enabled = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
-        const method = enabled && enabled.type === 'va' ? enabled : null;
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
 
         const availability = await getBillPayAvailability(patient.id);
@@ -859,7 +862,7 @@ function createCheckupPrepayService({
 
         const now = clock();
         const orderRef = `${ORDER_PREFIX}${uuid()}`;
-        const expiresAt = new Date(now.getTime() + BILL_EXPIRY_MINUTES * MS_PER_MINUTE);
+        const expiresAt = new Date(now.getTime() + billExpiryMinutes(method) * MS_PER_MINUTE);
         const snapshot = {
             kind: 'clinic_bill',
             billing_id: Number(row.parent_billing_id),
@@ -885,7 +888,7 @@ function createCheckupPrepayService({
             paymentMethod,
             productDetails: `Tagihan tambahan ${row.reference_number}`,
             returnUrl: `${portalOrigin()}/bayar-estimasi.html?tagihan=${encodeURIComponent(row.mr_id)}&tambahan=${row.id}&order=${encodeURIComponent(orderRef)}`,
-            expiryMinutes: BILL_EXPIRY_MINUTES,
+            expiryMinutes: billExpiryMinutes(method),
             refusedLogLabel: '[CheckupPrepay] Gateway refused additional bill order',
             eventDetail: {
                 category: BILL_CATEGORY, product: BILL_PRODUCT_CODE, mr_id: row.mr_id, additional_billing_id: row.id,

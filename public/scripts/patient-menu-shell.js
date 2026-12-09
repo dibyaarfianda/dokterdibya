@@ -25,7 +25,7 @@ import { createBugReportController } from './patient-shell/features/bug-report-c
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261210maybank1';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261210qris1';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';

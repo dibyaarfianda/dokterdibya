@@ -163,7 +163,7 @@ describe('ClinicBillAutoPay.handlePaidOrder', () => {
             await expect(autoPay.handlePaidOrder(billOrder())).resolves.toEqual({ outcome: 'skipped', code: 'ALREADY_PAID' });
             expect(failedAlerts(realtime)).toEqual([expect.objectContaining({
                 kind: 'already_paid',
-                reason: 'Periksa saldo pasien untuk pembayaran VA Rp255.000.'
+                reason: 'Periksa saldo pasien untuk pembayaran online Rp255.000.'
             })]);
         }
     });
@@ -568,7 +568,7 @@ describe('ClinicBillAutoPay.notifyAdditionalBillConfirmed', () => {
             patient_id: 'P0001',
             type: 'system',
             title: 'Tagihan Tambahan Klinik Privat',
-            message: 'Tagihan tambahan Rp150.000. Bayar dari portal dengan virtual account.',
+            message: 'Tagihan tambahan Rp150.000. Bayar dari portal dengan virtual account atau QRIS.',
             link: '/bayar-estimasi.html?tagihan=DRD1700&tambahan=12',
             icon: 'fa fa-file-invoice',
             popup_on_open: true,

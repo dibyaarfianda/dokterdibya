@@ -44,8 +44,8 @@ export function refundRequestToastText(event = {}) {
     return `Pengajuan pencairan saldo: ${event.patientName || 'Pasien'} ${formatRupiah(event.amount_idr)}`;
 }
 
-// A bill VA was paid but the bill could not be closed by itself; mrId can be null.
-// kind 'already_paid': the bill was already lunas before the VA money arrived.
+// A bill was paid online (VA or QRIS) but the bill could not be closed by itself; mrId can be null.
+// kind 'already_paid': the bill was already lunas before the online payment arrived.
 export function billAutopayFailedToastText(event = {}) {
     const visit = event.mrId ? ` untuk ${event.mrId}` : '';
     const fallback = event.kind === 'already_paid'
@@ -54,9 +54,9 @@ export function billAutopayFailedToastText(event = {}) {
     const reason = String(event.reason || fallback).trim();
     const stop = /[.!?]$/.test(reason) ? '' : '.';
     if (event.kind === 'already_paid') {
-        return `Pembayaran VA${visit} diterima setelah tagihan lunas: ${reason}${stop}`;
+        return `Pembayaran online${visit} diterima setelah tagihan lunas: ${reason}${stop}`;
     }
-    return `Pembayaran VA diterima${visit}, tagihan belum lunas otomatis: ${reason}${stop} Tandai lunas di kasir.`;
+    return `Pembayaran online diterima${visit}, tagihan belum lunas otomatis: ${reason}${stop} Tandai lunas di kasir.`;
 }
 
 // options.warning: amber toast that stays until staff click it (no auto-dismiss).

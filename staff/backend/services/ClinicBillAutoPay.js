@@ -162,7 +162,7 @@ function createClinicBillAutoPay({
         const mrId = normalizeMrId(clinicBillMrId(order) || '');
         if (!mrId) {
             logger.warn('[clinic-bill-autopay] bill order without mr_id', { order_ref: orderRef });
-            alertFailed(null, orderRef, 'Tagihan untuk pembayaran VA ini tidak ditemukan.');
+            alertFailed(null, orderRef, 'Tagihan untuk pembayaran online ini tidak ditemukan.');
             return { outcome: 'failed', code: 'NOT_FOUND' };
         }
 
@@ -290,7 +290,7 @@ function createClinicBillAutoPay({
         logger.info('[clinic-bill-autopay] bill already lunas before the VA, money stays as saldo', { order_ref: orderRef, mr_id: mrId, known });
         alertFailed(mrId, orderRef, target.describe(known
             ? `${amount} masuk saldo pasien. Tawarkan pencairan saldo.`
-            : `Periksa saldo pasien untuk pembayaran VA ${amount}.`), 'already_paid');
+            : `Periksa saldo pasien untuk pembayaran online ${amount}.`), 'already_paid');
         return { outcome: 'skipped', code };
     }
 
@@ -370,7 +370,7 @@ function createClinicBillAutoPay({
             if (!view) return { sent: false, reason: 'not_available' };
             const payload = view.va_allowed
                 ? {
-                    message: `Tagihan tambahan Rp${formatThousands(view.amount_due_idr)}. Bayar dari portal dengan virtual account.`,
+                    message: `Tagihan tambahan Rp${formatThousands(view.amount_due_idr)}. Bayar dari portal dengan virtual account atau QRIS.`,
                     link: `/bayar-estimasi.html?tagihan=${mrId}&tambahan=${additionalId}`
                 }
                 : {
