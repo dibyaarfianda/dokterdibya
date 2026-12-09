@@ -27,6 +27,7 @@ const {
 const { CONSULTATION_CATEGORIES } = require('../constants/consultationCategories');
 const { isPackageCodeFormat, productCategory, orderLabel, parseOrderSnapshot } = require('../constants/checkupPrepayProducts');
 const { toPublicEstimate } = require('./CheckupEstimateService');
+const { PORTAL_VISIBLE_SQL, portalVisibleSql } = require('../constants/clinicBillPortal');
 const {
     TOPUP_PRODUCT_CODE,
     TOPUP_CATEGORY,
@@ -539,9 +540,9 @@ function createCheckupPrepayService({
 
     async function findBillRow(patientId, mrId) {
         const [rows] = await db.query(
-            `SELECT id, mr_id, patient_id, total, status, pending_changes, paid_at
+            `SELECT id, mr_id, patient_id, total, status, pending_changes, paid_at, portal_shown_at, patient_cash_chosen_at
                FROM sunday_clinic_billings
-              WHERE mr_id = ? AND patient_id = ? AND status IN ('confirmed', 'paid')
+              WHERE mr_id = ? AND patient_id = ? AND status IN ('confirmed', 'paid') AND ${PORTAL_VISIBLE_SQL}
               ORDER BY created_at DESC LIMIT 1`,
             [mrId, patientId]
         );
@@ -661,6 +662,8 @@ function createCheckupPrepayService({
             status: row.status,
             // When the bill was marked lunas (null while unpaid); the portal compares it with paid_order.paid_at.
             paid_at: row.status === 'paid' ? (row.paid_at || null) : null,
+            portal_shown_at: row.portal_shown_at || null,
+            cash_chosen_at: row.patient_cash_chosen_at || null,
             total_idr: total,
             items: (items || []).map(item => ({
                 name: item.item_name,
@@ -743,10 +746,11 @@ function createCheckupPrepayService({
         if (!id) throw new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
         const [rows] = await db.query(
             `SELECT ab.id, ab.parent_billing_id, ab.mr_id, ab.patient_id, ab.reference_number, ab.total, ab.status, ab.paid_at,
-                    b.status AS parent_status
+                    ab.portal_shown_at, ab.patient_cash_chosen_at, b.status AS parent_status
                FROM sunday_clinic_additional_billings ab
                LEFT JOIN sunday_clinic_billings b ON b.id = ab.parent_billing_id
               WHERE ab.id = ? AND ab.mr_id = ? AND ab.patient_id = ? AND ab.status IN ('confirmed', 'paid', 'cancelled')
+                AND ${portalVisibleSql('ab')}
               LIMIT 1`,
             [id, mrId, patientId]
         );
@@ -822,6 +826,8 @@ function createCheckupPrepayService({
             reference_number: row.reference_number,
             status: row.status,
             paid_at: row.status === 'paid' ? (row.paid_at || null) : null,
+            portal_shown_at: row.portal_shown_at || null,
+            cash_chosen_at: row.patient_cash_chosen_at || null,
             total_idr: total,
             items: (items || []).map(item => ({
                 name: item.item_name,

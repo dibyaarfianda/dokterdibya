@@ -116,7 +116,7 @@ describe('PatientVisitHistory service', () => {
     test('a cancelled main bill shows items and total without saldo or amount due', async () => {
         const { service, prepay } = build({
             record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
-            billing: { id: 7, status: 'cancelled', total: '100000.40' },
+            billing: { id: 7, status: 'cancelled', portal_shown_at: 'ts', total: '100000.40' },
             items: [{ item_name: 'Konsul', quantity: 1, price: '50000.20', total: '50000.20' }]
         });
         const data = await service.getVisitBill('P0001', 'DRD1700');
@@ -130,7 +130,7 @@ describe('PatientVisitHistory service', () => {
     test('a confirmed main bill reuses getBillForPatient amounts; additional bills come from the service', async () => {
         const { service, prepay } = build({
             record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
-            billing: { id: 7, status: 'confirmed', total: 100000 },
+            billing: { id: 7, status: 'confirmed', portal_shown_at: 'ts', total: 100000 },
             items: [{ item_name: 'USG', quantity: 2, price: 50000, total: 100000 }],
             additional: [{ id: 5 }, { id: 6 }]
         });
@@ -165,8 +165,8 @@ describe('PatientVisitHistory service', () => {
                         { mr_id: 'DRD1', mr_category: 'ginekologi', visit_location: 'klinik_private', status: 'finalized', visit_date: 'd1' }
                     ]];
                 }
-                if (/FROM sunday_clinic_billings/.test(sql)) return [[{ mr_id: 'DRD3', total: 100000, status: 'confirmed', paid_at: null }]];
-                if (/FROM sunday_clinic_additional_billings/.test(sql)) return [[{ mr_id: 'DRD3', status: 'confirmed' }, { mr_id: 'DRD3', status: 'paid' }, { mr_id: 'DRD3', status: 'cancelled' }]];
+                if (/FROM sunday_clinic_billings/.test(sql)) return [[{ mr_id: 'DRD3', total: 100000, status: 'confirmed', portal_shown_at: 'ts', paid_at: null }]];
+                if (/FROM sunday_clinic_additional_billings/.test(sql)) return [[{ mr_id: 'DRD3', status: 'confirmed', portal_shown_at: 'ts' }, { mr_id: 'DRD3', status: 'paid' }, { mr_id: 'DRD3', status: 'cancelled', portal_shown_at: 'ts' }, { mr_id: 'DRD3', status: 'confirmed', portal_shown_at: null }]];
                 throw new Error('unexpected');
             })
         };
@@ -187,17 +187,17 @@ describe('PatientVisitHistory service', () => {
     test('the main bill detail carries va_allowed/va_reason from getBillForPatient (M1)', async () => {
         const { service, prepay } = build({
             record: { mr_id: 'DRD1700', visit_location: 'klinik_private' },
-            billing: { id: 7, status: 'confirmed', total: 100000 }
+            billing: { id: 7, status: 'confirmed', portal_shown_at: 'ts', total: 100000 }
         });
         prepay.getBillForPatient.mockResolvedValue({
-            mr_id: 'DRD1700', status: 'confirmed', paid_at: null, total_idr: 100000, saldo_used_idr: 0, amount_due_idr: 100000,
+            mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: 'ts', paid_at: null, total_idr: 100000, saldo_used_idr: 0, amount_due_idr: 100000,
             va_allowed: false, va_reason: 'other_bill_va_open', paid_order: null
         });
         const data = await service.getVisitBill('P0001', 'DRD1700');
         expect(data.main).toMatchObject({ va_allowed: false, va_reason: 'other_bill_va_open' });
 
         prepay.getBillForPatient.mockResolvedValue({
-            mr_id: 'DRD1700', status: 'confirmed', paid_at: null, total_idr: 100000, saldo_used_idr: 0, amount_due_idr: 100000,
+            mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: 'ts', paid_at: null, total_idr: 100000, saldo_used_idr: 0, amount_due_idr: 100000,
             va_allowed: true, va_reason: null, paid_order: null
         });
         expect((await service.getVisitBill('P0001', 'DRD1700')).main).toMatchObject({ va_allowed: true, va_reason: null });
@@ -241,9 +241,9 @@ describe('PatientVisitHistory service', () => {
                 }
                 if (/FROM sunday_clinic_billings/.test(sql)) {
                     return [[
-                        { mr_id: 'DRD3', total: '50000.40', status: 'confirmed', paid_at: null },
+                        { mr_id: 'DRD3', total: '50000.40', status: 'confirmed', portal_shown_at: 'ts', paid_at: null },
                         { mr_id: 'DRD2', total: 80000, status: 'paid', paid_at: 'p2' },
-                        { mr_id: 'DRD1', total: 60000, status: 'confirmed', paid_at: null }
+                        { mr_id: 'DRD1', total: 60000, status: 'confirmed', portal_shown_at: 'ts', paid_at: null }
                     ]];
                 }
                 if (/FROM sunday_clinic_additional_billings/.test(sql)) return [[]];
@@ -263,5 +263,59 @@ describe('PatientVisitHistory service', () => {
         expect(list.find(v => v.mr_id === 'DRD3').bill).toMatchObject({ total_idr: 50001, amount_due_idr: 0 });
         expect(list.find(v => v.mr_id === 'DRD2').bill).toMatchObject({ status: 'paid', total_idr: 80000, amount_due_idr: 0 });
         expect(prepay.usableLiveSaldo).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('PatientVisitHistory: bills are shown only after the first invoice print', () => {
+    const record = { mr_id: 'DRD1700', visit_location: 'klinik_private' };
+    function build({ billing, additional = [] }) {
+        const db = {
+            query: jest.fn(async sql => {
+                if (/FROM sunday_clinic_records/.test(sql)) return [[{ ...record, mr_category: 'obstetri', status: 'finalized', visit_date: 'd' }]];
+                if (/FROM sunday_clinic_billing_items/.test(sql)) return [[]];
+                if (/FROM sunday_clinic_billings/.test(sql)) return [billing ? [billing] : []];
+                if (/FROM sunday_clinic_additional_billings/.test(sql)) return [additional];
+                throw new Error(`unexpected sql ${sql}`);
+            })
+        };
+        const prepay = {
+            usableLiveSaldo: jest.fn().mockResolvedValue(0),
+            billAmounts: (row, saldo) => ({ total: Math.ceil(Number(row.total) || 0), saldoUsed: 0, amountDue: Math.ceil(Number(row.total) || 0) }),
+            getBillForPatient: jest.fn(),
+            getAdditionalBillForPatient: jest.fn(async (p, mr, id) => ({ additional_billing_id: id }))
+        };
+        return { db, prepay, service: createPatientVisitHistory({ db, prepay, ledger: {}, logger }) };
+    }
+
+    test('list: a confirmed main bill that was not printed has no bill summary; its additional bills are not counted', async () => {
+        const { service, db } = build({
+            billing: { mr_id: 'DRD1700', total: 100000, status: 'confirmed', paid_at: null, portal_shown_at: null },
+            additional: [{ mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: null }]
+        });
+        const list = await service.listVisits('P0001');
+        expect(list[0].bill).toBeNull();
+        expect(db.query.mock.calls.some(call => /portal_shown_at/.test(call[0]))).toBe(true);
+    });
+
+    test('list: only shown additional bills are counted; a paid main bill is shown even without the marker', async () => {
+        const { service } = build({
+            billing: { mr_id: 'DRD1700', total: 100000, status: 'paid', paid_at: 'p', portal_shown_at: null },
+            additional: [
+                { mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: 'ts' },
+                { mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: null },
+                { mr_id: 'DRD1700', status: 'paid', portal_shown_at: null }
+            ]
+        });
+        const list = await service.listVisits('P0001');
+        expect(list[0].bill).toMatchObject({ status: 'paid', additional_count: 2, additional_unpaid_count: 1 });
+    });
+
+    test('bill detail: a confirmed or cancelled main bill that was not printed is a draft and hides additional bills', async () => {
+        for (const status of ['confirmed', 'cancelled']) {
+            const { service, prepay } = build({ billing: { id: 7, mr_id: 'DRD1700', total: 100000, status, portal_shown_at: null } });
+            expect(await service.getVisitBill('P0001', 'DRD1700')).toEqual({ mr_id: 'DRD1700', main: { status: 'draft' }, additional: [] });
+            expect(prepay.getBillForPatient).not.toHaveBeenCalled();
+            expect(prepay.getAdditionalBillForPatient).not.toHaveBeenCalled();
+        }
     });
 });

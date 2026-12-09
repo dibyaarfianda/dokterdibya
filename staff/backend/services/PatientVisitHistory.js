@@ -12,10 +12,14 @@
 const { PremiumError } = require('./PremiumPaymentService');
 const { DEFAULT_VISIT_LOCATION, locationDisplay } = require('../constants/visitLocations');
 const { billPaidByVa } = require('../constants/clinicBillPay');
+const { PORTAL_VISIBLE_SQL } = require('../constants/clinicBillPortal');
 
 const VISIBLE_BILL_STATUSES = ['confirmed', 'paid', 'cancelled'];
 
 const wholeRupiah = value => Math.ceil(Number(value) || 0);
+
+/** Same rule as PORTAL_VISIBLE_SQL: paid bills always show; confirmed/cancelled only after the first invoice print. */
+const isPortalShown = row => row.status === 'paid' || Boolean(row.portal_shown_at);
 
 function createPatientVisitHistory({ db, prepay, ledger, logger }) {
     const prepayService = () => (typeof prepay === 'function' ? prepay() : prepay);
@@ -39,20 +43,23 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         let usable = 0;
         if (clinicMrIds.length) {
             const [billRows] = await db.query(
-                `SELECT mr_id, total, status, paid_at
+                `SELECT mr_id, total, status, paid_at, portal_shown_at
                    FROM sunday_clinic_billings
                   WHERE patient_id = ? AND mr_id IN (?) AND status IN (?)`,
                 [patientId, clinicMrIds, VISIBLE_BILL_STATUSES]
             );
-            for (const bill of billRows || []) billByMr.set(bill.mr_id, bill);
+            for (const bill of billRows || []) {
+                if (isPortalShown(bill)) billByMr.set(bill.mr_id, bill);
+            }
 
             const [additionalRows] = await db.query(
-                `SELECT mr_id, status
+                `SELECT mr_id, status, portal_shown_at
                    FROM sunday_clinic_additional_billings
                   WHERE patient_id = ? AND mr_id IN (?) AND status IN (?)`,
                 [patientId, clinicMrIds, VISIBLE_BILL_STATUSES]
             );
             for (const row of additionalRows || []) {
+                if (!isPortalShown(row)) continue;
                 const entry = additionalByMr.get(row.mr_id) || { count: 0, unpaid: 0 };
                 if (row.status !== 'cancelled') entry.count += 1;
                 if (row.status === 'confirmed') entry.unpaid += 1;
@@ -108,7 +115,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
 
     async function loadMainBill(patientId, mrId) {
         const [rows] = await db.query(
-            `SELECT id, mr_id, total, status, paid_at
+            `SELECT id, mr_id, total, status, paid_at, portal_shown_at
                FROM sunday_clinic_billings
               WHERE mr_id = ? AND patient_id = ?
               ORDER BY created_at DESC LIMIT 1`,
@@ -135,6 +142,8 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         if (!row || !['confirmed', 'paid', 'cancelled'].includes(row.status)) {
             return row && row.status === 'draft' ? { status: 'draft' } : null;
         }
+        // Confirmed (or cancelled) but the invoice was never printed: the patient still sees "being prepared".
+        if (!isPortalShown(row)) return { status: 'draft' };
 
         const items = await loadItems(row.id);
         if (row.status === 'cancelled') {
@@ -179,7 +188,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         if (main && main.status !== 'draft') {
             const [rows] = await db.query(
                 `SELECT id FROM sunday_clinic_additional_billings
-                  WHERE mr_id = ? AND patient_id = ? AND status IN (?)
+                  WHERE mr_id = ? AND patient_id = ? AND status IN (?) AND ${PORTAL_VISIBLE_SQL}
                   ORDER BY id`,
                 [mrId, patientId, VISIBLE_BILL_STATUSES]
             );

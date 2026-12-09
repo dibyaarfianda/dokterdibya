@@ -58,12 +58,13 @@ function fakeDb() {
             if (/^SELECT \* FROM payment_orders WHERE patient_id = \? AND order_type = \? ORDER BY created_at DESC LIMIT 5/.test(sql)) {
                 return [state.orders.filter(o => o.patient_id === params[0] && o.order_type === params[1])];
             }
-            if (/^SELECT id, mr_id, patient_id, total, status, pending_changes, paid_at FROM sunday_clinic_billings WHERE mr_id = \? AND patient_id = \? AND status IN \('confirmed', 'paid'\)/.test(sql)) {
-                return [state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1] && ['confirmed', 'paid'].includes(b.status)).slice(0, 1)];
+            if (/^SELECT id, mr_id, patient_id, total, status, pending_changes, paid_at, portal_shown_at, patient_cash_chosen_at FROM sunday_clinic_billings WHERE mr_id = \? AND patient_id = \? AND status IN \('confirmed', 'paid'\) AND \(status = 'paid' OR \(status IN \('confirmed','cancelled'\) AND portal_shown_at IS NOT NULL\)\)/.test(sql)) {
+                // A fixture without portal_shown_at counts as shown; an explicit null hides a confirmed bill.
+                return [state.billings.filter(b => b.mr_id === params[0] && b.patient_id === params[1] && ['confirmed', 'paid'].includes(b.status) && (b.status === 'paid' || b.portal_shown_at !== null)).slice(0, 1)];
             }
-            if (/^SELECT ab\.id, ab\.parent_billing_id, ab\.mr_id, ab\.patient_id, ab\.reference_number, ab\.total, ab\.status, ab\.paid_at, b\.status AS parent_status FROM sunday_clinic_additional_billings ab LEFT JOIN sunday_clinic_billings b ON b\.id = ab\.parent_billing_id WHERE ab\.id = \? AND ab\.mr_id = \? AND ab\.patient_id = \? AND ab\.status IN \('confirmed', 'paid', 'cancelled'\) LIMIT 1$/.test(sql)) {
+            if (/^SELECT ab\.id, ab\.parent_billing_id, ab\.mr_id, ab\.patient_id, ab\.reference_number, ab\.total, ab\.status, ab\.paid_at, ab\.portal_shown_at, ab\.patient_cash_chosen_at, b\.status AS parent_status FROM sunday_clinic_additional_billings ab LEFT JOIN sunday_clinic_billings b ON b\.id = ab\.parent_billing_id WHERE ab\.id = \? AND ab\.mr_id = \? AND ab\.patient_id = \? AND ab\.status IN \('confirmed', 'paid', 'cancelled'\) AND \(ab\.status = 'paid' OR \(ab\.status IN \('confirmed','cancelled'\) AND ab\.portal_shown_at IS NOT NULL\)\) LIMIT 1$/.test(sql)) {
                 return [state.additionals
-                    .filter(a => a.id === params[0] && a.mr_id === params[1] && a.patient_id === params[2] && ['confirmed', 'paid', 'cancelled'].includes(a.status))
+                    .filter(a => a.id === params[0] && a.mr_id === params[1] && a.patient_id === params[2] && ['confirmed', 'paid', 'cancelled'].includes(a.status) && (a.status === 'paid' || a.portal_shown_at !== null))
                     .slice(0, 1)
                     .map(a => ({ ...a, parent_status: (state.billings.find(b => b.id === a.parent_billing_id) || {}).status || null }))];
             }
@@ -1011,7 +1012,7 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         ctx.ledger.getPendingRefundHold.mockResolvedValue(10000);
         const bill = await ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', '7');
         expect(bill).toEqual({
-            mr_id: 'DRD0042', additional_billing_id: 7, reference_number: REF, status: 'confirmed', paid_at: null,
+            mr_id: 'DRD0042', additional_billing_id: 7, reference_number: REF, status: 'confirmed', paid_at: null, portal_shown_at: null, cash_chosen_at: null,
             total_idr: 150001,
             items: [
                 { name: 'Obat A', quantity: 2, price_idr: 50000, total_idr: 100000 },
@@ -1234,5 +1235,60 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         other.fake.state.orders[0].gateway_mode = 'live';
         await expect(other.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7))
             .resolves.toMatchObject({ va_allowed: true, va_reason: null });
+    });
+});
+
+describe('portal visibility rule (shown after the first invoice print)', () => {
+    const BILL_METHODS = { ...PAYMENT_METHODS, va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' } };
+    const SHOWN_AT = new Date('2026-12-10T03:00:00.000Z');
+    const ctxWith = ({ main = {}, additional = {} } = {}) => {
+        const ctx = setup({ methods: BILL_METHODS, production: true, live: true, envExtra: { CLINIC_BILL_PAY_LIVE: 'true' } });
+        ctx.fake.state.billings.push({ id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, total: '300000.00', status: 'confirmed', pending_changes: 0, created_at: T0, ...main });
+        ctx.fake.state.billingItems.push({ billing_id: 77, item_name: 'Konsultasi', quantity: 1, total: '300000.00' });
+        ctx.fake.state.additionals.push({ id: 7, parent_billing_id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, reference_number: 'DRD0042-T1', total: '150000.00', status: 'confirmed', paid_at: null, ...additional });
+        return ctx;
+    };
+
+    test('main bill: confirmed and not shown is 404 (view and checkout); the query carries the shown rule', async () => {
+        const ctx = ctxWith({ main: { portal_shown_at: null } });
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        await expect(ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        const sqlTexts = ctx.fake.db.query.mock.calls.map(call => call[0]).filter(text => /FROM sunday_clinic_billings/.test(text));
+        expect(sqlTexts.length).toBeGreaterThan(0);
+        expect(sqlTexts.every(text => /portal_shown_at IS NOT NULL/.test(text))).toBe(true);
+        expect(ctx.duitku.createTransaction).not.toHaveBeenCalled();
+    });
+
+    test('main bill: shown returns portal_shown_at and cash_chosen_at', async () => {
+        const chosen = new Date('2026-12-10T03:30:00.000Z');
+        const ctx = ctxWith({ main: { portal_shown_at: SHOWN_AT, patient_cash_chosen_at: chosen } });
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ status: 'confirmed', portal_shown_at: SHOWN_AT, cash_chosen_at: chosen });
+        const plain = ctxWith({ main: { portal_shown_at: SHOWN_AT } });
+        await expect(plain.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ portal_shown_at: SHOWN_AT, cash_chosen_at: null });
+    });
+
+    test('main bill: paid is visible even with portal_shown_at null', async () => {
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0, portal_shown_at: null } });
+        await expect(ctx.service.getBillForPatient(PATIENT.id, 'DRD0042')).resolves.toMatchObject({ status: 'paid', portal_shown_at: null, cash_chosen_at: null });
+    });
+
+    test('additional bill: confirmed and not shown is 404 (view and checkout); the query carries the shown rule', async () => {
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 }, additional: { portal_shown_at: null } });
+        await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        await expect(ctx.service.createAdditionalBillOrder({ patient: PATIENT, mrId: 'DRD0042', additionalId: 7, paymentMethod: 'va_bni' })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        const sqlTexts = ctx.fake.db.query.mock.calls.map(call => call[0]).filter(text => /FROM sunday_clinic_additional_billings ab/.test(text));
+        expect(sqlTexts.length).toBeGreaterThan(0);
+        expect(sqlTexts.every(text => /ab\.portal_shown_at IS NOT NULL/.test(text))).toBe(true);
+    });
+
+    test('additional bill: shown returns portal_shown_at and cash_chosen_at', async () => {
+        const chosen = new Date('2026-12-10T03:30:00.000Z');
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 }, additional: { portal_shown_at: SHOWN_AT, patient_cash_chosen_at: chosen } });
+        await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ status: 'confirmed', portal_shown_at: SHOWN_AT, cash_chosen_at: chosen });
+    });
+
+    test('additional bill: paid is visible even with portal_shown_at null', async () => {
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 }, additional: { status: 'paid', paid_at: T0, portal_shown_at: null } });
+        await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ status: 'paid', portal_shown_at: null, cash_chosen_at: null });
     });
 });
