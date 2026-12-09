@@ -1,7 +1,8 @@
 'use strict';
 
-// The portal bill is sent at the first invoice print (portal_shown_at), not at confirm. Approve-changes
-// sends it again only for a bill already shown. Notifying never waits and never changes a response.
+// The portal bill is sent at confirm (portal_shown_at); the first invoice print stays a fallback for bills
+// confirmed before that. Approve-changes sends it again only for a bill already shown. Notifying never waits
+// and never changes a response.
 
 const mockDb = { query: jest.fn(), getConnection: jest.fn() };
 const mockLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
@@ -74,23 +75,31 @@ beforeEach(() => {
 });
 
 describe('postBillingByMrIdConfirm', () => {
-    test('confirm commits and answers 200 but no longer notifies the patient (sent at first invoice print)', async () => {
+    test('first confirm shows the bill in the portal and notifies the patient after commit', async () => {
         const connection = confirmConnection();
+        connection.commit.mockImplementation(async () => { connection.notifiedBeforeCommit = mockNotify.mock.calls.length > 0; });
         mockDb.getConnection.mockResolvedValue(connection);
         const res = response();
         await postBillingByMrIdConfirm({ params: { mrId: 'DRD1700' }, user: { id: 1 } }, res, jest.fn());
         await flush();
-        expect(connection.commit).toHaveBeenCalled();
-        expect(mockNotify).not.toHaveBeenCalled();
+        const update = connection.query.mock.calls.find(([sql]) => /SET status = 'confirmed'/.test(String(sql)));
+        expect(String(update[0])).toMatch(/portal_shown_at = COALESCE\(portal_shown_at, NOW\(\)\)/);
+        expect(String(connection.query.mock.calls.find(([sql]) => /FOR UPDATE/.test(String(sql)))[0])).toMatch(/portal_shown_at/);
+        expect(connection.notifiedBeforeCommit).toBe(false);
+        expect(mockNotify).toHaveBeenCalledTimes(1);
+        expect(mockNotify).toHaveBeenCalledWith('DRD1700');
         expect(res.statusCode).toBe(200);
-        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, message: 'Billing berhasil dikonfirmasi' }));
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, message: 'Billing berhasil dikonfirmasi', portal_sent: true }));
     });
 
-    test('confirm never sets portal_shown_at', async () => {
-        const connection = confirmConnection();
+    test('a bill already shown (confirmed again) is not sent twice', async () => {
+        const connection = confirmConnection({ billing: { id: 5, status: 'confirmed', portal_shown_at: new Date('2026-12-10T09:00:00+07:00') } });
         mockDb.getConnection.mockResolvedValue(connection);
-        await postBillingByMrIdConfirm({ params: { mrId: 'DRD1700' }, user: { id: 1 } }, response(), jest.fn());
-        expect(connection.query.mock.calls.some(([sql]) => /portal_shown_at\s*=/.test(String(sql)))).toBe(false);
+        const res = response();
+        await postBillingByMrIdConfirm({ params: { mrId: 'DRD1700' }, user: { id: 1 } }, res, jest.fn());
+        await flush();
+        expect(mockNotify).not.toHaveBeenCalled();
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, portal_sent: false }));
     });
 
     test('does not notify when the bill is already paid', async () => {
@@ -160,16 +169,18 @@ describe('postBillingByMrIdAdditionalByAdditionalBillingIdConfirm', () => {
     }
     const request = () => ({ params: { mrId: 'DRD1700', additionalBillingId: '12' }, user: { id: 1 } });
 
-    test('confirm commits and answers 200 but no longer notifies the patient (sent at first invoice print)', async () => {
-        shared.getAdditionalBillingRecordForUpdate.mockResolvedValue({ id: 12, status: 'draft', reference_number: 'ADD-1' });
+    test('confirm shows the additional bill in the portal and notifies after commit', async () => {
+        shared.getAdditionalBillingRecordForUpdate.mockResolvedValue({ id: 12, status: 'draft', reference_number: 'ADD-1', portal_shown_at: null });
         const connection = additionalConnection();
         mockDb.getConnection.mockResolvedValue(connection);
         const res = response();
         await postBillingByMrIdAdditionalByAdditionalBillingIdConfirm(request(), res, jest.fn());
         await flush();
-        expect(connection.commit).toHaveBeenCalled();
-        expect(mockNotifyAdditional).not.toHaveBeenCalled();
-        expect(connection.query.mock.calls.some(([sql]) => /portal_shown_at\s*=/.test(String(sql)))).toBe(false);
+        expect(connection.committedBeforeNotify).toBe(true);
+        expect(mockNotifyAdditional).toHaveBeenCalledWith('DRD1700', 12);
+        const update = connection.query.mock.calls.find(([sql]) => /SET status = 'confirmed'/.test(String(sql)));
+        expect(String(update[0])).toMatch(/portal_shown_at = COALESCE\(portal_shown_at, NOW\(\)\)/);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ portal_sent: true }));
         expect(res.statusCode).toBe(200);
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, message: 'Tagihan tambahan berhasil dikonfirmasi.' }));
     });

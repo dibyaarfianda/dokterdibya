@@ -774,7 +774,7 @@ async function postBillingByMrIdConfirm(req, res, next) {
 
         // Get billing ID first
         const [[billing]] = await connection.query(
-            `SELECT id, status FROM sunday_clinic_billings WHERE mr_id = ? FOR UPDATE`,
+            `SELECT id, status, portal_shown_at FROM sunday_clinic_billings WHERE mr_id = ? FOR UPDATE`,
             [normalizedMrId]
         );
 
@@ -807,6 +807,7 @@ async function postBillingByMrIdConfirm(req, res, next) {
                  confirmed_at = NOW(),
                  confirmed_by = ?,
                  pending_changes = FALSE,
+                 portal_shown_at = COALESCE(portal_shown_at, NOW()),
                  last_modified_by = ?,
                  last_modified_at = NOW(),
                  updated_at = NOW()
@@ -827,7 +828,9 @@ async function postBillingByMrIdConfirm(req, res, next) {
         await connection.commit();
         connection.release();
         connection = null;
-        // The portal bill is sent at the first invoice print (portal_shown_at), not here.
+        // Confirm shows the bill in the portal (spec 2026-12-10 payment choice); notify once, after commit.
+        const portalSent = !billing.portal_shown_at;
+        if (portalSent) notifyBillConfirmedSafely(normalizedMrId);
 
         // NOTE: Stock deduction moved to payment completion endpoint
         // Stock will be deducted when billing is marked as 'paid'
@@ -861,7 +864,8 @@ async function postBillingByMrIdConfirm(req, res, next) {
         res.json({
             success: true,
             message: 'Billing berhasil dikonfirmasi',
-            patientName
+            patientName,
+            portal_sent: portalSent
         });
     } catch (error) {
         if (connection) {
@@ -1943,6 +1947,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdConfirm(req, res,
         await connection.query(
             `UPDATE sunday_clinic_additional_billings
              SET status = 'confirmed', confirmed_at = NOW(), confirmed_by = ?,
+                 portal_shown_at = COALESCE(portal_shown_at, NOW()),
                  last_modified_by = ?, last_modified_at = NOW(), updated_at = NOW()
              WHERE id = ?`,
             [actor.actorName, actor.actorName, additionalBillingId]
@@ -1960,11 +1965,14 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdConfirm(req, res,
 
         await connection.commit();
         transactionStarted = false;
-        // The portal bill is sent at the first invoice print (portal_shown_at), not here.
+        // Confirm shows the bill in the portal; notify once, after commit.
+        const portalSent = !additionalBilling.portal_shown_at;
+        if (portalSent) notifyAdditionalBillConfirmedSafely(normalizedMrId, additionalBillingId);
 
         res.json({
             success: true,
             message: 'Tagihan tambahan berhasil dikonfirmasi.',
+            portal_sent: portalSent,
             data: { ...afterSnapshot.billing, items: afterSnapshot.items }
         });
     } catch (error) {
