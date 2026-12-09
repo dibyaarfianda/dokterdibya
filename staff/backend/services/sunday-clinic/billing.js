@@ -1190,7 +1190,8 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
                  last_modified_by = ?,
                  last_modified_at = NOW()
               WHERE mr_id = ? AND status = 'confirmed'`,
-            [requireFullSaldo ? 'online' : 'cash', paidBy, paidBy, normalizedMrId]
+            // System path: 'saldo' when the patient paid from her saldo in the portal, else 'online' (VA/QRIS).
+            [requireFullSaldo ? (payment_method === 'saldo' ? 'saldo' : 'online') : 'cash', paidBy, paidBy, normalizedMrId]
         );
         if (paidResult.affectedRows !== 1) {
             return { status: 409, code: 'STATUS_CHANGED', body: { success: false, message: 'Status tagihan berubah saat pembayaran diproses.' } };

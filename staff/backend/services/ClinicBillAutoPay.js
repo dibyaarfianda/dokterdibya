@@ -385,7 +385,62 @@ function createClinicBillAutoPay({
         }
     }
 
-    return { handlePaidOrder, notifyBillConfirmed, notifyAdditionalBillConfirmed };
+    /**
+     * The patient pays a bill her saldo fully covers, from the portal (spec 2026-12-10). Same system path as
+     * the VA auto-lunas: accounting-date guard, requireFullSaldo, one retry on LOCK_BUSY, billing_updated
+     * broadcast. No staff alert: the patient gets the answer. Never throws.
+     * -> { outcome: 'paid' } | { outcome: 'refused', code }
+     */
+    async function payWithSaldo({ mrId: rawMrId, additionalId = null }) {
+        const mrId = normalizeMrId(rawMrId || '');
+        if (!mrId) return { outcome: 'refused', code: 'NOT_FOUND' };
+        const user = { id: null, new_id: null, name: 'Sistem (Saldo)', role: 'system' };
+        const body = { payment_method: 'saldo', notes: 'Dibayar pasien dengan saldo dari portal' };
+        const target = additionalId
+            ? {
+                action: ADDITIONAL_MARK_PAID_ACTION,
+                acquireGuard: () => accountingGuard.acquire(mrId, additionalId),
+                markPaid: () => markAdditionalBillingPaid({ mrId, additionalBillingId: additionalId, user, body, requireFullSaldo: true }),
+                readStatus: () => readAdditionalStatus(additionalId)
+            }
+            : {
+                action: MARK_PAID_ACTION,
+                acquireGuard: () => accountingGuard.acquire(mrId),
+                markPaid: () => markMainBillingPaid({ mrId, user, body, requireFullSaldo: true }),
+                readStatus: () => readBillStatus(mrId)
+            };
+        const state = { coreCalled: false };
+        let result;
+        try {
+            result = await attempt(target, state);
+            if (result && result.code === 'LOCK_BUSY') {
+                await sleep(LOCK_BUSY_RETRY_MS);
+                result = await attempt(target, state);
+            }
+        } catch (error) {
+            const stage = error && error.autoPayStage === 'guard' ? 'guard' : 'core';
+            logger.error('[clinic-bill-autopay] saldo payment threw', { mr_id: mrId, additional_billing_id: additionalId, stage, error: error && error.message });
+            let status = null;
+            try {
+                status = await target.readStatus();
+            } catch (_readError) {
+                // fall through: refused
+            }
+            if (status === 'paid' && state.coreCalled) {
+                broadcastBillingUpdated(mrId, target.action);
+                return { outcome: 'paid' };
+            }
+            return { outcome: 'refused', code: (stage === 'guard' && error && error.code) || 'FAILED' };
+        }
+        if (result && result.status === 200) {
+            logger.info('[clinic-bill-autopay] bill paid with saldo by the patient', { mr_id: mrId, additional_billing_id: additionalId });
+            broadcastBillingUpdated(mrId, target.action);
+            return { outcome: 'paid' };
+        }
+        return { outcome: 'refused', code: (result && result.code) || 'FAILED' };
+    }
+
+    return { handlePaidOrder, notifyBillConfirmed, notifyAdditionalBillConfirmed, payWithSaldo };
 }
 
 let defaultInstance = null;

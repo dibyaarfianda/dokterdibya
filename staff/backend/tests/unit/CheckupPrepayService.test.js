@@ -135,7 +135,7 @@ const TOPUP_METHODS = {
     va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' }
 };
 
-function setup({ configured = true, production = false, live = false, topupLive = false, reviewer = true, category = estimate(), methods = PAYMENT_METHODS, ledger: ledgerOverrides = {}, envExtra = {}, accountingGuard = jest.fn(async () => '2026-11-18') } = {}) {
+function setup({ configured = true, production = false, live = false, topupLive = false, reviewer = true, category = estimate(), methods = PAYMENT_METHODS, ledger: ledgerOverrides = {}, envExtra = {}, accountingGuard = jest.fn(async () => '2026-11-18'), autoPay = null } = {}) {
     const fake = fakeDb();
     const duitku = {
         PAYMENT_METHODS: methods,
@@ -177,6 +177,7 @@ function setup({ configured = true, production = false, live = false, topupLive 
         ledger,
         logger,
         assertAccountingDateOpen: accountingGuard,
+        ...(autoPay ? { clinicBillAutoPay: () => autoPay } : {}),
         env: { CHECKUP_PREPAY_LIVE: live ? 'true' : 'false', CHECKUP_TOPUP_LIVE: topupLive ? 'true' : 'false', PATIENT_PORTAL_ORIGIN: 'https://sisiwanita.id/', ...envExtra },
         clock: () => T0,
         uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
@@ -938,7 +939,7 @@ describe('clinic bill VA (tagihan klinik)', () => {
     test.each([
         ['pending_changes', bill => { bill.pending_changes = 1; }, [], 'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.'],
         ['paid', bill => { bill.status = 'paid'; }, [], 'Tagihan ini sudah lunas. Terima kasih.'],
-        ['covered_by_saldo', () => {}, [{ category: 'obstetri', balance_idr: 300000 }], 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.'],
+        ['covered_by_saldo', () => {}, [{ category: 'obstetri', balance_idr: 300000 }], 'Saldo Anda cukup untuk tagihan ini.'],
         ['below_minimum', () => {}, [{ category: 'obstetri', balance_idr: 295000 }], 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.']
     ])('a bill that is %s is refused with 409 and no order', async (_name, mutate, balances, message) => {
         const ctx = billSetup();
@@ -1102,7 +1103,7 @@ describe('additional bill VA (tagihan tambahan) and one open bill VA per patient
         ['paid', ctx => { ctx.fake.state.additionals[0].status = 'paid'; }, 'Tagihan ini sudah lunas. Terima kasih.'],
         ['not_confirmed', ctx => { ctx.fake.state.additionals[0].status = 'cancelled'; }, 'Tagihan tambahan belum dikonfirmasi.'],
         ['day_closed', ctx => { ctx.accountingGuard.mockRejectedValue(Object.assign(new Error('closed'), { code: 'SUNDAY_CLINIC_CLOSED' })); }, 'Silakan bayar di kasir.'],
-        ['covered_by_saldo', ctx => { ctx.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 160000 }]; }, 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.'],
+        ['covered_by_saldo', ctx => { ctx.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 160000 }]; }, 'Saldo Anda cukup untuk tagihan ini.'],
         ['below_minimum', ctx => { ctx.fake.state.liveBalances = [{ category: 'tagihan', balance_idr: 145000 }]; }, 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.']
     ])('checkout of an additional bill that is %s is 409 with no order', async (_name, mutate, message) => {
         const ctx = addSetup();
@@ -1316,6 +1317,63 @@ describe('portal visibility rule (shown after the first invoice print)', () => {
     test('additional bill: paid is visible even with portal_shown_at null', async () => {
         const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 }, additional: { status: 'paid', paid_at: T0, portal_shown_at: null } });
         await expect(ctx.service.getAdditionalBillForPatient(PATIENT.id, 'DRD0042', 7)).resolves.toMatchObject({ status: 'paid', portal_shown_at: null, cash_chosen_at: null });
+    });
+});
+
+describe('payBillWithSaldo ("Bayar dengan saldo" from the portal)', () => {
+    const SHOWN_AT = new Date('2026-12-10T03:00:00.000Z');
+    const ctxWith = ({ main = {}, additional = {}, result = { outcome: 'paid' }, saldo = 400000 } = {}) => {
+        const autoPay = { payWithSaldo: jest.fn(async () => result) };
+        const ctx = setup({ production: true, live: true, envExtra: { CLINIC_BILL_PAY_LIVE: 'true' }, autoPay });
+        ctx.fake.state.liveBalances = saldo ? [{ category: 'obstetri', gateway_mode: 'live', balance_idr: saldo }] : [];
+        ctx.fake.state.billings.push({ id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, total: '300000.00', status: 'confirmed', pending_changes: 0, created_at: T0, portal_shown_at: SHOWN_AT, ...main });
+        ctx.fake.state.additionals.push({ id: 7, parent_billing_id: 77, mr_id: 'DRD0042', patient_id: PATIENT.id, reference_number: 'DRD0042-T1', total: '150000.00', status: 'confirmed', paid_at: null, portal_shown_at: SHOWN_AT, ...additional });
+        return { ...ctx, autoPay };
+    };
+
+    test('saldo covering the main bill pays it through the system path', async () => {
+        const ctx = ctxWith();
+        await expect(ctx.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).resolves.toEqual({ paid: true });
+        expect(ctx.autoPay.payWithSaldo).toHaveBeenCalledWith({ mrId: 'DRD0042', additionalId: null });
+    });
+
+    test('an additional bill (main paid) passes its id', async () => {
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 } });
+        await expect(ctx.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042', additionalId: 7 })).resolves.toEqual({ paid: true });
+        expect(ctx.autoPay.payWithSaldo).toHaveBeenCalledWith({ mrId: 'DRD0042', additionalId: 7 });
+    });
+
+    test('saldo short of the bill (or under a withdrawal hold) is 409 SALDO_CHANGED and nothing is paid', async () => {
+        const ctx = ctxWith({ saldo: 299000 });
+        await expect(ctx.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'SALDO_CHANGED', status: 409, message: 'Saldo Anda berubah. Muat ulang tagihan.' });
+        const held = ctxWith();
+        held.ledger.getPendingRefundHold.mockResolvedValue(200000);
+        await expect(held.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'SALDO_CHANGED' });
+        expect(ctx.autoPay.payWithSaldo).not.toHaveBeenCalled();
+        expect(held.autoPay.payWithSaldo).not.toHaveBeenCalled();
+    });
+
+    test('saldo spent between the check and the lock is still 409 SALDO_CHANGED', async () => {
+        const ctx = ctxWith({ result: { outcome: 'refused', code: 'SALDO_SHORT' } });
+        await expect(ctx.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'SALDO_CHANGED', status: 409 });
+    });
+
+    test('a closed visit day sends the patient to the cashier; a paid bill is 409; pending changes is 409', async () => {
+        const closed = ctxWith({ result: { outcome: 'refused', code: 'SUNDAY_CLINIC_CLOSED' } });
+        await expect(closed.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'BILL_NOT_PAYABLE', status: 409, message: 'Tagihan ini tidak dapat dibayar dengan saldo sekarang. Silakan ke kasir.' });
+        const paid = ctxWith({ main: { status: 'paid', paid_at: T0 } });
+        await expect(paid.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ status: 409, message: 'Tagihan ini sudah lunas.' });
+        const changing = ctxWith({ main: { pending_changes: 1 } });
+        await expect(changing.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ status: 409, message: 'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.' });
+        expect(paid.autoPay.payWithSaldo).not.toHaveBeenCalled();
+        expect(changing.autoPay.payWithSaldo).not.toHaveBeenCalled();
+    });
+
+    test('a bill not shown in the portal, or of another patient, is 404', async () => {
+        const hidden = ctxWith({ main: { portal_shown_at: null } });
+        await expect(hidden.service.payBillWithSaldo({ patientId: PATIENT.id, mrId: 'DRD0042' })).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+        const ctx = ctxWith();
+        await expect(ctx.service.payBillWithSaldo({ patientId: 'P9999999', mrId: 'DRD0042' })).rejects.toMatchObject({ status: 404 });
     });
 });
 

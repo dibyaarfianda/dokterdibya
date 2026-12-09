@@ -259,3 +259,24 @@ describe('cashier mark-paid needs a recorded payment choice (spec 2026-12-10)', 
         expect(lockConnection.query.mock.calls.some(([sql]) => sqlOf(sql).startsWith('SELECT patient_cash_chosen_at'))).toBe(false);
     });
 });
+
+describe('patient saldo payment from the portal', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        InventoryService.deductStockFIFO.mockResolvedValue({ success: true, totalCost: 0 });
+    });
+
+    test('the system path with payment_method saldo records the main bill as saldo, not online', async () => {
+        const lockConnection = setup();
+        Ledger.planUsage.mockImplementation((_balances, amount) => [{ category: 'obstetri', amount_idr: amount }]);
+        const result = await markMainBillingPaid({
+            mrId: 'DRD1600',
+            user: { id: null, new_id: null, name: 'Sistem (Saldo)', role: 'system' },
+            body: { payment_method: 'saldo', notes: 'Dibayar pasien dengan saldo dari portal' },
+            requireFullSaldo: true
+        });
+        expect(result.status).toBe(200);
+        const paidUpdate = lockConnection.query.mock.calls.find(([sql]) => sqlOf(sql).startsWith('UPDATE sunday_clinic_billings'));
+        expect(paidUpdate[1]).toEqual(['saldo', 'Sistem (Saldo)', 'Sistem (Saldo)', 'DRD1600']);
+    });
+});

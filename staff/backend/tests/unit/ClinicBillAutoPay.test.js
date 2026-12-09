@@ -593,3 +593,53 @@ describe('ClinicBillAutoPay.notifyAdditionalBillConfirmed', () => {
         expect(logger.warn).toHaveBeenCalled();
     });
 });
+
+describe('ClinicBillAutoPay.payWithSaldo (patient pays from saldo in the portal)', () => {
+    const SALDO_USER = { id: null, new_id: null, name: 'Sistem (Saldo)', role: 'system' };
+    const SALDO_BODY = { payment_method: 'saldo', notes: 'Dibayar pasien dengan saldo dari portal' };
+
+    test('main bill: system actor "Sistem (Saldo)", full-saldo mode, guard released, billing_updated, no alert', async () => {
+        const { autoPay, markMainBillingPaid, accountingGuard, release, realtime } = setup();
+        await expect(autoPay.payWithSaldo({ mrId: 'DRD1700' })).resolves.toEqual({ outcome: 'paid' });
+        expect(markMainBillingPaid).toHaveBeenCalledWith({ mrId: 'DRD1700', user: SALDO_USER, body: SALDO_BODY, requireFullSaldo: true });
+        expect(accountingGuard.acquire).toHaveBeenCalledWith('DRD1700');
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(billingUpdates(realtime)).toHaveLength(1);
+        expect(failedAlerts(realtime)).toHaveLength(0);
+    });
+
+    test('additional bill: its own core with the additional id', async () => {
+        const markAdditionalBillingPaid = jest.fn(async () => OK);
+        const accountingGuard = { acquire: jest.fn(async () => ({ release: jest.fn() })) };
+        const realtime = { broadcast: jest.fn() };
+        const autoPay = createClinicBillAutoPay({ markAdditionalBillingPaid, accountingGuard, realtime, logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } });
+        await expect(autoPay.payWithSaldo({ mrId: 'DRD1700', additionalId: 7 })).resolves.toEqual({ outcome: 'paid' });
+        expect(markAdditionalBillingPaid).toHaveBeenCalledWith({ mrId: 'DRD1700', additionalBillingId: 7, user: SALDO_USER, body: SALDO_BODY, requireFullSaldo: true });
+        expect(accountingGuard.acquire).toHaveBeenCalledWith('DRD1700', 7);
+    });
+
+    test('saldo short is refused with its code and no alert', async () => {
+        const { autoPay, realtime } = setup({ results: [{ status: 409, code: 'SALDO_SHORT', body: { success: false } }] });
+        await expect(autoPay.payWithSaldo({ mrId: 'DRD1700' })).resolves.toEqual({ outcome: 'refused', code: 'SALDO_SHORT' });
+        expect(realtime.broadcast).not.toHaveBeenCalled();
+    });
+
+    test('LOCK_BUSY is retried once', async () => {
+        const { autoPay, markMainBillingPaid, sleep } = setup({ results: [{ status: 409, code: 'LOCK_BUSY', body: {} }, OK] });
+        await expect(autoPay.payWithSaldo({ mrId: 'DRD1700' })).resolves.toEqual({ outcome: 'paid' });
+        expect(markMainBillingPaid).toHaveBeenCalledTimes(2);
+        expect(sleep).toHaveBeenCalledTimes(1);
+    });
+
+    test('a closed day (guard error) is refused with the guard code and the core is never called', async () => {
+        const { autoPay, markMainBillingPaid } = setup({ guardError: Object.assign(new Error('closed'), { code: 'SUNDAY_CLINIC_CLOSED' }) });
+        await expect(autoPay.payWithSaldo({ mrId: 'DRD1700' })).resolves.toEqual({ outcome: 'refused', code: 'SUNDAY_CLINIC_CLOSED' });
+        expect(markMainBillingPaid).not.toHaveBeenCalled();
+    });
+
+    test('the core throwing after commit counts as paid when the bill row says paid', async () => {
+        const { autoPay, realtime } = setup({ results: [new Error('socket closed')], billStatus: 'paid' });
+        await expect(autoPay.payWithSaldo({ mrId: 'DRD1700' })).resolves.toEqual({ outcome: 'paid' });
+        expect(billingUpdates(realtime)).toHaveLength(1);
+    });
+});

@@ -118,7 +118,9 @@ function createCheckupPrepayService({
     clock = () => new Date(),
     uuid = () => crypto.randomUUID(),
     // (executor, {additionalBillingId}) -> throws code SUNDAY_CLINIC_CLOSED when that visit day is closed.
-    assertAccountingDateOpen = null
+    assertAccountingDateOpen = null,
+    // () -> ClinicBillAutoPay instance (payWithSaldo); lazy so the service loads without the billing module.
+    clinicBillAutoPay = () => require('./ClinicBillAutoPay').getClinicBillAutoPay()
 }) {
     // `methods` labels any order (also one paid with a method switched off later);
     // `enabledMethods()` is what a patient may pick now (DUITKU_DISABLED_METHODS).
@@ -469,10 +471,13 @@ function createCheckupPrepayService({
         return availability;
     }
 
+    const SALDO_PAY_CHANGED_MESSAGE = 'Saldo Anda berubah. Muat ulang tagihan.';
+    const SALDO_PAY_CASHIER_MESSAGE = 'Tagihan ini tidak dapat dibayar dengan saldo sekarang. Silakan ke kasir.';
+
     const BILL_NOT_PAYABLE_MESSAGES = {
         paid: 'Tagihan ini sudah lunas. Terima kasih.',
         pending_changes: 'Tagihan sedang diperbarui. Silakan tanyakan ke kasir.',
-        covered_by_saldo: 'Saldo Anda cukup untuk tagihan ini. Silakan konfirmasi ke kasir.',
+        covered_by_saldo: 'Saldo Anda cukup untuk tagihan ini.',
         below_minimum: 'Sisa tagihan di bawah Rp10.000. Silakan bayar di kasir.',
         not_available: 'Pembayaran tagihan dari portal belum tersedia. Silakan bayar di kasir.',
         not_confirmed: 'Tagihan tambahan belum dikonfirmasi.',
@@ -942,6 +947,40 @@ function createCheckupPrepayService({
         return { cash_chosen_at: fresh.patient_cash_chosen_at || null, open_order: toPublicOrder(open, methods) };
     }
 
+    /**
+     * The patient pays a bill her usable live saldo fully covers, from the portal: "Bayar dengan saldo".
+     * The bill is marked lunas at once through the system path (ClinicBillAutoPay.payWithSaldo). Saldo that
+     * changed (withdrawal hold, another bill paid) is a 409 SALDO_CHANGED; a closed visit day sends her to the cashier.
+     */
+    async function payBillWithSaldo({ patientId, mrId, additionalId = null }) {
+        const isAdditional = additionalId !== null && additionalId !== undefined;
+        const row = isAdditional
+            ? await findAdditionalBillRow(patientId, mrId, additionalId)
+            : await findBillRow(patientId, mrId);
+        if (row.status === 'cancelled') throw new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
+        if (row.status === 'paid') throw new PremiumError('BILL_NOT_PAYABLE', 'Tagihan ini sudah lunas.', 409);
+        if (!isAdditional && row.pending_changes) {
+            throw new PremiumError('BILL_NOT_PAYABLE', BILL_NOT_PAYABLE_MESSAGES.pending_changes, 409);
+        }
+        if (isAdditional && row.parent_status !== 'paid') {
+            throw new PremiumError('BILL_NOT_PAYABLE', SALDO_PAY_CASHIER_MESSAGE, 409);
+        }
+        const { total, amountDue } = isAdditional
+            ? await additionalAmounts(row, patientId)
+            : billAmounts(row, await usableLiveSaldo(patientId));
+        if (total <= 0 || amountDue > 0) throw new PremiumError('SALDO_CHANGED', SALDO_PAY_CHANGED_MESSAGE, 409);
+
+        const result = await clinicBillAutoPay().payWithSaldo({ mrId: row.mr_id, additionalId: isAdditional ? row.id : null });
+        if (result && result.outcome === 'paid') return { paid: true };
+        const code = result && result.code;
+        if (code === 'ALREADY_PAID') throw new PremiumError('BILL_NOT_PAYABLE', 'Tagihan ini sudah lunas.', 409);
+        if (['SALDO_SHORT', 'INSUFFICIENT_SALDO', 'SALDO_CHANGED'].includes(code)) {
+            throw new PremiumError('SALDO_CHANGED', SALDO_PAY_CHANGED_MESSAGE, 409);
+        }
+        logger.warn('[CheckupPrepay] Saldo payment refused', { patientId, mrId: row.mr_id, additionalId: isAdditional ? row.id : null, code });
+        throw new PremiumError('BILL_NOT_PAYABLE', SALDO_PAY_CASHIER_MESSAGE, 409);
+    }
+
     async function getOrderForPatient(patientId, orderRef) {
         const [rows] = await db.query(
             'SELECT * FROM payment_orders WHERE order_ref = ? AND patient_id = ? AND order_type = ? LIMIT 1',
@@ -1010,6 +1049,7 @@ function createCheckupPrepayService({
         getAdditionalBillForPatient,
         createAdditionalBillOrder,
         chooseCash,
+        payBillWithSaldo,
         usableLiveSaldo,
         billAmounts,
         getOrderForPatient,

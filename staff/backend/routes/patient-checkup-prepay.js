@@ -268,6 +268,28 @@ function createPatientCheckupPrepayRouter({
         }
     });
 
+    // "Bayar dengan saldo": the patient's saldo covers the whole bill; it is marked lunas at once.
+    router.post('/bill/:mrId/saldo', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            await prepay().payBillWithSaldo({ patientId: req.patient.id, mrId: req.params.mrId });
+            res.json({ success: true, paid: true });
+        } catch (error) {
+            fail(res, error, 'Gagal membayar dengan saldo');
+        }
+    });
+
+    router.post('/bill/:mrId/additional/:id/saldo', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            if (!ADDITIONAL_ID_PATTERN.test(req.params.id)) {
+                return res.status(404).json({ success: false, code: 'BILL_NOT_FOUND', message: 'Tagihan tidak ditemukan' });
+            }
+            await prepay().payBillWithSaldo({ patientId: req.patient.id, mrId: req.params.mrId, additionalId: Number(req.params.id) });
+            res.json({ success: true, paid: true });
+        } catch (error) {
+            fail(res, error, 'Gagal membayar dengan saldo');
+        }
+    });
+
     router.get('/orders/:orderRef', verifyPatientToken, noStore, async (req, res) => {
         try {
             if (!ORDER_REF_PATTERN.test(req.params.orderRef)) {
