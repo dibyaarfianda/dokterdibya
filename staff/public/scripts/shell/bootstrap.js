@@ -130,6 +130,8 @@ async function bootstrapStaffShell() {
         'prepayRemovePackageItem',
         'prepaySavePackage',
         'prepayTogglePackage',
+        'prepayCopyPackage',
+        'prepayDeletePackage',
         'prepayLoadRefundRequests',
         'prepayStartRefundRequest',
         'prepayCompleteRefundRequest',

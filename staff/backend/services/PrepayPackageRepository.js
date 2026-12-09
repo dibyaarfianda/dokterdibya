@@ -155,6 +155,16 @@ async function savePackage(connection, input, actor) {
     return { id, code: codeRows[0].code };
 }
 
+/**
+ * Delete a package and its items. Paid and open orders are not touched: each order keeps its own
+ * item_snapshot (name, category, items, amount), so labels, saldo category and history stay intact.
+ */
+async function deletePackage(connection, id) {
+    await connection.query('DELETE FROM checkup_prepay_package_items WHERE package_id = ?', [Number(id)]);
+    const [result] = await connection.query('DELETE FROM checkup_prepay_packages WHERE id = ?', [Number(id)]);
+    return result.affectedRows > 0;
+}
+
 async function setPackageActive(executor, id, active, actor) {
     const [result] = await executor.query(
         'UPDATE checkup_prepay_packages SET is_active = ?, updated_by = ? WHERE id = ?',
@@ -197,6 +207,7 @@ module.exports = {
     listPackages,
     getPackageByCode,
     savePackage,
+    deletePackage,
     setPackageActive,
     buildPackagesFromMapping
 };

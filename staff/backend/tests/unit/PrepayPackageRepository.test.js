@@ -5,6 +5,7 @@ const {
     getPackageByCode,
     savePackage,
     setPackageActive,
+    deletePackage,
     buildPackagesFromMapping
 } = require('../../services/PrepayPackageRepository');
 
@@ -171,6 +172,19 @@ describe('listPackages and getPackageByCode', () => {
         expect(found.calls[0].params).toEqual(['obstetri']);
         expect(pkg.items).toHaveLength(1);
         expect(await getPackageByCode(stubExecutor([() => [[]]]), 'nope')).toBeNull();
+    });
+});
+
+describe('deletePackage', () => {
+    test('deletes the items, then the package, and reports whether a row matched', async () => {
+        const connection = stubExecutor([() => [{ affectedRows: 2 }], () => [{ affectedRows: 1 }]]);
+        await expect(deletePackage(connection, '7')).resolves.toBe(true);
+        expect(connection.calls).toEqual([
+            { sql: 'DELETE FROM checkup_prepay_package_items WHERE package_id = ?', params: [7] },
+            { sql: 'DELETE FROM checkup_prepay_packages WHERE id = ?', params: [7] }
+        ]);
+        const missing = stubExecutor([() => [{ affectedRows: 0 }], () => [{ affectedRows: 0 }]]);
+        await expect(deletePackage(missing, 8)).resolves.toBe(false);
     });
 });
 

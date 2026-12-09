@@ -285,6 +285,7 @@ const ROUTE_PERMISSION_OVERRIDES = new Map([
     ['staff-prepay:POST:/packages', 'checkup_prepay.manage_estimate'],
     ['staff-prepay:PUT:/packages/:id', 'checkup_prepay.manage_estimate'],
     ['staff-prepay:PATCH:/packages/:id/active', 'checkup_prepay.manage_estimate'],
+    ['staff-prepay:DELETE:/packages/:id', 'checkup_prepay.manage_estimate'],
     ['staff-prepay:POST:/refunds', 'billing.reset'],
     ['staff-prepay:GET:/refund-requests', 'billing.view'],
     ['staff-prepay:POST:/refund-requests/:id/start', 'billing.reset'],

@@ -217,6 +217,19 @@ router.put('/packages/:id', verifyToken, requireSuperadmin, async (req, res) => 
     }
 });
 
+router.delete('/packages/:id', verifyToken, requireSuperadmin, async (req, res) => {
+    noStore(res);
+    if (!PACKAGE_ID.test(String(req.params.id || ''))) {
+        return res.status(404).json({ success: false, message: 'Paket tidak ditemukan.' });
+    }
+    try {
+        const data = await service.deletePackage(Number(req.params.id), actorOf(req));
+        res.json({ success: true, data, message: 'Paket dihapus.' });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
 router.patch('/packages/:id/active', verifyToken, requireSuperadmin, async (req, res) => {
     noStore(res);
     if (!PACKAGE_ID.test(String(req.params.id || ''))) {

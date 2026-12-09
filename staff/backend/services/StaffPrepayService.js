@@ -379,6 +379,39 @@ async function setPackageActive(id, active, actor, {
     return pricedPackage(estimates, packageId);
 }
 
+/**
+ * Permanently delete a package (user decision 10 Dec 2026: also when patients already paid for it).
+ * Orders keep their own item_snapshot, so nothing about money, saldo or history changes. The
+ * package as it was is written to the activity log.
+ */
+async function deletePackage(id, actor, {
+    db = require('../db'),
+    estimates = defaultEstimates(),
+    repository = defaultRepository(),
+    activityLogger = defaultActivityLogger()
+} = {}) {
+    const packageId = Number(id);
+    if (!Number.isSafeInteger(packageId) || packageId < 1) throw serviceError('Paket tidak ditemukan.', 404);
+    const connection = await db.getConnection();
+    let before = null;
+    try {
+        await connection.beginTransaction();
+        before = (await repository.listPackages(connection)).find(entry => Number(entry.id) === packageId) || null;
+        if (!before) throw serviceError('Paket tidak ditemukan.', 404);
+        if (!await repository.deletePackage(connection, packageId)) throw serviceError('Paket tidak ditemukan.', 404);
+        await connection.commit();
+    } catch (error) {
+        try { await connection.rollback(); } catch (_) { /* keep the original error */ }
+        throw error;
+    } finally {
+        connection.release();
+    }
+    estimates.invalidate();
+    await writePackageAudit(activityLogger, actor,
+        `${before.code} dihapus: "${before.name}", kategori ${before.category}, ${describeWeeks(before)}, ${describeActive(before)}, item ${describeItems(before.items)}`);
+    return { id: packageId, code: before.code, name: before.name };
+}
+
 module.exports = {
     listOrders,
     listBalances,
@@ -389,5 +422,6 @@ module.exports = {
     listPackagesForStaff,
     getCatalog,
     savePackage,
+    deletePackage,
     setPackageActive
 };

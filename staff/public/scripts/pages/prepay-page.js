@@ -449,7 +449,8 @@ function renderPackageEditor() {
     const issues = editing.issues || [];
     box.hidden = false;
     box.innerHTML = `
-        <h6 class="mb-3">${editing.id ? 'Ubah paket' : 'Paket baru'}${editing.code ? ` <small class="text-muted">${escapeHtml(editing.code)}</small>` : ''}</h6>
+        <h6 class="mb-3">${editing.id ? 'Ubah paket' : (editing.copied_from ? 'Salin paket' : 'Paket baru')}${editing.code ? ` <small class="text-muted">${escapeHtml(editing.code)}</small>` : ''}</h6>
+        ${editing.copied_from ? `<div class="small text-muted mb-2">Salinan dari "${escapeHtml(editing.copied_from)}". Disimpan sebagai paket baru yang <strong>nonaktif</strong>; aktifkan setelah selesai diubah.</div>` : ''}
         <div class="row">
             <div class="form-group col-12 col-md-6"><label for="prepay-pkg-name" class="mb-1">Nama paket</label>
                 <input type="text" id="prepay-pkg-name" class="form-control" maxlength="120" value="${escapeAttribute(editing.name)}"></div>
@@ -518,8 +519,12 @@ function packageRowHtml(pkg) {
         <td><button type="button" class="btn btn-sm ${pkg.is_active ? 'btn-success' : 'btn-outline-secondary'}" data-id="${Number(pkg.id)}"
             onclick="window.prepayTogglePackage(Number(this.dataset.id))">${pkg.is_active ? 'Aktif' : 'Nonaktif'}</button></td>
         <td class="text-center">${Number(pkg.sort_order) || 0}</td>
-        <td class="text-right"><button type="button" class="btn btn-sm btn-outline-primary" data-id="${Number(pkg.id)}"
-            onclick="window.prepayEditPackage(Number(this.dataset.id))">Ubah</button></td>
+        <td class="text-right text-nowrap"><button type="button" class="btn btn-sm btn-outline-primary" data-id="${Number(pkg.id)}"
+            onclick="window.prepayEditPackage(Number(this.dataset.id))">Ubah</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary ml-1" data-id="${Number(pkg.id)}"
+            onclick="window.prepayCopyPackage(Number(this.dataset.id))">Salin</button>
+            <button type="button" class="btn btn-sm btn-outline-danger ml-1" data-id="${Number(pkg.id)}"
+            onclick="window.prepayDeletePackage(Number(this.dataset.id))">Hapus</button></td>
     </tr>`;
 }
 
@@ -554,6 +559,16 @@ export async function prepayLoadPackages() {
 }
 
 export async function prepayEditPackage(id) {
+    return openPackageEditor(id, { copy: false });
+}
+
+/** Open the editor filled with an existing package, as a NEW package saved inactive. Nothing is saved until "Simpan paket". */
+export async function prepayCopyPackage(id) {
+    if (id === null || id === undefined) return;
+    return openPackageEditor(id, { copy: true });
+}
+
+async function openPackageEditor(id, { copy }) {
     if (!canEditPackages()) return;
     try {
         // The catalog is loaded fresh each time the editor opens so prices and obat are current.
@@ -572,6 +587,18 @@ export async function prepayEditPackage(id) {
             items: editorItemsFromPriced(existing.stored_items, packageState.catalog?.admin?.id)
         }
         : { id: null, code: null, name: '', description: '', category: 'obstetri', week_min: null, week_max: null, sort_order: (packageState.list.length + 1) * 10, issues: [], items: [] };
+    if (copy && existing) {
+        packageState.editing = {
+            ...packageState.editing,
+            id: null,
+            code: null,
+            name: `Salinan – ${existing.name}`.slice(0, 120),
+            sort_order: (Number(existing.sort_order) || 0) + 1,
+            issues: [],
+            is_active: false,
+            copied_from: existing.name
+        };
+    }
     renderPackageEditor();
     byId('prepay-package-editor')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
@@ -617,6 +644,7 @@ export async function prepaySavePackage() {
         sort_order: Number(byId('prepay-pkg-sort')?.value) || 0,
         items: payloadItems(editing.items, packageState.catalog?.admin?.id)
     };
+    if (!editing.id && editing.copied_from) payload.is_active = false;
     if (category === 'obstetri') {
         const min = byId('prepay-pkg-week-min')?.value;
         const max = byId('prepay-pkg-week-max')?.value;
@@ -627,7 +655,9 @@ export async function prepaySavePackage() {
     }
     if (!payload.name) return flash('Nama paket wajib diisi.', 'danger');
     if (!payload.items.length) return flash('Tambahkan minimal satu tarif atau obat.', 'danger');
-    if (!window.confirm('Simpan paket? Perubahan langsung tampil di sisiwanita.id.')) return;
+    if (!window.confirm(payload.is_active === false
+        ? 'Simpan salinan? Paket disimpan nonaktif dan belum tampil di sisiwanita.id.'
+        : 'Simpan paket? Perubahan langsung tampil di sisiwanita.id.')) return;
     const button = byId('prepay-pkg-save');
     if (button) button.disabled = true;
     try {
@@ -647,6 +677,25 @@ export async function prepaySavePackage() {
         flash(error.message || 'Paket belum tersimpan.', 'danger');
     } finally {
         if (button) button.disabled = false;
+    }
+}
+
+/** Permanently delete a package. Orders keep their own snapshot, so payment history and saldo are unaffected. */
+export async function prepayDeletePackage(id) {
+    if (!canEditPackages()) return;
+    const pkg = packageState.list.find(entry => Number(entry.id) === Number(id));
+    if (!pkg) return;
+    if (!window.confirm(`Hapus paket "${pkg.name}" secara permanen?\n\nPaket hilang dari daftar dan dari sisiwanita.id. Riwayat pembayaran dan saldo pasien tetap tersimpan.`)) return;
+    try {
+        const result = await staffApiRequest(`${API}/packages/${Number(pkg.id)}`, { method: 'DELETE', retries: 0 });
+        if (packageState.editing && Number(packageState.editing.id) === Number(pkg.id)) {
+            packageState.editing = null;
+            renderPackageEditor();
+        }
+        flash(result?.message || 'Paket dihapus.');
+        await prepayLoadPackages();
+    } catch (error) {
+        flash(error.message || 'Paket belum terhapus.', 'danger');
     }
 }
 
@@ -840,6 +889,8 @@ Object.assign(window, {
     prepayRemovePackageItem,
     prepaySavePackage,
     prepayTogglePackage,
+    prepayCopyPackage,
+    prepayDeletePackage,
     prepayLoadRefundRequests,
     prepayStartRefundRequest,
     prepayCompleteRefundRequest,

@@ -25,7 +25,8 @@ jest.mock('../../services/StaffPrepayService', () => ({
     listPackagesForStaff: jest.fn(async () => ({ priced_at: 'now', packages: [] })),
     getCatalog: jest.fn(async () => ({ tindakan: [], obat: [], admin: { id: 1, name: 'Admin', price: 25000 } })),
     savePackage: jest.fn(async () => ({ id: 7, code: 'pkg_7', name: 'Paket' })),
-    setPackageActive: jest.fn(async (id, active) => ({ id, is_active: active }))
+    setPackageActive: jest.fn(async (id, active) => ({ id, is_active: active })),
+    deletePackage: jest.fn(async id => ({ id, code: `pkg_${id}`, name: 'Paket' }))
 }));
 
 let mockRefundRequests = null;
@@ -126,6 +127,7 @@ describe('HTTP API', () => {
         expect((await request(app).post('/api/staff-prepay/packages').set(staffAll).send(body)).status).toBe(403);
         expect((await request(app).put('/api/staff-prepay/packages/7').set(staffAll).send(body)).status).toBe(403);
         expect((await request(app).patch('/api/staff-prepay/packages/7/active').set(staffAll).send({ active: false })).status).toBe(403);
+        expect((await request(app).delete('/api/staff-prepay/packages/7').set(staffAll)).status).toBe(403);
         expect((await request(app).get('/api/staff-prepay/packages').set(staffAll)).status).toBe(403);
         expect((await request(app).get('/api/staff-prepay/packages/catalog').set(staffAll)).status).toBe(403);
         expect(service.savePackage).not.toHaveBeenCalled();
@@ -154,6 +156,12 @@ describe('HTTP API', () => {
         const off = await request(app).patch('/api/staff-prepay/packages/7/active').set(as(DOCTOR)).send({ active: false });
         expect(off.status).toBe(200);
         expect(service.setPackageActive).toHaveBeenLastCalledWith(7, false, { id: 'D1', name: 'Dokter' });
+
+        const removed = await request(app).delete('/api/staff-prepay/packages/7').set(as(DOCTOR));
+        expect(removed.status).toBe(200);
+        expect(removed.body).toMatchObject({ success: true, message: 'Paket dihapus.', data: { id: 7, code: 'pkg_7' } });
+        expect(service.deletePackage).toHaveBeenLastCalledWith(7, { id: 'D1', name: 'Dokter' });
+        expect((await request(app).delete('/api/staff-prepay/packages/0').set(as(DOCTOR))).status).toBe(404);
 
         expect((await request(app).get('/api/staff-prepay/estimate-mapping').set(as(DOCTOR))).status).toBe(404);
         expect((await request(app).put('/api/staff-prepay/estimate-mapping').set(as(DOCTOR)).send({ mapping: {} })).status).toBe(404);
@@ -448,6 +456,31 @@ describe('StaffPrepayService', () => {
                 .rejects.toMatchObject({ statusCode: 400, message: expect.stringContaining('biaya admin') });
             expect(h.db.getConnection).not.toHaveBeenCalled();
             expect(h.activityLogger.log).not.toHaveBeenCalled();
+        });
+
+        test('a delete removes the package in one transaction, drops the cache and logs the package as it was', async () => {
+            const h = harness();
+            h.repository.deletePackage = jest.fn(async () => true);
+            const result = await real.deletePackage(7, actor, h.opts);
+            expect(result).toEqual({ id: 7, code: 'pkg_7', name: 'Lama' });
+            expect(h.repository.deletePackage).toHaveBeenCalledWith(h.connection, 7);
+            expect(h.connection.commit).toHaveBeenCalled();
+            expect(h.connection.release).toHaveBeenCalled();
+            expect(h.estimates.invalidate).toHaveBeenCalled();
+            const summary = h.activityLogger.log.mock.calls[0][3];
+            expect(summary).toBe('pkg_7 dihapus: "Lama", kategori obstetri, minggu 20-24, aktif, item tindakan:9x1');
+        });
+
+        test('deleting an unknown package is a 404 and changes nothing', async () => {
+            const h = harness({ before: null });
+            h.repository.deletePackage = jest.fn(async () => true);
+            await expect(real.deletePackage(7, actor, h.opts)).rejects.toMatchObject({ statusCode: 404 });
+            expect(h.repository.deletePackage).not.toHaveBeenCalled();
+            expect(h.connection.rollback).toHaveBeenCalled();
+            expect(h.connection.release).toHaveBeenCalled();
+            expect(h.estimates.invalidate).not.toHaveBeenCalled();
+            expect(h.activityLogger.log).not.toHaveBeenCalled();
+            await expect(real.deletePackage('x', actor, h.opts)).rejects.toMatchObject({ statusCode: 404 });
         });
 
         test('an update saves in one transaction, drops the cache and writes a before to after audit line', async () => {

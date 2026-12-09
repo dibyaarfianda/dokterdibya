@@ -88,7 +88,11 @@ describe('Pembayaran di Muka page shell', () => {
         expect(mod).toContain('<optgroup label=');
         expect(frag).not.toContain('Konsultasi tidak boleh masuk paket');
         const bootstrap = read('staff', 'public', 'scripts', 'shell', 'bootstrap.js');
-        for (const name of ['prepayLoadPackages', 'prepayEditPackage', 'prepayAddPackageItem', 'prepayRemovePackageItem',
+        expect(mod).toContain('window.prepayCopyPackage(');
+        expect(mod).toContain('window.prepayDeletePackage(');
+        expect(mod).toContain("method: 'DELETE'");
+        expect(mod).toContain('if (!editing.id && editing.copied_from) payload.is_active = false;');
+        for (const name of ['prepayLoadPackages', 'prepayEditPackage', 'prepayCopyPackage', 'prepayDeletePackage', 'prepayAddPackageItem', 'prepayRemovePackageItem',
             'prepaySavePackage', 'prepayTogglePackage', 'prepayLoadRefundRequests', 'prepayStartRefundRequest', 'prepayCompleteRefundRequest', 'prepayRejectRefundRequest']) {
             expect(bootstrap).toContain(`'${name}'`);
         }
