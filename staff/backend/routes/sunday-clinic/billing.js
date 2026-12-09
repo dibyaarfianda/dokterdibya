@@ -70,6 +70,8 @@ async function requireOpenAccountingDateForRevision(req, res, next) {
 
 router.get('/billing/pending', verifyToken, handlers.getBillingPending);
 router.get('/billing/:mrId', verifyToken, handlers.getBillingByMrId);
+router.post('/billing/:mrId/payment-choice', verifyToken, requireSuperadminOrAccountPermission('billing.process_payment'), requireOpenAccountingDate, broadcastSuccessfulBillingMutation, handlers.postBillingByMrIdPaymentChoice);
+router.post('/billing/:mrId/additional/:additionalBillingId/payment-choice', verifyToken, requireSuperadminOrAccountPermission('billing.process_payment'), requireOpenAccountingDate, broadcastSuccessfulBillingMutation, handlers.postBillingByMrIdAdditionalByAdditionalBillingIdPaymentChoice);
 router.post('/billing/:mrId/cancel', verifyToken, requireSuperadminOrAccountPermission('billing.reset'), requireOpenAccountingDate, broadcastSuccessfulBillingMutation, handlers.postBillingByMrIdCancel);
 router.post('/billing/:mrId', verifyToken, requireOpenAccountingDate, broadcastSuccessfulBillingMutation, handlers.postBillingByMrId);
 router.post('/billing/:mrId/obat', verifyToken, requireOpenAccountingDate, broadcastSuccessfulBillingMutation, handlers.postBillingByMrIdObat);

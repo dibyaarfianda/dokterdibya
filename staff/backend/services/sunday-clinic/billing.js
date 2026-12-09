@@ -3215,6 +3215,113 @@ const cancellationDependencies = {
     writeBillingAudit, writeAdditionalBillingAudit
 };
 
+// "Pasien mengganti pembayaran" (spec 2026-12-10): staff record that the patient pays at the
+// cashier. Only cash is recorded here (saldo covering the bill is paid from cash too: the
+// cashier's mark-paid takes the saldo first). It never opens or cancels a VA/QRIS: a VA paid
+// later lands in saldo (ClinicBillAutoPay already_paid alert).
+async function recordStaffCashChoice(req, res, next, { table, auditFor }) {
+    if (isPatientUser(req.user)) {
+        return res.status(403).json({ success: false, message: 'Akses ditolak.' });
+    }
+    if (req.body?.choice !== 'cash') {
+        return res.status(400).json({ success: false, message: 'Pilihan pembayaran tidak valid.' });
+    }
+    let connection;
+    let started = false;
+    try {
+        connection = await db.getConnection();
+        await connection.beginTransaction();
+        started = true;
+        const target = await auditFor.load(connection);
+        if (!target) {
+            await connection.rollback();
+            started = false;
+            return res.status(404).json({ success: false, message: 'Tagihan tidak ditemukan.' });
+        }
+        if (target.status !== 'confirmed') {
+            await connection.rollback();
+            started = false;
+            return res.status(409).json({ success: false, message: 'Tagihan tidak menunggu pembayaran.' });
+        }
+        const before = await auditFor.snapshot(connection, target.id);
+        await connection.query(
+            `UPDATE ${table} SET patient_cash_chosen_at = NOW() WHERE id = ? AND status = 'confirmed'`,
+            [target.id]
+        );
+        const after = await auditFor.snapshot(connection, target.id);
+        await auditFor.write(connection, target, before, after);
+        const [[row]] = await connection.query(`SELECT patient_cash_chosen_at FROM ${table} WHERE id = ?`, [target.id]);
+        await connection.commit();
+        started = false;
+        return res.json({ success: true, cash_chosen_at: row?.patient_cash_chosen_at || null });
+    } catch (error) {
+        if (started) {
+            try { await connection.rollback(); } catch (rollbackError) {
+                logger.error('Failed to rollback payment choice', { error: rollbackError.message });
+            }
+        }
+        if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
+        return next(error);
+    } finally {
+        if (connection) connection.release();
+    }
+}
+
+async function postBillingByMrIdPaymentChoice(req, res, next) {
+    const mrId = normalizeMrId(req.params.mrId);
+    if (!mrId) return res.status(400).json({ success: false, message: 'MR ID tidak valid.' });
+    return recordStaffCashChoice(req, res, next, {
+        table: 'sunday_clinic_billings',
+        auditFor: {
+            load: async connection => {
+                const [[row]] = await connection.query(
+                    'SELECT id, status FROM sunday_clinic_billings WHERE mr_id = ? FOR UPDATE', [mrId]);
+                return row || null;
+            },
+            snapshot: getBillingSnapshot,
+            write: (connection, target, beforeSnapshot, afterSnapshot) => writeBillingAudit(connection, req, {
+                billingId: target.id,
+                mrId,
+                action: 'payment_choice_cash',
+                summary: 'Pasien mengganti pembayaran: bayar di kasir',
+                beforeSnapshot,
+                afterSnapshot
+            })
+        }
+    });
+}
+
+async function postBillingByMrIdAdditionalByAdditionalBillingIdPaymentChoice(req, res, next) {
+    const mrId = normalizeMrId(req.params.mrId);
+    if (!mrId) return res.status(400).json({ success: false, message: 'MR ID tidak valid.' });
+    let additionalBillingId;
+    try {
+        additionalBillingId = parseAdditionalBillingId(req.params.additionalBillingId);
+    } catch (error) {
+        return res.status(error.statusCode || 400).json({ success: false, message: error.message });
+    }
+    return recordStaffCashChoice(req, res, next, {
+        table: 'sunday_clinic_additional_billings',
+        auditFor: {
+            load: async connection => {
+                const [[row]] = await connection.query(
+                    'SELECT id, status, reference_number FROM sunday_clinic_additional_billings WHERE id = ? AND mr_id = ? FOR UPDATE',
+                    [additionalBillingId, mrId]);
+                return row || null;
+            },
+            snapshot: getAdditionalBillingSnapshot,
+            write: (connection, target, beforeSnapshot, afterSnapshot) => writeAdditionalBillingAudit(connection, req, {
+                additionalBillingId: target.id,
+                mrId,
+                action: 'payment_choice_cash',
+                summary: `Tagihan tambahan ${target.reference_number || target.id}: pasien mengganti pembayaran, bayar di kasir`,
+                beforeSnapshot,
+                afterSnapshot
+            })
+        }
+    });
+}
+
 async function postBillingByMrIdCancel(req, res, next) {
     const mrId = normalizeMrId(req.params.mrId);
     if (!mrId) return res.status(400).json({ success: false, message: 'MR ID tidak valid.' });
@@ -3245,6 +3352,8 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdCancel(req, res, 
     }
 }
 module.exports = {
+    postBillingByMrIdPaymentChoice,
+    postBillingByMrIdAdditionalByAdditionalBillingIdPaymentChoice,
     getBillingPending,
     getBillingByMrId,
     postBillingByMrIdCancel,
