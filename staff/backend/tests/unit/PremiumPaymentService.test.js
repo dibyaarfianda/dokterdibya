@@ -514,13 +514,73 @@ describe('handleGatewayCallback', () => {
         expect(ctx.fake.state.entitlements).toHaveLength(0);
     });
 
-    test('a failed payment result marks a pending order failed', async () => {
+    test('a failed payment result marks a pending order failed once Check Transaction confirms it', async () => {
+        const ctx = setup();
+        ctx.duitku.checkTransaction.mockResolvedValue({ paid: false, pending: false, statusCode: '02', amount: null, fee: null, reference: null });
+        const body = await orderWithCallback(ctx, { resultCode: '01' });
+        const result = await ctx.service.handleGatewayCallback(body);
+        expect(ctx.duitku.checkTransaction).toHaveBeenCalledWith(body.merchantOrderId);
+        expect(result).toMatchObject({ handled: true, action: 'marked_failed' });
+        expect(ctx.fake.state.orders[0].status).toBe('failed');
+        const failed = ctx.fake.state.events.find(e => e.event_type === 'order_failed');
+        expect(failed.detail).toEqual({ resultCode: '01', statusCode: '02' });
+    });
+
+    test('a failed result that Duitku still reports as pending leaves the order pending', async () => {
+        const ctx = setup();
+        ctx.duitku.checkTransaction.mockResolvedValue({ paid: false, pending: true, statusCode: '01', amount: null, fee: null, reference: null });
+        const body = await orderWithCallback(ctx, { resultCode: '01' });
+        const result = await ctx.service.handleGatewayCallback(body);
+        expect(result).toMatchObject({ handled: true, action: 'failure_not_confirmed' });
+        expect(ctx.fake.state.orders[0].status).toBe('pending');
+        expect(ctx.fake.state.events.map(e => e.event_type)).not.toContain('order_failed');
+    });
+
+    test('a failed result for an order Duitku reports as paid activates it instead (forged resultCode)', async () => {
         const ctx = setup();
         const body = await orderWithCallback(ctx, { resultCode: '01' });
         const result = await ctx.service.handleGatewayCallback(body);
-        expect(result).toMatchObject({ handled: true, action: 'marked_failed' });
-        expect(ctx.fake.state.orders[0].status).toBe('failed');
+        expect(result).toMatchObject({ handled: true, action: 'activated' });
+        expect(ctx.fake.state.orders[0].status).toBe('paid');
+        expect(ctx.fake.state.entitlements).toHaveLength(1);
+    });
+
+    test('a failed result whose confirmed paid amount differs from the order changes nothing', async () => {
+        const ctx = setup();
+        ctx.duitku.checkTransaction.mockResolvedValue({ paid: true, pending: false, statusCode: '00', amount: 10000, fee: 0, reference: 'x' });
+        const body = await orderWithCallback(ctx, { resultCode: '01' });
+        const result = await ctx.service.handleGatewayCallback(body);
+        expect(result).toMatchObject({ handled: false, action: 'amount_mismatch' });
+        expect(ctx.fake.state.orders[0].status).toBe('pending');
+        expect(ctx.fake.state.entitlements).toHaveLength(0);
+    });
+
+    test('a failed result confirmed paid without an amount from Duitku changes nothing', async () => {
+        const ctx = setup();
+        ctx.duitku.checkTransaction.mockResolvedValue({ paid: true, pending: false, statusCode: '00', amount: null, fee: null, reference: null });
+        const body = await orderWithCallback(ctx, { resultCode: '01' });
+        const result = await ctx.service.handleGatewayCallback(body);
+        expect(result).toMatchObject({ handled: false, action: 'amount_mismatch' });
+        expect(ctx.fake.state.orders[0].status).toBe('pending');
+        expect(ctx.fake.state.entitlements).toHaveLength(0);
+    });
+
+    test('a failed result leaves the order pending and asks for a retry when Check Transaction fails', async () => {
+        const ctx = setup();
+        ctx.duitku.checkTransaction.mockRejectedValue(new Error('timeout'));
+        const body = await orderWithCallback(ctx, { resultCode: '01' });
+        await expect(ctx.service.handleGatewayCallback(body)).rejects.toThrow('timeout');
+        expect(ctx.fake.state.orders[0].status).toBe('pending');
+    });
+
+    test('a failed result for an order that is no longer pending does not call Duitku', async () => {
+        const ctx = setup();
+        const body = await orderWithCallback(ctx, { resultCode: '01' });
+        ctx.fake.state.orders[0].status = 'expired';
+        const result = await ctx.service.handleGatewayCallback(body);
+        expect(result).toMatchObject({ handled: true, action: 'already_closed' });
         expect(ctx.duitku.checkTransaction).not.toHaveBeenCalled();
+        expect(ctx.fake.state.orders[0].status).toBe('expired');
     });
 
     test('an unknown order reference is acknowledged but changes nothing', async () => {

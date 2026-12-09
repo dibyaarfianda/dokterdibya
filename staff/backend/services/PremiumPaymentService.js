@@ -321,24 +321,37 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
 
         if (!order) return { handled: false, action: 'unknown_order' };
 
-        if (String(body.resultCode) !== '00') {
-            if (order.status === 'pending') {
-                await db.query("UPDATE payment_orders SET status = 'failed', gateway_payload = ? WHERE id = ? AND status = 'pending'", [JSON.stringify({ resultCode: body.resultCode }), order.id]);
-                await recordEvent(orderRef, order.patient_id, 'order_failed', { resultCode: body.resultCode });
+        const reportsFailure = String(body.resultCode) !== '00';
+        let check;
+        if (reportsFailure) {
+            if (order.status !== 'pending') return { handled: true, action: 'already_closed' };
+            // A failure is never taken from the callback alone: a signed callback whose fields were
+            // shifted across their boundaries can fake resultCode (CLAUDE.md section 57). Duitku's own
+            // status decides; a Check Transaction error throws so Duitku retries.
+            check = await duitku.checkTransaction(orderRef);
+            await db.query('UPDATE payment_orders SET last_status_check_at = ? WHERE id = ?', [clock(), order.id]);
+            if (check.pending) {
+                await recordEvent(orderRef, order.patient_id, 'status_checked', { resultCode: body.resultCode, statusCode: check.statusCode });
+                return { handled: true, action: 'failure_not_confirmed' };
             }
-            return { handled: true, action: 'marked_failed' };
+            if (!check.paid) {
+                await db.query("UPDATE payment_orders SET status = 'failed', gateway_payload = ? WHERE id = ? AND status = 'pending'", [JSON.stringify({ resultCode: body.resultCode, statusCode: check.statusCode }), order.id]);
+                await recordEvent(orderRef, order.patient_id, 'order_failed', { resultCode: body.resultCode, statusCode: check.statusCode });
+                return { handled: true, action: 'marked_failed' };
+            }
+            // Duitku says paid although the callback said failed: activate on Duitku's word, below.
+        } else {
+            if (Number(body.amount) !== Number(order.amount_idr)) {
+                await recordEvent(orderRef, order.patient_id, 'callback_rejected', { reason: 'amount_mismatch', expected: Number(order.amount_idr), received: body.amount });
+                return { handled: false, action: 'amount_mismatch' };
+            }
+
+            if (order.status === 'paid') return { handled: true, action: 'already_paid' };
+
+            // The signature proves the callback came from Duitku; Check Transaction proves the money is there.
+            check = await duitku.checkTransaction(orderRef);
+            await db.query('UPDATE payment_orders SET last_status_check_at = ? WHERE id = ?', [clock(), order.id]);
         }
-
-        if (Number(body.amount) !== Number(order.amount_idr)) {
-            await recordEvent(orderRef, order.patient_id, 'callback_rejected', { reason: 'amount_mismatch', expected: Number(order.amount_idr), received: body.amount });
-            return { handled: false, action: 'amount_mismatch' };
-        }
-
-        if (order.status === 'paid') return { handled: true, action: 'already_paid' };
-
-        // The signature proves the callback came from Duitku; Check Transaction proves the money is there.
-        const check = await duitku.checkTransaction(orderRef);
-        await db.query('UPDATE payment_orders SET last_status_check_at = ? WHERE id = ?', [clock(), order.id]);
 
         if (check.pending) {
             throw new PremiumError('NOT_CONFIRMED_YET', 'Duitku belum mengonfirmasi pembayaran, callback diminta diulang', 503);
@@ -347,7 +360,8 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
             await recordEvent(orderRef, order.patient_id, 'status_checked', { statusCode: check.statusCode });
             return { handled: false, action: 'not_paid' };
         }
-        if (check.amount !== null && check.amount !== Number(order.amount_idr)) {
+        // On a failure callback the callback amount is not trusted at all: Duitku must state it.
+        if ((check.amount === null && reportsFailure) || (check.amount !== null && check.amount !== Number(order.amount_idr))) {
             await recordEvent(orderRef, order.patient_id, 'callback_rejected', { reason: 'check_amount_mismatch', expected: Number(order.amount_idr), received: check.amount });
             return { handled: false, action: 'amount_mismatch' };
         }
