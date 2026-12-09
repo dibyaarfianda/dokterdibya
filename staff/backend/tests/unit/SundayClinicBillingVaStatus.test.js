@@ -68,13 +68,74 @@ test('va_payment carries the newest bill order of the visit', async () => {
         created_at: new Date('2026-12-05T03:00:00Z'),
         paid_at: new Date('2026-12-05T03:05:00Z'),
         bill_paid_by_va: false,
-        order_ref: 'DPK-00000000-0000-4000-8000-000000000001'
+        order_ref: 'DPK-00000000-0000-4000-8000-000000000001',
+        method_type: 'va',
+        expires_at: null,
+        qr_string: null
     });
     const orderQuery = mockDb.query.mock.calls.find(([sql]) => String(sql).includes('FROM payment_orders'));
     expect(orderQuery[0]).toContain("product_code = 'tagihan_klinik'");
     expect(orderQuery[0]).toContain("gateway_mode = 'live'");
     expect(orderQuery[0]).toContain("JSON_UNQUOTE(JSON_EXTRACT(item_snapshot, '$.mr_id')) = ?");
     expect(orderQuery[1]).toEqual(['DRD1700']);
+});
+
+describe('open QRIS (spec 6): qr_string only for a pending, unexpired QRIS order of this bill', () => {
+    const future = () => new Date(Date.now() + 30 * 60 * 1000);
+    const past = () => new Date(Date.now() - 60 * 1000);
+    const order = overrides => ({
+        order_ref: 'DPK-q', status: 'pending', payment_method: 'qris', amount_idr: 255000,
+        created_at: new Date(), expires_at: future(), paid_at: null, qr_string: '00020101QRDATA',
+        item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD1700', credit_idr: 255000 }),
+        ...overrides
+    });
+
+    test('pending unexpired QRIS order carries qr_string, method_type and expires_at', async () => {
+        const open = order();
+        setup({ orders: [open] });
+        const va = (await run()).data.va_payment;
+        expect(va.status).toBe('pending');
+        expect(va.method_type).toBe('qris');
+        expect(va.qr_string).toBe('00020101QRDATA');
+        expect(va.expires_at).toEqual(open.expires_at);
+    });
+
+    test.each([
+        ['expired', { expires_at: new Date(Date.now() - 1000) }],
+        ['paid', { status: 'paid', paid_at: new Date() }],
+        ['failed', { status: 'failed' }],
+        ['no expiry', { expires_at: null }],
+        ['a VA order', { payment_method: 'va_bni' }]
+    ])('%s: no qr_string', async (_name, overrides) => {
+        setup({ orders: [order(overrides)] });
+        const va = (await run()).data.va_payment;
+        expect(va.qr_string).toBeNull();
+    });
+
+    test('a VA order reports method_type va', async () => {
+        setup({ orders: [order({ payment_method: 'va_bni', qr_string: null })] });
+        expect((await run()).data.va_payment.method_type).toBe('va');
+    });
+
+    test('the main bill ignores orders of an additional bill of the same visit', async () => {
+        const additional = order({ item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD1700', additional_billing_id: 12, credit_idr: 1 }) });
+        setup({ orders: [additional, order({ order_ref: 'DPK-main', status: 'paid', expires_at: past() })] });
+        const va = (await run()).data.va_payment;
+        expect(va.order_ref).toBe('DPK-main');
+        expect(va.qr_string).toBeNull();
+    });
+
+    test('the bill view carries portal_shown_at and patient_cash_chosen_at', async () => {
+        const shown = new Date('2026-12-10T03:00:00Z');
+        const cash = new Date('2026-12-10T03:42:00Z');
+        setup({ bill: { ...CONFIRMED_BILL, portal_shown_at: shown, patient_cash_chosen_at: cash } });
+        const body = await run();
+        expect(body.data.portal_shown_at).toEqual(shown);
+        expect(body.data.patient_cash_chosen_at).toEqual(cash);
+        const billQuery = mockDb.query.mock.calls.find(([sql]) => String(sql).includes('FROM sunday_clinic_billings'));
+        expect(billQuery[0]).toContain('portal_shown_at');
+        expect(billQuery[0]).toContain('patient_cash_chosen_at');
+    });
 });
 
 describe('bill_paid_by_va: the bill was marked lunas at or after the VA was paid (R6)', () => {
@@ -137,14 +198,15 @@ describe('staff UI copy', () => {
     const read = (...segments) => fs.readFileSync(path.join(__dirname, '../../..', ...segments), 'utf8').replace(/\r\n/g, '\n');
     const component = read('public', 'scripts', 'sunday-clinic', 'components', 'shared', 'billing.js');
 
-    test('the bill panel shows the three VA lines with escaped values', () => {
+    test('the bill panel shows the VA lines with escaped values', () => {
         const start = component.indexOf('const vaOrder');
         expect(start).toBeGreaterThan(-1);
         const block = component.slice(start, component.indexOf('const markPaidLabel', start));
         expect(block).toContain('dibuat ');
         expect(block).toContain(', menunggu pembayaran Rp');
-        expect(block).toContain('Dibayar via VA ');
-        expect(block).toContain('(lunas otomatis)');
+        // Paid by the online payment: the portal status line says "Lunas otomatis, dibayar online (...) HH.MM".
+        expect(block).toContain('const portalStatusHtml = renderBillPortalStatus(billing);');
+        expect(component).toContain('Lunas otomatis, dibayar online (');
         expect(block).toContain(' dibayar ');
         expect(block).toContain('— masuk saldo, tandai lunas di kasir');
         expect(block).toContain('text-warning');

@@ -325,3 +325,70 @@ describe('postBillingByMrIdAdditionalByAdditionalBillingIdPrintInvoice', () => {
         expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true, portal_sent: false }));
     });
 });
+
+describe('print passes the open QRIS to the invoice PDF (spec 6)', () => {
+    const pdfGenerator = require('../../utils/pdf-generator');
+    const future = () => new Date(Date.now() + 30 * 60 * 1000);
+    const qrisOrder = (overrides = {}) => ({
+        order_ref: 'DPK-q', status: 'pending', payment_method: 'qris', amount_idr: 255000,
+        created_at: new Date(), expires_at: future(), paid_at: null, qr_string: '00020101QRDATA',
+        item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD1700', credit_idr: 255000, ...(overrides.snapshot || {}) }),
+        ...overrides
+    });
+    function withOrders(connection, orders) {
+        const base = connection.query.getMockImplementation();
+        connection.query.mockImplementation(async (sql, params) => (String(sql).includes('FROM payment_orders') ? [orders] : base(sql, params)));
+        return connection;
+    }
+    const mainReq = () => ({ params: { mrId: 'DRD1700' }, user: { id: 1, name: 'Kasir' } });
+    const additionalReq = () => ({ params: { mrId: 'DRD1700', additionalBillingId: '12' }, user: { id: 1, name: 'Kasir' } });
+
+    test('main bill with a pending unexpired QRIS order: generateInvoice gets record.qris', async () => {
+        const order = qrisOrder();
+        mockDb.getConnection.mockResolvedValue(withOrders(printConnection({ billing: { id: 5, status: 'confirmed' }, shownAffected: 0 }), [order]));
+        await postBillingByMrIdPrintInvoice(mainReq(), response(), jest.fn());
+        expect(pdfGenerator.generateInvoice.mock.calls[0][2].qris).toEqual({
+            qrString: '00020101QRDATA', amountIdr: 255000, expiresAt: order.expires_at
+        });
+    });
+
+    test.each([
+        ['a VA order', { payment_method: 'va_bni' }],
+        ['an expired QRIS', { expires_at: new Date(Date.now() - 1000) }],
+        ['a paid QRIS', { status: 'paid', paid_at: new Date() }],
+        ['a failed QRIS', { status: 'failed' }]
+    ])('main bill with %s: no qris', async (_name, overrides) => {
+        mockDb.getConnection.mockResolvedValue(withOrders(printConnection({ billing: { id: 5, status: 'confirmed' }, shownAffected: 0 }), [qrisOrder(overrides)]));
+        await postBillingByMrIdPrintInvoice(mainReq(), response(), jest.fn());
+        expect(pdfGenerator.generateInvoice.mock.calls[0][2].qris).toBeUndefined();
+    });
+
+    test.each(['paid', 'cancelled'])('a %s main bill never gets the QR', async status => {
+        mockDb.getConnection.mockResolvedValue(withOrders(printConnection({ billing: { id: 5, status, invoice_url: 'x' } }), [qrisOrder()]));
+        await postBillingByMrIdPrintInvoice(mainReq(), response(), jest.fn());
+        expect(pdfGenerator.generateInvoice.mock.calls[0][2].qris).toBeUndefined();
+    });
+
+    test('main bill ignores the open QRIS of an additional bill', async () => {
+        mockDb.getConnection.mockResolvedValue(withOrders(printConnection({ billing: { id: 5, status: 'confirmed' }, shownAffected: 0 }),
+            [qrisOrder({ snapshot: { additional_billing_id: 12 } })]));
+        await postBillingByMrIdPrintInvoice(mainReq(), response(), jest.fn());
+        expect(pdfGenerator.generateInvoice.mock.calls[0][2].qris).toBeUndefined();
+    });
+
+    test('additional bill with its own open QRIS: record.qris; another bill\'s QRIS: none', async () => {
+        shared.loadAdditionalBillingDocument.mockResolvedValue({
+            billing: { id: 12, status: 'confirmed', reference_number: 'ADD-DRD1700-01', items: [] },
+            record: { full_name: 'Ibu A', birth_date: null, phone: null }
+        });
+        const own = qrisOrder({ snapshot: { additional_billing_id: 12 } });
+        mockDb.getConnection.mockResolvedValue(withOrders(printConnection({ billing: { id: 5, status: 'paid' }, shownAffected: 0 }), [own]));
+        await postBillingByMrIdAdditionalByAdditionalBillingIdPrintInvoice(additionalReq(), response(), jest.fn());
+        expect(pdfGenerator.generateInvoice.mock.calls[0][2].qris).toEqual({ qrString: '00020101QRDATA', amountIdr: 255000, expiresAt: own.expires_at });
+
+        pdfGenerator.generateInvoice.mockClear();
+        mockDb.getConnection.mockResolvedValue(withOrders(printConnection({ billing: { id: 5, status: 'paid' }, shownAffected: 0 }), [qrisOrder()]));
+        await postBillingByMrIdAdditionalByAdditionalBillingIdPrintInvoice(additionalReq(), response(), jest.fn());
+        expect(pdfGenerator.generateInvoice.mock.calls[0][2].qris).toBeUndefined();
+    });
+});

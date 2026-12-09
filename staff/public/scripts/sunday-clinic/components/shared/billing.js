@@ -832,7 +832,9 @@ async function runAdditionalBillingAction(action, billing) {
         if (result.downloadUrl) {
             window.open(result.downloadUrl, '_blank');
         }
-        window.showSuccess?.(result.message || 'Tagihan tambahan berhasil diproses.');
+        window.showSuccess?.(action === 'print-invoice' && result.portal_sent === true
+            ? PORTAL_SENT_TOAST
+            : (result.message || 'Tagihan tambahan berhasil diproses.'));
         refreshBillingSection();
     } catch (error) {
         window.showError?.(error.message || 'Gagal memproses tagihan tambahan.');
@@ -1019,6 +1021,95 @@ function bindBillingReturns(data, mrId) {
     });
 }
 
+// Patient's payment choice on the cashier bill card, main and additional (spec 4a, 6).
+// wibTime/billPaymentMethodName/billPortalStatus are pure (no DOM, no escaping) and tested as text.
+function wibTime(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Jakarta' })
+        .format(date).replace(':', '.');
+}
+
+function billPaymentMethodName(va) {
+    // "VA Maybank (bisa dari bank lain)" -> "VA Maybank": the note is for patients, not the status line.
+    return String((va && va.method_label) || '').replace(/\s*\(.*\)\s*$/, '');
+}
+
+/**
+ * One status line for a bill: paid > open online payment > cash chosen > shown with no choice > not shown.
+ * qr is set only for an open, unexpired QRIS (the server sends qr_string only then).
+ */
+function billPortalStatus(bill, now = new Date()) {
+    const none = { text: '', tone: 'muted', qr: null };
+    const status = bill && bill.status;
+    const va = (bill && bill.va_payment) || null;
+    if (status === 'paid') {
+        if (va && va.status === 'paid' && va.bill_paid_by_va === true) {
+            return { text: `Lunas otomatis, dibayar online (${billPaymentMethodName(va)}) ${wibTime(va.paid_at)}`, tone: 'muted', qr: null };
+        }
+        return none;
+    }
+    if (status !== 'confirmed') return none;
+    if (va && va.status === 'pending') {
+        const expires = va.expires_at ? new Date(va.expires_at) : null;
+        const openQris = va.method_type === 'qris' && Boolean(va.qr_string)
+            && Boolean(expires) && !Number.isNaN(expires.getTime()) && expires > now;
+        return {
+            text: `Pasien sedang membayar online (${billPaymentMethodName(va)}), belum masuk. Tanyakan dulu sebelum menerima tunai.`,
+            tone: 'warning',
+            qr: openQris ? { qrString: va.qr_string, amountIdr: Math.round(Number(va.amount_idr) || 0), expiresTime: wibTime(va.expires_at) } : null
+        };
+    }
+    if (bill.patient_cash_chosen_at) {
+        return { text: `Pasien memilih bayar tunai (${wibTime(bill.patient_cash_chosen_at)})`, tone: 'info', qr: null };
+    }
+    if (bill.portal_shown_at) {
+        return { text: 'Pasien belum memilih cara bayar. Minta pasien membuka portal dan memilih cara bayar.', tone: 'muted', qr: null };
+    }
+    return { text: 'Belum terlihat di HP pasien. Cetak invoice untuk mengirim tagihan ke pasien.', tone: 'muted', qr: null };
+}
+// --- end bill portal status ---
+
+const PORTAL_SENT_TOAST = 'Invoice dicetak. Tagihan sudah dikirim ke HP pasien.';
+
+function renderBillPortalStatus(bill) {
+    const portal = billPortalStatus(bill);
+    if (!portal.text) return '';
+    const toneClass = portal.tone === 'warning' ? 'text-warning' : portal.tone === 'info' ? 'text-info' : 'text-muted';
+    const qrHtml = portal.qr
+        ? `<div class="sc-billing-qris text-center my-2">
+               <img data-qris-string="${escapeHtml(portal.qr.qrString)}" width="160" height="160" alt="Kode QRIS" style="width:160px;height:160px;background:#fff;padding:4px;border:1px solid #dee2e6;">
+               <div class="small font-weight-bold">Rp${escapeHtml(portal.qr.amountIdr.toLocaleString('id-ID', { maximumFractionDigits: 0 }))} · Berlaku sampai ${escapeHtml(portal.qr.expiresTime)}</div>
+               <div class="small text-muted">Scan dengan aplikasi bank atau e-wallet</div>
+           </div>`
+        : '';
+    return `<div class="small ${toneClass} mb-2 sc-billing-portal-status">${escapeHtml(portal.text)}</div>${qrHtml}`;
+}
+
+/** Draws every QRIS placeholder on the page with the staff vendor QR library (loaded only when needed). */
+async function hydrateBillQrisImages(root = document) {
+    const images = Array.from(root.querySelectorAll('img[data-qris-string]')).filter(img => !img.getAttribute('src'));
+    if (images.length === 0) return;
+    let QRCode = null;
+    try {
+        const mod = await import('../../../vendor/qrcode.esm.js');
+        QRCode = typeof mod.toDataURL === 'function' ? mod : mod.default;
+    } catch (error) {
+        console.error('[Billing] QR library failed to load:', error);
+    }
+    for (const img of images) {
+        try {
+            img.src = await QRCode.toDataURL(img.dataset.qrisString, { margin: 1, width: 320, errorCorrectionLevel: 'M' });
+        } catch (error) {
+            const note = document.createElement('div');
+            note.className = 'small text-danger';
+            note.textContent = 'Kode QRIS tidak dapat ditampilkan. Minta pasien membuka portal.';
+            img.replaceWith(note);
+        }
+    }
+}
+
 function renderAdditionalBillingPanel(additionalBillings) {
     const rows = additionalBillings.map(billing => {
         const items = Array.isArray(billing.items) ? billing.items : [];
@@ -1046,6 +1137,11 @@ function renderAdditionalBillingPanel(additionalBillings) {
             }
         }
 
+        const portalStatusHtml = renderBillPortalStatus(billing);
+        const portalStatusRow = portalStatusHtml
+            ? `<tr class="additional-billing-portal-row"><td colspan="5">${portalStatusHtml}</td></tr>`
+            : '';
+
         return `
             <tr>
                 <td data-label="Referensi"><div class="additional-billing-value"><strong>${escapeHtml(billing.reference_number || '-')}</strong><small class="d-block text-muted">${escapeHtml(formatDateTime(billing.created_at))}</small>${billing.status === 'cancelled' ? `<small class="d-block text-danger">Alasan: ${escapeHtml(billing.cancellation_reason || '-')}</small><small class="d-block text-muted">${escapeHtml(billing.cancelled_by_name || billing.cancelled_by || '-')} · ${escapeHtml(formatDateTime(billing.cancelled_at))}</small>` : ''}</div></td>
@@ -1054,6 +1150,7 @@ function renderAdditionalBillingPanel(additionalBillings) {
                 <td data-label="Status" class="text-center"><div class="additional-billing-value">${getAdditionalBillingStatusBadge(billing.status)}</div></td>
                 <td data-label="Aksi" style="text-align: center !important; vertical-align: middle !important; white-space: nowrap;"><div class="additional-billing-value additional-billing-actions">${actionButtons.join(' ')}</div></td>
             </tr>
+            ${portalStatusRow}
         `;
     }).join('');
 
@@ -1965,13 +2062,16 @@ export default {
             return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Jakarta' }).format(date);
         };
         let vaHtml = '';
+        // Patient's choice / open online payment / paid online (one line; QR while a QRIS is open).
+        const portalStatusHtml = renderBillPortalStatus(billing);
         if (vaOrder && vaOrder.status === 'pending') {
-            vaHtml = `<div class="small text-muted mb-2 sc-billing-va">VA ${escapeHtml(String(vaOrder.method_label || '').replace(/^VA\s+/i, ''))} dibuat ${escapeHtml(vaTime(vaOrder.created_at))}, menunggu pembayaran Rp${escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }))}</div>`;
+            vaHtml = `<div class="small text-muted mb-2 sc-billing-va">${escapeHtml(billPaymentMethodName(vaOrder))} dibuat ${escapeHtml(vaTime(vaOrder.created_at))}, menunggu pembayaran Rp${escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }))}</div>`;
         } else if (vaOrder && vaOrder.status === 'paid') {
             const bank = escapeHtml(String(vaOrder.method_label || '').replace(/^VA\s+/i, ''));
             const paidTime = escapeHtml(vaTime(vaOrder.paid_at));
             if (status === 'paid' && vaOrder.bill_paid_by_va === true) {
-                vaHtml = `<div class="small text-muted mb-2 sc-billing-va">Dibayar via VA ${bank} ${paidTime} (lunas otomatis)</div>`;
+                // Shown by portalStatusHtml: "Lunas otomatis, dibayar online (...) HH.MM".
+                vaHtml = '';
             } else if (status === 'paid') {
                 // The bill was already lunas when the VA money arrived: it stays in the patient's saldo.
                 const vaAmount = escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }));
@@ -2134,6 +2234,7 @@ export default {
                     </div>
 
                     ${prepayHtml}
+                    ${portalStatusHtml}
                     ${vaHtml}
 
                     <div class="sc-billing-meta-stack">
@@ -2159,6 +2260,7 @@ export default {
     async afterRender(state) {
         // Setup billing button handlers
         setTimeout(() => {
+            hydrateBillQrisImages();
             bindBillingReturns(this.returnData, state.recordData?.mrId || state.recordData?.mr_id || state.currentMrId);
             const additionalBillingsById = new Map(
                 (this.additionalBillings || []).map(billing => [Number(billing.id), billing])
@@ -2490,7 +2592,8 @@ export default {
                                 }
 
                                 if (window.showSuccess) {
-                                    window.showSuccess('Invoice berhasil dicetak!');
+                                    // portal_sent only on the print that sent the bill to the patient's portal.
+                                    window.showSuccess(data.portal_sent === true ? PORTAL_SENT_TOAST : 'Invoice berhasil dicetak!');
                                 }
 
                                 // Reload to update printed status

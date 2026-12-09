@@ -308,6 +308,38 @@ describe('markAdditionalBillingPaid core', () => {
         expect(res.json).toHaveBeenCalledWith({ success: false, message: 'Tagihan tambahan sudah dibayar.' });
     });
 
+    test('the additional bill list carries portal_shown_at, patient_cash_chosen_at and each bill\'s own va_payment', async () => {
+        const shown = new Date('2026-12-10T03:00:00Z');
+        const future = new Date(Date.now() + 30 * 60 * 1000);
+        mockDb.query.mockImplementation(async sql => {
+            const query = sqlOf(sql);
+            if (query.startsWith('SELECT id, patient_id FROM sunday_clinic_billings')) return [[{ id: 55, patient_id: 'P1' }]];
+            if (query.includes('FROM sunday_clinic_additional_billings')) {
+                return [[{ id: 7, portal_shown_at: shown, patient_cash_chosen_at: null }, { id: 8, portal_shown_at: null, patient_cash_chosen_at: null }]];
+            }
+            if (query.includes('FROM payment_orders')) {
+                return [[
+                    { order_ref: 'DPK-7', status: 'pending', payment_method: 'qris', amount_idr: 50000, created_at: new Date(), expires_at: future, paid_at: null,
+                        qr_string: 'QR7', item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD1600', additional_billing_id: 7 }) },
+                    { order_ref: 'DPK-main', status: 'pending', payment_method: 'qris', amount_idr: 90000, created_at: new Date(), expires_at: future, paid_at: null,
+                        qr_string: 'QRMAIN', item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD1600' }) }
+                ]];
+            }
+            return [[]];
+        });
+        shared.getAdditionalBillingSnapshot.mockImplementation(async (_db, id) => ({ billing: { id, status: 'confirmed' }, items: [] }));
+        const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+
+        await billing.getBillingByMrIdAdditional({ params: { mrId: 'DRD1600' }, user: { name: 'Kasir', role: 'admin' } }, res, jest.fn());
+
+        const [seven, eight] = res.json.mock.calls[0][0].data;
+        expect(seven.portal_shown_at).toEqual(shown);
+        expect(seven.patient_cash_chosen_at).toBeNull();
+        expect(seven.va_payment).toEqual(expect.objectContaining({ order_ref: 'DPK-7', method_type: 'qris', qr_string: 'QR7' }));
+        expect(eight.portal_shown_at).toBeNull();
+        expect(eight.va_payment).toBeNull();
+    });
+
     test('the additional bill list exposes usable saldo and saldo used per bill', async () => {
         mockDb.query.mockImplementation(async sql => {
             const query = sqlOf(sql);

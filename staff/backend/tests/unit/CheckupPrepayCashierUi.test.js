@@ -78,3 +78,81 @@ describe('additional bill payment modal "Saldo pasien"', () => {
         expect(component).toMatch(/saldoUsableIdr/);
     });
 });
+
+describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
+    const start = component.indexOf('function wibTime(');
+    const end = component.indexOf('// --- end bill portal status ---', start);
+    const helpers = component.slice(start, end);
+    const { billPortalStatus } = new Function(helpers + '\nreturn { billPortalStatus };')();
+    const shown = '2026-12-10T03:00:00Z';
+    const future = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+    test('the component holds the exact staff copy', () => {
+        expect(start).toBeGreaterThan(-1);
+        expect(end).toBeGreaterThan(start);
+        for (const copy of [
+            'Belum terlihat di HP pasien. Cetak invoice untuk mengirim tagihan ke pasien.',
+            'Invoice dicetak. Tagihan sudah dikirim ke HP pasien.',
+            'Pasien belum memilih cara bayar. Minta pasien membuka portal dan memilih cara bayar.',
+            'Pasien memilih bayar tunai (',
+            'Pasien sedang membayar online (',
+            'belum masuk. Tanyakan dulu sebelum menerima tunai.',
+            'Lunas otomatis, dibayar online ('
+        ]) expect(component).toContain(copy);
+    });
+
+    test('confirmed, not shown', () => {
+        expect(billPortalStatus({ status: 'confirmed' }).text)
+            .toBe('Belum terlihat di HP pasien. Cetak invoice untuk mengirim tagihan ke pasien.');
+    });
+
+    test('shown, no choice, no open payment', () => {
+        expect(billPortalStatus({ status: 'confirmed', portal_shown_at: shown }).text)
+            .toBe('Pasien belum memilih cara bayar. Minta pasien membuka portal dan memilih cara bayar.');
+    });
+
+    test('cash chosen shows the WIB time with a dot', () => {
+        expect(billPortalStatus({ status: 'confirmed', portal_shown_at: shown, patient_cash_chosen_at: '2026-12-10T03:42:00Z' }).text)
+            .toBe('Pasien memilih bayar tunai (10.42)');
+    });
+
+    test('an open online payment wins over the cash choice; QR only for QRIS', () => {
+        const va = { status: 'pending', method_type: 'va', method_label: 'VA BNI', amount_idr: 155000, expires_at: future };
+        const vaStatus = billPortalStatus({ status: 'confirmed', portal_shown_at: shown, patient_cash_chosen_at: shown, va_payment: va });
+        expect(vaStatus.text).toBe('Pasien sedang membayar online (VA BNI), belum masuk. Tanyakan dulu sebelum menerima tunai.');
+        expect(vaStatus.qr).toBeNull();
+        const qris = { status: 'pending', method_type: 'qris', method_label: 'QRIS', amount_idr: 155000, expires_at: '2026-12-10T04:47:00Z', qr_string: 'QRDATA' };
+        const qrStatus = billPortalStatus({ status: 'confirmed', portal_shown_at: shown, va_payment: qris });
+        expect(qrStatus.text).toBe('Pasien sedang membayar online (QRIS), belum masuk. Tanyakan dulu sebelum menerima tunai.');
+        expect(qrStatus.qr).toEqual({ qrString: 'QRDATA', amountIdr: 155000, expiresTime: '11.47' });
+    });
+
+    test('expired or other-state orders fall back to the choice lines', () => {
+        const expired = { status: 'expired', method_type: 'qris', method_label: 'QRIS', qr_string: null };
+        expect(billPortalStatus({ status: 'confirmed', portal_shown_at: shown, va_payment: expired }).text)
+            .toBe('Pasien belum memilih cara bayar. Minta pasien membuka portal dan memilih cara bayar.');
+    });
+
+    test('paid by the online payment', () => {
+        const paid = { status: 'paid', method_type: 'qris', method_label: 'QRIS', paid_at: '2026-12-10T03:47:00Z', bill_paid_by_va: true };
+        expect(billPortalStatus({ status: 'paid', va_payment: paid }).text).toBe('Lunas otomatis, dibayar online (QRIS) 10.47');
+        expect(billPortalStatus({ status: 'paid', va_payment: { ...paid, bill_paid_by_va: false } }).text).toBe('');
+        expect(billPortalStatus({ status: 'paid' }).text).toBe('');
+        expect(billPortalStatus({ status: 'cancelled', portal_shown_at: shown }).text).toBe('');
+        expect(billPortalStatus({ status: 'draft' }).text).toBe('');
+    });
+
+    test('the main card and additional rows render the status and hydrate QR images with the staff vendor library', () => {
+        expect(component).toContain('${portalStatusHtml}');
+        expect(component).toMatch(/renderBillPortalStatus\(billing\)/);
+        expect(component).toContain("import('../../../vendor/qrcode.esm.js')");
+        expect(component).toContain('hydrateBillQrisImages()');
+    });
+
+    test('the print handlers toast only when portal_sent is true', () => {
+        const toastUses = component.split("'Invoice dicetak. Tagihan sudah dikirim ke HP pasien.'").length - 1;
+        expect(toastUses).toBeGreaterThanOrEqual(1);
+        expect(component).toMatch(/data\.portal_sent === true/);
+        expect(component).toMatch(/result\.portal_sent === true/);
+    });
+});

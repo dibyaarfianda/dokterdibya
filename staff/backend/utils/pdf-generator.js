@@ -6,6 +6,7 @@ const DibyaDateTime = require('../../../public/scripts/date-time-format.js');
  */
 
 const PDFDocument = require('pdfkit');
+const QRCode = require('qrcode');
 const fs = require('fs');
 const path = require('path');
 const r2Storage = require('../services/r2Storage');
@@ -45,7 +46,30 @@ class PDFGenerator {
      * Generate Invoice PDF (A6 Format - matching screenshot format)
      * Uploads to R2: invoices/DDMMYYYY/{mrId}inv.pdf
      */
+    /**
+     * QR image (PNG buffer) for an open QRIS payment, or null. Only a bill that is neither paid nor
+     * cancelled gets one (spec 6); a QR that cannot be drawn leaves the invoice without it.
+     */
+    async buildInvoiceQrisImage(billingData, recordData) {
+        const qris = recordData && recordData.qris;
+        const status = billingData && billingData.status;
+        if (!qris || !qris.qrString || status === 'paid' || status === 'cancelled') return null;
+        try {
+            return await QRCode.toBuffer(String(qris.qrString), { type: 'png', margin: 1, width: 420, errorCorrectionLevel: 'M' });
+        } catch (error) {
+            console.warn('[pdf-generator] QRIS image failed, invoice printed without it:', error.message);
+            return null;
+        }
+    }
+
+    /** "HH.MM" in WIB, as shown to patients and staff. */
+    formatWibTime(value) {
+        const time = DibyaDateTime.time(value);
+        return time === '-' ? '-' : time.replace(':', '.');
+    }
+
     async generateInvoice(billingData, patientData, recordData) {
+        const qrisImage = await this.buildInvoiceQrisImage(billingData, recordData);
         return new Promise((resolve, reject) => {
             try {
                 const invoiceReference = recordData.invoiceReference || recordData.mrId;
@@ -218,6 +242,28 @@ class PDFGenerator {
                     y += 16;
                     doc.text(`Perkiraan potongan saldo ${this.formatRupiah(prepay.deduct_idr)} (dipotong saat pelunasan)`,
                         leftMargin, y, { width: contentWidth, align: 'right' });
+                }
+
+                if (qrisImage) {
+                    // Open QRIS payment: the patient can scan or photograph the QR from the printed invoice.
+                    const qris = recordData.qris;
+                    const qrSize = 140;
+                    const blockHeight = qrSize + 48;
+                    const bottomLimit = doc.page.height - 15;
+                    y += 18;
+                    if (y + blockHeight > bottomLimit) {
+                        doc.addPage();
+                        y = 15;
+                    }
+                    doc.image(qrisImage, leftMargin + (contentWidth - qrSize) / 2, y, { width: qrSize, height: qrSize });
+                    y += qrSize + 4;
+                    doc.fontSize(10).font('Helvetica-Bold');
+                    doc.text('Rp' + this.formatRupiahSimple(qris.amountIdr), leftMargin, y, { width: contentWidth, align: 'center' });
+                    y += 13;
+                    doc.fontSize(8).font('Helvetica');
+                    doc.text(`Berlaku sampai ${this.formatWibTime(qris.expiresAt)}`, leftMargin, y, { width: contentWidth, align: 'center' });
+                    y += 11;
+                    doc.text('Scan dengan aplikasi bank atau e-wallet', leftMargin, y, { width: contentWidth, align: 'center' });
                 }
 
                 if (cancelled) {

@@ -41,7 +41,7 @@ const {
     getUsageForAdditionalBillings
 } = require('../PatientCreditLedger');
 const { PAYMENT_METHODS: DUITKU_PAYMENT_METHODS } = require('../../utils/duitku-payment');
-const { BILL_PRODUCT_CODE, billPaidByVa } = require('../../constants/clinicBillPay');
+const { BILL_PRODUCT_CODE, billPaidByVa, clinicBillAdditionalId } = require('../../constants/clinicBillPay');
 
 const SALDO_CHANGED_MESSAGE = 'Saldo pasien berubah. Muat ulang tagihan.';
 const formatThousands = value => String(Math.trunc(Number(value) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -112,34 +112,73 @@ async function getBillingPending(req, res, next) {
     }
 }
 
-/** Newest live VA order for this visit's bill (read-only); a lookup failure only hides the line. */
+// Newest orders of a visit scanned for one bill: a visit has few bill orders (one open per bill).
+const BILL_ORDER_SCAN_LIMIT = 50;
+
+/** Newest live bill orders of this visit (main and additional), newest first. Throws on a DB error. */
+async function loadVisitBillOrders(mrId, client = db) {
+    const [rows] = await client.query(
+        `SELECT order_ref, status, payment_method, amount_idr, created_at, expires_at, paid_at, qr_string, item_snapshot
+           FROM payment_orders
+          WHERE product_code = '${BILL_PRODUCT_CODE}'
+            AND gateway_mode = 'live'
+            AND JSON_UNQUOTE(JSON_EXTRACT(item_snapshot, '$.mr_id')) = ?
+          ORDER BY created_at DESC, id DESC LIMIT ${BILL_ORDER_SCAN_LIMIT}`,
+        [mrId]
+    );
+    return Array.isArray(rows) ? rows : [];
+}
+
+/**
+ * Cashier view of the newest order of one bill (additionalId null = main bill), or null.
+ * qr_string only while the order is a pending, unexpired QRIS (spec 6); never for expired/paid/failed/VA.
+ */
+function billVaPaymentView(orders, additionalId, billRow = null, now = new Date()) {
+    const order = (orders || []).find(row => clinicBillAdditionalId(row) === (additionalId || null));
+    if (!order) return null;
+    const expiresAt = order.expires_at ? new Date(order.expires_at) : null;
+    const unexpired = Boolean(expiresAt && !Number.isNaN(expiresAt.getTime()) && expiresAt > now);
+    const expired = order.status === 'pending' && order.expires_at && !unexpired;
+    const method = DUITKU_PAYMENT_METHODS[order.payment_method];
+    const methodType = method ? method.type : null;
+    const billPaidAt = billRow && billRow.status === 'paid' ? billRow.paid_at : null;
+    const openQris = order.status === 'pending' && unexpired && methodType === 'qris' && Boolean(order.qr_string);
+    return {
+        status: expired ? 'expired' : order.status,
+        method_label: (method && method.label) || order.payment_method,
+        amount_idr: Number(order.amount_idr) || 0,
+        created_at: order.created_at,
+        paid_at: order.paid_at || null,
+        bill_paid_by_va: order.status === 'paid' && billPaidByVa(billPaidAt, order.paid_at),
+        order_ref: order.order_ref,
+        method_type: methodType,
+        expires_at: order.expires_at || null,
+        qr_string: openQris ? order.qr_string : null
+    };
+}
+
+/** Newest live VA/QRIS order for this visit's main bill (read-only); a lookup failure only hides the line. */
 async function loadBillVaPayment(mrId, billingRow = null) {
     try {
-        const [rows] = await db.query(
-            `SELECT order_ref, status, payment_method, amount_idr, created_at, expires_at, paid_at
-               FROM payment_orders
-              WHERE product_code = '${BILL_PRODUCT_CODE}'
-                AND gateway_mode = 'live'
-                AND JSON_UNQUOTE(JSON_EXTRACT(item_snapshot, '$.mr_id')) = ?
-              ORDER BY created_at DESC, id DESC LIMIT 1`,
-            [mrId]
-        );
-        const order = rows && rows[0];
-        if (!order) return null;
-        const expired = order.status === 'pending' && order.expires_at && new Date(order.expires_at) <= new Date();
-        const method = DUITKU_PAYMENT_METHODS[order.payment_method];
-        const billPaidAt = billingRow && billingRow.status === 'paid' ? billingRow.paid_at : null;
-        return {
-            status: expired ? 'expired' : order.status,
-            method_label: (method && method.label) || order.payment_method,
-            amount_idr: Number(order.amount_idr) || 0,
-            created_at: order.created_at,
-            paid_at: order.paid_at || null,
-            bill_paid_by_va: order.status === 'paid' && billPaidByVa(billPaidAt, order.paid_at),
-            order_ref: order.order_ref
-        };
+        return billVaPaymentView(await loadVisitBillOrders(mrId), null, billingRow);
     } catch (error) {
         logger.warn('Failed to load bill VA payment', { mrId, error: error.message });
+        return null;
+    }
+}
+
+/**
+ * The QR printed on an invoice: only for a confirmed bill whose newest order is a pending, unexpired
+ * QRIS (spec 6). Any lookup failure prints the invoice without the QR.
+ */
+async function loadOpenQrisForInvoice(mrId, additionalId, billRow, client = db) {
+    if (!billRow || billRow.status !== 'confirmed') return null;
+    try {
+        const view = billVaPaymentView(await loadVisitBillOrders(mrId, client), additionalId, billRow);
+        if (!view || !view.qr_string) return null;
+        return { qrString: view.qr_string, amountIdr: view.amount_idr, expiresAt: view.expires_at };
+    } catch (error) {
+        logger.warn('Failed to load open QRIS for invoice', { mrId, additionalId, error: error.message });
         return null;
     }
 }
@@ -165,7 +204,8 @@ async function getBillingByMrId(req, res, next) {
 
         // Get billing record
         const [billingRows] = await db.query(
-            `SELECT ${BILLING_COLUMNS} FROM sunday_clinic_billings WHERE mr_id = ? ORDER BY created_at DESC LIMIT 1`,
+            // portal_shown_at / patient_cash_chosen_at: the patient's view and choice on the cashier card.
+            `SELECT ${BILLING_COLUMNS}, portal_shown_at, patient_cash_chosen_at FROM sunday_clinic_billings WHERE mr_id = ? ORDER BY created_at DESC LIMIT 1`,
             [normalizedMrId]
         );
 
@@ -1516,6 +1556,8 @@ async function postBillingByMrIdPrintInvoice(req, res, next) {
             [normalizedMrId]
         );
 
+        // While a QRIS payment is open, the reprint carries the QR so the patient can scan or photograph it.
+        const qris = await loadOpenQrisForInvoice(normalizedMrId, null, billing, connection);
         const pdfGenerator = require('../../utils/pdf-generator');
         const result = await pdfGenerator.generateInvoice(
             billing,
@@ -1524,7 +1566,8 @@ async function postBillingByMrIdPrintInvoice(req, res, next) {
                 cancellation_reason: billing.cancellation_reason,
                 cancelled_at: billing.cancelled_at,
                 cancelled_by_name: billing.cancelled_by_name,
-                prepay: await forBilling(connection, billing) }
+                prepay: await forBilling(connection, billing),
+                ...(qris ? { qris } : {}) }
         );
 
         // Update printed status and store R2 key
@@ -1594,12 +1637,20 @@ async function getBillingByMrIdAdditional(req, res, next) {
         }
 
         const [rows] = await db.query(
-            `SELECT id
+            `SELECT id, portal_shown_at, patient_cash_chosen_at
              FROM sunday_clinic_additional_billings
              WHERE parent_billing_id = ?
              ORDER BY sequence_number DESC, id DESC`,
             [parentBilling.id]
         );
+        const portalById = new Map(rows.map(row => [Number(row.id), row]));
+        // Each bill's own newest VA/QRIS order (patient choice on the card); a lookup failure only hides it.
+        let visitOrders = null;
+        try {
+            visitOrders = rows.length > 0 ? await loadVisitBillOrders(normalizedMrId) : [];
+        } catch (error) {
+            logger.warn('Failed to load additional bill VA payments', { mrId: normalizedMrId, error: error.message });
+        }
 
         const snapshots = await Promise.all(
             rows.map(row => getAdditionalBillingSnapshot(db, row.id))
@@ -1609,11 +1660,17 @@ async function getBillingByMrIdAdditional(req, res, next) {
         const saldoUsage = await getUsageForAdditionalBillings(db, rows.map(row => row.id));
         const additionalBillings = snapshots
             .filter(Boolean)
-            .map(snapshot => ({
-                ...snapshot.billing,
-                items: snapshot.items,
-                saldo_used_idr: saldoUsage.get(String(snapshot.billing.id))?.used_idr || 0
-            }));
+            .map(snapshot => {
+                const portal = portalById.get(Number(snapshot.billing.id)) || {};
+                return {
+                    ...snapshot.billing,
+                    items: snapshot.items,
+                    saldo_used_idr: saldoUsage.get(String(snapshot.billing.id))?.used_idr || 0,
+                    portal_shown_at: portal.portal_shown_at || null,
+                    patient_cash_chosen_at: portal.patient_cash_chosen_at || null,
+                    va_payment: visitOrders ? billVaPaymentView(visitOrders, Number(snapshot.billing.id), snapshot.billing) : null
+                };
+            });
 
         let saldoUsable = 0;
         if (parentBilling.patient_id) {
@@ -2235,6 +2292,7 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdPrintInvoice(req,
         const payload = await withBillingPrintLock(normalizedMrId, async (connection, parentBilling) => {
         if (!parentBilling) throw createAdditionalBillingError('Tagihan utama tidak ditemukan.', 404);
         const { billing, record } = await loadAdditionalBillingDocument(normalizedMrId, additionalBillingId, connection);
+        const qris = await loadOpenQrisForInvoice(normalizedMrId, additionalBillingId, billing, connection);
         const pdfGenerator = require('../../utils/pdf-generator');
         const result = await pdfGenerator.generateInvoice(
             billing,
@@ -2246,7 +2304,8 @@ async function postBillingByMrIdAdditionalByAdditionalBillingIdPrintInvoice(req,
                 status: billing.status,
                 cancellation_reason: billing.cancellation_reason,
                 cancelled_at: billing.cancelled_at,
-                cancelled_by_name: billing.cancelled_by_name
+                cancelled_by_name: billing.cancelled_by_name,
+                ...(qris ? { qris } : {})
             }
         );
 
