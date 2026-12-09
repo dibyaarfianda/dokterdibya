@@ -44,23 +44,37 @@ function orderMethodLabel(label) {
  * its saldo is just the VA credit, so no "Saldo + ..." split there. Otherwise a bill fully covered by
  * saldo is "Saldo", and part saldo is "Saldo Rp50.000 + <rest>".
  */
-function paymentLabel({ status, paymentMethod = null, saldoUsed = 0, totalIdr = null, paidOrderLabel = null, paidByOrder = false }) {
+function paymentLabel({ status, paymentMethod = null, saldoUsed = 0, totalIdr = null, paidOrderLabel = null, paidOrderAmount = null, paidByOrder = false }) {
     if (status !== 'paid') return null;
+    const total = Number(totalIdr) > 0 ? Number(totalIdr) : null;
     const orderLabel = paidByOrder ? orderMethodLabel(paidOrderLabel) : null;
-    if (orderLabel) return orderLabel;
+    if (orderLabel) {
+        // The order paid only part when saldo the patient already had covered the rest.
+        const orderAmount = Number(paidOrderAmount);
+        if (total && orderAmount > 0 && orderAmount < total) {
+            return `Saldo ${rupiah(total - orderAmount)} + ${orderLabel} ${rupiah(orderAmount)}`;
+        }
+        return orderLabel;
+    }
     if (paymentMethod === 'online') return 'Pembayaran online';
     const saldo = Math.max(0, Number(saldoUsed) || 0);
     if (paymentMethod === 'saldo') return 'Saldo';
     if (saldo > 0 && Number(totalIdr) > 0 && saldo >= Number(totalIdr)) return 'Saldo';
     const rest = METHOD_LABELS[paymentMethod] || 'Dibayar di kasir';
-    return saldo > 0 ? `Saldo ${rupiah(saldo)} + ${rest}` : rest;
+    if (saldo <= 0) return rest;
+    return total && saldo < total
+        ? `Saldo ${rupiah(saldo)} + ${rest} ${rupiah(total - saldo)}`
+        : `Saldo ${rupiah(saldo)} + ${rest}`;
 }
 
-/** Order label of the paid VA/QRIS order, only when that order is what paid this bill. */
-function paidOrderFor(paidAt, paidOrder) {
+/** Label and amount of the paid VA/QRIS order, only when that order is what paid this bill. */
+function paidOrderInfo(paidAt, paidOrder) {
     return paidOrder && billPaidByVa(paidAt, paidOrder.paid_at)
-        ? (paidOrder.method_label || null)
-        : null;
+        ? { label: paidOrder.method_label || null, amount: Number(paidOrder.amount_idr) || null }
+        : { label: null, amount: null };
+}
+function paidOrderFor(paidAt, paidOrder) {
+    return paidOrderInfo(paidAt, paidOrder).label;
 }
 
 function createPatientVisitHistory({ db, prepay, ledger, logger }) {
@@ -121,7 +135,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         for (const bill of paidMain) {
             try {
                 const detail = await prepayService().getBillForPatient(patientId, bill.mr_id);
-                orderLabelByMr.set(bill.mr_id, paidOrderFor(bill.paid_at, detail && detail.paid_order));
+                orderLabelByMr.set(bill.mr_id, paidOrderInfo(bill.paid_at, detail && detail.paid_order));
             } catch (error) {
                 if (logger && logger.warn) logger.warn('Visit history: paid order lookup failed', { mrId: bill.mr_id, message: error.message });
             }
@@ -156,8 +170,9 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
                         paymentMethod: main.payment_method || null,
                         saldoUsed: usageById.get(String(main.id)) ? usageById.get(String(main.id)).used_idr : 0,
                         totalIdr: total,
-                        paidOrderLabel: orderLabelByMr.get(main.mr_id) || null,
-                        paidByOrder: Boolean(orderLabelByMr.get(main.mr_id))
+                        paidOrderLabel: (orderLabelByMr.get(main.mr_id) || {}).label || null,
+                        paidOrderAmount: (orderLabelByMr.get(main.mr_id) || {}).amount || null,
+                        paidByOrder: Boolean((orderLabelByMr.get(main.mr_id) || {}).label)
                     }),
                     total_idr: total,
                     amount_due_idr: main.status === 'confirmed' ? amountDue : 0,
@@ -226,7 +241,8 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             saldoUsed = entry ? Math.max(0, Number(entry.used_idr) || 0) : 0;
             amountDue = 0;
         }
-        const paidOrderLabel = row.status === 'paid' ? paidOrderFor(row.paid_at, bill.paid_order) : null;
+        const orderInfo = row.status === 'paid' ? paidOrderInfo(row.paid_at, bill.paid_order) : { label: null, amount: null };
+        const paidOrderLabel = orderInfo.label;
         return {
             status: bill.status,
             status_label: statusLabel(bill.status),
@@ -236,6 +252,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
                 saldoUsed,
                 totalIdr: bill.total_idr,
                 paidOrderLabel,
+                paidOrderAmount: orderInfo.amount,
                 paidByOrder: Boolean(paidOrderLabel)
             }),
             total_idr: bill.total_idr,
@@ -269,7 +286,8 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             additional = [];
             for (const row of rows || []) {
                 const bill = await prepayService().getAdditionalBillForPatient(patientId, mrId, Number(row.id));
-                const orderLabel = bill.status === 'paid' ? paidOrderFor(bill.paid_at, bill.paid_order) : null;
+                const orderInfo = bill.status === 'paid' ? paidOrderInfo(bill.paid_at, bill.paid_order) : { label: null, amount: null };
+                const orderLabel = orderInfo.label;
                 additional.push({
                     ...bill,
                     status_label: statusLabel(bill.status),
@@ -280,6 +298,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
                         saldoUsed: bill.saldo_used_idr,
                         totalIdr: bill.total_idr,
                         paidOrderLabel: orderLabel,
+                        paidOrderAmount: orderInfo.amount,
                         paidByOrder: Boolean(orderLabel)
                     })
                 });

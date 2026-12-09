@@ -45,7 +45,24 @@ describe('paymentLabel', () => {
         expect(paid({ paymentMethod: 'saldo', saldoUsed: 100000 })).toBe('Saldo');
     });
 
-    test('part saldo shows the saldo amount plus the rest', () => {
+    test('part saldo shows both amounts when the total is known', () => {
+        expect(paid({ paymentMethod: 'cash', saldoUsed: 50000, totalIdr: 205000 })).toBe('Saldo Rp50.000 + Tunai Rp155.000');
+        expect(paid({ paymentMethod: null, saldoUsed: 50000, totalIdr: 205000 })).toBe('Saldo Rp50.000 + Dibayar di kasir Rp155.000');
+        expect(paid({ paymentMethod: 'debit', saldoUsed: 100000, totalIdr: 150000 })).toBe('Saldo Rp100.000 + Kartu debit Rp50.000');
+    });
+
+    test('an online order that covered only part shows saldo and the order, both with amounts', () => {
+        expect(paid({ paymentMethod: 'online', saldoUsed: 205000, totalIdr: 205000, paidOrderLabel: 'VA BNI', paidOrderAmount: 155000, paidByOrder: true }))
+            .toBe('Saldo Rp50.000 + Virtual Account BNI Rp155.000');
+        expect(paid({ paymentMethod: 'online', saldoUsed: 205000, totalIdr: 205000, paidOrderLabel: 'QRIS', paidOrderAmount: 205000, paidByOrder: true }))
+            .toBe('QRIS');
+    });
+
+    test('online with no order label falls back to Pembayaran online', () => {
+        expect(paid({ paymentMethod: 'online', totalIdr: 205000 })).toBe('Pembayaran online');
+    });
+
+    test('part saldo without a known total shows only the saldo amount', () => {
         expect(paid({ paymentMethod: 'cash', saldoUsed: 50000 })).toBe('Saldo Rp50.000 + Tunai');
         expect(paid({ paymentMethod: 'debit', saldoUsed: 1250000 })).toBe('Saldo Rp1.250.000 + Kartu debit');
     });
@@ -138,6 +155,6 @@ describe('visit history labels', () => {
         const { service } = build({ usage: { 9: 50000 } });
         const rows = await service.listVisits('P1');
         expect(rows[0].bill.status_label).toBe('Lunas');
-        expect(rows[0].bill.payment_label).toBe('Saldo Rp50.000 + Tunai');
+        expect(rows[0].bill.payment_label).toBe('Saldo Rp50.000 + Tunai Rp155.000');
     });
 });
