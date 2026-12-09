@@ -184,6 +184,13 @@ function createGuidedTour(win) {
             event.stopPropagation();
             if (current) show(current.index + 1);
         });
+        // Page CSS may animate every element (the portal sets transition-duration with !important);
+        // the tour must move instantly, or the scale probe in place() reads a half-moved ring.
+        [layer, ring, bubble].forEach(function (node) {
+            if (!node.style || typeof node.style.setProperty !== 'function') return;
+            node.style.setProperty('transition', 'none', 'important');
+            node.style.setProperty('animation', 'none', 'important');
+        });
         doc.body.appendChild(layer);
         doc.body.appendChild(ring);
         doc.body.appendChild(bubble);

@@ -69,6 +69,10 @@ describe('guided tour modules', () => {
         expect(zIndex).toBeGreaterThan(10060); // portal bill modal 10050, its toast 10060, AdminLTE modals 1050
         expect(source).not.toMatch(/\d\s*vh\b/);
         expect(source).not.toMatch(/https?:\/\//); // no CDN, no external library
+        // Portal pages animate every element with !important; the tour must move instantly.
+        expect(source).toContain("node.style.setProperty('transition', 'none', 'important');");
+        // Staff pages are CSS-zoomed (80%); positions are divided by the measured scale.
+        expect(source).toContain('var scale = fixedScale();');
     });
 });
 
@@ -269,7 +273,7 @@ describe('portal bill modal tours (clinic-bill-modal.js)', () => {
         expect(script).toContain("'bill-choice'");
         expect(script).toMatch(/GuidedTour\.link\(/);
         expect(script).toMatch(/GuidedTour\.start\(/);
-        expect(script).toContain("'/scripts/guided-tour.js?v=20261210saldo1'");
+        expect(script).toContain("'/scripts/guided-tour.js?v=20261210tour2'");
     });
 
     test('one Escape closes only the top-most layer', () => {
@@ -302,7 +306,7 @@ describe('pay page tours (checkup-prepay.js)', () => {
         expect(script).toContain("'bill-qris'");
         expect(script).toMatch(/order\.kind !== 'clinic_bill'/);
         expect(script).toMatch(/GuidedTour\.link\(/);
-        expect(read('public', 'bayar-estimasi.html')).toContain('<script src="/scripts/guided-tour.js?v=20261210saldo1"></script>');
+        expect(read('public', 'bayar-estimasi.html')).toContain('<script src="/scripts/guided-tour.js?v=20261210tour2"></script>');
     });
 });
 
@@ -314,7 +318,7 @@ describe('Riwayat Kunjungan tour', () => {
         expect(html).toContain('data-tour="riwayat-bill"');
         expect(html).toContain(PATIENT_STEPS[7]);
         expect(html).toContain("'riwayat'");
-        expect(html).toContain('<script src="/scripts/guided-tour.js?v=20261210saldo1"></script>');
+        expect(html).toContain('<script src="/scripts/guided-tour.js?v=20261210tour2"></script>');
         expect(html).toContain('id="riwayat-tour-link"');
     });
 

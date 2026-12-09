@@ -372,8 +372,9 @@ function showTindakanModal(tindakanList) {
         // Add click handler to each item container (for better UX)
         container.querySelectorAll('.tindakan-item').forEach(item => {
             item.addEventListener('click', (e) => {
-                // Don't toggle if clicking directly on checkbox
-                if (e.target.type !== 'checkbox') {
+                // The checkbox and its label (the visible box and the name) toggle by themselves;
+                // toggling here too would undo the click.
+                if (!e.target.closest('label, input')) {
                     const checkbox = item.querySelector('.tindakan-checkbox');
                     if (checkbox) {
                         checkbox.checked = !checkbox.checked;
