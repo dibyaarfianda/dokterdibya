@@ -1753,5 +1753,6 @@ User decision: the whole `tindakan` master list (all categories: Administratif, 
 
 - **Changed to Tarif:** prepay package editor; Private Clinic Planning picker + "Pilih Tarif" modal + its toasts; additional bill type (was "Pelayanan"); closing breakdown line; legacy cashier page and its PDF; patient `patient-billing.html` item type; patient cost-estimate copy ("Tarif" instead of "Layanan / pemeriksaan").
 - **Kept as is (they mean a medical procedure or "action"):** the manual billing category option "Tindakan" next to Konsultasi/USG/Lab, "Tindakan Medis yang Direncanakan", DocBoard "Jenis tindakan", "Tindakan ini tidak dapat dibatalkan", patient copy "tagihan akhir mengikuti tindakan yang diberikan".
-- **Not renamed yet:** the Kelola Tindakan menu/page itself, the price-list PDF, code names, API paths and DB tables (`tindakan` stays in code).
-- **Versions:** staff `v531`, patient `20261209tarif1`.
+- **Kelola Tindakan is now "Tarif" (staff v532):** sidebar/mobile menu, page title "Kelola Tarif", form and table labels, quick action, compact-sidebar group "Obat & Tarif", Kelola Akses category/labels (`services` = "Tarif", also in `COORDINATOR_CATEGORIES`), price-list PDF "DAFTAR TARIF" (`Daftar_Tarif_<date>.pdf`).
+- **Not renamed:** code names, element ids, API paths (`/api/tindakan`) and DB tables (`tindakan`); Finance Analysis "Top 10 Tindakan".
+- **Versions:** staff `v532`, patient `20261209tarif1`.
