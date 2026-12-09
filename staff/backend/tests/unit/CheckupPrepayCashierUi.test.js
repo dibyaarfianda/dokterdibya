@@ -16,8 +16,8 @@ describe('cashier billing panel', () => {
         expect(component).toContain('Saldo di muka ');
         expect(component).toContain('Sisa dibayar ');
         expect(component).toContain('Tandai Lunas (sisa ');
-        expect(component).toContain('Dibayar dari saldo ');
-        expect(component).toContain('Dibayar tunai/transfer ');
+        expect(component).toContain("'Dibayar dari saldo'");
+        expect(component).toContain("'Dibayar tunai/transfer'");
         expect(component).toMatch(/prepay\.mode === 'preview'/);
         expect(component).toMatch(/prepay\.mode === 'used'/);
     });
@@ -188,5 +188,33 @@ describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
         expect(toastUses).toBeGreaterThanOrEqual(1);
         expect(component).toMatch(/data\.portal_sent === true/);
         expect(component).toMatch(/result\.portal_sent === true/);
+    });
+});
+
+describe('paid bill line: online payment shown as QRIS/VA, not saldo', () => {
+    const start = component.indexOf('function wibTime(');
+    const end = component.indexOf('// --- end bill portal status ---', start);
+    const { paidSplitParts } = new Function(component.slice(start, end) + '\nreturn { paidSplitParts };')();
+    const qris = { status: 'paid', bill_paid_by_va: true, amount_idr: 30000, method_label: 'QRIS' };
+
+    test('a bill paid fully by QRIS reads "Dibayar online (QRIS)"', () => {
+        expect(paidSplitParts(30000, 0, qris)).toEqual([{ label: 'Dibayar online (QRIS)', amount: 30000 }]);
+    });
+
+    test('saldo the patient already had stays saldo; the VA part is named', () => {
+        const va = { status: 'paid', bill_paid_by_va: true, amount_idr: 150000, method_label: 'VA Maybank (bisa dari bank lain)' };
+        expect(paidSplitParts(200000, 0, va)).toEqual([
+            { label: 'Dibayar online (VA Maybank)', amount: 150000 },
+            { label: 'Dibayar dari saldo', amount: 50000 }
+        ]);
+    });
+
+    test('cashier paths are unchanged', () => {
+        expect(paidSplitParts(50000, 155000, null)).toEqual([
+            { label: 'Dibayar dari saldo', amount: 50000 },
+            { label: 'Dibayar tunai/transfer', amount: 155000 }
+        ]);
+        // VA money that arrived after a cash payment is not the bill's payment.
+        expect(paidSplitParts(50000, 155000, { ...qris, bill_paid_by_va: false })[0].label).toBe('Dibayar dari saldo');
     });
 });

@@ -1073,6 +1073,24 @@ function billPortalStatus(bill, now = new Date()) {
     }
     return { text: 'Belum terlihat di HP pasien. Cetak invoice untuk mengirim tagihan ke pasien.', tone: 'muted', qr: null };
 }
+
+/**
+ * How a paid bill was paid, for the line under the items: [{ label, amount }].
+ * An online payment (VA/QRIS) that made the bill lunas goes through saldo in the ledger, but staff see
+ * it as what it was: "Dibayar online (QRIS)". Only saldo the patient already had stays "Dibayar dari saldo".
+ */
+function paidSplitParts(deduct, remaining, va) {
+    const used = Math.max(0, Math.round(Number(deduct) || 0));
+    const rest = Math.max(0, Math.round(Number(remaining) || 0));
+    const online = va && va.status === 'paid' && va.bill_paid_by_va === true
+        ? Math.min(used, Math.max(0, Math.round(Number(va.amount_idr) || 0)))
+        : 0;
+    const parts = [];
+    if (online > 0) parts.push({ label: `Dibayar online (${billPaymentMethodName(va)})`, amount: online });
+    if (used - online > 0) parts.push({ label: 'Dibayar dari saldo', amount: used - online });
+    if (rest > 0 || online === 0) parts.push({ label: 'Dibayar tunai/transfer', amount: rest });
+    return parts;
+}
 // --- end bill portal status ---
 
 const PORTAL_SENT_TOAST = 'Invoice dicetak. Tagihan sudah dikirim ke HP pasien.';
@@ -2089,7 +2107,8 @@ export default {
                </div>`
             : prepayUsed
                 ? `<div class="alert alert-light border py-2 px-3 mb-2 sc-billing-prepay">
-                       <i class="fas fa-wallet mr-1"></i>Dibayar dari saldo ${formatRupiahLocal(prepayInfo.deduct)} · Dibayar tunai/transfer ${formatRupiahLocal(prepayInfo.remaining)}
+                       <i class="fas fa-wallet mr-1"></i>${paidSplitParts(prepayInfo.deduct, prepayInfo.remaining, billing.va_payment)
+                           .map(part => `${escapeHtml(part.label)} ${formatRupiahLocal(part.amount)}`).join(' · ')}
                    </div>`
                 : '';
         // VA from the patient portal (Bayar tagihan): newest order of this visit; every value is escaped.
