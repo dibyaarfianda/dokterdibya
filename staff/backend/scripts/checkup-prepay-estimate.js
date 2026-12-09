@@ -36,9 +36,9 @@ async function main() {
     if (command === 'list-tindakan') {
         const [rows] = await db.query(
             `SELECT id, code, name, category, price FROM tindakan
-              WHERE is_active = 1 AND (category IN (?, ?) OR id = ?)
+              WHERE is_active = 1 AND (category IN (?) OR id = ?)
               ORDER BY category, name`,
-            [...ALLOWED_SERVICE_CATEGORIES, ADMIN_TINDAKAN_ID]
+            [[...ALLOWED_SERVICE_CATEGORIES], ADMIN_TINDAKAN_ID]
         );
         rows.forEach(row => {
             const note = Number(row.id) === ADMIN_TINDAKAN_ID ? '  (admin, otomatis)' : '';

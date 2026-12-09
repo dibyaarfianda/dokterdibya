@@ -16,7 +16,7 @@ const { MIN_AMOUNT_IDR } = require('../utils/duitku-payment');
 const { CONSULTATION_CATEGORY_CODES } = require('../constants/consultationCategories');
 
 const SETTINGS_KEY = 'checkup_prepay_estimate_v1';
-const ALLOWED_SERVICE_CATEGORIES = Object.freeze(['LAYANAN', 'TINDAKAN MEDIS']);
+const ALLOWED_SERVICE_CATEGORIES = Object.freeze(['LAYANAN', 'TINDAKAN MEDIS', 'LABORATORIUM']);
 const MAX_ITEMS_PER_CATEGORY = 20;
 const MAX_QUANTITY = 10;
 const PUBLIC_CACHE_MS = 60 * 1000;
@@ -286,9 +286,9 @@ function createCheckupEstimateService({ db, repository = require('./PrepayPackag
     async function loadCatalog() {
         const [tindakanRows] = await db.query(
             `SELECT id, code, name, category, price FROM tindakan
-              WHERE is_active = 1 AND category IN (?, ?) AND id <> ?
+              WHERE is_active = 1 AND category IN (?) AND id <> ?
               ORDER BY category, name`,
-            [...ALLOWED_SERVICE_CATEGORIES, ADMIN_TINDAKAN_ID]
+            [[...ALLOWED_SERVICE_CATEGORIES], ADMIN_TINDAKAN_ID]
         );
         const [obatRows] = await db.query(
             'SELECT id, code, name, unit, price FROM obat WHERE is_active = 1 AND price IS NOT NULL ORDER BY name'

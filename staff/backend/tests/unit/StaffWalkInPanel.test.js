@@ -90,10 +90,11 @@ describe('staff panel walk-in booking (Klinik Privat page)', () => {
         expect(script).toContain('style="max-height: 640px !important;"');
     });
 
-    test('staff version is bumped to v529 everywhere', () => {
-        expect(html).not.toContain('v528');
-        expect(html).toContain("window.STAFF_CACHE_VERSION = 'v529'");
-        expect(read('staff', 'public', 'sw.js')).toContain("const STAFF_PWA_VERSION = 'v529'");
+    test('staff version is at least v529 and the same everywhere', () => {
+        const version = Number((html.match(/window\.STAFF_CACHE_VERSION = 'v(\d+)'/) || [])[1]);
+        expect(version).toBeGreaterThanOrEqual(529);
+        expect(html).not.toContain(`v${version - 1}`);
+        expect(read('staff', 'public', 'sw.js')).toContain(`const STAFF_PWA_VERSION = 'v${version}'`);
     });
 
     test('Kelola Appointment is null-safe for a walk-in row', () => {

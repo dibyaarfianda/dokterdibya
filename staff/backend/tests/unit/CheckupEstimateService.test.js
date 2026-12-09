@@ -113,12 +113,20 @@ describe('pricePackage', () => {
 
     test.each([
         ['a missing tindakan', { tindakan: [ADMIN] }, /Tindakan 9: tidak ada atau nonaktif/],
-        ['a tindakan of the wrong category', { tindakan: [ADMIN, { ...USG4D, category: 'LABORATORIUM' }] }, /kategori LABORATORIUM tidak diizinkan/],
+        ['a tindakan of the wrong category', { tindakan: [ADMIN, { ...USG4D, category: 'VAKSINASI' }] }, /kategori VAKSINASI tidak diizinkan/],
         ['a missing admin fee', { tindakan: [USG4D] }, /Biaya admin \(tindakan 1\) belum tersedia atau nonaktif/]
     ])('%s', (_name, rows, pattern) => {
         const priced = pricePackage(pkg([T(9)]), maps(rows));
         expect(priced.ready).toBe(false);
         expect(priced.issues.join('\n')).toMatch(pattern);
+    });
+
+    test('a LAYANAN, TINDAKAN MEDIS or LABORATORIUM tindakan is allowed', () => {
+        ['LAYANAN', 'TINDAKAN MEDIS', 'LABORATORIUM'].forEach(category => {
+            const priced = pricePackage(pkg([T(9)]), maps({ tindakan: [ADMIN, { ...USG4D, category }] }));
+            expect(priced.ready).toBe(true);
+            expect(priced.issues).toEqual([]);
+        });
     });
 
     test('rounds up and refuses a total below the minimum', () => {
@@ -287,6 +295,8 @@ describe('createCheckupEstimateService', () => {
             })
         };
         const catalog = await createCheckupEstimateService({ db, repository: {} }).loadCatalog();
+        const tindakanCall = db.query.mock.calls.find(([sql]) => /FROM tindakan/.test(sql));
+        expect(tindakanCall[1][0]).toEqual(['LAYANAN', 'TINDAKAN MEDIS', 'LABORATORIUM']);
         expect(catalog.tindakan).toEqual([{ id: 9, code: 'U4D', name: 'USG 4 Dimensi', category: 'LAYANAN', price: 250000 }]);
         expect(catalog.obat).toEqual([{ id: 7, code: 'OBT7', name: 'Kalsium', unit: 'tablet', price: 1500 }]);
     });

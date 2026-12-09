@@ -6,7 +6,7 @@
  *   (recorded after staff hand the money over; billing.reset, like billing returns).
  * - Pencairan: patients' withdrawal requests; staff mark them transferred or reject them
  *   (list billing.view, actions billing.reset).
- * - Paket: create, edit and switch off the prepay packages (tindakan + obat, week range for
+ * - Paket: create, edit and switch off the prepay packages (layanan, tindakan, lab + obat, week range for
  *   Kehamilan); doctor/superadmin only.
  *
  * API: /api/staff-prepay (routes/staff-prepay.js). Sandbox rows are labelled "Uji (sandbox)".
@@ -341,6 +341,32 @@ function rangesOverlap(minA, maxA, minB, maxB) {
     return Number(minA) <= Number(maxB) && Number(minB) <= Number(maxA);
 }
 
+// Tindakan items are picked per kind; every kind is stored as item_type 'tindakan' (the kind is only
+// the tindakan master's category, used to split the pickers).
+const TINDAKAN_KINDS = {
+    layanan: { label: 'Layanan', category: 'LAYANAN' },
+    tindakan: { label: 'Tindakan', category: 'TINDAKAN MEDIS' },
+    lab: { label: 'Lab', category: 'LABORATORIUM' }
+};
+
+function itemKind(item) {
+    if (item.item_type === 'obat') return 'obat';
+    if (TINDAKAN_KINDS[item.kind]) return item.kind;
+    const row = catalogRow('tindakan', item.ref_id);
+    const found = row && Object.keys(TINDAKAN_KINDS).find(kind => TINDAKAN_KINDS[kind].category === row.category);
+    return found || 'tindakan';
+}
+
+function kindList(kind) {
+    if (kind === 'obat') return packageState.catalog?.obat || [];
+    const category = (TINDAKAN_KINDS[kind] || TINDAKAN_KINDS.tindakan).category;
+    return (packageState.catalog?.tindakan || []).filter(entry => entry.category === category);
+}
+
+function kindLabel(kind) {
+    return kind === 'obat' ? 'Obat' : (TINDAKAN_KINDS[kind] || TINDAKAN_KINDS.tindakan).label;
+}
+
 function catalogRow(type, refId) {
     const list = type === 'obat' ? packageState.catalog?.obat : packageState.catalog?.tindakan;
     return (list || []).find(entry => Number(entry.id) === Number(refId)) || null;
@@ -360,7 +386,7 @@ function packageTotal() {
 }
 
 function itemOptions(item) {
-    const list = (item.item_type === 'obat' ? packageState.catalog?.obat : packageState.catalog?.tindakan) || [];
+    const list = kindList(itemKind(item));
     const known = list.some(entry => Number(entry.id) === Number(item.ref_id));
     const unit = entry => (item.item_type === 'obat' && entry.unit ? ` /${entry.unit}` : '');
     const options = list.map(entry => `<option value="${Number(entry.id)}" ${Number(entry.id) === Number(item.ref_id) ? 'selected' : ''}>${escapeHtml(entry.name)}${escapeHtml(unit(entry))} — ${entry.price === null ? 'tanpa harga' : rupiah(entry.price)}</option>`);
@@ -371,10 +397,10 @@ function itemOptions(item) {
 
 function itemRowsHtml() {
     const items = packageState.editing?.items || [];
-    if (!items.length) return '<div class="text-muted small mb-2">Belum ada item. Tambahkan tindakan atau obat.</div>';
+    if (!items.length) return '<div class="text-muted small mb-2">Belum ada item. Tambahkan layanan, tindakan, lab atau obat.</div>';
     return items.map((item, index) => `<div class="prepay-item-row">
-        <span class="prepay-item-kind">${item.item_type === 'obat' ? 'Obat' : 'Tindakan'}</span>
-        <select class="form-control form-control-sm" data-index="${index}" data-field="ref_id" aria-label="Pilih ${item.item_type === 'obat' ? 'obat' : 'tindakan'}">${itemOptions(item)}</select>
+        <span class="prepay-item-kind">${kindLabel(itemKind(item))}</span>
+        <select class="form-control form-control-sm" data-index="${index}" data-field="ref_id" aria-label="Pilih ${kindLabel(itemKind(item)).toLowerCase()}">${itemOptions(item)}</select>
         <input type="number" min="1" max="${item.item_type === 'obat' ? 200 : 10}" step="1" class="form-control form-control-sm" value="${Number(item.quantity) || 1}" data-index="${index}" data-field="quantity" aria-label="Jumlah">
         <span class="prepay-item-subtotal text-muted" data-subtotal-index="${index}">${rupiah(itemSubtotal(item))}</span>
         <button type="button" class="btn btn-sm btn-outline-danger" title="Hapus" data-index="${index}"
@@ -444,8 +470,10 @@ function renderPackageEditor() {
         <div class="prepay-item-admin"><span>${escapeHtml(admin ? admin.name : 'Biaya admin')} <small class="text-muted">(otomatis, tidak bisa diubah)</small></span><span>${admin && admin.price !== null ? rupiah(admin.price) : '-'}</span></div>
         <div id="prepay-pkg-items">${itemRowsHtml()}</div>
         <div class="mb-2">
-            <button type="button" class="btn btn-sm btn-outline-primary" onclick="window.prepayAddPackageItem('tindakan')">+ Tambah tindakan</button>
-            <button type="button" class="btn btn-sm btn-outline-primary ml-1" onclick="window.prepayAddPackageItem('obat')">+ Tambah obat</button>
+            <button type="button" class="btn btn-sm btn-outline-primary mb-1" onclick="window.prepayAddPackageItem('layanan')">+ Tambah layanan</button>
+            <button type="button" class="btn btn-sm btn-outline-primary ml-1 mb-1" onclick="window.prepayAddPackageItem('tindakan')">+ Tambah tindakan</button>
+            <button type="button" class="btn btn-sm btn-outline-primary ml-1 mb-1" onclick="window.prepayAddPackageItem('lab')">+ Tambah lab</button>
+            <button type="button" class="btn btn-sm btn-outline-primary ml-1 mb-1" onclick="window.prepayAddPackageItem('obat')">+ Tambah obat</button>
         </div>
         <div id="prepay-pkg-total" class="prepay-package-total"></div>
         ${issues.length ? `<ul class="prepay-package-issues">${issues.map(issue => `<li>${escapeHtml(issue)}</li>`).join('')}</ul>` : ''}
@@ -556,15 +584,15 @@ export function prepayClosePackageEditor() {
 export function prepayAddPackageItem(type) {
     const editing = packageState.editing;
     if (!editing || !packageState.catalog) return;
-    const itemType = type === 'obat' ? 'obat' : 'tindakan';
-    const list = itemType === 'obat' ? packageState.catalog.obat : packageState.catalog.tindakan;
+    const kind = type === 'obat' || TINDAKAN_KINDS[type] ? type : 'tindakan';
+    const itemType = kind === 'obat' ? 'obat' : 'tindakan';
     const taken = new Set(editing.items.filter(item => item.item_type === itemType).map(item => Number(item.ref_id)));
-    const first = (list || []).find(entry => !taken.has(Number(entry.id)));
+    const first = kindList(kind).find(entry => !taken.has(Number(entry.id)));
     if (!first) {
-        flash(itemType === 'obat' ? 'Tidak ada obat lain yang bisa ditambahkan.' : 'Tidak ada tindakan lain yang bisa ditambahkan.', 'warning');
+        flash(`Tidak ada ${kindLabel(kind).toLowerCase()} lain yang bisa ditambahkan.`, 'warning');
         return;
     }
-    editing.items.push({ item_type: itemType, ref_id: Number(first.id), quantity: 1 });
+    editing.items.push({ item_type: itemType, kind, ref_id: Number(first.id), quantity: 1 });
     byId('prepay-pkg-items').innerHTML = itemRowsHtml();
     updatePackageTotals();
 }
@@ -599,7 +627,7 @@ export async function prepaySavePackage() {
         }
     }
     if (!payload.name) return flash('Nama paket wajib diisi.', 'danger');
-    if (!payload.items.length) return flash('Tambahkan minimal satu tindakan atau obat.', 'danger');
+    if (!payload.items.length) return flash('Tambahkan minimal satu layanan, tindakan, lab atau obat.', 'danger');
     if (!window.confirm('Simpan paket? Perubahan langsung tampil di sisiwanita.id.')) return;
     const button = byId('prepay-pkg-save');
     if (button) button.disabled = true;
