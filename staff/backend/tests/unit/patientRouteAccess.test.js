@@ -48,6 +48,8 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/checkup-prepay/bill/DRD1700/additional/5/cash'],
         ['GET', '/api/patient/visits'],
         ['GET', '/api/patient/visits/DRD1700/bill'],
+        ['GET', '/api/patient/visits/DRD1700/invoice'],
+        ['GET', '/api/patient/visits/DRD1700/additional/5/invoice'],
         ['POST', '/api/patient/checkup-prepay/refund-requests'],
         ['POST', '/api/patient/checkup-prepay/refund-requests/12/cancel'],
         ['GET', '/api/patient/pregnancy-report/status'],
@@ -134,6 +136,9 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/visits'],
         ['GET', '/api/patient/visits/DRD1700'],
         ['DELETE', '/api/patient/visits/DRD1700/bill'],
+        ['POST', '/api/patient/visits/DRD1700/invoice'],
+        ['GET', '/api/patient/visits/DRD1700/additional/abc/invoice'],
+        ['GET', '/api/patient/visits/DRD1700/additional/5'],
         ['GET', '/api/patient/checkup-prepay/topup-other'],
         ['POST', '/api/patient/checkup-prepay/topup-other'],
         ['POST', '/api/patient/checkup-prepay/topup-fees'],
@@ -205,7 +210,7 @@ describe('patient route access policy', () => {
         const routes = [...source.matchAll(/router\.(get|post|put|patch|delete)\('([^']+)'/g)];
         expect(routes.length).toBeGreaterThan(0);
         for (const [, method, route] of routes) {
-            const url = '/api/patient/visits' + (route === '/' ? '' : route.replace(':mrId', 'DRD1700'));
+            const url = '/api/patient/visits' + (route === '/' ? '' : route.replace(':mrId', 'DRD1700').replace(':id', '5'));
             expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
         }
     });

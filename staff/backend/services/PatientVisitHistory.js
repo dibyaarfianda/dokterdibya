@@ -47,6 +47,9 @@ function orderMethodLabel(label) {
 function paymentLabel({ status, paymentMethod = null, saldoUsed = 0, totalIdr = null, paidOrderLabel = null, paidOrderAmount = null, paidByOrder = false }) {
     if (status !== 'paid') return null;
     const total = Number(totalIdr) > 0 ? Number(totalIdr) : null;
+    // Whole rupiah of the bill: the cashier spends floor(total) from saldo and takes any cents in cash,
+    // so cents never become a "+ Tunai Rp1" rest.
+    const wholeTotal = total ? Math.floor(total) : null;
     const orderLabel = paidByOrder ? orderMethodLabel(paidOrderLabel) : null;
     if (orderLabel) {
         // The order paid only part when saldo the patient already had covered the rest.
@@ -59,11 +62,11 @@ function paymentLabel({ status, paymentMethod = null, saldoUsed = 0, totalIdr = 
     if (paymentMethod === 'online') return 'Pembayaran online';
     const saldo = Math.max(0, Number(saldoUsed) || 0);
     if (paymentMethod === 'saldo') return 'Saldo';
-    if (saldo > 0 && Number(totalIdr) > 0 && saldo >= Number(totalIdr)) return 'Saldo';
+    if (saldo > 0 && wholeTotal !== null && saldo >= wholeTotal) return 'Saldo';
     const rest = METHOD_LABELS[paymentMethod] || 'Dibayar di kasir';
     if (saldo <= 0) return rest;
-    return total && saldo < total
-        ? `Saldo ${rupiah(saldo)} + ${rest} ${rupiah(total - saldo)}`
+    return wholeTotal !== null
+        ? `Saldo ${rupiah(saldo)} + ${rest} ${rupiah(wholeTotal - saldo)}`
         : `Saldo ${rupiah(saldo)} + ${rest}`;
 }
 
@@ -73,13 +76,44 @@ function paidOrderInfo(paidAt, paidOrder) {
         ? { label: paidOrder.method_label || null, amount: Number(paidOrder.amount_idr) || null }
         : { label: null, amount: null };
 }
-function paidOrderFor(paidAt, paidOrder) {
-    return paidOrderInfo(paidAt, paidOrder).label;
+const NO_ORDER = { label: null, amount: null };
+
+/** paymentLabel for one bill; orderInfo is paidOrderInfo(...) or null when no order paid it. */
+function billPaymentLabel({ status, paymentMethod, saldoUsed, totalIdr, orderInfo }) {
+    const info = orderInfo || NO_ORDER;
+    return paymentLabel({
+        status,
+        paymentMethod: paymentMethod || null,
+        saldoUsed,
+        totalIdr,
+        paidOrderLabel: info.label || null,
+        paidOrderAmount: info.amount || null,
+        paidByOrder: Boolean(info.label)
+    });
 }
 
-function createPatientVisitHistory({ db, prepay, ledger, logger }) {
+// Patient invoice PDFs already uploaded, keyed by `${kind}:${billId}:${status}:${updated_at}`, so a repeat
+// view reuses the file instead of leaving a new R2 object each time. Bounded: the oldest entry goes first.
+const INVOICE_CACHE_LIMIT = 500;
+const ADDITIONAL_INVOICE_TITLE = 'Invoice Tagihan Tambahan';
+
+function parseItemData(value) {
+    if (value && typeof value === 'object') return value;
+    if (typeof value !== 'string' || !value) return {};
+    try {
+        return JSON.parse(value) || {};
+    } catch (error) {
+        return {};
+    }
+}
+
+function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r2Storage, forBilling }) {
     const prepayService = () => (typeof prepay === 'function' ? prepay() : prepay);
     const ledgerApi = () => ledger || require('./PatientCreditLedger');
+    const pdfApi = () => pdfGenerator || require('../utils/pdf-generator');
+    const r2Api = () => r2Storage || require('./r2Storage');
+    const coverageFor = (executor, billing) => (forBilling || require('./CheckupPrepayCoverage').forBilling)(executor, billing);
+    const invoiceCache = new Map();
 
     async function listVisits(patientId) {
         const [visits] = await db.query(
@@ -131,12 +165,15 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         const usageById = paidMain.length
             ? await ledgerApi().getUsageForBillings(db, paidMain.map(bill => bill.id))
             : new Map();
-        const orderLabelByMr = new Map();
+        const orderInfoByMr = new Map();
+        const orderLookupFailed = new Set();
         for (const bill of paidMain) {
             try {
                 const detail = await prepayService().getBillForPatient(patientId, bill.mr_id);
-                orderLabelByMr.set(bill.mr_id, paidOrderInfo(bill.paid_at, detail && detail.paid_order));
+                orderInfoByMr.set(bill.mr_id, paidOrderInfo(bill.paid_at, detail && detail.paid_order));
             } catch (error) {
+                // Without the order we cannot tell how it was paid: show no label rather than a wrong one.
+                orderLookupFailed.add(bill.mr_id);
                 if (logger && logger.warn) logger.warn('Visit history: paid order lookup failed', { mrId: bill.mr_id, message: error.message });
             }
         }
@@ -165,14 +202,12 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
                 row.bill = {
                     status: main.status,
                     status_label: statusLabel(main.status),
-                    payment_label: paymentLabel({
+                    payment_label: orderLookupFailed.has(main.mr_id) ? null : billPaymentLabel({
                         status: main.status,
-                        paymentMethod: main.payment_method || null,
+                        paymentMethod: main.payment_method,
                         saldoUsed: usageById.get(String(main.id)) ? usageById.get(String(main.id)).used_idr : 0,
-                        totalIdr: total,
-                        paidOrderLabel: (orderLabelByMr.get(main.mr_id) || {}).label || null,
-                        paidOrderAmount: (orderLabelByMr.get(main.mr_id) || {}).amount || null,
-                        paidByOrder: Boolean((orderLabelByMr.get(main.mr_id) || {}).label)
+                        totalIdr: main.total,
+                        orderInfo: orderInfoByMr.get(main.mr_id)
                     }),
                     total_idr: total,
                     amount_due_idr: main.status === 'confirmed' ? amountDue : 0,
@@ -241,19 +276,17 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             saldoUsed = entry ? Math.max(0, Number(entry.used_idr) || 0) : 0;
             amountDue = 0;
         }
-        const orderInfo = row.status === 'paid' ? paidOrderInfo(row.paid_at, bill.paid_order) : { label: null, amount: null };
+        const orderInfo = row.status === 'paid' ? paidOrderInfo(row.paid_at, bill.paid_order) : NO_ORDER;
         const paidOrderLabel = orderInfo.label;
         return {
             status: bill.status,
             status_label: statusLabel(bill.status),
-            payment_label: paymentLabel({
+            payment_label: billPaymentLabel({
                 status: bill.status,
-                paymentMethod: row.payment_method || null,
+                paymentMethod: row.payment_method,
                 saldoUsed,
-                totalIdr: bill.total_idr,
-                paidOrderLabel,
-                paidOrderAmount: orderInfo.amount,
-                paidByOrder: Boolean(paidOrderLabel)
+                totalIdr: row.total,
+                orderInfo
             }),
             total_idr: bill.total_idr,
             items,
@@ -278,7 +311,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         let additional = [];
         if (main && main.status !== 'draft') {
             const [rows] = await db.query(
-                `SELECT id FROM sunday_clinic_additional_billings
+                `SELECT id, total FROM sunday_clinic_additional_billings
                   WHERE mr_id = ? AND patient_id = ? AND status IN (?) AND ${PORTAL_VISIBLE_SQL}
                   ORDER BY id`,
                 [mrId, patientId, VISIBLE_BILL_STATUSES]
@@ -286,20 +319,17 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
             additional = [];
             for (const row of rows || []) {
                 const bill = await prepayService().getAdditionalBillForPatient(patientId, mrId, Number(row.id));
-                const orderInfo = bill.status === 'paid' ? paidOrderInfo(bill.paid_at, bill.paid_order) : { label: null, amount: null };
-                const orderLabel = orderInfo.label;
+                const orderInfo = bill.status === 'paid' ? paidOrderInfo(bill.paid_at, bill.paid_order) : NO_ORDER;
                 additional.push({
                     ...bill,
                     status_label: statusLabel(bill.status),
-                    payment_method_label: orderLabel,
-                    payment_label: paymentLabel({
+                    payment_method_label: orderInfo.label,
+                    payment_label: billPaymentLabel({
                         status: bill.status,
-                        paymentMethod: bill.payment_method || null,
+                        paymentMethod: bill.payment_method,
                         saldoUsed: bill.saldo_used_idr,
-                        totalIdr: bill.total_idr,
-                        paidOrderLabel: orderLabel,
-                        paidOrderAmount: orderInfo.amount,
-                        paidByOrder: Boolean(orderLabel)
+                        totalIdr: row.total != null ? row.total : bill.total_idr,
+                        orderInfo
                     })
                 });
             }
@@ -307,7 +337,114 @@ function createPatientVisitHistory({ db, prepay, ledger, logger }) {
         return { mr_id: mrId, main, additional };
     }
 
-    return { listVisits, getVisitBill };
+    const billNotFound = () => new PremiumError('BILL_NOT_FOUND', 'Tagihan tidak ditemukan', 404);
+
+    /**
+     * Read-only copy of what the staff invoice print feeds pdfGenerator.generateInvoice (main bill: items +
+     * saldo coverage; additional bill: title + reference). Never writes invoice_url, printed_at or
+     * portal_shown_at, and never adds a QR code. Only bills the patient can see (rule 2) have an invoice.
+     */
+    async function loadMainInvoice(patientId, mrId) {
+        const [rows] = await db.query(
+            `SELECT id, mr_id, patient_id, total, status, portal_shown_at, updated_at,
+                    cancellation_reason, cancelled_at, cancelled_by, cancelled_by_name
+               FROM sunday_clinic_billings
+              WHERE mr_id = ? AND patient_id = ?
+              ORDER BY created_at DESC LIMIT 1`,
+            [mrId, patientId]
+        );
+        const billing = rows && rows[0];
+        if (!billing || !VISIBLE_BILL_STATUSES.includes(billing.status) || !isPortalShown(billing)) throw billNotFound();
+        const [items] = await db.query(
+            `SELECT id, billing_id, item_type, item_code, item_name, quantity, price, total, item_data
+               FROM sunday_clinic_billing_items WHERE billing_id = ? ORDER BY id`,
+            [billing.id]
+        );
+        billing.items = (items || []).map(item => ({ ...item, item_data: parseItemData(item.item_data) }));
+        return {
+            kind: 'main',
+            billing,
+            recordData: {
+                mrId,
+                status: billing.status,
+                cancellation_reason: billing.cancellation_reason,
+                cancelled_at: billing.cancelled_at,
+                cancelled_by_name: billing.cancelled_by_name,
+                prepay: await coverageFor(db, billing)
+            }
+        };
+    }
+
+    async function loadAdditionalInvoice(patientId, mrId, additionalId) {
+        const [rows] = await db.query(
+            `SELECT ab.*
+               FROM sunday_clinic_additional_billings ab
+               JOIN sunday_clinic_billings parent ON parent.id = ab.parent_billing_id
+              WHERE ab.id = ? AND ab.mr_id = ? AND ab.patient_id = ? AND parent.status = 'paid'`,
+            [additionalId, mrId, patientId]
+        );
+        const billing = rows && rows[0];
+        if (!billing || !VISIBLE_BILL_STATUSES.includes(billing.status) || !isPortalShown(billing)) throw billNotFound();
+        const [items] = await db.query(
+            `SELECT * FROM sunday_clinic_additional_billing_items
+              WHERE additional_billing_id = ?
+              ORDER BY id ASC`,
+            [additionalId]
+        );
+        billing.items = (items || []).map(item => ({ ...item, item_data: parseItemData(item.item_data) }));
+        return {
+            kind: 'additional',
+            billing,
+            recordData: {
+                mrId,
+                invoiceReference: billing.reference_number,
+                invoiceTitle: ADDITIONAL_INVOICE_TITLE,
+                status: billing.status,
+                cancellation_reason: billing.cancellation_reason,
+                cancelled_at: billing.cancelled_at,
+                cancelled_by_name: billing.cancelled_by_name
+            }
+        };
+    }
+
+    function rememberInvoice(key, value) {
+        invoiceCache.delete(key);
+        invoiceCache.set(key, value);
+        while (invoiceCache.size > INVOICE_CACHE_LIMIT) {
+            invoiceCache.delete(invoiceCache.keys().next().value);
+        }
+    }
+
+    async function getVisitInvoice(patientId, mrId, additionalId = null) {
+        const visit = await findOwnVisit(patientId, mrId);
+        if ((visit.visit_location || DEFAULT_VISIT_LOCATION) !== DEFAULT_VISIT_LOCATION) throw billNotFound();
+
+        const doc = additionalId == null
+            ? await loadMainInvoice(patientId, mrId)
+            : await loadAdditionalInvoice(patientId, mrId, Number(additionalId));
+        const { billing } = doc;
+        const key = `${doc.kind}:${billing.id}:${billing.status}:${billing.updated_at}`;
+
+        let file = invoiceCache.get(key);
+        if (!file) {
+            const [patients] = await db.query(
+                'SELECT full_name, birth_date, phone FROM patients WHERE id = ? LIMIT 1',
+                [patientId]
+            );
+            const patient = (patients && patients[0]) || {};
+            const result = await pdfApi().generateInvoice(
+                billing,
+                { fullName: patient.full_name, birthDate: patient.birth_date, phone: patient.phone },
+                doc.recordData
+            );
+            file = { r2Key: result.r2Key, filename: result.filename };
+            rememberInvoice(key, file);
+        }
+        const downloadUrl = await r2Api().getSignedDownloadUrl(file.r2Key, 3600);
+        return { downloadUrl, filename: file.filename };
+    }
+
+    return { listVisits, getVisitBill, getVisitInvoice };
 }
 
 let defaultService = null;

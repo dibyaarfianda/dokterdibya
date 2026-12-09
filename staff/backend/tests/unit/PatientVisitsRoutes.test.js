@@ -322,3 +322,181 @@ describe('PatientVisitHistory: bills are shown only after the first invoice prin
         }
     });
 });
+
+describe('patient invoice routes', () => {
+    test.each([
+        '/api/patient/visits/DRD1700/invoice',
+        '/api/patient/visits/DRD1700/additional/5/invoice'
+    ])('GET %s requires a patient session', async url => {
+        expect((await request(buildApp({})).get(url)).status).toBe(401);
+    });
+
+    test('main invoice: session patient only, JSON with downloadUrl, never cached', async () => {
+        const service = { getVisitInvoice: jest.fn().mockResolvedValue({ downloadUrl: 'https://r2/signed', filename: 'DRD1700inv.pdf' }) };
+        const res = await request(buildApp(service)).get('/api/patient/visits/DRD1700/invoice?patient_id=P9999').set('x-test-patient', 'P0001');
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, downloadUrl: 'https://r2/signed', filename: 'DRD1700inv.pdf' });
+        expect(service.getVisitInvoice).toHaveBeenCalledWith('P0001', 'DRD1700', null);
+        expect(res.headers['cache-control']).toMatch(/no-store/);
+        expect(res.headers.pragma).toBe('no-cache');
+    });
+
+    test('additional invoice passes the numeric id', async () => {
+        const service = { getVisitInvoice: jest.fn().mockResolvedValue({ downloadUrl: 'u', filename: 'f.pdf' }) };
+        const res = await request(buildApp(service)).get('/api/patient/visits/DRD1700/additional/5/invoice').set('x-test-patient', 'P0001');
+        expect(res.status).toBe(200);
+        expect(service.getVisitInvoice).toHaveBeenCalledWith('P0001', 'DRD1700', 5);
+    });
+
+    test('a non-numeric additional id is a 404 without calling the service', async () => {
+        const service = { getVisitInvoice: jest.fn() };
+        const res = await request(buildApp(service)).get('/api/patient/visits/DRD1700/additional/abc/invoice').set('x-test-patient', 'P0001');
+        expect(res.status).toBe(404);
+        expect(service.getVisitInvoice).not.toHaveBeenCalled();
+    });
+
+    test("another patient's bill is a 404", async () => {
+        const service = { getVisitInvoice: jest.fn().mockRejectedValue(new PremiumError('VISIT_NOT_FOUND', 'Kunjungan tidak ditemukan', 404)) };
+        const res = await request(buildApp(service)).get('/api/patient/visits/DRD0001/invoice').set('x-test-patient', 'P0002');
+        expect(res.status).toBe(404);
+        expect(res.body).toMatchObject({ success: false, code: 'VISIT_NOT_FOUND' });
+    });
+});
+
+describe('PatientVisitHistory.getVisitInvoice', () => {
+    const SHOWN = new Date('2026-12-10T09:00:00');
+    function build({ record = { mr_id: 'DRD1700', visit_location: 'klinik_private' }, billing, additional = null } = {}) {
+        const state = { billing, additional };
+        const db = {
+            query: jest.fn(async sql => {
+                const query = String(sql).replace(/\s+/g, ' ');
+                if (/^\s*(UPDATE|INSERT|DELETE)/i.test(query)) throw new Error(`write not allowed: ${query}`);
+                if (query.includes('FROM sunday_clinic_records')) return [record ? [record] : []];
+                if (query.includes('FROM sunday_clinic_additional_billing_items')) return [[{ id: 1, item_name: 'Obat', quantity: 1, price: 20000, total: 20000, item_data: '{"a":1}' }]];
+                if (query.includes('FROM sunday_clinic_additional_billings')) return [state.additional ? [state.additional] : []];
+                if (query.includes('FROM sunday_clinic_billing_items')) return [[{ id: 1, item_name: 'USG', quantity: 1, price: 100000, total: 100000, item_data: '{"x":1}' }]];
+                if (query.includes('FROM sunday_clinic_billings')) return [state.billing ? [state.billing] : []];
+                if (query.includes('FROM patients')) return [[{ full_name: 'Test Pasien', birth_date: '1990-01-01', phone: '08' }]];
+                throw new Error(`unexpected sql ${query}`);
+            })
+        };
+        const pdfGenerator = { generateInvoice: jest.fn(async (bill, patient, rec) => ({ r2Key: `invoices/10122026/${rec.invoiceReference || rec.mrId}inv-${bill.updated_at}.pdf`, filename: `${rec.invoiceReference || rec.mrId}inv.pdf` })) };
+        const r2Storage = { getSignedDownloadUrl: jest.fn(async (key, ttl) => `https://signed/${key}?ttl=${ttl}`) };
+        const forBilling = jest.fn(async () => ({ mode: 'preview', deduct: 30000 }));
+        const service = createPatientVisitHistory({ db, prepay: {}, ledger: {}, logger, pdfGenerator, r2Storage, forBilling });
+        return { db, state, pdfGenerator, r2Storage, forBilling, service };
+    }
+    const mainBill = extra => ({ id: 7, mr_id: 'DRD1700', patient_id: 'P0001', total: 100000, status: 'confirmed', portal_shown_at: SHOWN, updated_at: 'u1', ...extra });
+
+    test('own shown bill: generated once from current data, repeat views reuse the file; nothing is written', async () => {
+        const { db, service, pdfGenerator, r2Storage, forBilling } = build({ billing: mainBill() });
+        const first = await service.getVisitInvoice('P0001', 'DRD1700');
+        const second = await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(first).toEqual({ downloadUrl: 'https://signed/invoices/10122026/DRD1700inv-u1.pdf?ttl=3600', filename: 'DRD1700inv.pdf' });
+        expect(second).toEqual(first);
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(1);
+        const [bill, patient, rec] = pdfGenerator.generateInvoice.mock.calls[0];
+        expect(bill).toMatchObject({ id: 7, status: 'confirmed', items: [expect.objectContaining({ item_name: 'USG', item_data: { x: 1 } })] });
+        expect(patient).toEqual({ fullName: 'Test Pasien', birthDate: '1990-01-01', phone: '08' });
+        expect(rec).toMatchObject({ mrId: 'DRD1700', status: 'confirmed', prepay: { mode: 'preview', deduct: 30000 } });
+        expect(rec.invoiceTitle).toBeUndefined();
+        expect(Object.keys(rec)).not.toEqual(expect.arrayContaining(['qris']));
+        expect(forBilling).toHaveBeenCalledWith(db, expect.objectContaining({ id: 7 }));
+        expect(r2Storage.getSignedDownloadUrl).toHaveBeenCalledTimes(2);
+        expect(db.query.mock.calls.some(call => /^\s*(UPDATE|INSERT|DELETE)\b/i.test(call[0]))).toBe(false);
+        // Every bill lookup is scoped to the session patient.
+        const billQuery = db.query.mock.calls.find(call => /FROM sunday_clinic_billings/.test(call[0]));
+        expect(billQuery[1]).toEqual(['DRD1700', 'P0001']);
+    });
+
+    test('a changed bill (status or updated_at) builds a new PDF', async () => {
+        const { state, service, pdfGenerator } = build({ billing: mainBill() });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        state.billing = mainBill({ status: 'paid', updated_at: 'u2' });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(2);
+        expect(pdfGenerator.generateInvoice.mock.calls[1][2]).toMatchObject({ status: 'paid' });
+    });
+
+    test("another patient's visit is VISIT_NOT_FOUND", async () => {
+        const { service, pdfGenerator } = build({ record: null, billing: mainBill() });
+        await expect(service.getVisitInvoice('P0002', 'DRD1700')).rejects.toMatchObject({ code: 'VISIT_NOT_FOUND', status: 404 });
+        expect(pdfGenerator.generateInvoice).not.toHaveBeenCalled();
+    });
+
+    test('draft, confirmed-but-unprinted and missing bills are BILL_NOT_FOUND', async () => {
+        for (const billing of [mainBill({ status: 'draft' }), mainBill({ portal_shown_at: null }), mainBill({ status: 'cancelled', portal_shown_at: null }), null]) {
+            const { service, pdfGenerator } = build({ billing });
+            await expect(service.getVisitInvoice('P0001', 'DRD1700')).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+            expect(pdfGenerator.generateInvoice).not.toHaveBeenCalled();
+        }
+    });
+
+    test('a visit at another location has no invoice', async () => {
+        const { service } = build({ record: { mr_id: 'DRD1700', visit_location: 'rsia_melinda' }, billing: mainBill() });
+        await expect(service.getVisitInvoice('P0001', 'DRD1700')).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+    });
+
+    test('a shown cancelled bill and a paid bill without the marker are allowed', async () => {
+        const cancelled = build({ billing: mainBill({ status: 'cancelled', cancellation_reason: 'salah input', cancelled_by_name: 'Kasir' }) });
+        await cancelled.service.getVisitInvoice('P0001', 'DRD1700');
+        expect(cancelled.pdfGenerator.generateInvoice.mock.calls[0][2]).toMatchObject({ status: 'cancelled', cancellation_reason: 'salah input', cancelled_by_name: 'Kasir' });
+
+        const paid = build({ billing: mainBill({ status: 'paid', portal_shown_at: null }) });
+        await expect(paid.service.getVisitInvoice('P0001', 'DRD1700')).resolves.toMatchObject({ filename: 'DRD1700inv.pdf' });
+    });
+
+    test('additional bill: title and reference like the staff print, no prepay, scoped to the patient', async () => {
+        const { db, service, pdfGenerator, forBilling } = build({
+            billing: mainBill({ status: 'paid' }),
+            additional: { id: 5, mr_id: 'DRD1700', patient_id: 'P0001', reference_number: 'DRD1700-T1', status: 'confirmed', portal_shown_at: SHOWN, updated_at: 'a1', total: 20000 }
+        });
+        const result = await service.getVisitInvoice('P0001', 'DRD1700', 5);
+        expect(result.filename).toBe('DRD1700-T1inv.pdf');
+        const [bill, , rec] = pdfGenerator.generateInvoice.mock.calls[0];
+        expect(bill.items).toEqual([expect.objectContaining({ item_name: 'Obat', item_data: { a: 1 } })]);
+        expect(rec).toMatchObject({ mrId: 'DRD1700', invoiceReference: 'DRD1700-T1', invoiceTitle: 'Invoice Tagihan Tambahan', status: 'confirmed' });
+        expect(rec.prepay).toBeUndefined();
+        expect(forBilling).not.toHaveBeenCalled();
+        const query = db.query.mock.calls.find(call => /FROM sunday_clinic_additional_billings/.test(call[0]));
+        expect(query[1]).toEqual([5, 'DRD1700', 'P0001']);
+    });
+
+    test('additional bill not yet printed (or draft, or missing) is BILL_NOT_FOUND', async () => {
+        for (const additional of [
+            { id: 5, reference_number: 'R', status: 'confirmed', portal_shown_at: null, updated_at: 'a1' },
+            { id: 5, reference_number: 'R', status: 'draft', portal_shown_at: SHOWN, updated_at: 'a1' },
+            null
+        ]) {
+            const { service, pdfGenerator } = build({ billing: mainBill({ status: 'paid' }), additional });
+            await expect(service.getVisitInvoice('P0001', 'DRD1700', 5)).rejects.toMatchObject({ code: 'BILL_NOT_FOUND', status: 404 });
+            expect(pdfGenerator.generateInvoice).not.toHaveBeenCalled();
+        }
+    });
+
+    test('main and additional with the same id and status do not share a cache entry', async () => {
+        const { service, pdfGenerator } = build({
+            billing: mainBill({ id: 5, updated_at: 'same' }),
+            additional: { id: 5, reference_number: 'R', status: 'confirmed', portal_shown_at: SHOWN, updated_at: 'same' }
+        });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        await service.getVisitInvoice('P0001', 'DRD1700', 5);
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(2);
+    });
+
+    test('the cache is bounded: the oldest entry is dropped beyond 500', async () => {
+        const { state, service, pdfGenerator } = build({ billing: mainBill({ updated_at: 'v0' }) });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        for (let i = 1; i <= 500; i += 1) {
+            state.billing = mainBill({ updated_at: `v${i}` });
+            await service.getVisitInvoice('P0001', 'DRD1700');
+        }
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(501);
+        // v500 is still cached, v0 was dropped.
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(501);
+        state.billing = mainBill({ updated_at: 'v0' });
+        await service.getVisitInvoice('P0001', 'DRD1700');
+        expect(pdfGenerator.generateInvoice).toHaveBeenCalledTimes(502);
+    });
+});

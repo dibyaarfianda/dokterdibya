@@ -87,7 +87,7 @@ describe('visit history labels', () => {
                 const query = String(sql).replace(/\s+/g, ' ');
                 if (query.includes('FROM sunday_clinic_records') && query.includes('mr_id = ?')) return [[{ mr_id: 'DRD1', visit_location: 'klinik_private' }]];
                 if (query.includes('FROM sunday_clinic_records')) return [[{ mr_id: 'DRD1', mr_category: 'obstetri', visit_location: 'klinik_private', status: 'finalized', visit_date: new Date(), finalized_at: null }]];
-                if (query.includes('FROM sunday_clinic_additional_billings') && query.includes('SELECT id')) return [additional.map(a => ({ id: a.additional_billing_id }))];
+                if (query.includes('FROM sunday_clinic_additional_billings') && query.includes('SELECT id')) return [additional.map(a => ({ id: a.additional_billing_id, total: a.raw_total }))];
                 if (query.includes('FROM sunday_clinic_additional_billings')) return [additional.map(a => ({ mr_id: 'DRD1', status: a.status, portal_shown_at: new Date() }))];
                 if (query.includes('FROM sunday_clinic_billing_items')) return [[]];
                 if (query.includes('FROM sunday_clinic_billings') && query.includes('portal_shown_at') && query.includes('IN (?)')) return [[main]];
@@ -156,5 +156,39 @@ describe('visit history labels', () => {
         const rows = await service.listVisits('P1');
         expect(rows[0].bill.status_label).toBe('Lunas');
         expect(rows[0].bill.payment_label).toBe('Saldo Rp50.000 + Tunai Rp155.000');
+    });
+
+    test('list: when the paid order lookup fails the bill has no payment label instead of a guessed one', async () => {
+        const { service, prepay } = build({ main: { ...MAIN, payment_method: 'online' } });
+        prepay.getBillForPatient.mockRejectedValue(new Error('db down'));
+        const rows = await service.listVisits('P1');
+        expect(rows[0].bill.status_label).toBe('Lunas');
+        expect(rows[0].bill.payment_label).toBeNull();
+    });
+
+    test('cents below Rp1 never show as "+ Tunai Rp1" (list, detail and additional bills)', async () => {
+        // Bill 100.000,40: the cashier spent floor(total) = 100.000 from saldo and took the cents in cash.
+        const main = { ...MAIN, total: '100000.40' };
+        const { service, prepay } = build({
+            main,
+            usage: { 9: 100000 },
+            additional: [{ additional_billing_id: 4, raw_total: '50000.40', status: 'paid', payment_method: 'cash', total_idr: 50001, saldo_used_idr: 50000, paid_at: new Date(), paid_order: null }]
+        });
+        prepay.getBillForPatient.mockResolvedValue({
+            status: 'paid', total_idr: 100001, saldo_used_idr: 0, amount_due_idr: 0, paid_at: main.paid_at, va_allowed: false, paid_order: null
+        });
+        const rows = await service.listVisits('P1');
+        expect(rows[0].bill.payment_label).toBe('Saldo');
+        const detail = await service.getVisitBill('P1', 'DRD1');
+        expect(detail.main.payment_label).toBe('Saldo');
+        expect(detail.additional[0].payment_label).toBe('Saldo');
+    });
+});
+
+describe('paymentLabel rounding of the rest amount', () => {
+    test('the rest is floor(total) - saldo; nothing left means Saldo', () => {
+        expect(paymentLabel({ status: 'paid', paymentMethod: 'cash', saldoUsed: 100000, totalIdr: 100000.4 })).toBe('Saldo');
+        expect(paymentLabel({ status: 'paid', paymentMethod: null, saldoUsed: 100000, totalIdr: 100000.99 })).toBe('Saldo');
+        expect(paymentLabel({ status: 'paid', paymentMethod: 'cash', saldoUsed: 50000, totalIdr: 205000.4 })).toBe('Saldo Rp50.000 + Tunai Rp155.000');
     });
 });
