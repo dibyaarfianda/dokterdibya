@@ -80,22 +80,38 @@ Allowed only when the bill is visible and `confirmed` with an amount due > 0. Se
 
 Bill views (`getBillForPatient`, `getAdditionalBillForPatient`, staff billing view) gain `cash_chosen_at`.
 
-### 4. Copy (plain language)
+### 4. Patient flow: pop up → bill modal → Bayar → payment choice (Boss decision 10 Dec 2026)
 
-Patient pay page, method list: the online methods as today, plus a card **"Bayar tunai di kasir"** (icon money).
+1. **Pop up** (sent at the first invoice print): title "Tagihan Klinik Privat". Tapping it opens the **bill modal** (not a page jump).
+2. **Bill modal** = the invoice in the portal: visit date, invoice number/MR, every item (name, qty, price, line total), total, "Dipotong dari saldo", **"Yang perlu dibayar"**, status. Same numbers as the printed invoice (same source: bill items + saldo preview). Buttons: **Bayar** (only when an amount is due and the bill is not paid) and **Lihat Invoice (PDF)**.
+3. **Tap Bayar** → the modal shows **"Pilih cara bayar"** with three choices: **Virtual Account**, **QRIS**, **Tunai**.
+   - **Virtual Account** → bank list (enabled VA banks), then the existing pay page (`/bayar-estimasi.html?tagihan=…`, with the chosen method) shows the VA number and steps, as today.
+   - **QRIS** → the existing pay page shows the QR code (60 min), as today.
+   - **Tunai** → records the cash choice and the modal shows the cash message (below). No page jump.
+   - When online payment is not allowed for this bill, VA and QRIS are shown disabled with the reason in one line; Tunai is always available.
+4. The same bill modal opens from Riwayat Kunjungan (tap a bill) and from the notification list, so the patient has one way to see a bill.
 
-After choosing cash:
-> **Silakan bayar di kasir.**
-> Sebutkan nama Anda ke kasir. Jumlah yang dibayar: **Rp…**
+Builder's call: the modal is a module under `public/scripts/` loaded by the portal pages that show notification pop ups and by Riwayat Kunjungan (mind the `patient-menu-shell.js` byte budget: load the module, do not inline it). The step where VA/QRIS hands off to the pay page may instead create the order inside the modal if that is simpler; the patient must not have to choose the method twice.
 
-If an online payment for this bill is still open:
-> Anda sudah membuat pembayaran **{VA BNI / QRIS}** untuk tagihan ini. Kalau membayar tunai, **jangan bayar {VA BNI / QRIS} itu**, supaya tidak terbayar dua kali.
+### 4a. Copy (plain language, agreed 10 Dec 2026)
 
-Bill not yet shown: "Tagihan sedang disiapkan. Silakan tunggu di ruang tunggu." Notification text unchanged except it now arrives at print.
+Portal:
+- Pop up, online allowed: "Tagihan Anda Rp155.000 sudah siap. Bayar dari HP dengan virtual account atau QRIS, atau bayar tunai di kasir."
+- Pop up, online not allowed: "Tagihan Anda Rp155.000 sudah siap. Silakan bayar di kasir." Additional bill: same, starting "Tagihan tambahan Anda Rp50.000 …".
+- Choice labels: "Virtual Account (transfer bank)", "QRIS (scan dari aplikasi bank atau e-wallet)", "Bayar tunai di kasir".
+- After Tunai: **"Silakan bayar di kasir."** "Sebutkan nama Anda ke kasir. Jumlah yang dibayar: Rp155.000." Button "Bayar online saja" returns to the choice.
+- Online payment still open: "Anda sudah membuat pembayaran VA BNI untuk tagihan ini. Kalau membayar tunai, jangan bayar VA BNI itu, supaya tidak terbayar dua kali."
+- Not yet printed: "Tagihan sedang disiapkan. Silakan tunggu dipanggil kasir."
+- Paid: "Tagihan sudah lunas. Terima kasih."
+- Statuses: Lunas / Belum dibayar / Dibatalkan. Methods: Tunai, Kartu debit, Transfer bank, Saldo, Virtual Account {bank}, QRIS; split shown as "Saldo Rp50.000 + Tunai Rp155.000".
 
-Cashier (Klinik Privat bill card, main and additional):
-- `Pasien memilih bayar tunai (10.42)`
-- `Pasien sudah membuat pembayaran VA BNI, belum dibayar. Tanyakan dulu sebelum menerima tunai.` (existing VA status block for main bills; add the same for additional bills)
+Staff panel (Klinik Privat bill card, main and additional):
+- Confirmed, not printed: "Belum terlihat di HP pasien. Cetak invoice untuk mengirim tagihan ke pasien."
+- After the first print: "Invoice dicetak. Tagihan sudah dikirim ke HP pasien."
+- "Pasien memilih bayar tunai (10.42)"
+- "Pasien sedang membayar online (VA BNI), belum masuk. Tanyakan dulu sebelum menerima tunai."
+- "Lunas otomatis, dibayar online (QRIS) 10.47"
+- Existing toast "Pembayaran online diterima…" unchanged.
 
 ### 5. Transaction history (Riwayat Kunjungan)
 
