@@ -6,6 +6,7 @@
     <script src="/scripts/socket-credentials.js?v=20260924realtime2"></script>
     <script src="/scripts/patient-session.js?v=20260924realtime2"></script>
     <script src="/scripts/clinic-bill-modal.js?v=20261210qris1"></script>
+    <script src="/scripts/guided-tour.js?v=20261210qris1"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Riwayat Kunjungan - SISIwanita</title>
@@ -455,6 +456,7 @@
                 <i class="fa fa-spinner fa-spin"></i> Memuat riwayat...
             </div>
         </div>
+        <div id="riwayat-tour-link"></div>
     </main>
 
     <!-- Bottom Navigation -->
@@ -543,6 +545,7 @@
         function renderContent() {
             const container = document.getElementById('content-container');
             let html = '';
+            tourCardMarked = false;
 
             // Filter and prepare data
             const upcomingBookings = allData.bookings.filter(b =>
@@ -593,6 +596,27 @@
             }
 
             container.innerHTML = html;
+            attachRiwayatTour();
+        }
+
+        // Guided tour (spec section 7, patient step 7): once, on the first visit card with a bill and Lihat Invoice.
+        const RIWAYAT_TOUR = {
+            id: 'riwayat',
+            steps: [{ selector: '#content-container [data-tour="riwayat-bill"]', text: 'Di sini Anda melihat status, cara bayar, dan invoice setiap kunjungan.' }]
+        };
+        let tourCardMarked = false;
+
+        function attachRiwayatTour() {
+            const holder = document.getElementById('riwayat-tour-link');
+            if (!window.GuidedTour || !holder) return;
+            holder.innerHTML = '';
+            if (!document.querySelector(RIWAYAT_TOUR.steps[0].selector)) return;
+            window.GuidedTour.link(holder, RIWAYAT_TOUR.id, RIWAYAT_TOUR.steps);
+            setTimeout(() => {
+                // Never under the bill modal or the bill sheet (opened from ?tagihan= / ?mr=).
+                const modalOpen = window.ClinicBillModal && window.ClinicBillModal.isOpen();
+                if (!modalOpen && !sheetOpenFor) window.GuidedTour.start(RIWAYAT_TOUR.id, RIWAYAT_TOUR.steps);
+            }, 400);
         }
 
         function renderEmptyState(message) {
@@ -708,9 +732,12 @@
             const clinic = isClinicVisit(visit);
             const bill = clinic ? visit.bill : null;
             const mrAttr = escapeHtml(visit.mr_id);
+            const hasInvoice = Boolean(bill && (bill.status === 'paid' || bill.status === 'confirmed'));
+            const tourAttr = hasInvoice && !tourCardMarked ? ' data-tour="riwayat-bill"' : '';
+            if (tourAttr) tourCardMarked = true;
 
             return `
-                <div class="visit-card${clinic ? ' tappable' : ''}" style="border-left: 3px solid ${locationColor};"${clinic ? ` data-open-bill="${mrAttr}"` : ''}>
+                <div class="visit-card${clinic ? ' tappable' : ''}" style="border-left: 3px solid ${locationColor};"${clinic ? ` data-open-bill="${mrAttr}"` : ''}${tourAttr}>
                     <div class="visit-header">
                         ${locationBadge}
                         <span class="visit-type ${categoryClass}">${category}</span>

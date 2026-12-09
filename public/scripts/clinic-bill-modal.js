@@ -45,6 +45,25 @@
         invoiceError: 'Invoice belum dapat dibuka. Silakan coba lagi.'
     };
 
+    // Guided tour (spec section 7, patient steps 1-4): one tour per screen, shown once, replayable.
+    var TOUR_URL = '/scripts/guided-tour.js?v=20261210qris1';
+    var TOURS = {
+        details: {
+            id: 'bill-modal',
+            steps: [
+                { selector: '#clinic-bill-modal [data-tour="bill-items"]', text: 'Ini rincian tagihan Anda, sama dengan invoice dari kasir.' },
+                { selector: '#clinic-bill-modal [data-tour="bill-due"]', text: 'Yang perlu dibayar: jumlah setelah dipotong saldo.' },
+                { selector: '#clinic-bill-modal [data-tour="bill-pay"]', text: 'Ketuk Bayar untuk memilih cara bayar.' }
+            ]
+        },
+        choice: {
+            id: 'bill-choice',
+            steps: [
+                { selector: '#clinic-bill-modal [data-tour="bill-choices"]', text: 'Pilih satu: Virtual Account, QRIS, atau tunai di kasir.' }
+            ]
+        }
+    };
+
     var state = {
         mrId: '',
         additionalId: '',
@@ -303,7 +322,7 @@
                 '<td class="num">' + escapeHtml(rupiah(itemPrice(item))) + '</td>' +
                 '<td class="num">' + escapeHtml(rupiah(item.total_idr)) + '</td></tr>';
         }).join('');
-        return '<table class="cbm-items"><thead><tr><th>Rincian</th><th class="num">Jml</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead>' +
+        return '<table class="cbm-items" data-tour="bill-items"><thead><tr><th>Rincian</th><th class="num">Jml</th><th class="num">Harga</th><th class="num">Jumlah</th></tr></thead>' +
             '<tbody>' + rows + '</tbody></table>';
     }
 
@@ -328,7 +347,7 @@
             html += '<div class="cbm-line"><span>Dipotong dari saldo</span><span>' + escapeHtml(rupiah(bill.saldo_used_idr)) + '</span></div>';
         }
         if (bill.status === 'confirmed') {
-            html += '<div class="cbm-line grand cbm-due"><span>Yang perlu dibayar</span><span>' + escapeHtml(rupiah(bill.amount_due_idr)) + '</span></div>';
+            html += '<div class="cbm-line grand cbm-due" data-tour="bill-due"><span>Yang perlu dibayar</span><span>' + escapeHtml(rupiah(bill.amount_due_idr)) + '</span></div>';
         }
         if (bill.status_label) {
             html += '<div class="cbm-line"><span>Status</span><span>' + escapeHtml(bill.status_label) + '</span></div>';
@@ -346,7 +365,7 @@
             }
         }
         if (canPay(bill)) {
-            html += '<button type="button" class="cbm-btn primary" data-cbm="pay">Bayar</button>';
+            html += '<button type="button" class="cbm-btn primary" data-cbm="pay" data-tour="bill-pay">Bayar</button>';
         }
         if (bill.status === 'confirmed' || bill.status === 'paid') {
             html += '<button type="button" class="cbm-btn" data-cbm="invoice"' + (state.busy ? ' disabled' : '') + '>' + escapeHtml(COPY.invoice) + '</button>';
@@ -378,7 +397,7 @@
         var bill = state.bill;
         var html = noticeHtml() + '<h3 class="cbm-heading">' + escapeHtml(COPY.choose) + '</h3>' +
             '<div class="cbm-line grand"><span>Yang perlu dibayar</span><span>' + escapeHtml(rupiah(bill.amount_due_idr)) + '</span></div>' +
-            '<div class="cbm-choices">';
+            '<div class="cbm-choices" data-tour="bill-choices">';
         if (bill.open_order) {
             html += choiceButton('continue', bill.open_order.method_type === 'qris' ? 'fa-qrcode' : 'fa-building-columns',
                 'Lanjutkan pembayaran ' + (bill.open_order.method_label || ''), false, '');
@@ -435,6 +454,51 @@
             body = renderDetails();
         }
         root.querySelector('#cbm-body').innerHTML = body;
+        attachTour();
+    }
+
+    // ---------------------------------------------------------------- Guided tour
+
+    var tourLoading = null;
+
+    function loadTour() {
+        if (window.GuidedTour) return Promise.resolve(window.GuidedTour);
+        if (!tourLoading) {
+            tourLoading = new Promise(function (resolve, reject) {
+                var script = document.createElement('script');
+                script.src = TOUR_URL;
+                script.onload = function () { if (window.GuidedTour) resolve(window.GuidedTour); else reject(new Error('missing')); };
+                script.onerror = reject;
+                document.head.appendChild(script);
+            }).catch(function () {
+                tourLoading = null;
+                return null;
+            });
+        }
+        return tourLoading;
+    }
+
+    function tourForScreen() {
+        if (state.screen === 'choice') return TOURS.choice;
+        if (state.screen === 'details' && state.bill && state.bill.status !== 'draft') return TOURS.details;
+        return null;
+    }
+
+    // "Lihat panduan" below the buttons; the tour starts by itself once, when the patient can pay.
+    function attachTour() {
+        var tour = tourForScreen();
+        if (!tour) return;
+        var screen = state.screen;
+        var opened = state.token;
+        loadTour().then(function (GuidedTour) {
+            var body = document.getElementById('cbm-body');
+            if (!GuidedTour || !body || opened !== state.token || screen !== state.screen || !isOpen()) return;
+            GuidedTour.link(body, tour.id, tour.steps);
+            if (!canPay(state.bill)) return;
+            window.setTimeout(function () {
+                if (opened === state.token && screen === state.screen && isOpen()) GuidedTour.start(tour.id, tour.steps);
+            }, 250);
+        });
     }
 
     function show(screen) {
@@ -536,8 +600,13 @@
         }
     }
 
+    // Capture phase: one Escape closes only the top-most layer (an open guided tour handles its own Escape
+    // first; the Riwayat Kunjungan sheet under this modal must stay open).
     function onKeydown(event) {
-        if (event.key === 'Escape' && isOpen()) close();
+        if (event.key !== 'Escape' || !isOpen()) return;
+        if (window.GuidedTour && window.GuidedTour.isOpen()) return;
+        event.stopPropagation();
+        close();
     }
 
     function isOpen() {
@@ -577,6 +646,7 @@
         var root = document.getElementById('clinic-bill-modal');
         if (!root || !root.classList.contains('open')) return;
         state.token += 1;
+        if (window.GuidedTour && window.GuidedTour.isOpen()) window.GuidedTour.close();
         root.classList.remove('open');
         root.setAttribute('aria-hidden', 'true');
         document.body.style.overflow = '';
@@ -599,12 +669,13 @@
         }));
     }
 
-    document.addEventListener('keydown', onKeydown);
+    document.addEventListener('keydown', onKeydown, true);
 
     window.ClinicBillModal = Object.freeze({
         open: open,
         openFromQuery: openFromQuery,
         openInvoice: openInvoice,
-        close: close
+        close: close,
+        isOpen: isOpen
     });
 })();

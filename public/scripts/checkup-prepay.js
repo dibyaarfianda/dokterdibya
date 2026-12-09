@@ -698,7 +698,7 @@
         var interbank = order.method_interbank;
         if (interbank) {
             // ATM Bersama: any bank pays by interbank transfer to the VA at the target bank.
-            return '<ol class="pm-steps"><li>Buka aplikasi mobile banking atau ATM bank Anda.</li>' +
+            return '<ol class="pm-steps" data-tour="bill-va"><li>Buka aplikasi mobile banking atau ATM bank Anda.</li>' +
                 '<li>Pilih transfer antarbank (ke bank lain), bank tujuan ' + escapeHtml(interbank.bank) + ' (kode ' + escapeHtml(interbank.code) + ').</li>' +
                 '<li>Pilih layanan transfer <strong>Realtime Online</strong>. Jangan pilih BI-FAST: nomor virtual account tidak dapat menerima transfer BI-FAST.</li>' +
                 '<li>Masukkan nomor di atas sebagai rekening tujuan. Di menu ATM Bersama, ketik ' + escapeHtml(interbank.code) + ' lalu nomor tersebut.</li>' +
@@ -706,12 +706,12 @@
         }
         if (order.payment_method === 'va_maybank') {
             // Verified 2026-12-10: a Maybank VA accepts a BCA interbank transfer via Realtime Online (not BI-FAST).
-            return '<ol class="pm-steps"><li>Nasabah Maybank: buka aplikasi Maybank, pilih transfer ke virtual account, lalu masukkan nomor di atas.</li>' +
+            return '<ol class="pm-steps" data-tour="bill-va"><li>Nasabah Maybank: buka aplikasi Maybank, pilih transfer ke virtual account, lalu masukkan nomor di atas.</li>' +
                 '<li>Dari bank lain: pilih transfer antarbank (ke bank lain), bank tujuan Maybank, lalu masukkan nomor di atas sebagai rekening tujuan.</li>' +
                 '<li>Pilih layanan transfer <strong>Realtime Online</strong>. Jangan pilih BI-FAST: nomor virtual account tidak dapat menerima transfer BI-FAST.</li>' +
                 '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + ', lalu konfirmasi. Bank Anda dapat mengenakan biaya transfer antarbank.</li></ol>';
         }
-        return '<ol class="pm-steps"><li>Buka aplikasi mobile banking atau ATM ' + escapeHtml(order.method_label.replace('VA ', '')) + '.</li>' +
+        return '<ol class="pm-steps" data-tour="bill-va"><li>Buka aplikasi mobile banking atau ATM ' + escapeHtml(order.method_label.replace('VA ', '')) + '.</li>' +
             '<li>Pilih transfer ke virtual account, lalu masukkan nomor di atas.</li>' +
             '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + ', lalu konfirmasi.</li></ol>';
     }
@@ -721,8 +721,8 @@
         var target;
         var isQris = order.method_type === 'qris';
         if (isQris) {
-            target = '<div class="pm-qr" id="pm-qr-holder"><p class="pm-note">Menyiapkan kode QR...</p></div>' +
-                (order.qr_string ? '<button type="button" class="pm-btn secondary" data-action="download-qris">Unduh QRIS</button>' +
+            target = '<div class="pm-qr" id="pm-qr-holder" data-tour="bill-qris"><p class="pm-note">Menyiapkan kode QR...</p></div>' +
+                (order.qr_string ? '<button type="button" class="pm-btn secondary" data-action="download-qris" data-tour="bill-qris">Unduh QRIS</button>' +
                     '<p class="pm-note">Unduh, lalu buka aplikasi bank atau e-wallet Anda dan pilih QRIS dari galeri.</p>' : '');
         } else {
             var vaTitle = order.method_interbank
@@ -731,7 +731,7 @@
             target = '<div class="pm-va"><span class="pm-label">' + escapeHtml(vaTitle) + '</span>' +
                 (order.va_number
                     ? '<strong id="pm-va-number">' + escapeHtml(order.va_number) + '</strong>' +
-                        '<button type="button" class="pm-btn secondary small" data-action="copy">Salin nomor</button>'
+                        '<button type="button" class="pm-btn secondary small" data-tour="bill-va" data-action="copy">Salin nomor</button>'
                     : '<p class="pm-note" id="pm-va-number" role="status">Nomor VA belum tersedia. Muat ulang halaman.</p>') +
                 '</div>';
         }
@@ -751,6 +751,30 @@
             '</div></section>';
         if (order.method_type === 'qris') drawQr(order);
         updateCountdown();
+        attachBillTour(order);
+    }
+
+    // Guided tour (spec section 7, patient steps 5 and 6) on a Klinik Privat bill payment only:
+    // shown once per screen, replayable from "Lihat panduan" at the bottom of the panel.
+    var BILL_TOURS = {
+        va: {
+            id: 'bill-va',
+            steps: [{ selector: '#prepay-app [data-tour="bill-va"]', text: 'Ketuk Salin nomor, lalu bayar dari m-banking. Dari bank lain pilih Realtime Online, bukan BI-FAST.' }]
+        },
+        qris: {
+            id: 'bill-qris',
+            steps: [{ selector: '#prepay-app [data-tour="bill-qris"]', text: 'Scan kode ini, atau ketuk Unduh QRIS lalu pilih QRIS dari galeri di aplikasi bank Anda.' }]
+        }
+    };
+
+    function attachBillTour(order) {
+        if (!window.GuidedTour || order.kind !== 'clinic_bill') return;
+        var tour = order.method_type === 'qris' ? BILL_TOURS.qris : BILL_TOURS.va;
+        var panel = root.querySelector('.pm-panel');
+        if (panel) window.GuidedTour.link(panel, tour.id, tour.steps);
+        window.setTimeout(function () {
+            if (state.view === 'payment' && state.order === order) window.GuidedTour.start(tour.id, tour.steps);
+        }, 400);
     }
 
     function renderPaid() {

@@ -1077,18 +1077,52 @@ function billPortalStatus(bill, now = new Date()) {
 
 const PORTAL_SENT_TOAST = 'Invoice dicetak. Tagihan sudah dikirim ke HP pasien.';
 
+// data-tour marks are read only inside the main card's .sc-billing-main-status (never the additional bill rows).
 function renderBillPortalStatus(bill) {
     const portal = billPortalStatus(bill);
     if (!portal.text) return '';
     const toneClass = portal.tone === 'warning' ? 'text-warning' : portal.tone === 'info' ? 'text-info' : 'text-muted';
+    const notChosen = portal.text.startsWith('Pasien belum memilih cara bayar');
+    const statusTour = ` data-tour="staff-bill-status${notChosen ? ' staff-bill-not-chosen' : ''}"`;
+    const qrTour = ' data-tour="staff-bill-qris"';
     const qrHtml = portal.qr
-        ? `<div class="sc-billing-qris text-center my-2">
+        ? `<div class="sc-billing-qris text-center my-2"${qrTour}>
                <img data-qris-string="${escapeHtml(portal.qr.qrString)}" width="160" height="160" alt="Kode QRIS" style="width:160px;height:160px;background:#fff;padding:4px;border:1px solid #dee2e6;">
                <div class="small font-weight-bold">Rp${escapeHtml(portal.qr.amountIdr.toLocaleString('id-ID', { maximumFractionDigits: 0 }))} · Berlaku sampai ${escapeHtml(portal.qr.expiresTime)}</div>
                <div class="small text-muted">Scan dengan aplikasi bank atau e-wallet</div>
            </div>`
         : '';
-    return `<div class="small ${toneClass} mb-2 sc-billing-portal-status">${escapeHtml(portal.text)}</div>${qrHtml}`;
+    return `<div class="small ${toneClass} mb-2 sc-billing-portal-status"${statusTour}>${escapeHtml(portal.text)}</div>${qrHtml}`;
+}
+
+// Guided tour (spec section 7, staff steps 1-6) on the main bill card. The tour module loads on demand;
+// it starts by itself once per browser and replays from "Lihat panduan" under the buttons.
+const STAFF_BILL_TOUR_ID = 'staff-bill';
+const STAFF_BILL_TOUR_STEPS = [
+    { selector: '.sc-billing-section [data-tour="staff-bill-confirm"]', text: 'Konfirmasi tagihan setelah dicek.' },
+    { selector: '.sc-billing-section [data-tour="staff-bill-print"]', text: 'Cetak invoice: cetakan pertama mengirim tagihan ke HP pasien.' },
+    { selector: '.sc-billing-main-status [data-tour~="staff-bill-not-chosen"]', text: 'Minta pasien membuka portal dan memilih cara bayar.' },
+    { selector: '.sc-billing-main-status [data-tour~="staff-bill-status"]', text: 'Di sini terlihat pilihan pasien: tunai, atau sedang membayar online.' },
+    { selector: '.sc-billing-main-status [data-tour="staff-bill-qris"]', text: 'Kalau pasien memilih QRIS, QR tampil di sini. Cetak ulang invoice bila pasien ingin memfoto QR.' },
+    { selector: '.sc-billing-section [data-tour="staff-bill-mark-paid"]', text: 'Tandai Lunas hanya untuk pembayaran tunai. VA dan QRIS lunas otomatis.' }
+];
+
+async function attachStaffBillTour() {
+    const holder = document.querySelector('.sc-billing-section .sc-billing-tour-link');
+    if (!holder) return;
+    let tour = null;
+    try {
+        const mod = await import('../../../shell/guided-tour.js');
+        tour = mod.default || window.GuidedTour || null;
+    } catch (error) {
+        console.error('[Billing] Guided tour failed to load:', error);
+        return;
+    }
+    if (!tour || !holder.isConnected) return;
+    tour.link(holder, STAFF_BILL_TOUR_ID, STAFF_BILL_TOUR_STEPS);
+    setTimeout(() => {
+        if (holder.isConnected) tour.start(STAFF_BILL_TOUR_ID, STAFF_BILL_TOUR_STEPS);
+    }, 300);
 }
 
 /** Draws every QRIS placeholder on the page with the staff vendor QR library (loaded only when needed). */
@@ -2096,14 +2130,14 @@ export default {
         if (status === 'draft') {
             actionsHtml = `
                 <div class="d-flex flex-wrap align-items-center sc-billing-actions" style="gap:6px;">
-                    ${hasAccountPermission('billing.finalize') ? `<button type="button" class="btn btn-primary btn-sm flex-fill" id="btn-confirm-billing">
+                    ${hasAccountPermission('billing.finalize') ? `<button type="button" class="btn btn-primary btn-sm flex-fill" id="btn-confirm-billing" data-tour="staff-bill-confirm">
                         <i class="fas fa-check mr-1"></i>Konfirmasi Tagihan
                     </button>` : ''}
                     ${cancelButtonHtml}
                     ${hasAccountPermission('billing.export') ? `<button type="button" class="btn btn-secondary btn-sm flex-fill" id="btn-print-etiket" disabled>
                         <i class="fas fa-tag mr-1"></i>Cetak Etiket
                     </button>
-                    <button type="button" class="btn btn-secondary btn-sm flex-fill" id="btn-print-invoice" disabled>
+                    <button type="button" class="btn btn-secondary btn-sm flex-fill" id="btn-print-invoice" data-tour="staff-bill-print" disabled>
                         <i class="fas fa-receipt mr-1"></i>Cetak Invoice
                     </button>` : ''}
                     ${historyButtonHtml}
@@ -2111,14 +2145,14 @@ export default {
         } else if (status === 'confirmed') {
             actionsHtml = `
                 <div class="d-flex flex-wrap align-items-center sc-billing-actions" style="gap:6px;">
-                    ${hasAccountPermission('billing.process_payment') ? `<button type="button" class="btn btn-primary btn-sm flex-fill" id="btn-mark-paid" data-expected-prepay="${prepayPreview ? prepayInfo.deduct : 0}" data-label="${escapeHtml(markPaidLabel)}">
+                    ${hasAccountPermission('billing.process_payment') ? `<button type="button" class="btn btn-primary btn-sm flex-fill" id="btn-mark-paid" data-tour="staff-bill-mark-paid" data-expected-prepay="${prepayPreview ? prepayInfo.deduct : 0}" data-label="${escapeHtml(markPaidLabel)}">
                         <i class="fas fa-money-bill-wave mr-1"></i>${escapeHtml(markPaidLabel)}
                     </button>` : ''}
                     ${cancelButtonHtml}
                     ${hasAccountPermission('billing.export') ? `<button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-etiket">
                         <i class="fas fa-tag mr-1"></i>Cetak Etiket
                     </button>
-                    <button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-invoice">
+                    <button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-invoice" data-tour="staff-bill-print">
                         <i class="fas fa-receipt mr-1"></i>Cetak Invoice
                     </button>` : ''}
                     ${historyButtonHtml}
@@ -2133,7 +2167,7 @@ export default {
                     ${hasAccountPermission('billing.export') ? `<button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-etiket">
                         <i class="fas fa-tag mr-1"></i>Cetak Etiket
                     </button>
-                    <button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-invoice">
+                    <button type="button" class="btn btn-success btn-sm flex-fill" id="btn-print-invoice" data-tour="staff-bill-print">
                         <i class="fas fa-receipt mr-1"></i>Cetak Invoice
                     </button>` : ''}
                     ${historyButtonHtml}
@@ -2243,7 +2277,7 @@ export default {
                     </div>
 
                     ${prepayHtml}
-                    ${portalStatusHtml}
+                    <div class="sc-billing-main-status">${portalStatusHtml}</div>
                     ${vaHtml}
 
                     <div class="sc-billing-meta-stack">
@@ -2254,6 +2288,7 @@ export default {
 
                     <div class="mt-3">
                         ${actionsHtml}
+                        <div class="sc-billing-tour-link"></div>
                     </div>
 
                     ${status === 'paid' ? renderAdditionalBillingPanel(additionalBillings) : ''}
@@ -2270,6 +2305,7 @@ export default {
         // Setup billing button handlers
         setTimeout(() => {
             hydrateBillQrisImages(document.querySelector('.sc-billing-section'));
+            attachStaffBillTour();
             bindBillingReturns(this.returnData, state.recordData?.mrId || state.recordData?.mr_id || state.currentMrId);
             const additionalBillingsById = new Map(
                 (this.additionalBillings || []).map(billing => [Number(billing.id), billing])
