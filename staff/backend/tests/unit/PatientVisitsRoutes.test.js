@@ -410,6 +410,20 @@ describe('PatientVisitHistory.getVisitInvoice', () => {
         expect(billQuery[1]).toEqual(['DRD1700', 'P0001']);
     });
 
+    test('a bill paid by QRIS: the PDF gets the online part (label without bracket note, amount)', async () => {
+        const paidAt = new Date('2026-12-10T03:25:01');
+        const { db, service, pdfGenerator } = build({ billing: mainBill({ status: 'paid', paid_at: paidAt }) });
+        const prepay = { getBillForPatient: jest.fn(async () => ({ paid_order: { method_label: 'VA Maybank (bisa dari bank lain)', amount_idr: 30000, paid_at: paidAt } })) };
+        const withPrepay = createPatientVisitHistory({ db, prepay, ledger: {}, logger, pdfGenerator,
+            r2Storage: { getSignedDownloadUrl: async key => key }, forBilling: async () => ({ mode: 'used', deduct_idr: 30000, remaining_due_idr: 0 }), now: () => new Date(2026, 11, 10, 9) });
+        await withPrepay.getVisitInvoice('P0001', 'DRD1700');
+        const rec = pdfGenerator.generateInvoice.mock.calls[0][2];
+        expect(rec.prepay).toEqual({ mode: 'used', deduct_idr: 30000, remaining_due_idr: 0, online: { label: 'VA Maybank', amount: 30000 } });
+        expect(prepay.getBillForPatient).toHaveBeenCalledWith('P0001', 'DRD1700');
+        // The bill row must carry paid_at, or the order can never be matched to it.
+        expect(db.query.mock.calls.find(call => /FROM sunday_clinic_billings/.test(call[0]))[0]).toMatch(/paid_at/);
+    });
+
     test('a changed bill (status or updated_at) builds a new PDF', async () => {
         const { state, service, pdfGenerator } = build({ billing: mainBill() });
         await service.getVisitInvoice('P0001', 'DRD1700');

@@ -378,7 +378,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
      */
     async function loadMainInvoice(patientId, mrId) {
         const [rows] = await db.query(
-            `SELECT id, mr_id, patient_id, total, status, portal_shown_at, updated_at,
+            `SELECT id, mr_id, patient_id, total, status, portal_shown_at, updated_at, paid_at,
                     cancellation_reason, cancelled_at, cancelled_by, cancelled_by_name
                FROM sunday_clinic_billings
               WHERE mr_id = ? AND patient_id = ?
