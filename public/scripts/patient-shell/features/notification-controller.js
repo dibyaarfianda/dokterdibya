@@ -1,3 +1,5 @@
+const POPUP_WATCH_MS = 30000;
+
 export function createPatientNotificationController(options = {}) {
     const escapeHtml = options.escapeHtml || (value => String(value ?? ''));
     const formatInfoTime = options.formatInfoTime || (value => String(value || ''));
@@ -71,7 +73,7 @@ export function createPatientNotificationController(options = {}) {
     }
 
     const BILL_LINK_PREFIX = '/riwayat-kunjungan.html?tagihan=';
-    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261210tour2';
+    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261210popup1';
     let billModalLoading = null;
 
     function isBillLink(link) {
@@ -116,7 +118,10 @@ export function createPatientNotificationController(options = {}) {
         }
     }
 
-    async function showPendingPopup() {
+    // Pop ups already shown on this page: the watcher below never shows the same one twice.
+    const shownPopups = new Set();
+
+    async function showPendingPopup(options = {}) {
         if (!getToken()) return;
         try {
             const response = await fetch('/api/patient-notifications/popup-pending?_t=' + Date.now(), {
@@ -127,6 +132,8 @@ export function createPatientNotificationController(options = {}) {
             const data = await response.json();
             const item = data.success && data.notification;
             if (!item || document.getElementById('attendance-confirm-overlay')) return;
+            if (options.auto && (shownPopups.has(String(item.id)) || anotherDialogOpen())) return;
+            shownPopups.add(String(item.id));
             const link = String(item.link || '');
             const bill = billFromLink(link);
             if (bill) {
@@ -226,6 +233,22 @@ export function createPatientNotificationController(options = {}) {
                 headers: { 'Authorization': 'Bearer ' + getToken() }
             });
         } catch (_error) {}
+    }
+
+    function anotherDialogOpen() {
+        return Boolean(document.querySelector('#modal-overlay.active, #clinic-bill-modal[aria-hidden="false"], #attendance-confirm-overlay'));
+    }
+
+    // A bill (or other pop up) sent while the portal is already open: show it when the app comes back
+    // to the front (tapping the push resumes the PWA without a reload) and every 30 s while it is visible.
+    function checkPopupWhileOpen() {
+        if (document.visibilityState !== 'visible' || anotherDialogOpen()) return;
+        showPendingPopup({ auto: true });
+    }
+    if (typeof window !== 'undefined' && typeof document !== 'undefined' && options.watchPopups !== false) {
+        document.addEventListener('visibilitychange', checkPopupWhileOpen);
+        window.addEventListener('focus', checkPopupWhileOpen);
+        window.setInterval(checkPopupWhileOpen, POPUP_WATCH_MS);
     }
 
     return Object.freeze({

@@ -6,6 +6,14 @@ const { ROLE_NAMES } = require('../constants/roles');
 const { AppError } = require('../middleware/errorHandler');
 const { formatDateLocal } = require('../utils/date');
 const { getUsageForBillings, getUsageForAdditionalBillings } = require('./PatientCreditLedger');
+const { BILL_PRODUCT_CODE, billPaidByVa, isSameClinicBill } = require('../constants/clinicBillPay');
+const { PAYMENT_METHODS: DUITKU_PAYMENT_METHODS } = require('../utils/duitku-payment');
+
+/** 'qris' -> 'QRIS', 'va_maybank' -> 'VA Maybank' (the patient note in brackets dropped). */
+function onlineMethodLabel(methodKey) {
+    const method = DUITKU_PAYMENT_METHODS[methodKey];
+    return String((method && method.label) || methodKey || 'Online').replace(/\s*\(.*\)\s*$/, '');
+}
 
 const PRIVATE_CLINIC_LOCATION = 'klinik_private';
 const ADMIN_ITEM_CODES = new Set(['S01', 'S02', 'S03', 'S04']);
@@ -156,7 +164,9 @@ function buildClosingPreview({
     // Live prepay saldo used per main bill id (Tahap 2): Map<string billingId, number>.
     saldoUsage = new Map(),
     // Same for additional bills paid with payment_method 'saldo': Map<string additionalId, number>.
-    additionalSaldoUsage = new Map()
+    additionalSaldoUsage = new Map(),
+    // Paid live VA/QRIS bill orders of these bills (payment_orders rows).
+    paidBillOrders = []
 } = {}) {
     const closingRecords = recordsRequiredForClosing(records);
     const recordByMrId = new Map(closingRecords.map(record => [String(record.mr_id), record]));
@@ -292,6 +302,18 @@ function buildClosingPreview({
             ? normalizeMoney(Math.min(normalizeMoney(usageMap.get(String(sourceId)) || 0), Math.max(0, amount)))
             : 0;
         if (saldoPaid > 0) source.saldo_amount = saldoPaid;
+        // A VA/QRIS order that made this bill lunas goes through saldo in the ledger. Closing shows that
+        // part as online money, apart from saldo the patient already had. Only present when > 0.
+        if (saldoPaid > 0) {
+            const additionalId = sourceType === 'additional' ? Number(sourceId) : null;
+            const order = paidBillOrders.find(row => isSameClinicBill(row, billing.mr_id, additionalId)
+                && billPaidByVa(billing.paid_at, row.paid_at));
+            const online = order ? normalizeMoney(Math.min(saldoPaid, Math.max(0, Number(order.amount_idr) || 0))) : 0;
+            if (online > 0) {
+                source.online_amount = online;
+                source.online_method = onlineMethodLabel(order.payment_method);
+            }
+        }
         if (status === 'cancelled') {
             source.cancellation_reason = billing.cancellation_reason || null;
             source.cancelled_at = billing.cancelled_at || null;
@@ -384,16 +406,21 @@ function buildClosingPreview({
     };
     // Bayar di muka (Tahap 2). grand_total already subtracts every retur; adding back the part
     // that went to saldo leaves exactly the money that moved through the drawer or a transfer.
-    const saldoPaidTotal = normalizeMoney(transactions
-        .filter(transaction => transaction.source_type === 'main' || transaction.source_type === 'additional')
-        .reduce((sum, transaction) => sum + (transaction.saldo_amount || 0), 0));
+    const billTransactions = transactions
+        .filter(transaction => transaction.source_type === 'main' || transaction.source_type === 'additional');
+    // Online (VA/QRIS) money is counted on its own line, not as saldo di muka.
+    const onlinePaidTotal = normalizeMoney(billTransactions
+        .reduce((sum, transaction) => sum + (transaction.online_amount || 0), 0));
+    const saldoPaidTotal = normalizeMoney(billTransactions
+        .reduce((sum, transaction) => sum + (transaction.saldo_amount || 0) - (transaction.online_amount || 0), 0));
     const saldoReturnedTotal = normalizeMoney(transactions
         .filter(transaction => transaction.source_type === 'return')
         .reduce((sum, transaction) => sum + (transaction.saldo_amount || 0), 0));
     if (saldoPaidTotal > 0) summary.saldo_paid_total = saldoPaidTotal;
+    if (onlinePaidTotal > 0) summary.online_paid_total = onlinePaidTotal;
     if (saldoReturnedTotal > 0) summary.saldo_returned_total = saldoReturnedTotal;
-    if (saldoPaidTotal > 0 || saldoReturnedTotal > 0) {
-        summary.cash_expected_total = normalizeMoney(summary.grand_total - saldoPaidTotal + saldoReturnedTotal);
+    if (saldoPaidTotal > 0 || onlinePaidTotal > 0 || saldoReturnedTotal > 0) {
+        summary.cash_expected_total = normalizeMoney(summary.grand_total - saldoPaidTotal - onlinePaidTotal + saldoReturnedTotal);
     }
 
     const fingerprint = buildSourceFingerprint({
@@ -583,9 +610,28 @@ async function loadFinancialSources(client, clinicDate, options = {}) {
         }
     }
 
+    // Paid live VA/QRIS orders of these bills, to show online money apart from saldo. Paid orders never
+    // change, so no lock is needed; every path loads them the same way (same fingerprint).
+    let paidBillOrders = [];
+    // Online money always passes through saldo, so only paid bills that used saldo can have one.
+    const billMrIds = [...new Set([
+        ...mainBillings.filter(row => row.status === 'paid' && saldoUsage.get(String(row.id)) > 0),
+        ...additionalBillings.filter(row => row.status === 'paid' && additionalSaldoUsage.get(String(row.id)) > 0)
+    ].map(row => row.mr_id).filter(Boolean))];
+    if (billMrIds.length) {
+        paidBillOrders = await queryRows(client, `
+            SELECT id, product_code, payment_method, amount_idr, paid_at, item_snapshot
+            FROM payment_orders
+            WHERE product_code = ? AND gateway_mode = 'live' AND status = 'paid'
+              AND JSON_UNQUOTE(JSON_EXTRACT(item_snapshot, '$.mr_id')) IN (?)
+            ORDER BY paid_at DESC, id DESC
+        `, [BILL_PRODUCT_CODE, billMrIds]);
+    }
+
     return {
         saldoUsage,
         additionalSaldoUsage,
+        paidBillOrders,
         returns,
         records,
         mainBillings,
@@ -637,7 +683,11 @@ async function findClosingHeader(client, { id = null, clinicDate = null, forUpda
 // A closed entry keeps the saldo part of a bill or retur in its source snapshot (Tahap 2).
 function withSnapshotSaldo(entry) {
     const saldo = normalizeMoney(entry.source_snapshot?.saldo_amount || 0);
-    return saldo > 0 ? { ...entry, saldo_amount: saldo } : entry;
+    const online = normalizeMoney(entry.source_snapshot?.online_amount || 0);
+    if (saldo <= 0) return entry;
+    return online > 0
+        ? { ...entry, saldo_amount: saldo, online_amount: online, online_method: entry.source_snapshot.online_method || null }
+        : { ...entry, saldo_amount: saldo };
 }
 
 async function getClosingDetail(client, idOrHeader) {
@@ -897,6 +947,10 @@ async function insertClosingEntries(connection, closingId, entries) {
             paid_by: transaction.paid_by
         };
         if (transaction.saldo_amount > 0) sourceSnapshot.saldo_amount = transaction.saldo_amount;
+        if (transaction.online_amount > 0) {
+            sourceSnapshot.online_amount = transaction.online_amount;
+            sourceSnapshot.online_method = transaction.online_method;
+        }
         if (transaction.status === 'cancelled') {
             sourceSnapshot.cancellation_reason = transaction.cancellation_reason || null;
             sourceSnapshot.cancelled_at = transaction.cancelled_at || null;

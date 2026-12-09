@@ -229,14 +229,29 @@ class PDFGenerator {
                 // Bayar di muka (Tahap 2): live prepay saldo that paid, or will pay, this bill.
                 const prepay = !cancelled && recordData && recordData.prepay;
                 if (prepay && prepay.mode === 'used' && Number(prepay.deduct_idr) > 0) {
+                    // An online payment (VA/QRIS) that made the bill lunas passes through saldo in the
+                    // ledger; the invoice names it as what it was. prepay.online = { label, amount }.
+                    const deduct = Math.max(0, Math.round(Number(prepay.deduct_idr) || 0));
+                    const online = prepay.online
+                        ? Math.min(deduct, Math.max(0, Math.round(Number(prepay.online.amount) || 0)))
+                        : 0;
                     doc.fontSize(9).font('Helvetica');
-                    y += 16;
-                    doc.text('Dibayar dari saldo di muka', leftMargin + 50, y);
-                    doc.text('-' + this.formatRupiah(prepay.deduct_idr), leftMargin, y, { width: contentWidth, align: 'right' });
-                    y += 13;
-                    doc.font('Helvetica-Bold');
-                    doc.text('Dibayar tunai/transfer', leftMargin + 50, y);
-                    doc.text(this.formatRupiah(prepay.remaining_due_idr), leftMargin, y, { width: contentWidth, align: 'right' });
+                    if (online > 0) {
+                        y += 16;
+                        doc.text(`Dibayar online (${prepay.online.label || 'VA/QRIS'})`, leftMargin + 50, y);
+                        doc.text('-' + this.formatRupiah(online), leftMargin, y, { width: contentWidth, align: 'right' });
+                    }
+                    if (deduct - online > 0) {
+                        y += online > 0 ? 13 : 16;
+                        doc.text('Dibayar dari saldo di muka', leftMargin + 50, y);
+                        doc.text('-' + this.formatRupiah(deduct - online), leftMargin, y, { width: contentWidth, align: 'right' });
+                    }
+                    if (online === 0 || Number(prepay.remaining_due_idr) > 0) {
+                        y += 13;
+                        doc.font('Helvetica-Bold');
+                        doc.text('Dibayar tunai/transfer', leftMargin + 50, y);
+                        doc.text(this.formatRupiah(prepay.remaining_due_idr), leftMargin, y, { width: contentWidth, align: 'right' });
+                    }
                 } else if (prepay && prepay.mode === 'preview' && Number(prepay.deduct_idr) > 0) {
                     doc.fontSize(8).font('Helvetica');
                     y += 16;

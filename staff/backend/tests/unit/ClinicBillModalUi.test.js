@@ -197,3 +197,20 @@ describe('pay page: method hand-off, VA copy buttons and Unduh QRIS', () => {
         expect(script).toContain("timeZone: 'Asia/Jakarta'");
     });
 });
+
+describe('bill pop up while the portal is already open', () => {
+    const controller = require('fs').readFileSync(
+        require('path').join(__dirname, '../../../../public/scripts/patient-shell/features/notification-controller.js'), 'utf8');
+
+    test('re-checks pending pop ups when the app returns to the front and every 30 s', () => {
+        expect(controller).toContain("document.addEventListener('visibilitychange', checkPopupWhileOpen)");
+        expect(controller).toContain("window.addEventListener('focus', checkPopupWhileOpen)");
+        expect(controller).toContain('window.setInterval(checkPopupWhileOpen, POPUP_WATCH_MS)');
+        expect(controller).toContain('const POPUP_WATCH_MS = 30000;');
+    });
+
+    test('an automatic check never repeats a pop up or covers another dialog', () => {
+        expect(controller).toContain('if (options.auto && (shownPopups.has(String(item.id)) || anotherDialogOpen())) return;');
+        expect(controller).toContain("#modal-overlay.active, #clinic-bill-modal[aria-hidden=\"false\"], #attendance-confirm-overlay");
+    });
+});

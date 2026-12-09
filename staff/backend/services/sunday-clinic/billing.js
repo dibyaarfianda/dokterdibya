@@ -168,6 +168,26 @@ async function loadBillVaPayment(mrId, billingRow = null) {
 }
 
 /**
+ * The VA/QRIS order that made this main bill lunas, as the invoice names it: { label, amount } or null.
+ * Its money passes through saldo in the ledger; the invoice prints it as an online payment instead.
+ */
+function withOnlinePayment(prepay, online) {
+    return prepay && online ? { ...prepay, online } : prepay;
+}
+
+async function loadOnlinePaymentForInvoice(mrId, billRow, client = db) {
+    if (!billRow || billRow.status !== 'paid') return null;
+    try {
+        const view = billVaPaymentView(await loadVisitBillOrders(mrId, client), null, billRow);
+        if (!view || view.status !== 'paid' || view.bill_paid_by_va !== true || !(view.amount_idr > 0)) return null;
+        return { label: String(view.method_label || '').replace(/\s*\(.*\)\s*$/, '') || 'VA/QRIS', amount: view.amount_idr };
+    } catch (error) {
+        logger.warn('Failed to load online payment for invoice', { mrId, error: error.message });
+        return null;
+    }
+}
+
+/**
  * The QR printed on an invoice: only for a confirmed bill whose newest order is a pending, unexpired
  * QRIS (spec 6). Any lookup failure prints the invoice without the QR.
  */
@@ -1566,7 +1586,8 @@ async function postBillingByMrIdPrintInvoice(req, res, next) {
                 cancellation_reason: billing.cancellation_reason,
                 cancelled_at: billing.cancelled_at,
                 cancelled_by_name: billing.cancelled_by_name,
-                prepay: await forBilling(connection, billing),
+                prepay: await withOnlinePayment(await forBilling(connection, billing),
+                    await loadOnlinePaymentForInvoice(normalizedMrId, billing, connection)),
                 ...(qris ? { qris } : {}) }
         );
 

@@ -402,9 +402,23 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
                 cancellation_reason: billing.cancellation_reason,
                 cancelled_at: billing.cancelled_at,
                 cancelled_by_name: billing.cancelled_by_name,
-                prepay: await coverageFor(db, billing)
+                prepay: await withOnlinePart(await coverageFor(db, billing), patientId, mrId, billing)
             }
         };
+    }
+
+    // The VA/QRIS order that made the bill lunas is printed as an online payment, not as saldo.
+    async function withOnlinePart(prepay, patientId, mrId, billing) {
+        if (!prepay || billing.status !== 'paid') return prepay;
+        try {
+            const bill = await prepayService().getBillForPatient(patientId, mrId);
+            const info = paidOrderInfo(billing.paid_at, bill && bill.paid_order);
+            if (!info.label || !(info.amount > 0)) return prepay;
+            return { ...prepay, online: { label: String(info.label).replace(/\s*\(.*\)\s*$/, ''), amount: info.amount } };
+        } catch (error) {
+            if (logger && logger.warn) logger.warn('Visit invoice: paid order lookup failed', { mrId, message: error.message });
+            return prepay;
+        }
     }
 
     async function loadAdditionalInvoice(patientId, mrId, additionalId) {

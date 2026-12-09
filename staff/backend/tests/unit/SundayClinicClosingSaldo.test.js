@@ -82,14 +82,18 @@ test('loading sources reads live saldo usage, locked when closing', async () => 
 
 test('the closing screen shows the saldo lines only when the summary has them', () => {
     const source = require('fs').readFileSync(require('path').join(__dirname, '../../../public/scripts/sunday-clinic/components/shared/closing.js'), 'utf8');
-    expect(source).toContain("'saldo_paid_total' in summary || 'saldo_returned_total' in summary");
+    expect(source).toContain("'saldo_paid_total' in summary || 'online_paid_total' in summary || 'saldo_returned_total' in summary");
     expect(source).toContain('Dibayar dari saldo di muka');
     expect(source).toContain('Retur ke saldo');
     expect(source).toContain('Perkiraan tunai/transfer');
     expect(source).toContain('formatCurrency(summary.cash_expected_total)');
     // Each transaction row says how much of it was saldo, and a full saldo retur reads as such.
     expect(source).toContain("transaction.payment_method === 'saldo' ? 'Kembali ke saldo'");
-    expect(source).toContain('formatCurrency(transaction.saldo_amount)');
+    expect(source).toContain('formatCurrency(Number(transaction.saldo_amount) - (Number(transaction.online_amount) || 0))');
+    // Online (VA/QRIS) money has its own summary line and its own method in the row.
+    expect(source).toContain("'online_paid_total' in summary");
+    expect(source).toContain('Dibayar online (VA/QRIS)');
+    expect(source).toContain("`Online (${transaction.online_method || 'VA/QRIS'})`");
 });
 
 test('closed entries keep the saldo part in their snapshot', async () => {
@@ -200,4 +204,69 @@ test('closing rows label a saldo-paid bill as Saldo pasien and only a return as 
     expect(source).toContain("transaction.source_type !== 'return' && transaction.payment_method === 'saldo' ? 'Saldo pasien'");
     expect(source).toContain("transaction.payment_method === 'saldo' ? 'Kembali ke saldo'");
     expect(source).toContain("(transaction.payment_method !== 'saldo' || transaction.source_type !== 'return')");
+});
+
+describe('online (VA/QRIS) bill payments are counted apart from saldo di muka', () => {
+    const qrisOrder = (amount, paidAt) => ({
+        id: 14, product_code: 'tagihan_klinik', payment_method: 'qris', amount_idr: amount, paid_at: paidAt,
+        item_snapshot: JSON.stringify({ kind: 'clinic_bill', mr_id: 'DRD9001' })
+    });
+    const autoPaid = { ...paidMain, payment_method: 'online', paid_at: `${DATE} 10:00:01` };
+
+    test('a bill paid fully by QRIS: online line, no saldo line, no cash expected', () => {
+        const preview = buildClosingPreview({
+            ...base, mainBillings: [autoPaid], saldoUsage: new Map([['55', 365000]]),
+            paidBillOrders: [qrisOrder(365000, `${DATE} 10:00:00`)]
+        });
+        expect(preview.summary).toMatchObject({ grand_total: 365000, online_paid_total: 365000, cash_expected_total: 0 });
+        expect(preview.summary).not.toHaveProperty('saldo_paid_total');
+        expect(preview.transactions[0]).toMatchObject({ saldo_amount: 365000, online_amount: 365000, online_method: 'QRIS' });
+    });
+
+    test('saldo the patient already had plus a VA: each on its own line', () => {
+        const order = { ...qrisOrder(115000, `${DATE} 10:00:00`), payment_method: 'va_maybank' };
+        const preview = buildClosingPreview({
+            ...base, mainBillings: [autoPaid], saldoUsage: new Map([['55', 365000]]), paidBillOrders: [order]
+        });
+        expect(preview.summary).toMatchObject({ saldo_paid_total: 250000, online_paid_total: 115000, cash_expected_total: 0 });
+        expect(preview.transactions[0].online_method).toBe('VA Maybank');
+    });
+
+    test('VA money that arrived after the bill was paid at the cashier is not the bill payment', () => {
+        const preview = buildClosingPreview({
+            ...base, saldoUsage: new Map([['55', 255000]]), paidBillOrders: [qrisOrder(30000, `${DATE} 12:00:00`)]
+        });
+        expect(preview.summary).toMatchObject({ saldo_paid_total: 255000, cash_expected_total: 110000 });
+        expect(preview.summary).not.toHaveProperty('online_paid_total');
+        expect(preview.fingerprint).toBe(buildClosingPreview({ ...base, saldoUsage: new Map([['55', 255000]]) }).fingerprint);
+    });
+
+    test('closed entries keep the online part in their snapshot', async () => {
+        const connection = { query: jest.fn(async () => [{ insertId: 1 }]) };
+        const preview = buildClosingPreview({
+            ...base, mainBillings: [autoPaid], saldoUsage: new Map([['55', 365000]]),
+            paidBillOrders: [qrisOrder(365000, `${DATE} 10:00:00`)]
+        });
+        await insertClosingEntries(connection, 9, preview.transactions);
+        const snapshot = JSON.parse(connection.query.mock.calls[0][1][13]);
+        expect(snapshot).toMatchObject({ saldo_amount: 365000, online_amount: 365000, online_method: 'QRIS' });
+    });
+
+    test('loading sources reads paid bill orders of the day', async () => {
+        const client = {
+            query: jest.fn(async (sql, params) => {
+                const text = String(sql).replace(/\s+/g, ' ');
+                if (/FROM sunday_clinic_billings b JOIN/.test(text)) return [[paidMain]];
+                if (/FROM patient_credit_ledger/.test(text)) return [[{ id: 1, source_id: '55:tagihan', category: 'tagihan', amount_idr: -30000 }]];
+                if (/FROM payment_orders/.test(text)) {
+                    expect(params).toEqual(['tagihan_klinik', ['DRD9001']]);
+                    expect(text).toMatch(/status = 'paid'/);
+                    return [[qrisOrder(30000, `${DATE} 10:00:00`)]];
+                }
+                return [[]];
+            })
+        };
+        const sources = await loadFinancialSources(client, DATE);
+        expect(sources.paidBillOrders).toHaveLength(1);
+    });
 });

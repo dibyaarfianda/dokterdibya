@@ -52,7 +52,9 @@ describe('invoice PDF', () => {
     test('the print route hands the coverage to the PDF', () => {
         const start = service.indexOf('async function postBillingByMrIdPrintInvoice');
         const body = service.slice(start, service.indexOf('async function getBillingByMrIdAdditional', start));
-        expect(body).toMatch(/prepay: await forBilling\(connection, billing\)/);
+        expect(body).toMatch(/prepay: await withOnlinePayment\(await forBilling\(connection, billing\)/);
+        // The VA/QRIS order that made the bill lunas is printed as an online payment.
+        expect(body).toContain('await loadOnlinePaymentForInvoice(normalizedMrId, billing, connection)');
     });
 });
 
