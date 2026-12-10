@@ -1190,6 +1190,9 @@ function renderPaymentNote(action, linkAttrs, sizeClass = 'small') {
 }
 
 // data-tour marks are read only inside the main card's .sc-billing-main-status (never the additional bill rows).
+// Bootstrap .text-warning (#ffc107) is unreadable on white: warning lines on the bill card use dark amber.
+const BILL_WARNING_STYLE = ' style="color: #8a5300 !important;"';
+
 function renderBillPortalStatus(bill, sizeClass = 'small') {
     const portal = billPortalStatus(bill);
     if (!portal.text) return '';
@@ -1204,7 +1207,8 @@ function renderBillPortalStatus(bill, sizeClass = 'small') {
                <div class="small text-muted">Scan dengan aplikasi bank atau e-wallet</div>
            </div>`
         : '';
-    return `<div class="${sizeClass} ${toneClass} mb-2 sc-billing-portal-status"${statusTour}>${escapeHtml(portal.text)}</div>${qrHtml}`;
+    const toneStyle = portal.tone === 'warning' ? BILL_WARNING_STYLE : '';
+    return `<div class="${sizeClass} ${toneClass} mb-2 sc-billing-portal-status"${toneStyle}${statusTour}>${escapeHtml(portal.text)}</div>${qrHtml}`;
 }
 
 // Guided tour (spec section 7, staff steps 1-6) on the main bill card. The tour module loads on demand;
@@ -2235,9 +2239,9 @@ export default {
             } else if (status === 'paid') {
                 // The bill was already lunas when the VA money arrived: it stays in the patient's saldo.
                 const vaAmount = escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }));
-                vaHtml = `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${paidTime} setelah tagihan lunas — Rp${vaAmount} masuk saldo pasien</div>`;
+                vaHtml = `<div class="small text-warning mb-2 sc-billing-va"${BILL_WARNING_STYLE}>VA ${bank} dibayar ${paidTime} setelah tagihan lunas — Rp${vaAmount} masuk saldo pasien</div>`;
             } else {
-                vaHtml = `<div class="small text-warning mb-2 sc-billing-va">VA ${bank} dibayar ${paidTime} — masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.</div>`;
+                vaHtml = `<div class="small text-warning mb-2 sc-billing-va"${BILL_WARNING_STYLE}>VA ${bank} dibayar ${paidTime} — masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.</div>`;
             }
         }
         const markPaidLabel = prepayPreview ? `Tandai Lunas (sisa ${formatRupiahLocal(prepayInfo.remaining)})` : 'Tandai Lunas';
@@ -2367,7 +2371,7 @@ export default {
                             ${adminCheckboxesHtml}
                         </div>
                         ${adminCatalogError ? `<small class="text-danger d-block mb-1"><i class="fas fa-exclamation-triangle mr-1"></i>${escapeHtml(adminCatalogError)} Muat ulang halaman.</small>` : ''}
-                        ${status === 'confirmed' && hasPendingPayment ? '<small class="text-warning"><i class="fas fa-lock mr-1"></i>Ada pembayaran online pending. Batalkan link pembayaran terlebih dahulu sebelum mengubah tagihan.</small>' : ''}
+                        ${status === 'confirmed' && hasPendingPayment ? `<small class="text-warning"${BILL_WARNING_STYLE}><i class="fas fa-lock mr-1"></i>Ada pembayaran online pending. Batalkan link pembayaran terlebih dahulu sebelum mengubah tagihan.</small>` : ''}
                         ${status === 'confirmed' && !hasPendingPayment ? '<small class="text-info"><i class="fas fa-edit mr-1"></i>Tagihan sudah dikonfirmasi. Perubahan akan dicatat di riwayat.</small>' : ''}
                         ${status === 'paid' ? '<small class="text-muted"><i class="fas fa-lock mr-1"></i>Tagihan sudah dibayar.</small>' : ''}
                         ${status === 'cancelled' ? '<small class="text-muted"><i class="fas fa-lock mr-1"></i>Invoice dibatalkan. Rincian asli hanya dapat dilihat.</small>' : ''}
