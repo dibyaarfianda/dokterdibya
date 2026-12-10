@@ -422,8 +422,8 @@ export async function showTestNotification(title = 'Test Notifikasi', body = 'In
             // Regular browser - use Web Notification API
             new Notification(title, {
                 body: body,
-                icon: '/images/dokterdibya-logo.png',
-                badge: '/images/dokterdibya-logo.png'
+                icon: '/images/pwa-icons/sw2v8-any-192x192.png',
+                badge: '/images/pwa-icons/sw2v8-any-192x192.png'
             });
             console.log('[VitaminNotif] Test notification shown via Web API');
         }
@@ -472,8 +472,8 @@ function checkWebNotifications() {
             // Show notification
             new Notification('Waktunya Minum Obat', {
                 body: `${schedule.medicationName}${schedule.quantity ? ` - ${schedule.quantity} ${schedule.unit || 'tablet'}` : ''}`,
-                icon: '/images/dokterdibya-logo.png',
-                badge: '/images/dokterdibya-logo.png',
+                icon: '/images/pwa-icons/sw2v8-any-192x192.png',
+                badge: '/images/pwa-icons/sw2v8-any-192x192.png',
                 tag: `med-${schedule.id}`,
                 requireInteraction: true
             });

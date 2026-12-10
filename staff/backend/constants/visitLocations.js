@@ -5,7 +5,7 @@ const VISIT_LOCATION_CONFIG = Object.freeze({
     klinik_private: Object.freeze({
         name: 'Klinik Privat dr. Dibya',
         shortName: 'Klinik Privat',
-        logo: '/images/dibyablacklogo.svg',
+        logo: null,
         color: '#3c8dbc'
     }),
     rsia_melinda: Object.freeze({

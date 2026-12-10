@@ -96,7 +96,6 @@ const PRECACHE_FILES = [
   '/patient-login.html',
   '/patient-intake.html',
   '/offline.html',
-  '/images/dibya-logo.png',
   '/images/ruang-saya/pastel.jpg',
   '/images/ruang-saya/icons-transparent/album.png',
   '/images/ruang-saya/icons-transparent/dokumen.png',
