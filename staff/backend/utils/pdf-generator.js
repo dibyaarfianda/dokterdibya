@@ -11,6 +11,9 @@ const fs = require('fs');
 const path = require('path');
 const r2Storage = require('../services/r2Storage');
 
+const PAID_STAMP_COLOR = '#c62828';
+const PAID_STAMP_ANGLE = -15;
+
 class PDFGenerator {
     constructor() {
         this.invoicesDir = path.join(__dirname, '../../../database/invoices');
@@ -259,6 +262,18 @@ class PDFGenerator {
                         leftMargin, y, { width: contentWidth, align: 'right' });
                 }
 
+                if (billingData.status === 'paid') {
+                    // Reprint after payment: a LUNAS stamp below the totals, never over an amount.
+                    const stampSize = 28;
+                    const halfBox = this.paidStampHalfExtent(stampSize);
+                    let centreY = y + 16 + halfBox;
+                    if (centreY + halfBox > doc.page.height - 15) {
+                        doc.addPage();
+                        centreY = 15 + halfBox;
+                    }
+                    this.drawPaidStamp(doc, { x: leftMargin + contentWidth / 2, y: centreY, size: stampSize });
+                }
+
                 if (qrisImage) {
                     // Open QRIS payment: the patient can scan or photograph the QR from the printed invoice.
                     const qris = recordData.qris;
@@ -327,6 +342,213 @@ class PDFGenerator {
 
                 doc.end();
 
+            } catch (error) {
+                reject(error);
+            }
+        });
+    }
+
+    /** Width and height of the LUNAS stamp box before rotation. */
+    paidStampBox(size) {
+        return { width: size * 4.5, height: size * 1.45 };
+    }
+
+    /** Half the height the rotated stamp takes on the page: reserve this much above and below its centre. */
+    paidStampHalfExtent(size = 28) {
+        const { width, height } = this.paidStampBox(size);
+        const angle = (PAID_STAMP_ANGLE * Math.PI) / 180;
+        return (width * Math.abs(Math.sin(angle)) + height * Math.cos(angle)) / 2;
+    }
+
+    /**
+     * Red rounded "LUNAS" box centred on (x, y), rotated -15 degrees around its centre, 85% opaque.
+     * Graphics state is saved and restored; the caller sets its own font and size again afterwards.
+     */
+    drawPaidStamp(doc, { x, y, size = 28 }) {
+        const { width, height } = this.paidStampBox(size);
+        doc.save();
+        doc.opacity(0.85);
+        doc.rotate(PAID_STAMP_ANGLE, { origin: [x, y] });
+        doc.lineWidth(Math.max(1.5, size / 12))
+           .strokeColor(PAID_STAMP_COLOR)
+           .roundedRect(x - width / 2, y - height / 2, width, height, size * 0.2)
+           .stroke();
+        doc.fillColor(PAID_STAMP_COLOR).font('Helvetica-Bold').fontSize(size);
+        // Helvetica capitals span 0.72 x size below the text top: put their middle on the centre.
+        doc.text('LUNAS', x - width / 2, y - size * 0.36, { width, align: 'center', lineBreak: false, characterSpacing: size * 0.06 });
+        doc.restore();
+        doc.fillColor('black').strokeColor('black');
+    }
+
+    /**
+     * One invoice for a whole Klinik Privat visit (patient portal): the main bill and each additional bill
+     * as sections, a LUNAS stamp on paid sections, and the visit total. A5, flows across pages.
+     * visit = { mrId, visitDate, sections: [{ title, reference, items: [{ name, qty, subtotal }], total,
+     *           saldoUsed, paymentLabel, paidAt, status }], grandTotal }
+     * Uploads to R2: invoices/DDMMYYYY/{mrId}-kunjungan-inv-{timestamp}.pdf
+     */
+    async generateVisitInvoice(visit, patientData) {
+        return new Promise((resolve, reject) => {
+            try {
+                const margin = 28;
+                const doc = new PDFDocument({
+                    size: 'A5',
+                    margin,
+                    info: {
+                        Title: `Invoice Kunjungan ${visit.mrId}`,
+                        Author: 'SISIwanita',
+                        Subject: 'Invoice Kunjungan',
+                        Creator: 'Sunday Clinic System'
+                    }
+                });
+                const chunks = [];
+                doc.on('data', chunk => chunks.push(chunk));
+
+                const filename = `${visit.mrId}-kunjungan-inv-${Date.now()}.pdf`;
+                const left = margin;
+                const right = doc.page.width - margin;
+                const width = right - left;
+                const bottom = () => doc.page.height - margin;
+                const stampSize = 24;
+                const stampHalf = this.paidStampHalfExtent(stampSize);
+                const stampLane = 130;              // right-hand room kept free for the stamp in a paid section
+                const amountWidth = 90;
+                const qtyRight = right - amountWidth - 6;
+                const nameWidth = width - amountWidth - 50;
+                const rowGap = 3;
+                let y = margin;
+
+                // Header
+                doc.fillColor('black').fontSize(16).font('Helvetica-Bold')
+                   .text('SISIwanita', left, y, { width, align: 'center' });
+                y += 21;
+                doc.fontSize(8).font('Helvetica')
+                   .text('RSIA Melinda - Jl. Balowerti 2 No. 59, Kediri', left, y, { width, align: 'center' });
+                y += 11;
+                doc.text('SIP: 503/0126/SIP-SIK/419.104/2024', left, y, { width, align: 'center' });
+                y += 18;
+                doc.fontSize(13).font('Helvetica-Bold')
+                   .text('Invoice Kunjungan', left, y, { width, align: 'center' });
+                y += 18;
+                doc.moveTo(left, y).lineTo(right, y).lineWidth(0.6).stroke();
+                y += 9;
+                doc.fontSize(9).font('Helvetica');
+                doc.text(`Nama Pasien: ${patientData.fullName || patientData.full_name || '-'}`, left, y, { width: width - 120 });
+                doc.text(`No. MR: ${visit.mrId}`, left, y, { width, align: 'right' });
+                y += 13;
+                doc.text(`Tanggal kunjungan: ${visit.visitDate ? this.formatDateEuropean(visit.visitDate) : '-'}`, left, y);
+                doc.text(`Dicetak: ${this.formatDateEuropean()}`, left, y, { width, align: 'right' });
+                y += 12;
+
+                const sections = Array.isArray(visit.sections) ? visit.sections : [];
+                doc.fontSize(8.5).font('Helvetica');
+                const rowHeight = item => Math.max(11, doc.heightOfString(String(item.name || '-'), { width: nameWidth })) + rowGap;
+
+                sections.forEach((section, index) => {
+                    const paid = section.status === 'paid';
+                    const items = Array.isArray(section.items) ? section.items : [];
+                    const saldo = paid ? Math.max(0, Number(section.saldoUsed) || 0) : 0; // nothing is spent before payment
+                    doc.fontSize(8.5).font('Helvetica');
+                    const itemsHeight = items.reduce((sum, item) => sum + rowHeight(item), 0);
+                    const footHeight = paid ? Math.max(28, 2 * stampHalf + 8) : 16;
+                    const estimatedHeight = 16 + 16 + itemsHeight + 8 + 14 + (saldo > 0 ? 13 : 0) + footHeight;
+
+                    y += index === 0 ? 10 : 14;
+                    if (y + estimatedHeight > bottom()) {
+                        doc.addPage();
+                        y = margin;
+                    } else if (index > 0) {
+                        doc.moveTo(left, y - 7).lineTo(right, y - 7).lineWidth(0.3).dash(2, { space: 2 }).stroke().undash();
+                    }
+
+                    // Section title + reference
+                    doc.fillColor('black').fontSize(10.5).font('Helvetica-Bold')
+                       .text(section.title || 'Tagihan', left, y, { width: width - 140 });
+                    doc.fontSize(8).font('Helvetica')
+                       .text(section.reference || '', left, y + 2, { width, align: 'right' });
+                    y += 16;
+
+                    // Item rows
+                    doc.fontSize(8).font('Helvetica-Bold');
+                    doc.text('Deskripsi', left, y, { width: nameWidth });
+                    doc.text('Jml', qtyRight - 30, y, { width: 30, align: 'right' });
+                    doc.text('Subtotal', right - amountWidth, y, { width: amountWidth, align: 'right' });
+                    y += 11;
+                    doc.moveTo(left, y).lineTo(right, y).lineWidth(0.3).stroke();
+                    y += 5;
+                    doc.fontSize(8.5).font('Helvetica');
+                    items.forEach(item => {
+                        const height = rowHeight(item);
+                        if (y + height > bottom()) {
+                            doc.addPage();
+                            y = margin;
+                            doc.fontSize(8.5).font('Helvetica');
+                        }
+                        doc.text(String(item.name || '-'), left, y, { width: nameWidth });
+                        doc.text(String(item.qty == null ? 1 : item.qty), qtyRight - 30, y, { width: 30, align: 'right' });
+                        doc.text(this.formatRupiah(item.subtotal), right - amountWidth, y, { width: amountWidth, align: 'right' });
+                        y += height;
+                    });
+
+                    // Totals
+                    y += 2;
+                    doc.moveTo(left, y).lineTo(right, y).lineWidth(0.3).stroke();
+                    y += 6;
+                    doc.fontSize(9.5).font('Helvetica-Bold');
+                    doc.text('Total', left, y);
+                    doc.text(this.formatRupiah(section.total), left, y, { width, align: 'right' });
+                    y += 14;
+                    if (saldo > 0) {
+                        doc.fontSize(9).font('Helvetica');
+                        doc.text('Saldo dipakai', left, y);
+                        doc.text('-' + this.formatRupiah(saldo), left, y, { width, align: 'right' });
+                        y += 13;
+                    }
+
+                    if (paid) {
+                        // Payment details on the left, stamp in the right lane below every amount.
+                        const top = y;
+                        doc.fontSize(8.5).font('Helvetica');
+                        if (section.paymentLabel) {
+                            doc.text(`Pembayaran: ${section.paymentLabel}`, left, y, { width: width - stampLane });
+                            y += doc.heightOfString(`Pembayaran: ${section.paymentLabel}`, { width: width - stampLane }) + 2;
+                        }
+                        if (section.paidAt) {
+                            doc.text(`Dibayar: ${DibyaDateTime.dateTime(section.paidAt, { timeZone: 'Asia/Jakarta' })} WIB`, left, y, { width: width - stampLane });
+                            y += 12;
+                        }
+                        this.drawPaidStamp(doc, { x: right - stampLane / 2 + 4, y: top + 6 + stampHalf, size: stampSize });
+                        y = Math.max(y, top + 2 * stampHalf + 8);
+                    } else {
+                        doc.fillColor('black').fontSize(9).font('Helvetica-Oblique');
+                        doc.text(section.status === 'cancelled' ? 'Dibatalkan' : 'Belum dibayar', left, y);
+                        y += 13;
+                    }
+                });
+
+                // Visit total
+                y += 12;
+                if (y + 30 > bottom()) {
+                    doc.addPage();
+                    y = margin;
+                }
+                doc.fillColor('black').moveTo(left, y).lineTo(right, y).lineWidth(0.8).stroke();
+                y += 9;
+                doc.fontSize(11.5).font('Helvetica-Bold');
+                doc.text('Total kunjungan', left, y);
+                doc.text(this.formatRupiah(visit.grandTotal), left, y, { width, align: 'right' });
+
+                doc.on('end', async () => {
+                    try {
+                        const pdfBuffer = Buffer.concat(chunks);
+                        const dateFolder = this.getDateFolder();
+                        const result = await r2Storage.uploadFile(pdfBuffer, filename, 'application/pdf', `invoices/${dateFolder}`);
+                        resolve({ filename, r2Key: result.key, url: result.url, size: pdfBuffer.length });
+                    } catch (uploadError) {
+                        reject(uploadError);
+                    }
+                });
+                doc.end();
             } catch (error) {
                 reject(error);
             }

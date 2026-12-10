@@ -5,8 +5,9 @@
  *
  * GET /api/patient/visits                  the patient's visits (every location) with a bill summary for Klinik Privat
  * GET /api/patient/visits/:mrId/bill       one visit's main bill and additional bills
- * GET /api/patient/visits/:mrId/invoice                     invoice PDF of the main bill ({ downloadUrl, filename })
- * GET /api/patient/visits/:mrId/additional/:id/invoice      invoice PDF of one additional bill
+ * GET /api/patient/visits/:mrId/invoice                     one invoice PDF for the whole visit: main bill and
+ *                                                          additional bills, LUNAS on paid ones ({ downloadUrl, filename })
+ * GET /api/patient/visits/:mrId/additional/:id/invoice      old links: the same combined visit PDF (the id is ignored)
  *
  * The patient id comes only from the session (req.patient.id); a visit of another patient is a 404.
  */
@@ -57,7 +58,7 @@ function createPatientVisitsRouter({
         }
     });
 
-    // Invoice PDF from current data, as JSON with a signed URL (the page opens it with window.open).
+    // Combined visit invoice PDF from current data, as JSON with a signed URL (the page opens it with window.open).
     router.get('/:mrId/invoice', verifyPatientToken, noStore, async (req, res) => {
         try {
             const data = await visits().getVisitInvoice(req.patient.id, req.params.mrId, null);
@@ -67,6 +68,7 @@ function createPatientVisitsRouter({
         }
     });
 
+    // Kept for old links and notifications: returns the same combined visit PDF.
     router.get('/:mrId/additional/:id/invoice', verifyPatientToken, noStore, async (req, res) => {
         if (!/^\d+$/.test(req.params.id)) {
             return res.status(404).json({ success: false, code: 'BILL_NOT_FOUND', message: 'Tagihan tidak ditemukan' });

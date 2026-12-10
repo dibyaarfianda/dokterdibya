@@ -93,21 +93,13 @@ function billPaymentLabel({ status, paymentMethod, saldoUsed, totalIdr, orderInf
     });
 }
 
-// Patient invoice PDFs already uploaded, keyed by
-// `${kind}:${billId}:${status}:${updated_at}:${saldoShownIdr}:${itemsHash}:${todayWib}` (the PDF prints today's date),
-// so a repeat view reuses the file instead of leaving a new R2 object each time. The saldo the PDF shows as
-// deducted is in the key because it follows the live balance, which does not touch the bill's updated_at.
+// Visit invoice PDFs already uploaded, keyed by
+// `visit:${mrId}:${per bill: key/status/updated_at/saldoShown/itemsHash}...:${todayWib}` (the PDF prints today's date),
+// so a repeat view reuses the file instead of leaving a new R2 object each time. The saldo each section prints is
+// in the key because it comes from the ledger, which does not touch the bill's updated_at.
 // Bounded: the oldest entry goes first.
 const INVOICE_CACHE_LIMIT = 500;
 const ADDITIONAL_INVOICE_TITLE = 'Invoice Tagihan Tambahan';
-
-/** Saldo amount the invoice PDF prints (pdf-generator prints prepay only when not cancelled and > 0). */
-function saldoShownIdr(recordData) {
-    const prepay = recordData && recordData.prepay;
-    if (!prepay || recordData.status === 'cancelled') return 0;
-    const deduct = Number(prepay.deduct_idr) || 0;
-    return deduct > 0 ? deduct : 0;
-}
 
 function parseItemData(value, warn) {
     if (value && typeof value === 'object') return value;
@@ -254,7 +246,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
 
     async function findOwnVisit(patientId, mrId) {
         const [rows] = await db.query(
-            'SELECT mr_id, visit_location FROM sunday_clinic_records WHERE mr_id = ? AND patient_id = ? LIMIT 1',
+            'SELECT mr_id, visit_location, created_at AS visit_date FROM sunday_clinic_records WHERE mr_id = ? AND patient_id = ? LIMIT 1',
             [mrId, patientId]
         );
         if (!rows || !rows.length) throw new PremiumError('VISIT_NOT_FOUND', 'Kunjungan tidak ditemukan', 404);
@@ -378,7 +370,7 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
      */
     async function loadMainInvoice(patientId, mrId) {
         const [rows] = await db.query(
-            `SELECT id, mr_id, patient_id, total, status, portal_shown_at, updated_at, paid_at,
+            `SELECT id, mr_id, patient_id, total, status, portal_shown_at, updated_at, paid_at, payment_method,
                     cancellation_reason, cancelled_at, cancelled_by, cancelled_by_name
                FROM sunday_clinic_billings
               WHERE mr_id = ? AND patient_id = ?
@@ -393,40 +385,51 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
             [billing.id]
         );
         billing.items = (items || []).map(item => parseItem(item, 'main', billing.id));
+        const order = await paidOrderOf(billing, mrId, () => prepayService().getBillForPatient(patientId, mrId));
         return {
             kind: 'main',
             billing,
+            order,
             recordData: {
                 mrId,
                 status: billing.status,
                 cancellation_reason: billing.cancellation_reason,
                 cancelled_at: billing.cancelled_at,
                 cancelled_by_name: billing.cancelled_by_name,
-                prepay: await withOnlinePart(await coverageFor(db, billing), patientId, mrId, billing)
+                prepay: withOnlinePart(await coverageFor(db, billing), order.info)
             }
         };
     }
 
-    // The VA/QRIS order that made the bill lunas is printed as an online payment, not as saldo.
-    async function withOnlinePart(prepay, patientId, mrId, billing) {
-        if (!prepay || billing.status !== 'paid') return prepay;
+    /**
+     * The VA/QRIS order that paid this bill (paidOrderInfo), looked up once per bill. `failed` = the lookup
+     * threw: we cannot tell how it was paid, so the invoice prints no label rather than a wrong one.
+     * `detail` is what the lookup returned (the additional bill view also carries saldo_used_idr).
+     */
+    async function paidOrderOf(billing, mrId, lookup) {
+        if (billing.status !== 'paid') return { info: NO_ORDER, failed: false, detail: null };
         try {
-            const bill = await prepayService().getBillForPatient(patientId, mrId);
-            const info = paidOrderInfo(billing.paid_at, bill && bill.paid_order);
-            if (!info.label || !(info.amount > 0)) return prepay;
-            return { ...prepay, online: { label: String(info.label).replace(/\s*\(.*\)\s*$/, ''), amount: info.amount } };
+            const detail = await lookup();
+            return { info: paidOrderInfo(billing.paid_at, detail && detail.paid_order), failed: false, detail };
         } catch (error) {
-            if (logger && logger.warn) logger.warn('Visit invoice: paid order lookup failed', { mrId, message: error.message });
-            return prepay;
+            if (logger && logger.warn) logger.warn('Visit invoice: paid order lookup failed', { mrId, billId: billing.id, message: error.message });
+            return { info: NO_ORDER, failed: true, detail: null };
         }
     }
 
+    // The VA/QRIS order that made the bill lunas is printed as an online payment, not as saldo.
+    function withOnlinePart(prepay, info) {
+        if (!prepay || !info || !info.label || !(info.amount > 0)) return prepay;
+        return { ...prepay, online: { label: String(info.label).replace(/\s*\(.*\)\s*$/, ''), amount: info.amount } };
+    }
+
+    // Any bill the patient can see (rule 2) has an invoice, also when the main bill is not paid yet.
     async function loadAdditionalInvoice(patientId, mrId, additionalId) {
         const [rows] = await db.query(
             `SELECT ab.*
                FROM sunday_clinic_additional_billings ab
                JOIN sunday_clinic_billings parent ON parent.id = ab.parent_billing_id
-              WHERE ab.id = ? AND ab.mr_id = ? AND ab.patient_id = ? AND parent.status = 'paid'`,
+              WHERE ab.id = ? AND ab.mr_id = ? AND ab.patient_id = ?`,
             [additionalId, mrId, patientId]
         );
         const billing = rows && rows[0];
@@ -461,33 +464,148 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
         }
     }
 
-    async function getVisitInvoice(patientId, mrId, additionalId = null) {
+    const isBillNotFound = error => error && error.code === 'BILL_NOT_FOUND';
+
+    /** One invoice line for the PDF: name, quantity and the line total in whole rupiah. */
+    const sectionItem = item => {
+        const qty = Number(item.quantity) || 1;
+        const lineTotal = item.total != null ? item.total : qty * (Number(item.price) || 0);
+        return { name: item.item_name || item.description || '-', qty, subtotal: wholeRupiah(lineTotal) };
+    };
+
+    /**
+     * Saldo the invoice prints as "Saldo dipakai": saldo spent on a paid bill minus the VA/QRIS credit that
+     * passed through saldo (that part is printed as the online payment). Unpaid bills spend nothing yet.
+     * A failed order lookup prints no saldo, because we cannot tell which part was online.
+     */
+    function saldoFromOwnBalance(usedIdr, order) {
+        if (order.failed) return 0;
+        const online = order.info.label ? Math.max(0, Number(order.info.amount) || 0) : 0;
+        return Math.max(0, wholeRupiah(usedIdr) - online);
+    }
+
+    function invoiceSection({ key, title, reference, billing, usedIdr, order }) {
+        const paid = billing.status === 'paid';
+        const saldoUsed = paid ? saldoFromOwnBalance(usedIdr, order) : 0;
+        return {
+            key,
+            status: billing.status,
+            updatedAt: billing.updated_at,
+            rawItems: billing.items,
+            orderFailed: order.failed,
+            pdf: {
+                title,
+                reference,
+                items: (billing.items || []).map(sectionItem),
+                total: wholeRupiah(billing.total),
+                saldoUsed,
+                paymentLabel: paid && !order.failed ? billPaymentLabel({
+                    status: billing.status,
+                    paymentMethod: billing.payment_method,
+                    saldoUsed: usedIdr,
+                    totalIdr: billing.total,
+                    orderInfo: order.info
+                }) : null,
+                paidAt: paid ? (billing.paid_at || null) : null,
+                status: billing.status
+            }
+        };
+    }
+
+    /**
+     * Sections of the visit invoice: the main bill, then additional bills by id. Only bills the patient can see
+     * (portal rule) and that are not cancelled. An additional bill is listed even while the main bill is unpaid.
+     */
+    async function loadVisitInvoiceSections(patientId, mrId) {
+        const sections = [];
+        let main = null;
+        try {
+            main = await loadMainInvoice(patientId, mrId);
+        } catch (error) {
+            if (!isBillNotFound(error)) throw error;
+        }
+        if (main && main.billing.status !== 'cancelled') {
+            const prepay = main.recordData.prepay;
+            sections.push(invoiceSection({
+                key: `main${main.billing.id}`,
+                title: 'Tagihan Utama',
+                reference: mrId,
+                billing: main.billing,
+                usedIdr: prepay && prepay.mode === 'used' ? Number(prepay.deduct_idr) || 0 : 0,
+                order: main.order
+            }));
+        }
+
+        const [rows] = await db.query(
+            `SELECT id FROM sunday_clinic_additional_billings
+              WHERE mr_id = ? AND patient_id = ? AND status IN ('confirmed', 'paid') AND ${PORTAL_VISIBLE_SQL}
+              ORDER BY id`,
+            [mrId, patientId]
+        );
+        for (const row of rows || []) {
+            let doc;
+            try {
+                doc = await loadAdditionalInvoice(patientId, mrId, Number(row.id));
+            } catch (error) {
+                if (isBillNotFound(error)) continue;
+                throw error;
+            }
+            const { billing } = doc;
+            if (billing.status === 'cancelled') continue;
+            // Saldo spent and the paying order come from the same view the bill page uses.
+            const order = await paidOrderOf(billing, mrId,
+                () => prepayService().getAdditionalBillForPatient(patientId, mrId, Number(billing.id)));
+            const reference = billing.reference_number || `${mrId}-T${billing.id}`;
+            const suffix = String(reference).split('-').pop();
+            sections.push(invoiceSection({
+                key: `additional${billing.id}`,
+                title: `Tagihan Tambahan ${suffix}`,
+                reference,
+                billing,
+                usedIdr: order.detail ? Number(order.detail.saldo_used_idr) || 0 : 0,
+                order
+            }));
+        }
+        return sections;
+    }
+
+    /**
+     * One combined invoice PDF for the whole visit (main bill + additional bills). `_additionalId` is accepted
+     * for old links (/additional/:id/invoice) and ignored. Read-only: never writes invoice_url or printed_at.
+     */
+    async function getVisitInvoice(patientId, mrId, _additionalId = null) {
         const visit = await findOwnVisit(patientId, mrId);
         if ((visit.visit_location || DEFAULT_VISIT_LOCATION) !== DEFAULT_VISIT_LOCATION) throw billNotFound();
 
-        const doc = additionalId == null
-            ? await loadMainInvoice(patientId, mrId)
-            : await loadAdditionalInvoice(patientId, mrId, Number(additionalId));
-        const { billing } = doc;
+        const sections = await loadVisitInvoiceSections(patientId, mrId);
+        if (!sections.length) throw billNotFound();
         const key = [
-            doc.kind, billing.id, billing.status, billing.updated_at, saldoShownIdr(doc.recordData),
-            itemsHash(billing.items), localDateKey(now())
+            'visit', mrId,
+            ...sections.map(s => [s.key, s.status, s.updatedAt, s.pdf.saldoUsed, itemsHash(s.rawItems)].join('/')),
+            localDateKey(now())
         ].join(':');
+        // A failed paid-order lookup prints no payment label; do not keep that copy for the rest of the day.
+        const cacheable = !sections.some(s => s.orderFailed);
 
-        let file = invoiceCache.get(key);
+        let file = cacheable ? invoiceCache.get(key) : null;
         if (!file) {
             const [patients] = await db.query(
                 'SELECT full_name, birth_date, phone FROM patients WHERE id = ? LIMIT 1',
                 [patientId]
             );
             const patient = (patients && patients[0]) || {};
-            const result = await pdfApi().generateInvoice(
-                billing,
-                { fullName: patient.full_name, birthDate: patient.birth_date, phone: patient.phone },
-                doc.recordData
+            const pdfSections = sections.map(s => s.pdf);
+            const result = await pdfApi().generateVisitInvoice(
+                {
+                    mrId,
+                    visitDate: visit.visit_date || null,
+                    sections: pdfSections,
+                    grandTotal: pdfSections.reduce((sum, s) => sum + s.total, 0)
+                },
+                { fullName: patient.full_name, birthDate: patient.birth_date, phone: patient.phone }
             );
             file = { r2Key: result.r2Key, filename: result.filename };
-            rememberInvoice(key, file);
+            if (cacheable) rememberInvoice(key, file);
         }
         const downloadUrl = await r2Api().getSignedDownloadUrl(file.r2Key, 3600);
         return { downloadUrl, filename: file.filename };
