@@ -194,6 +194,21 @@ describe('patient route access policy', () => {
         }
     });
 
+    test('every patient notifications route is reachable by a patient token (pop up included)', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const source = fs.readFileSync(path.join(__dirname, '../../routes/patient-notifications.js'), 'utf8');
+        const routes = [...source.matchAll(/router\.(get|post|put|patch|delete)\('([^']+)'/g)];
+        expect(routes.map(([, method, route]) => method + ' ' + route)).toEqual(expect.arrayContaining([
+            'get /popup-pending',
+            'post /:id/dismiss-popup'
+        ]));
+        for (const [, method, route] of routes) {
+            const url = '/api/patient-notifications' + (route === '/' ? '' : route.replace(':id', '12'));
+            expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
+        }
+    });
+
     test('every patient pregnancy-report route is reachable by a patient token', () => {
         const fs = require('fs');
         const path = require('path');

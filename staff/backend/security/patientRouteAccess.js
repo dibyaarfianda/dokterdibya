@@ -100,9 +100,9 @@ const PATIENT_ROUTE_RULES = [
     createRule('GET', /^\/api\/patient-billing\/(?:my-bills|[^/]+\/(?:details|payment-details)|[^/]+\/payment-status\/[^/]+)$/),
     createRule('POST', /^\/api\/patient-billing\/[^/]+\/(?:create-payment|create-insurance-payment)$/),
 
-    createRule('GET', /^\/api\/patient-notifications(?:\/(?:count|with-announcements|queue-reminder-settings))?$/),
+    createRule('GET', /^\/api\/patient-notifications(?:\/(?:count|with-announcements|queue-reminder-settings|popup-pending))?$/),
     createRule('PUT', /^\/api\/patient-notifications\/queue-reminder-settings$/),
-    createRule('POST', /^\/api\/patient-notifications\/(?:[^/]+\/read|mark-read-by-link|read-all)$/),
+    createRule('POST', /^\/api\/patient-notifications\/(?:[^/]+\/(?:read|dismiss-popup)|mark-read-by-link|read-all)$/),
 
     createRule(['GET', 'PUT', 'DELETE'], /^\/api\/patient-stories\/draft$/),
     createRule('POST', /^\/api\/patient-stories\/draft\/submit$/),
