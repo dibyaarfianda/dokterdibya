@@ -264,7 +264,7 @@
 
     function renderCategories() {
         if (!state.estimates.length) {
-            return renderMessage('Estimasi belum tersedia', 'Estimasi biaya kunjungan belum dapat dimuat.');
+            return renderMessage('Estimasi belum tersedia', 'Silakan coba lagi nanti.');
         }
         var available = state.availability.available;
         var selected = estimateFor(state.selectedCategory);
@@ -532,8 +532,8 @@
         }
         root.innerHTML = '<section class="section reveal"><div class="tool-panel pm-panel pm-done">' +
             '<span class="pm-status-icon on large"><i class="fa-solid fa-circle-check"></i></span>' +
-            '<h3 class="pm-heading">' + (done ? 'Tagihan lunas' : 'Pembayaran diterima') + '</h3>' +
-            '<p class="pm-note">' + escapeHtml(done ? 'Tagihan lunas. Terima kasih.' : 'Pembayaran diterima. Kasir sedang menyelesaikan tagihan Anda.') + '</p>' +
+            '<h3 class="pm-heading">' + (done ? 'Pembayaran berhasil' : 'Pembayaran diterima') + '</h3>' +
+            '<p class="pm-note">' + escapeHtml(done ? 'Tagihan lunas. Terima kasih.' : 'Kasir sedang menyelesaikan tagihan Anda.') + '</p>' +
             extra + billPortalButton() +
             '</div></section>';
     }
@@ -614,7 +614,7 @@
         var topup = state.topup;
         if (!topup.available) {
             root.innerHTML = renderPendingNotice() +
-                renderMessage('Isi saldo belum tersedia', 'Isi saldo belum dapat dilakukan saat ini. Silakan coba lagi nanti.',
+                renderMessage('Isi saldo belum tersedia', 'Silakan coba lagi nanti.',
                     '<a class="pm-btn secondary" href="/saldo-saya.html">Kembali ke saldo</a>');
             return;
         }

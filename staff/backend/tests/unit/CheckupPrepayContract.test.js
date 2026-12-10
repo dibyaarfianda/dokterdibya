@@ -431,7 +431,10 @@ describe('Klinik Privat bill payment mode on the payment page', () => {
     test('the paid screen re-reads the bill and shows the final and waiting copy', () => {
         const script = source();
         expect(script).toContain('Tagihan lunas. Terima kasih.');
-        expect(script).toContain('Pembayaran diterima. Kasir sedang menyelesaikan tagihan Anda.');
+        expect(script).toContain("'Kasir sedang menyelesaikan tagihan Anda.'");
+        // Heading and note never repeat each other (user decision 2026-12-10).
+        expect(script).toContain("(done ? 'Pembayaran berhasil' : 'Pembayaran diterima')");
+        expect(script).not.toContain('Pembayaran diterima. Kasir');
         expect(script).toContain('sudah masuk ke saldo Anda. Sisa tagihan ');
         expect(script).toContain('dapat dibayar di kasir.');
         expect(script).toMatch(/BILL_WATCH_MS = 2 \* 60 \* 1000/);
