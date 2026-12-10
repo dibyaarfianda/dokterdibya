@@ -1179,17 +1179,18 @@ const PORTAL_SENT_TOAST = 'Invoice dicetak. Tagihan sudah dikirim ke HP pasien.'
 const CONFIRM_SENT_TOAST = 'Tagihan dikonfirmasi dan dikirim ke HP pasien.';
 
 /** Note beside the pay button ("Tunai", "Virtual Account BNI", ...) and the "Pasien mengganti pembayaran" link. */
-function renderPaymentNote(action, linkAttrs) {
+// sizeClass: 'small' on the main card; '' in the additional bill rows (the row cell sets a readable size).
+function renderPaymentNote(action, linkAttrs, sizeClass = 'small') {
     if (!action) return '';
     const note = action.note ? `<span class="sc-billing-pay-note font-weight-bold">${escapeHtml(action.note)}</span>` : '';
     const link = action.canSwitch
         ? `<a href="#" class="sc-billing-switch-pay ml-2" role="button" ${linkAttrs}>Pasien mengganti pembayaran</a>`
         : '';
-    return note || link ? `<div class="small mb-2 sc-billing-pay-choice">${note}${link}</div>` : '';
+    return note || link ? `<div class="${sizeClass} mb-2 sc-billing-pay-choice">${note}${link}</div>` : '';
 }
 
 // data-tour marks are read only inside the main card's .sc-billing-main-status (never the additional bill rows).
-function renderBillPortalStatus(bill) {
+function renderBillPortalStatus(bill, sizeClass = 'small') {
     const portal = billPortalStatus(bill);
     if (!portal.text) return '';
     const toneClass = portal.tone === 'warning' ? 'text-warning' : portal.tone === 'info' ? 'text-info' : 'text-muted';
@@ -1203,7 +1204,7 @@ function renderBillPortalStatus(bill) {
                <div class="small text-muted">Scan dengan aplikasi bank atau e-wallet</div>
            </div>`
         : '';
-    return `<div class="small ${toneClass} mb-2 sc-billing-portal-status"${statusTour}>${escapeHtml(portal.text)}</div>${qrHtml}`;
+    return `<div class="${sizeClass} ${toneClass} mb-2 sc-billing-portal-status"${statusTour}>${escapeHtml(portal.text)}</div>${qrHtml}`;
 }
 
 // Guided tour (spec section 7, staff steps 1-6) on the main bill card. The tour module loads on demand;
@@ -1291,9 +1292,9 @@ function renderAdditionalBillingPanel(additionalBillings) {
         }
 
         const rowAction = billing.status === 'confirmed' && hasAccountPermission('billing.process_payment') ? billPaymentAction(billing) : null;
-        const portalStatusHtml = renderBillPortalStatus(billing) + (rowAction ? renderPaymentNote(rowAction, `data-additional-billing-action="switch-pay" data-additional-billing-id="${billing.id}"`) : '');
+        const portalStatusHtml = renderBillPortalStatus(billing, '') + (rowAction ? renderPaymentNote(rowAction, `data-additional-billing-action="switch-pay" data-additional-billing-id="${billing.id}"`, '') : '');
         const portalStatusRow = portalStatusHtml
-            ? `<tr class="additional-billing-portal-row"><td colspan="5">${portalStatusHtml}</td></tr>`
+            ? `<tr class="additional-billing-portal-row"><td colspan="5" style="font-size: 0.95rem !important;">${portalStatusHtml}</td></tr>`
             : '';
 
         return `

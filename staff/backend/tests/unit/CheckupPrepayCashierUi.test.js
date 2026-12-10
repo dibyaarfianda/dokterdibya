@@ -174,7 +174,7 @@ describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
     test('additional rows render the status line; the main card drops it when the vaHtml saldo warning shows', () => {
         const panelStart = component.indexOf('function renderAdditionalBillingPanel(');
         const panel = component.slice(panelStart, component.indexOf('export default', panelStart));
-        expect(panel).toContain('const portalStatusHtml = renderBillPortalStatus(billing)');
+        expect(panel).toContain("const portalStatusHtml = renderBillPortalStatus(billing, '')");
         expect(panel).toContain('${portalStatusRow}');
         expect(component).toMatch(/const portalStatusHtml = status === 'confirmed' && vaOrder && vaOrder\.status === 'paid'\s*\? ''\s*: renderBillPortalStatus\(billing\);/);
         expect(component).toContain('— masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.');
