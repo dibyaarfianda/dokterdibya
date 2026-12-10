@@ -226,7 +226,12 @@ test('popup activation and the 14:00 expiry only read pending_confirmation rows,
     for (const sql of candidateSelects) {
         expect(sql).toMatch(/status = 'pending_confirmation'/);
     }
-    const updates = scheduler.match(/UPDATE sunday_appointments[^`]*?`/g) || [];
+    const allUpdates = scheduler.match(/UPDATE sunday_appointments[^`]*?`/g) || [];
+    // The nightly no_show job (spec 2026-12-10 section 1) touches only PAST bookings without a visit.
+    const noShow = allUpdates.filter(sql => /status = 'no_show'/.test(sql));
+    expect(noShow).toHaveLength(1);
+    expect(noShow[0]).toMatch(/appointment_date < CURDATE\(\)/);
+    const updates = allUpdates.filter(sql => !noShow.includes(sql));
     expect(updates.length).toBeGreaterThanOrEqual(2);
     for (const sql of updates) {
         expect(sql).toMatch(/status = 'pending_confirmation'/);
