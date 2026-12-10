@@ -49,7 +49,6 @@ describe('Patient portal header branding', () => {
             'dokumen-medis.html',
             'hasil-lab.html',
             'jadwal-rs.html',
-            'riwayat-kunjungan.html',
             'ruang-cerita.html',
             'tanya-dokter.html'
         ];

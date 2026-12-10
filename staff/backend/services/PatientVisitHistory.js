@@ -167,16 +167,20 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
             }
 
             const [additionalRows] = await db.query(
-                `SELECT mr_id, status, portal_shown_at
+                `SELECT mr_id, status, portal_shown_at, id AS additional_billing_id
                    FROM sunday_clinic_additional_billings
                   WHERE patient_id = ? AND mr_id IN (?) AND status IN (?)`,
                 [patientId, clinicMrIds, VISIBLE_BILL_STATUSES]
             );
             for (const row of additionalRows || []) {
                 if (!isPortalShown(row)) continue;
-                const entry = additionalByMr.get(row.mr_id) || { count: 0, unpaid: 0 };
+                const entry = additionalByMr.get(row.mr_id) || { count: 0, unpaid: 0, firstUnpaidId: null };
                 if (row.status !== 'cancelled') entry.count += 1;
-                if (row.status === 'confirmed') entry.unpaid += 1;
+                if (row.status === 'confirmed') {
+                    entry.unpaid += 1;
+                    const id = Number(row.additional_billing_id);
+                    if (Number.isInteger(id) && id > 0 && (entry.firstUnpaidId === null || id < entry.firstUnpaidId)) entry.firstUnpaidId = id;
+                }
                 additionalByMr.set(row.mr_id, entry);
             }
             if ([...billByMr.values()].some(bill => bill.status === 'confirmed')) {
@@ -215,11 +219,18 @@ function createPatientVisitHistory({ db, prepay, ledger, logger, pdfGenerator, r
                 location_short: display.shortName,
                 location_logo: display.logo,
                 location_color: display.color,
-                bill: null
+                bill: null,
+                // First bill the patient still has to pay: main first, then additional by id (null = nothing).
+                unpaid_bill: null
             };
             const main = billByMr.get(visit.mr_id);
             if (main) {
-                const additional = additionalByMr.get(visit.mr_id) || { count: 0, unpaid: 0 };
+                const additional = additionalByMr.get(visit.mr_id) || { count: 0, unpaid: 0, firstUnpaidId: null };
+                if (main.status === 'confirmed') {
+                    row.unpaid_bill = { mr_id: visit.mr_id, additional_billing_id: null };
+                } else if (additional.firstUnpaidId !== null) {
+                    row.unpaid_bill = { mr_id: visit.mr_id, additional_billing_id: additional.firstUnpaidId };
+                }
                 // Each bill previews the full usable saldo, like the bill detail and the VA page: whichever
                 // bill is paid first spends it (accepted; the cashier and VA paths re-check saldo under lock).
                 const { total, amountDue } = prepayService().billAmounts(main, usable);

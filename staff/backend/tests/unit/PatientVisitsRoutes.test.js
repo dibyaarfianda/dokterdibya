@@ -313,6 +313,37 @@ describe('PatientVisitHistory: bills are shown only after the first invoice prin
         expect(list[0].bill).toMatchObject({ status: 'paid', additional_count: 2, additional_unpaid_count: 1 });
     });
 
+    test('list: unpaid_bill points at the main bill first, then the lowest shown unpaid additional bill', async () => {
+        const mainUnpaid = build({
+            billing: { mr_id: 'DRD1700', total: 100000, status: 'confirmed', paid_at: null, portal_shown_at: 'ts' },
+            additional: [{ mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: 'ts', additional_billing_id: 4 }]
+        });
+        expect((await mainUnpaid.service.listVisits('P0001'))[0].unpaid_bill).toEqual({ mr_id: 'DRD1700', additional_billing_id: null });
+
+        const additionalUnpaid = build({
+            billing: { mr_id: 'DRD1700', total: 100000, status: 'paid', paid_at: 'p', portal_shown_at: 'ts' },
+            additional: [
+                { mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: 'ts', additional_billing_id: 9 },
+                { mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: null, additional_billing_id: 2 },
+                { mr_id: 'DRD1700', status: 'paid', portal_shown_at: 'ts', additional_billing_id: 1 },
+                { mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: 'ts', additional_billing_id: 5 }
+            ]
+        });
+        expect((await additionalUnpaid.service.listVisits('P0001'))[0].unpaid_bill).toEqual({ mr_id: 'DRD1700', additional_billing_id: 5 });
+
+        const allPaid = build({
+            billing: { mr_id: 'DRD1700', total: 100000, status: 'paid', paid_at: 'p', portal_shown_at: 'ts' },
+            additional: [{ mr_id: 'DRD1700', status: 'paid', portal_shown_at: 'ts', additional_billing_id: 3 }]
+        });
+        expect((await allPaid.service.listVisits('P0001'))[0].unpaid_bill).toBeNull();
+
+        const notShown = build({
+            billing: { mr_id: 'DRD1700', total: 100000, status: 'confirmed', paid_at: null, portal_shown_at: null },
+            additional: [{ mr_id: 'DRD1700', status: 'confirmed', portal_shown_at: 'ts', additional_billing_id: 4 }]
+        });
+        expect((await notShown.service.listVisits('P0001'))[0].unpaid_bill).toBeNull();
+    });
+
     test('bill detail: a confirmed or cancelled main bill that was not printed is a draft and hides additional bills', async () => {
         for (const status of ['confirmed', 'cancelled']) {
             const { service, prepay } = build({ billing: { id: 7, mr_id: 'DRD1700', total: 100000, status, portal_shown_at: null } });

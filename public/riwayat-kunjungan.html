@@ -1,516 +1,194 @@
 <!DOCTYPE html>
-<html lang="id" data-portal-nav="off" data-portal-nav-active="jadwal">
+<html lang="id" data-trial-nav="off">
 <head>
     <script src="/scripts/date-time-format.js?v=20261018datetime4"></script>
     <script defer src="/scripts/date-time-inputs.js?v=20261018datetime4"></script>
     <script src="/scripts/socket-credentials.js?v=20260924realtime2"></script>
     <script src="/scripts/patient-session.js?v=20260924realtime2"></script>
-    <script src="/scripts/clinic-bill-modal.js?v=20261210judul1"></script>
-    <script src="/scripts/guided-tour.js?v=20261210judul1"></script>
+    <script src="/scripts/visit-booking-rules.js?v=20261210riwayat4"></script>
+    <script src="/scripts/clinic-bill-modal.js?v=20261210riwayat4"></script>
+    <script src="/scripts/guided-tour.js?v=20261210riwayat4"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>Riwayat Kunjungan - SISIwanita</title>
-
-    <!-- Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+    <link rel="manifest" href="/patient-portal.webmanifest?v=20261210riwayat4">
+    <link rel="icon" type="image/png" href="/images/pwa-icons/sw2v8-any-192x192.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/images/pwa-icons/sw2v8-any-180.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-
-        body {
-            font-family: 'Poppins', sans-serif;
-            background: #000000;
-            min-height: 100vh;
-            color: #ffffff;
-            padding-bottom: 80px;
-        }
-
-        /* Navbar */
-        .nav-bar {
-            position: sticky;
-            top: 0;
-            z-index: 100;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 15px 20px;
-            padding-top: max(15px, env(safe-area-inset-top));
-            background: rgba(0, 0, 0, 0.95);
-            -webkit-backdrop-filter: blur(10px);
-            backdrop-filter: blur(10px);
-            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .nav-left {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .back-btn {
-            background: none;
-            border: none;
-            color: #ffffff;
-            font-size: 18px;
-            cursor: pointer;
-            padding: 8px 12px;
-            border-radius: 8px;
-            transition: background 0.2s;
-        }
-
-        .back-btn:hover {
-            background: rgba(255, 255, 255, 0.1);
-        }
-
-        .page-title {
-            font-size: 18px;
-            font-weight: 600;
-            color: #28a7e9;
-        }
-
-        /* Main Content */
-        .content {
-            padding: 20px;
-            max-width: 600px;
-            margin: 0 auto;
-        }
-
-        /* Filter Tabs */
-        .filter-tabs {
-            display: flex;
-            gap: 10px;
-            margin-bottom: 20px;
-            overflow-x: auto;
-            padding-bottom: 5px;
-        }
-
-        .filter-tab {
-            padding: 8px 16px;
-            background: rgba(255, 255, 255, 0.08);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            border-radius: 20px;
-            color: #888;
-            font-size: 13px;
-            cursor: pointer;
-            white-space: nowrap;
-            transition: all 0.3s;
-        }
-
-        .filter-tab.active {
-            background: rgba(40, 167, 233, 0.2);
-            border-color: #28a7e9;
-            color: #28a7e9;
-        }
-
-        .section-title {
-            font-size: 14px;
-            font-weight: 600;
-            color: #28a7e9;
-            margin-bottom: 15px;
-            margin-top: 20px;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .section-title:first-of-type {
-            margin-top: 0;
-        }
-
-        /* Visit Card */
-        .visit-card {
-            background: rgba(255, 255, 255, 0.08);
-            -webkit-backdrop-filter: blur(10px);
-            backdrop-filter: blur(10px);
-            border: 1px solid rgba(255, 255, 255, 0.15);
-            border-radius: 12px;
-            padding: 15px;
-            margin-bottom: 12px;
-            transition: all 0.3s;
-        }
-
-        .visit-card:hover {
-            background: rgba(255, 255, 255, 0.1);
-        }
-
-        .visit-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            margin-bottom: 12px;
-        }
-
-        .location-badge {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .location-badge img {
-            height: 24px;
-            width: auto;
-            object-fit: contain;
-        }
-
-        .location-badge span {
-            font-size: 12px;
-            font-weight: 500;
-            padding: 4px 10px;
-            border-radius: 12px;
-            color: #fff;
-        }
-
-        .visit-type {
-            font-size: 11px;
-            padding: 4px 10px;
-            border-radius: 12px;
-            font-weight: 500;
-        }
-
-        .visit-type.obstetri {
-            background: rgba(233, 30, 99, 0.2);
-            color: #ec4899;
-        }
-
-        .visit-type.ginekologi {
-            background: rgba(156, 39, 176, 0.2);
-            color: #a855f7;
-        }
-
-        .visit-date {
-            font-size: 16px;
-            font-weight: 600;
-            color: #fff;
-            margin-bottom: 8px;
-        }
-
-        .visit-info {
-            font-size: 13px;
-            color: #888;
-            display: flex;
-            align-items: center;
-            gap: 6px;
-            margin-bottom: 5px;
-        }
-
-        .visit-info i {
-            width: 16px;
-            color: #28a7e9;
-        }
-
-        .visit-status {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            font-size: 12px;
-            padding: 4px 10px;
-            border-radius: 12px;
-            margin-top: 10px;
-        }
-
-        .visit-status.completed {
-            background: rgba(16, 185, 129, 0.2);
-            color: #10b981;
-        }
-
-        .visit-status.confirmed {
-            background: rgba(40, 167, 233, 0.2);
-            color: #28a7e9;
-        }
-
-        .visit-status.pending {
-            background: rgba(245, 158, 11, 0.2);
-            color: #f59e0b;
-        }
-
-        .visit-status.cancelled {
-            background: rgba(239, 68, 68, 0.2);
-            color: #ef4444;
-        }
-
-        .visit-actions {
-            display: flex;
-            gap: 10px;
-            margin-top: 12px;
-            padding-top: 12px;
-            border-top: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .visit-actions button {
-            flex: 1;
-            padding: 8px 12px;
-            border-radius: 8px;
-            font-size: 12px;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 6px;
-            transition: all 0.2s;
-        }
-
-        .btn-invoice {
-            background: rgba(40, 167, 233, 0.2);
-            border: 1px solid rgba(40, 167, 233, 0.3);
-            color: #28a7e9;
-        }
-
-        .btn-invoice:hover {
-            background: rgba(40, 167, 233, 0.3);
-        }
-
-        .btn-cancel {
-            background: rgba(239, 68, 68, 0.15);
-            border: 1px solid rgba(239, 68, 68, 0.3);
-            color: #ef4444;
-        }
-
-        .btn-cancel:hover {
-            background: rgba(239, 68, 68, 0.25);
-        }
-
-
-        /* Bill chips and bill sheet (no vh units: WebView) */
-        .visit-card.tappable { cursor: pointer; }
-        .bill-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-        .bill-chip {
-            display: inline-flex; align-items: center; gap: 5px;
-            font-size: 12px; padding: 4px 10px; border-radius: 12px;
-        }
-        .bill-chip.paid { background: rgba(16, 185, 129, 0.16); color: #047857; }
-        .bill-chip.unpaid { background: rgba(245, 158, 11, 0.18); color: #b45309; }
-        .bill-chip.cancelled { background: rgba(239, 68, 68, 0.14); color: #b91c1c; }
-        .bill-hint { font-size: 11px; color: rgba(17, 17, 17, 0.5); margin-top: 8px; }
-
-        .bill-sheet-overlay {
-            position: fixed; top: 0; right: 0; bottom: 0; left: 0;
-            z-index: 1000;
-            display: none; align-items: flex-end; justify-content: center;
-            padding-top: 40px;
-            background: rgba(17, 17, 17, 0.5);
-        }
-        .bill-sheet-overlay.open { display: flex; }
-        .bill-sheet {
-            width: 100%; max-width: 600px; max-height: 100%;
-            overflow-y: auto; -webkit-overflow-scrolling: touch;
-            background: #ffffff; color: #111111;
-            border: 1px solid rgba(17, 17, 17, 0.1);
-            border-bottom: 0;
-            border-radius: 18px 18px 0 0;
-            padding: 16px 16px max(24px, env(safe-area-inset-bottom));
-        }
-        .bill-sheet-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-        .bill-sheet-title { font-size: 16px; font-weight: 600; color: #111111; }
-        .bill-sheet-close {
-            background: rgba(17, 17, 17, 0.08); border: 0; color: #111111;
-            width: 36px; height: 36px; border-radius: 50%; font-size: 16px; cursor: pointer;
-        }
-        .bill-block {
-            border: 1px solid rgba(17, 17, 17, 0.1); border-radius: 12px;
-            padding: 12px; margin-bottom: 12px; background: #fafafa;
-        }
-        .bill-block h4 { font-size: 13px; font-weight: 600; margin-bottom: 8px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-        .bill-line { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding-top: 8px; }
-        .bill-line.grand { font-weight: 600; font-size: 14px; }
-        .bill-note { font-size: 12px; color: rgba(17, 17, 17, 0.65); margin-top: 10px; }
-        .bill-error { font-size: 13px; color: #ef4444; padding: 10px 0; }
-        .btn-bill-open {
-            display: block; width: 100%; text-align: center; margin-top: 12px; border: 0; cursor: pointer;
-            padding: 10px 12px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 600;
-            background: #111111 !important; color: #ffffff !important;
-        }
-
-        /* Empty State */
-        .empty-state {
-            text-align: center;
-            padding: 60px 20px;
-            color: rgba(255, 255, 255, 0.5);
-        }
-
-        .empty-state i {
-            font-size: 60px;
-            margin-bottom: 20px;
-            color: #28a7e9;
-            opacity: 0.5;
-        }
-
-        .empty-state p {
-            font-size: 15px;
-        }
-
-        /* Loading */
-        .loading {
-            text-align: center;
-            padding: 60px;
-            color: rgba(255, 255, 255, 0.6);
-        }
-
-        .loading i {
-            margin-right: 8px;
-            animation: spin 1s linear infinite;
-        }
-
-        @keyframes spin {
-            to { transform: rotate(360deg); }
-        }
-
-        /* Bottom Navigation */
-        .bottom-nav {
-            position: fixed;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            display: flex;
-            justify-content: space-around;
-            align-items: center;
-            padding: 10px 0;
-            padding-bottom: max(10px, env(safe-area-inset-bottom));
-            background: rgba(26, 26, 46, 0.98);
-            -webkit-backdrop-filter: blur(10px);
-            backdrop-filter: blur(10px);
-            border-top: 1px solid rgba(255, 255, 255, 0.1);
-            z-index: 100;
-        }
-
-        .nav-item {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 4px;
-            color: rgba(255, 255, 255, 0.6);
-            text-decoration: none;
-            font-size: 12px;
-            padding: 8px 20px;
-            transition: color 0.3s;
-        }
-
-        .nav-item.active,
-        .nav-item:hover {
-            color: #28a7e9;
-        }
-
-        .nav-item i {
-            font-size: 20px;
-        }
-
-        /* Toast */
-        .toast {
-            position: fixed;
-            top: 80px;
-            left: 50%;
-            transform: translateX(-50%);
-            padding: 12px 24px;
-            border-radius: 8px;
-            color: #fff;
-            font-size: 14px;
-            z-index: 9999;
-            animation: slideDown 0.3s ease;
-            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.3);
-        }
-
-        .toast.success { background: #10b981; }
-        .toast.error { background: #ef4444; }
-        .toast.info { background: #28a7e9; }
-
-        @keyframes slideDown {
-            from { opacity: 0; transform: translate(-50%, -20px); }
-            to { opacity: 1; transform: translate(-50%, 0); }
-        }
-
-        /* Responsive */
-        @media (max-width: 400px) {
-            .content { padding: 15px; }
-            .visit-card { padding: 12px; }
-        }
-    </style>
-<link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260524p">
+    <script>
+        try { sessionStorage.setItem('patient_portal_theme_mode', 'newdesign'); } catch (error) {}
+        window.__patientTrialHeaderInstalled = true;
+    </script>
+    <script src="/scripts/patient-theme.js?v=20260528kickui1"></script>
+    <link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260528portal1">
     <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261205riwayat3">
-    <link rel="stylesheet" href="/styles/patient-tool-retrofit.css?v=20260924realtime2">
-    <script>window.__patientPortalHeaderInstalled = true;</script>
+    <style>
+        body.patient-tool-shell .sound-toggle { text-decoration: none !important; color: var(--ink) !important; }
+
+        body.patient-tool-shell .rk-tabs { display: flex; gap: 8px; margin: 16px 0 14px; overflow-x: auto; padding-bottom: 2px; }
+        body.patient-tool-shell .rk-tab {
+            padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line-strong);
+            background: var(--surface-solid); color: var(--muted); font: inherit; font-size: 12px; font-weight: 700;
+            white-space: nowrap; cursor: pointer;
+        }
+        body.patient-tool-shell .rk-tab.active { background: var(--ink); border-color: var(--ink); color: #ffffff; }
+
+        body.patient-tool-shell .rk-section-title {
+            display: flex; align-items: center; gap: 8px; margin: 20px 0 10px;
+            font-size: 13px; font-weight: 800; color: var(--ink);
+        }
+        body.patient-tool-shell .rk-section-title:first-child { margin-top: 4px; }
+        body.patient-tool-shell .rk-section-title i { color: var(--green); }
+
+        body.patient-tool-shell .visit-card {
+            border: 1px solid var(--line) !important; border-radius: var(--radius) !important;
+            background: var(--surface) !important; box-shadow: var(--shadow-soft) !important;
+            padding: 14px !important; margin-bottom: 10px !important; color: var(--ink) !important;
+            transition: box-shadow 0.3s ease, border-color 0.3s ease;
+        }
+        body.patient-tool-shell .visit-card.rk-highlight { border-color: var(--green) !important; box-shadow: 0 0 0 3px var(--green-soft) !important; }
+        body.patient-tool-shell .rk-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+        body.patient-tool-shell .rk-location { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        body.patient-tool-shell .rk-location img { height: 22px; width: auto; object-fit: contain; }
+        body.patient-tool-shell .rk-location span {
+            display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700;
+            padding: 4px 9px; border-radius: 999px; color: #ffffff;
+        }
+        body.patient-tool-shell .rk-type { font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; background: var(--surface-muted); color: var(--ink-soft); white-space: nowrap; }
+        body.patient-tool-shell .rk-date { font-size: 15px; font-weight: 800; color: var(--ink); margin-bottom: 6px; }
+        body.patient-tool-shell .rk-info { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+        body.patient-tool-shell .rk-info i { width: 14px; color: var(--green); }
+
+        body.patient-tool-shell .rk-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+        body.patient-tool-shell .rk-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; }
+        body.patient-tool-shell .rk-chip.tone-info { background: rgba(74, 111, 157, 0.12); color: #34527a; }
+        body.patient-tool-shell .rk-chip.tone-warning { background: rgba(183, 121, 46, 0.14); color: #8a5300; }
+        body.patient-tool-shell .rk-chip.tone-danger { background: rgba(185, 28, 28, 0.1); color: #b91c1c; }
+        body.patient-tool-shell .rk-chip.tone-success { background: var(--green-soft); color: #3f6356; }
+        body.patient-tool-shell .rk-chip.tone-muted { background: var(--surface-muted); color: var(--muted); }
+        body.patient-tool-shell .rk-pay-label { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+        body.patient-tool-shell .rk-actions { display: flex; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+        body.patient-tool-shell .rk-btn {
+            flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+            padding: 10px 12px; border-radius: 12px; font: inherit; font-size: 12px; font-weight: 800; cursor: pointer;
+            border: 1px solid var(--line-strong); background: var(--surface-solid); color: var(--ink);
+        }
+        body.patient-tool-shell .rk-btn.primary { background: var(--ink); border-color: var(--ink); color: #ffffff; }
+        body.patient-tool-shell .rk-btn.danger { color: #b91c1c; border-color: rgba(185, 28, 28, 0.25); }
+
+        body.patient-tool-shell .rk-empty { text-align: center; padding: 42px 16px; color: var(--muted); font-size: 13px; }
+        body.patient-tool-shell .rk-empty i { display: block; font-size: 34px; margin-bottom: 12px; color: var(--green); opacity: 0.6; }
+    </style>
 </head>
-<body class="home-sections-locked patient-tool-shell legacy-tool-retrofit riwayat-kunjungan-page" data-tool-shell-active="jadwal" data-tool-kicker="Riwayat Kunjungan" data-tool-title="Jejak kunjungan." data-tool-copy="Pantau jadwal mendatang, kunjungan selesai, dan status janji temu klinik dari satu halaman." data-tool-meta-label="Jadwal" data-tool-meta-value="Kunjungan Saya">
-    <!-- Top Navbar -->
-    <nav class="nav-bar">
-        <div class="nav-left">
-            <button class="back-btn" onclick="history.back()" title="Kembali" aria-label="Kembali">
-                <i class="fa fa-chevron-left"></i>
-            </button>
-            <h1 class="page-title"><i class="fa fa-stethoscope"></i> Riwayat Kunjungan</h1>
-        </div>
-    </nav>
-
-    <!-- Main Content -->
-    <main class="content">
-        <!-- Filter Tabs -->
-        <div class="filter-tabs">
-            <button class="filter-tab active" data-filter="all">Semua</button>
-            <button class="filter-tab" data-filter="upcoming">Akan Datang</button>
-            <button class="filter-tab" data-filter="completed">Selesai</button>
-        </div>
-
-        <!-- Content Container -->
-        <div id="content-container">
-            <div class="loading">
-                <i class="fa fa-spinner fa-spin"></i> Memuat riwayat...
-            </div>
-        </div>
-        <div id="riwayat-tour-link"></div>
-    </main>
-
-    <!-- Bottom Navigation -->
-    <nav class="bottom-nav">
-        <a href="/patient-menu.html" class="nav-item">
-            <i class="fa fa-home"></i>
-            <span>Home</span>
-        </a>
-        <a href="#" class="nav-item" onclick="openNotificationModal(event); return false;">
-            <i class="fa fa-bell"></i>
-            <span>Notifikasi</span>
-        </a>
-        <a href="#" class="nav-item" onclick="openProfileModal(event); return false;">
-            <i class="fa fa-user"></i>
-            <span>Profil</span>
-        </a>
-    </nav>
-
-    <!-- Bill sheet -->
-    <div class="bill-sheet-overlay" id="bill-sheet-overlay" aria-hidden="true">
-        <div class="bill-sheet" id="bill-sheet" role="dialog" aria-modal="true" aria-labelledby="bill-sheet-title" tabindex="-1">
-            <div class="bill-sheet-head">
-                <span class="bill-sheet-title" id="bill-sheet-title">Tagihan</span>
-                <button type="button" class="bill-sheet-close" id="bill-sheet-close" aria-label="Tutup"><i class="fa fa-times"></i></button>
-            </div>
-            <div id="bill-sheet-body"></div>
-        </div>
+<body class="home-sections-locked patient-tool-shell riwayat-kunjungan-page" data-tool-shell-active="jadwal">
+    <div class="topbar-blur-fade" aria-hidden="true">
+        <div class="topbar-blur-1"></div>
+        <div class="topbar-blur-2"></div>
+        <div class="topbar-blur-3"></div>
+        <div class="topbar-blur-4"></div>
+        <div class="topbar-blur-5"></div>
+        <div class="topbar-blur-6"></div>
+        <div class="topbar-blur-7"></div>
+        <div class="topbar-blur-8"></div>
     </div>
 
-    <!-- Toast Container -->
+    <main class="app">
+        <header class="topbar" id="home-topbar">
+            <div class="topbar-inner" id="home-topbar-inner">
+                <div class="brand">
+                    <a class="brand-link soundable" id="home-brand-link" href="/patient-menu.html" aria-label="Beranda SISIwanita">
+                        <div class="brand-title" id="home-brand-title">SISI<span>wanita</span></div>
+                        <div class="brand-sub" id="home-brand-sub">Portal Wanita Sehat</div>
+                    </a>
+                </div>
+                <div class="top-actions" id="home-top-actions">
+                    <button class="icon-btn soundable" id="home-notif-btn" aria-label="Notifikasi">
+                        <i class="fa-solid fa-bell"></i>
+                        <span class="badge" id="notif-badge">0</span>
+                    </button>
+                    <button class="avatar soundable" id="user-avatar" aria-label="Profil">
+                        <img id="user-avatar-img" alt="">
+                        <span id="user-avatar-initials">--</span>
+                        <span class="vip-badge" id="vip-badge">VIP</span>
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <section class="hero-card reveal">
+            <div class="status-chip"><span class="status-dot"></span><span>Riwayat</span></div>
+            <h1 class="hero-title">Kunjungan saya.</h1>
+            <p class="hero-copy">Jadwal booking dan tagihan kunjungan Anda.</p>
+            <div class="today-row">
+                <div>
+                    <div class="today-label">Jadwal mendatang</div>
+                    <div class="today-value" id="rk-hero-status">Memuat...</div>
+                </div>
+                <a class="sound-toggle soundable" href="/booking-klinik.html">
+                    <i class="fa-solid fa-calendar-plus"></i>
+                    <span>Booking</span>
+                </a>
+            </div>
+        </section>
+
+        <div class="loading" id="loading-state">
+            <i class="fa-solid fa-spinner fa-spin"></i>
+            <span>Memuat riwayat...</span>
+        </div>
+
+        <div id="content-wrapper">
+            <div class="rk-tabs" role="tablist">
+                <button type="button" class="rk-tab active" data-filter="all">Semua</button>
+                <button type="button" class="rk-tab" data-filter="upcoming">Akan Datang</button>
+                <button type="button" class="rk-tab" data-filter="completed">Selesai</button>
+            </div>
+            <div id="content-container" aria-live="polite"></div>
+            <div id="riwayat-tour-link"></div>
+        </div>
+    </main>
+
+    <div class="sheet-overlay" id="sheet-overlay" onclick="closeSheet()"></div>
+    <aside class="bottom-sheet" id="bottom-sheet" aria-label="Menu cepat">
+        <div class="sheet-title" id="sheet-title">Menu</div>
+        <div class="sheet-menu" id="sheet-menu"></div>
+    </aside>
+
+    <nav class="bottom-nav" id="home-bottom-nav" aria-label="Navigasi bawah">
+        <div class="bottom-inner" id="home-bottom-inner">
+            <button class="nav-item soundable" data-tool-nav="beranda" onclick="go('/patient-menu.html')" aria-label="Beranda"><i class="fa-solid fa-house"></i><span>Beranda</span></button>
+            <button class="nav-item soundable" data-tool-nav="dokumen" onclick="openSheet('dokumen')" aria-label="Dokumen"><i class="fa-solid fa-folder-open"></i><span>Dokumen</span><span class="nav-badge" id="doc-nav-badge">0</span></button>
+            <button class="nav-item soundable" data-tool-nav="aplikasi" onclick="openSheet('aplikasi')" aria-label="Aplikasi"><i class="fa-solid fa-table-cells-large"></i><span>Aplikasi</span></button>
+            <button class="nav-item soundable" data-tool-nav="jadwal" onclick="openSheet('jadwal')" aria-label="Jadwal"><i class="fa-solid fa-calendar-check"></i><span>Jadwal</span></button>
+            <button class="nav-item soundable" data-tool-nav="edukasi" onclick="openSheet('edukasi')" aria-label="Ruang Baca"><i class="fa-solid fa-book-open"></i><span>Ruang Baca</span></button>
+        </div>
+    </nav>
+
     <div id="toast-container"></div>
+    <script src="/scripts/patient-tool-shell.js?v=20260924realtime2"></script>
 
     <script type="module">
-        import { getToken, checkAuth, apiRequest, showToast, parseDateOnlyLocal, formatDate } from '/scripts/patient-utils.js';
+        import { getToken, checkAuth, apiRequest, showToast, parseDateOnlyLocal } from '/scripts/patient-utils.js';
 
-        // Check auth
-        if (!checkAuth()) {
-            // Redirect handled by checkAuth
-        }
+        checkAuth(); // redirects to the login page when there is no session
+
+        if (window.PatientToolShell) window.PatientToolShell.init({ activeNav: 'jadwal', unlockOnReady: true });
 
         const token = getToken();
-        let allData = {
-            bookings: [],
-            visits: []
-        };
+        const allData = { bookings: [], visits: [] };
         let currentFilter = 'all';
+        let loadedOnce = false;
 
-        // Load data
         loadAllData();
 
-        // Setup filter tabs
-        document.querySelectorAll('.filter-tab').forEach(tab => {
+        document.querySelectorAll('.rk-tab').forEach(tab => {
             tab.addEventListener('click', () => {
-                document.querySelectorAll('.filter-tab').forEach(t => t.classList.remove('active'));
+                document.querySelectorAll('.rk-tab').forEach(t => t.classList.remove('active'));
                 tab.classList.add('active');
                 currentFilter = tab.dataset.filter;
                 renderContent();
@@ -519,7 +197,7 @@
 
         async function loadAllData() {
             try {
-                // Upcoming bookings and the patient's visits (with bill summary) in parallel
+                // Bookings and the patient's visits (with bill summary) in parallel
                 const [bookingsData, visitsData] = await Promise.all([
                     apiRequest('/api/sunday-appointments/my-bookings'),
                     apiRequest('/api/patient/visits')
@@ -529,69 +207,76 @@
                 allData.visits = visitsData && visitsData.success && Array.isArray(visitsData.data) ? visitsData.data : [];
 
                 renderContent();
-                openSheetFromQuery();
-
+                if (!loadedOnce) {
+                    loadedOnce = true;
+                    handleQuery();
+                }
             } catch (error) {
                 console.error('Error:', error);
-                document.getElementById('content-container').innerHTML = `
-                    <div class="empty-state">
-                        <i class="fa fa-exclamation-triangle"></i>
-                        <p>Gagal memuat data</p>
-                    </div>
-                `;
+                document.getElementById('rk-hero-status').textContent = '-';
+                document.getElementById('content-container').innerHTML = renderEmptyState('Gagal memuat data. Muat ulang halaman.', 'fa-triangle-exclamation');
             }
+        }
+
+        // ---- Lists ----
+
+        function dateKey(value) {
+            const d = parseDateOnlyLocal(value);
+            return d && !isNaN(d.getTime()) ? d.getTime() : 0;
+        }
+
+        function isUpcoming(booking) {
+            return window.VisitBookingRules.isUpcomingBooking(booking, window.VisitBookingRules.todayWib());
+        }
+
+        // Past bookings that never became a visit: no_show, or still confirmed/pending before the nightly job runs.
+        const PAST_BOOKING_STATUSES = ['confirmed', 'pending', 'pending_confirmation'];
+        function isPastBooking(b) {
+            if (b.status === 'no_show') return true;
+            return PAST_BOOKING_STATUSES.includes(b.status) && !isUpcoming(b);
         }
 
         function renderContent() {
             const container = document.getElementById('content-container');
-            let html = '';
             tourCardMarked = false;
 
-            // Filter and prepare data
-            const upcomingBookings = allData.bookings.filter(b =>
-                b.status === 'confirmed' || b.status === 'pending' || b.status === 'pending_confirmation'
-            ).sort((a, b) => parseDateOnlyLocal(a.appointment_date) - parseDateOnlyLocal(b.appointment_date));
+            const upcomingBookings = allData.bookings.filter(isUpcoming)
+                .sort((a, b) => dateKey(a.appointment_date) - dateKey(b.appointment_date));
 
-            const completedVisits = allData.visits.sort((a, b) =>
-                new Date(b.visit_date) - new Date(a.visit_date)
-            );
+            // Riwayat Selesai: visits and past bookings, newest first.
+            const finished = allData.visits.map(v => ({ kind: 'visit', at: new Date(v.visit_date).getTime() || 0, item: v }))
+                .concat(allData.bookings.filter(isPastBooking).map(b => ({ kind: 'booking', at: dateKey(b.appointment_date), item: b })))
+                .sort((a, b) => b.at - a.at);
+            const renderFinished = entry => entry.kind === 'visit' ? renderVisitCard(entry.item) : renderBookingCard(entry.item);
 
-            const cancelledBookings = allData.bookings.filter(b =>
-                b.status === 'cancelled'
-            );
+            const cancelledBookings = allData.bookings.filter(b => b.status === 'cancelled')
+                .sort((a, b) => dateKey(b.appointment_date) - dateKey(a.appointment_date));
 
-            // Filter based on current tab
+            document.getElementById('rk-hero-status').textContent = upcomingBookings.length
+                ? `${upcomingBookings.length} jadwal`
+                : 'Belum ada jadwal';
+
+            let html = '';
             if (currentFilter === 'upcoming') {
-                if (upcomingBookings.length === 0) {
-                    html = renderEmptyState('Tidak ada jadwal kunjungan yang akan datang');
-                } else {
-                    html = upcomingBookings.map(b => renderBookingCard(b)).join('');
-                }
+                html = upcomingBookings.length
+                    ? upcomingBookings.map(renderBookingCard).join('')
+                    : renderEmptyState('Tidak ada jadwal kunjungan yang akan datang');
             } else if (currentFilter === 'completed') {
-                if (completedVisits.length === 0) {
-                    html = renderEmptyState('Belum ada riwayat kunjungan');
-                } else {
-                    html = completedVisits.map(v => renderVisitCard(v)).join('');
-                }
+                html = finished.length ? finished.map(renderFinished).join('') : renderEmptyState('Belum ada riwayat kunjungan');
+            } else if (!upcomingBookings.length && !finished.length && !cancelledBookings.length) {
+                html = renderEmptyState('Belum ada riwayat kunjungan');
             } else {
-                // All
-                if (upcomingBookings.length === 0 && completedVisits.length === 0) {
-                    html = renderEmptyState('Belum ada riwayat kunjungan');
-                } else {
-                    if (upcomingBookings.length > 0) {
-                        html += `<h3 class="section-title"><i class="fa fa-calendar-check-o"></i> Jadwal Mendatang</h3>`;
-                        html += upcomingBookings.map(b => renderBookingCard(b)).join('');
-                    }
-
-                    if (completedVisits.length > 0) {
-                        html += `<h3 class="section-title"><i class="fa fa-history"></i> Riwayat Selesai</h3>`;
-                        html += completedVisits.map(v => renderVisitCard(v)).join('');
-                    }
-
-                    if (cancelledBookings.length > 0) {
-                        html += `<h3 class="section-title"><i class="fa fa-times-circle"></i> Dibatalkan</h3>`;
-                        html += cancelledBookings.map(b => renderBookingCard(b)).join('');
-                    }
+                if (upcomingBookings.length) {
+                    html += '<h3 class="rk-section-title"><i class="fa-solid fa-calendar-check"></i> Jadwal Mendatang</h3>';
+                    html += upcomingBookings.map(renderBookingCard).join('');
+                }
+                if (finished.length) {
+                    html += '<h3 class="rk-section-title"><i class="fa-solid fa-clock-rotate-left"></i> Riwayat Selesai</h3>';
+                    html += finished.map(renderFinished).join('');
+                }
+                if (cancelledBookings.length) {
+                    html += '<h3 class="rk-section-title"><i class="fa-solid fa-circle-xmark"></i> Dibatalkan</h3>';
+                    html += cancelledBookings.map(renderBookingCard).join('');
                 }
             }
 
@@ -599,7 +284,7 @@
             attachRiwayatTour();
         }
 
-        // Guided tour (spec section 7, patient step 7): once, on the first visit card with a bill and Lihat Invoice.
+        // Guided tour (spec section 7, patient step 7): once, on the first visit card that has an invoice.
         const RIWAYAT_TOUR = {
             id: 'riwayat',
             steps: [{ selector: '#content-container [data-tour="riwayat-bill"]', text: 'Di sini Anda melihat status, cara bayar, dan invoice setiap kunjungan.' }]
@@ -613,66 +298,47 @@
             if (!document.querySelector(RIWAYAT_TOUR.steps[0].selector)) return;
             window.GuidedTour.link(holder, RIWAYAT_TOUR.id, RIWAYAT_TOUR.steps);
             setTimeout(() => {
-                // Never under the bill modal or the bill sheet (opened from ?tagihan= / ?mr=).
+                // Never under the bill modal (opened from ?tagihan= or "Bayar tagihan"), and never over a ?mr= card.
                 const modalOpen = window.ClinicBillModal && window.ClinicBillModal.isOpen();
-                if (!modalOpen && !sheetOpenFor) window.GuidedTour.start(RIWAYAT_TOUR.id, RIWAYAT_TOUR.steps);
+                const cardLinked = new URLSearchParams(window.location.search).has('mr');
+                if (!modalOpen && !cardLinked) window.GuidedTour.start(RIWAYAT_TOUR.id, RIWAYAT_TOUR.steps);
             }, 400);
         }
 
-        function renderEmptyState(message) {
-            return `
-                <div class="empty-state">
-                    <i class="fa fa-calendar-o"></i>
-                    <p>${message}</p>
-                </div>
-            `;
+        function renderEmptyState(message, icon) {
+            return `<div class="rk-empty"><i class="fa-solid ${icon || 'fa-calendar'}"></i><p>${escapeHtml(message)}</p></div>`;
+        }
+
+        function statusChip(info) {
+            return `<span class="rk-chip tone-${escapeHtml(info.tone)}"><i class="fa-solid ${escapeHtml(info.icon)}"></i> ${escapeHtml(info.label)}</span>`;
         }
 
         function renderBookingCard(booking) {
-            const dateStr = DibyaDateTime.date(booking.appointment_date, {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric'
-            });
-
-            const statusMap = {
-                'confirmed': { label: 'Dikonfirmasi', class: 'confirmed', icon: 'fa-check-circle' },
-                'pending': { label: 'Menunggu Konfirmasi', class: 'pending', icon: 'fa-clock-o' },
-                'pending_confirmation': { label: 'Menunggu Konfirmasi Kehadiran', class: 'pending', icon: 'fa-hourglass-half' },
-                'cancelled': { label: 'Dibatalkan', class: 'cancelled', icon: 'fa-times-circle' },
-                'completed': { label: 'Selesai', class: 'completed', icon: 'fa-check' }
-            };
-            const status = statusMap[booking.status] || statusMap.pending;
-
-            const canCancel = !booking.is_walk_in && (booking.status === 'pending' || booking.status === 'confirmed' || booking.status === 'pending_confirmation');
+            const dateStr = DibyaDateTime.date(booking.appointment_date);
+            const status = window.VisitBookingRules.bookingStatusInfo(booking.status);
+            const canCancel = !booking.is_walk_in && isUpcoming(booking);
 
             return `
                 <div class="visit-card">
-                    <div class="visit-header">
-                        <div class="location-badge">
-                            <span style="background: #28a7e9;"><i class="fa fa-hospital-o"></i> Klinik Private</span>
+                    <div class="rk-head">
+                        <div class="rk-location">
+                            <span style="background: #5c7f72;"><i class="fa-solid fa-house-medical"></i> Klinik Privat</span>
                         </div>
-                        <span class="visit-type obstetri">${getCategoryLabel(booking.consultation_category)}</span>
+                        <span class="rk-type">${getCategoryLabel(booking.consultation_category)}</span>
                     </div>
-                    <div class="visit-date">${dateStr}</div>
-                    <div class="visit-info">
-                        <i class="fa fa-clock-o"></i>
-                        ${booking.is_walk_in ? 'Walk-in' : `Sesi ${booking.session || '-'} - ${booking.slot_time || '-'}`}
+                    <div class="rk-date">${escapeHtml(dateStr)}</div>
+                    <div class="rk-info">
+                        <i class="fa-regular fa-clock"></i>
+                        ${booking.is_walk_in ? 'Walk-in' : `Sesi ${escapeHtml(String(booking.session || '-'))} - ${escapeHtml(booking.slot_time || '-')}`}
                     </div>
                     ${booking.chief_complaint ? `
-                        <div class="visit-info">
-                            <i class="fa fa-comment"></i>
-                            ${escapeHtml(booking.chief_complaint)}
-                        </div>
+                        <div class="rk-info"><i class="fa-regular fa-comment"></i> ${escapeHtml(booking.chief_complaint)}</div>
                     ` : ''}
-                    <span class="visit-status ${status.class}">
-                        <i class="fa ${status.icon}"></i> ${status.label}
-                    </span>
+                    <div class="rk-chips">${statusChip(status)}</div>
                     ${canCancel ? `
-                        <div class="visit-actions">
-                            <button class="btn-cancel" onclick="cancelBooking(${booking.id})">
-                                <i class="fa fa-times"></i> Batalkan
+                        <div class="rk-actions">
+                            <button type="button" class="rk-btn danger" onclick="cancelBooking(${Number(booking.id)})">
+                                <i class="fa-solid fa-xmark"></i> Batalkan
                             </button>
                         </div>
                     ` : ''}
@@ -686,226 +352,125 @@
             return (visit.visit_location || CLINIC_LOCATION) === CLINIC_LOCATION;
         }
 
-        function rupiah(amount) {
-            return 'Rp' + new Intl.NumberFormat('id-ID').format(Number(amount) || 0);
-        }
-
         function safeColor(value) {
-            return /^#[0-9a-fA-F]{3,8}$/.test(String(value || '')) ? value : '#28a7e9';
+            return /^#[0-9a-fA-F]{3,8}$/.test(String(value || '')) ? value : '#5c7f72';
         }
 
         function billChips(bill) {
             if (!bill) return '';
             const chips = [];
-            if (bill.status === 'paid') chips.push('<span class="bill-chip paid"><i class="fa fa-check-circle"></i> Lunas</span>');
-            else if (bill.status === 'confirmed') chips.push('<span class="bill-chip unpaid"><i class="fa fa-clock-o"></i> Belum dibayar</span>');
-            else if (bill.status === 'cancelled') chips.push('<span class="bill-chip cancelled"><i class="fa fa-times-circle"></i> Dibatalkan</span>');
+            const label = escapeHtml(bill.status_label || '');
+            if (bill.status === 'paid') chips.push(`<span class="rk-chip tone-success"><i class="fa-solid fa-circle-check"></i> ${label || 'Lunas'}</span>`);
+            else if (bill.status === 'confirmed') chips.push(`<span class="rk-chip tone-warning"><i class="fa-regular fa-clock"></i> ${label || 'Belum dibayar'}</span>`);
+            else if (bill.status === 'cancelled') chips.push(`<span class="rk-chip tone-danger"><i class="fa-solid fa-circle-xmark"></i> ${label || 'Dibatalkan'}</span>`);
             if (Number(bill.additional_unpaid_count) > 0) {
-                chips.push('<span class="bill-chip unpaid"><i class="fa fa-exclamation-circle"></i> Tagihan tambahan belum dibayar</span>');
+                chips.push('<span class="rk-chip tone-warning"><i class="fa-solid fa-circle-exclamation"></i> Tagihan tambahan belum dibayar</span>');
             }
-            return chips.length ? `<div class="bill-chips">${chips.join('')}</div>` : '';
+            return chips.join('');
+        }
+
+        // One combined invoice per visit: every bill the patient can see (paid or confirmed) has a section in it.
+        function visitHasInvoice(bill) {
+            return Boolean(bill && (bill.status === 'paid' || bill.status === 'confirmed' || Number(bill.additional_count) > 0));
         }
 
         function renderVisitCard(visit) {
-            const date = new Date(visit.visit_date);
-            const dateStr = DibyaDateTime.date(date, {
-                weekday: 'long',
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric'
-            });
-
+            const dateStr = DibyaDateTime.date(visit.visit_date);
             const category = visit.mr_category === 'ginekologi' ? 'Ginekologi' : 'Obstetri';
-            const categoryClass = visit.mr_category === 'ginekologi' ? 'ginekologi' : 'obstetri';
             const locationName = escapeHtml(visit.location_short || visit.location_name || 'Klinik');
             const locationColor = safeColor(visit.location_color);
 
             const locationBadge = visit.location_logo
-                ? `<div class="location-badge">
+                ? `<div class="rk-location">
                         <img src="${escapeHtml(visit.location_logo)}" alt="${locationName}">
                         <span style="background: ${locationColor};">${locationName}</span>
                    </div>`
-                : `<div class="location-badge">
-                        <span style="background: ${locationColor};"><i class="fa fa-hospital-o"></i> ${locationName}</span>
+                : `<div class="rk-location">
+                        <span style="background: ${locationColor};"><i class="fa-solid fa-house-medical"></i> ${locationName}</span>
                    </div>`;
 
             const clinic = isClinicVisit(visit);
             const bill = clinic ? visit.bill : null;
+            const unpaid = clinic && visit.unpaid_bill ? visit.unpaid_bill : null;
             const mrAttr = escapeHtml(visit.mr_id);
-            const hasInvoice = Boolean(bill && (bill.status === 'paid' || bill.status === 'confirmed'));
+            const hasInvoice = visitHasInvoice(bill);
             const tourAttr = hasInvoice && !tourCardMarked ? ' data-tour="riwayat-bill"' : '';
             if (tourAttr) tourCardMarked = true;
+            const payLabel = bill && bill.status === 'paid' && bill.payment_label
+                ? `<div class="rk-pay-label">Dibayar: ${escapeHtml(bill.payment_label)}</div>`
+                : '';
+
+            const actions = [];
+            if (unpaid) {
+                const extra = unpaid.additional_billing_id ? ` data-additional="${escapeHtml(String(unpaid.additional_billing_id))}"` : '';
+                actions.push(`<button type="button" class="rk-btn primary" data-pay-bill="${escapeHtml(unpaid.mr_id || visit.mr_id)}"${extra}><i class="fa-solid fa-wallet"></i> Bayar tagihan</button>`);
+            }
+            if (hasInvoice) {
+                actions.push(`<button type="button" class="rk-btn" data-invoice="${mrAttr}"><i class="fa-regular fa-file-lines"></i> Lihat Invoice</button>`);
+            }
 
             return `
-                <div class="visit-card${clinic ? ' tappable' : ''}" style="border-left: 3px solid ${locationColor};"${clinic ? ` data-open-bill="${mrAttr}"` : ''}${tourAttr}>
-                    <div class="visit-header">
+                <div class="visit-card" style="border-left: 3px solid ${locationColor} !important;" data-visit-card="${mrAttr}"${tourAttr}>
+                    <div class="rk-head">
                         ${locationBadge}
-                        <span class="visit-type ${categoryClass}">${category}</span>
+                        <span class="rk-type">${category}</span>
                     </div>
-                    <div class="visit-date">${dateStr}</div>
-                    <span class="visit-status completed">
-                        <i class="fa fa-check"></i> Selesai
-                    </span>
-                    ${billChips(bill)}
-                    ${clinic ? '<div class="bill-hint">Ketuk untuk melihat tagihan</div>' : ''}
-                    ${bill && (bill.status === 'paid' || bill.status === 'confirmed') ? `
-                        <div class="visit-actions">
-                            <button class="btn-invoice" data-invoice="${mrAttr}">
-                                <i class="fa fa-file-text-o"></i> Lihat Invoice
-                            </button>
-                        </div>
-                    ` : ''}
+                    <div class="rk-date">${escapeHtml(dateStr)}</div>
+                    <div class="rk-chips">
+                        ${statusChip(window.VisitBookingRules.bookingStatusInfo('completed'))}
+                        ${billChips(bill)}
+                    </div>
+                    ${payLabel}
+                    ${actions.length ? `<div class="rk-actions">${actions.join('')}</div>` : ''}
                 </div>
             `;
         }
 
-        // ---- Bill sheet: one visit's bills as a transaction history; each bill opens the bill modal ----
-        const PREPARING_COPY = 'Tagihan sedang disiapkan. Silakan tunggu dipanggil kasir.';
+        // ---- Bill modal, invoice and deep links ----
 
-        function formatPaidAt(value) {
-            if (!value) return '';
-            try { return DibyaDateTime.dateTime(value); } catch (e) { return ''; }
-        }
-
-        function statusChip(bill) {
-            const label = escapeHtml(bill.status_label || '');
-            if (bill.status === 'paid') return `<span class="bill-chip paid"><i class="fa fa-check-circle"></i> ${label || 'Lunas'}</span>`;
-            if (bill.status === 'cancelled') return `<span class="bill-chip cancelled"><i class="fa fa-times-circle"></i> ${label || 'Dibatalkan'}</span>`;
-            return `<span class="bill-chip unpaid"><i class="fa fa-clock-o"></i> ${label || 'Belum dibayar'}</span>`;
-        }
-
-        function amountsHtml(bill) {
-            let html = `<div class="bill-line grand"><span>Total tagihan</span><span>${escapeHtml(rupiah(bill.total_idr))}</span></div>`;
-            if (bill.status === 'confirmed') {
-                html += `<div class="bill-line grand"><span>Yang perlu dibayar</span><span>${escapeHtml(rupiah(bill.amount_due_idr))}</span></div>`;
-            }
-            if (bill.status === 'paid') {
-                const paidAt = formatPaidAt(bill.paid_at);
-                if (bill.payment_label) html += `<div class="bill-line"><span>Cara bayar</span><span>${escapeHtml(bill.payment_label)}</span></div>`;
-                if (paidAt) html += `<div class="bill-line"><span>Dibayar</span><span>${escapeHtml(paidAt)}</span></div>`;
-            }
-            return html;
-        }
-
-        function billActions(bill, mrId, additionalId) {
-            const extra = additionalId ? ` data-additional="${escapeHtml(String(additionalId))}"` : '';
-            let html = `<button type="button" class="btn-bill-open" data-bill-modal="${escapeHtml(mrId)}"${extra}>Lihat tagihan</button>`;
-            if (bill.status === 'paid' || bill.status === 'confirmed') {
-                html += `<div class="visit-actions"><button class="btn-invoice" data-invoice="${escapeHtml(mrId)}"${extra}><i class="fa fa-file-text-o"></i> Lihat Invoice</button></div>`;
-            }
-            return html;
-        }
-
-        function mainBillHtml(main, mrId) {
-            if (!main) return '<div class="bill-block"><p class="bill-note">Belum ada tagihan untuk kunjungan ini.</p></div>';
-            if (main.status === 'draft') return `<div class="bill-block"><h4>Tagihan kunjungan</h4><p class="bill-note">${PREPARING_COPY}</p></div>`;
-            return `<div class="bill-block"><h4><span>Tagihan kunjungan</span>${statusChip(main)}</h4>` +
-                amountsHtml(main) + billActions(main, mrId, null) + '</div>';
-        }
-
-        function additionalBillHtml(bill, mrId) {
-            const title = bill.reference_number ? `Tagihan tambahan ${escapeHtml(bill.reference_number)}` : 'Tagihan tambahan';
-            return `<div class="bill-block"><h4><span>${title}</span>${statusChip(bill)}</h4>` +
-                amountsHtml(bill) + billActions(bill, mrId, bill.additional_billing_id) + '</div>';
-        }
+        const MR_PATTERN = /^[A-Za-z0-9-]{3,20}$/;
+        const ID_PATTERN = /^[0-9]{1,12}$/;
 
         function visitDateOf(mrId) {
             const visit = allData.visits.find(v => v.mr_id === mrId);
             return visit ? visit.visit_date : null;
         }
 
-        // After the bill modal closes (the patient may have chosen cash), refresh the list and the open sheet.
-        function afterBillModal() {
-            if (sheetOpenFor) {
-                document.body.style.overflow = 'hidden';
-                openBillSheet(sheetOpenFor);
-            }
-            loadAllData();
-        }
-
         function openBillModal(mrId, additionalId) {
             if (!window.ClinicBillModal) return;
-            window.ClinicBillModal.open({ mrId, additionalId: additionalId || '', visitDate: visitDateOf(mrId), onClose: afterBillModal });
+            // After the modal closes (paid, or cash chosen) the list is refreshed.
+            window.ClinicBillModal.open({ mrId, additionalId: additionalId || '', visitDate: visitDateOf(mrId), onClose: loadAllData });
         }
 
-        let sheetOpenFor = null;
-        let sheetLastFocus = null;
-
-        function sheetBody(html) {
-            document.getElementById('bill-sheet-body').innerHTML = html;
-        }
-
-        async function openBillSheet(mrId) {
-            const overlay = document.getElementById('bill-sheet-overlay');
-            sheetOpenFor = mrId;
-            sheetLastFocus = document.activeElement;
-            overlay.classList.add('open');
-            overlay.setAttribute('aria-hidden', 'false');
-            document.body.style.overflow = 'hidden';
-            document.getElementById('bill-sheet-title').textContent = 'Tagihan ' + mrId;
-            sheetBody('<div class="loading"><i class="fa fa-spinner fa-spin"></i> Memuat tagihan...</div>');
-            document.getElementById('bill-sheet').focus();
-            try {
-                const data = await apiRequest(`/api/patient/visits/${encodeURIComponent(mrId)}/bill`);
-                if (sheetOpenFor !== mrId) return;
-                if (!data || data.success === false) {
-                    sheetBody(`<p class="bill-error" role="alert">${escapeHtml((data && data.message) || 'Gagal memuat tagihan')}</p>`);
-                    return;
-                }
-                const additional = Array.isArray(data.additional) ? data.additional : [];
-                sheetBody(mainBillHtml(data.main, mrId) + additional.map(b => additionalBillHtml(b, mrId)).join(''));
-            } catch (error) {
-                console.error('Error:', error);
-                if (sheetOpenFor === mrId) sheetBody('<p class="bill-error" role="alert">Gagal memuat tagihan</p>');
-            }
-        }
-
-        function closeBillSheet() {
-            const overlay = document.getElementById('bill-sheet-overlay');
-            sheetOpenFor = null;
-            overlay.classList.remove('open');
-            overlay.setAttribute('aria-hidden', 'true');
-            document.body.style.overflow = '';
-            if (sheetLastFocus && typeof sheetLastFocus.focus === 'function') sheetLastFocus.focus();
-        }
-
-        let queryHandled = false;
-        function openSheetFromQuery() {
-            if (queryHandled) return;
-            queryHandled = true;
+        function handleQuery() {
             const query = new URLSearchParams(window.location.search);
-            // ?tagihan=<mr>[&tambahan=<id>] (bill notification) opens the bill modal; ?mr= the visit's bill list.
+            // ?tagihan=<mr>[&tambahan=<id>] (bill notification or pop up) opens the bill modal.
             const billMr = query.get('tagihan');
-            if (billMr && window.ClinicBillModal) {
-                window.ClinicBillModal.openFromQuery({ visitDate: visitDateOf(billMr), onClose: afterBillModal });
+            if (billMr && MR_PATTERN.test(billMr)) {
+                const additional = query.get('tambahan') || '';
+                openBillModal(billMr, ID_PATTERN.test(additional) ? additional : '');
                 return;
             }
+            // ?mr=<mr> scrolls to that visit's card and highlights it briefly.
             const mr = query.get('mr');
-            if (mr && /^[A-Za-z0-9-]{3,20}$/.test(mr) && !sheetOpenFor) openBillSheet(mr);
+            const card = mr && MR_PATTERN.test(mr) ? document.querySelector(`[data-visit-card="${mr}"]`) : null;
+            if (!card) return;
+            // After the shell intro and the browser's own scroll restore, which would cancel an earlier scroll.
+            setTimeout(() => {
+                card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                card.classList.add('rk-highlight');
+                setTimeout(() => card.classList.remove('rk-highlight'), 2400);
+            }, 500);
         }
 
-        document.getElementById('bill-sheet-close').addEventListener('click', closeBillSheet);
-        document.getElementById('bill-sheet-overlay').addEventListener('click', event => {
-            if (event.target.id === 'bill-sheet-overlay') closeBillSheet();
-        });
-        document.addEventListener('keydown', event => {
-            if (event.key === 'Escape' && sheetOpenFor) closeBillSheet();
-        });
         document.addEventListener('click', event => {
             const invoice = event.target.closest('[data-invoice]');
             if (invoice) {
-                event.stopPropagation();
-                window.viewInvoice(invoice.getAttribute('data-invoice'), invoice.getAttribute('data-additional'));
+                window.viewInvoice(invoice.getAttribute('data-invoice'));
                 return;
             }
-            const billButton = event.target.closest('[data-bill-modal]');
-            if (billButton) {
-                event.stopPropagation();
-                openBillModal(billButton.getAttribute('data-bill-modal'), billButton.getAttribute('data-additional'));
-                return;
-            }
-            const card = event.target.closest('[data-open-bill]');
-            if (card) openBillSheet(card.getAttribute('data-open-bill'));
+            const pay = event.target.closest('[data-pay-bill]');
+            if (pay) openBillModal(pay.getAttribute('data-pay-bill'), pay.getAttribute('data-additional'));
         });
 
         function getCategoryLabel(category) {
@@ -918,10 +483,10 @@
         }
 
         function escapeHtml(text) {
-            if (!text) return '';
+            if (text === null || text === undefined || text === '') return '';
             const div = document.createElement('div');
-            div.textContent = text;
-            return div.innerHTML;
+            div.textContent = String(text);
+            return div.innerHTML.replace(/"/g, '&quot;');
         }
 
         window.cancelBooking = async function(bookingId) {
@@ -965,15 +530,12 @@
             }
         };
 
-        // Invoice PDF of a confirmed or paid bill: JSON with a signed URL, opened in a new tab.
-        window.viewInvoice = function(mrId, additionalId) {
-            if (window.ClinicBillModal) window.ClinicBillModal.openInvoice({ mrId, additionalId: additionalId || '' });
+        // One invoice PDF for the whole visit: JSON with a signed URL, opened in a new tab.
+        window.viewInvoice = function(mrId) {
+            if (window.ClinicBillModal) window.ClinicBillModal.openInvoice({ mrId });
         };
     </script>
-<script src="/js/patient-tracker.js?v=20260209"></script>
-<script src="/js/push-subscribe.js?v=20260209"></script>
-
-    <script src="/scripts/patient-tool-shell.js?v=20260924realtime2"></script>
-    <script src="/scripts/patient-tool-retrofit.js?v=20260924realtime2"></script>
+    <script src="/js/patient-tracker.js?v=20260209"></script>
+    <script src="/js/push-subscribe.js?v=20260209"></script>
 </body>
 </html>
