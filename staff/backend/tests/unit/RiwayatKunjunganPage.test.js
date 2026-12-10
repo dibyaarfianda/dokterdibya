@@ -26,7 +26,20 @@ describe('Riwayat Kunjungan on the native shell (source contract)', () => {
         expect(src).toMatch(/VisitBookingRules\.isUpcomingBooking\(/);
         expect(src).toMatch(/VisitBookingRules\.bookingStatusInfo\(/);
         expect(src).toMatch(/VisitBookingRules\.todayWib\(/);
-        expect(src).toContain("b.status === 'no_show'");
+    });
+
+    test('Riwayat Selesai keeps only no_show past bookings (attended ones are shown by their visit card)', () => {
+        const filter = src.match(/function isPastBooking\(b\) \{([\s\S]*?)\n\s*\}/);
+        expect(filter).not.toBeNull();
+        expect(filter[1].trim()).toBe("return b.status === 'no_show';");
+        expect(src).not.toContain('PAST_BOOKING_STATUSES');
+        expect(src).toContain('allData.bookings.filter(isPastBooking)');
+    });
+
+    test('booking and visit cards use the long date format', () => {
+        const LONG = "{ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }";
+        expect(src).toContain(`DibyaDateTime.date(booking.appointment_date, ${LONG})`);
+        expect(src).toContain(`DibyaDateTime.date(new Date(visit.visit_date), ${LONG})`);
     });
 
     test('card is not tappable, one Lihat Invoice per visit, Bayar only when unpaid', () => {

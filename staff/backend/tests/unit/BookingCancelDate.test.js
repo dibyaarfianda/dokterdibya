@@ -219,7 +219,7 @@ describe('walk-in bookings', () => {
     });
 });
 
-test('popup activation and the 14:00 expiry only read pending_confirmation rows, so a confirmed walk-in is never touched', () => {
+test('popup activation and the 14:00 expiry only read pending_confirmation rows; only the past-date no_show job may touch a confirmed walk-in', () => {
     const scheduler = fs.readFileSync(path.join(__dirname, '../../services/appointmentScheduler.js'), 'utf8');
     const candidateSelects = scheduler.match(/SELECT[^`]*?FROM sunday_appointments[^`]*?`/g) || [];
     expect(candidateSelects).toHaveLength(1);
@@ -231,6 +231,7 @@ test('popup activation and the 14:00 expiry only read pending_confirmation rows,
     const noShow = allUpdates.filter(sql => /status = 'no_show'/.test(sql));
     expect(noShow).toHaveLength(1);
     expect(noShow[0]).toMatch(/appointment_date < CURDATE\(\)/);
+    expect(noShow[0]).toMatch(/NOT EXISTS[\s\S]*sunday_clinic_records/);
     const updates = allUpdates.filter(sql => !noShow.includes(sql));
     expect(updates.length).toBeGreaterThanOrEqual(2);
     for (const sql of updates) {

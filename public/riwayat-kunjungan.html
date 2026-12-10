@@ -229,11 +229,10 @@
             return window.VisitBookingRules.isUpcomingBooking(booking, window.VisitBookingRules.todayWib());
         }
 
-        // Past bookings that never became a visit: no_show, or still confirmed/pending before the nightly job runs.
-        const PAST_BOOKING_STATUSES = ['confirmed', 'pending', 'pending_confirmation'];
+        // Past bookings in Riwayat Selesai: only no_show. Attended bookings stay 'confirmed' and are shown by
+        // their visit card; unattended ones become no_show overnight.
         function isPastBooking(b) {
-            if (b.status === 'no_show') return true;
-            return PAST_BOOKING_STATUSES.includes(b.status) && !isUpcoming(b);
+            return b.status === 'no_show';
         }
 
         function renderContent() {
@@ -314,7 +313,7 @@
         }
 
         function renderBookingCard(booking) {
-            const dateStr = DibyaDateTime.date(booking.appointment_date);
+            const dateStr = DibyaDateTime.date(booking.appointment_date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
             const status = window.VisitBookingRules.bookingStatusInfo(booking.status);
             const canCancel = !booking.is_walk_in && isUpcoming(booking);
 
@@ -375,7 +374,7 @@
         }
 
         function renderVisitCard(visit) {
-            const dateStr = DibyaDateTime.date(visit.visit_date);
+            const dateStr = DibyaDateTime.date(new Date(visit.visit_date), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
             const category = visit.mr_category === 'ginekologi' ? 'Ginekologi' : 'Obstetri';
             const locationName = escapeHtml(visit.location_short || visit.location_name || 'Klinik');
             const locationColor = safeColor(visit.location_color);
