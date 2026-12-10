@@ -508,6 +508,47 @@ function startPracticeConfirmationExpiryJob() {
 }
 
 /**
+ * Mark past bookings that were never attended as no_show.
+ * A booking counts as attended when a visit record is linked to it, or the
+ * same patient has a visit record created on the appointment date.
+ * Never notifies the patient. Returns the number of rows updated.
+ */
+async function markPastBookingsNoShow() {
+    const [result] = await db.query(
+        `UPDATE sunday_appointments sa
+         SET sa.status = 'no_show', sa.updated_at = NOW()
+         WHERE sa.appointment_date < CURDATE()
+           AND sa.status IN ('confirmed', 'pending')
+           AND NOT EXISTS (
+               SELECT 1 FROM sunday_clinic_records scr
+               WHERE scr.appointment_id = sa.id
+           )
+           AND NOT EXISTS (
+               SELECT 1 FROM sunday_clinic_records scr
+               WHERE scr.patient_id = sa.patient_id
+                 AND DATE(scr.created_at) = sa.appointment_date
+           )`
+    );
+    return result.affectedRows;
+}
+
+/**
+ * Daily at 00:30 WIB — mark unattended past bookings as no_show.
+ */
+function startNoShowJob() {
+    cron.schedule('30 0 * * *', async () => {
+        try {
+            const count = await markPastBookingsNoShow();
+            logger.info(`[Scheduler] No-show job marked ${count} booking(s)`);
+        } catch (error) {
+            logger.error('[Scheduler] Error in no-show job:', error);
+        }
+    }, { timezone: 'Asia/Jakarta' });
+
+    logger.info('[Scheduler] No-show job started (runs daily at 00:30 WIB)');
+}
+
+/**
  * Seed the attendance confirmation announcement (runs once, idempotent)
  */
 async function ensureAttendanceAnnouncementSeeded() {
@@ -593,6 +634,7 @@ function initSchedulers() {
     startDailyMetricsScheduler();
     startPracticeConfirmationSender();
     startPracticeConfirmationExpiryJob();
+    startNoShowJob();
     startWhatsAppReminderScheduler();
 
     // Run async migrations + seed (non-blocking)
@@ -611,5 +653,6 @@ module.exports = {
     autoCompleteOnPayment,
     findAndCompleteAppointmentByBilling,
     generatePublicCodeNow,
+    markPastBookingsNoShow,
     AUTO_CONFIRM_LOCATIONS
 };
