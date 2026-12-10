@@ -18,7 +18,6 @@ describe('patient portal shows staff-created walk-in bookings (source contract)'
         const shell = read('public/scripts/patient-menu-shell.js');
         const modSrc = read('public/scripts/patient-shell/home-booking.js');
         expect(shell).toMatch(/import \{ pickHomeBooking \} from '\.\/patient-shell\/home-booking\.js\?v=\d{8}[a-z0-9]+';/);
-        expect(shell).toContain('pickHomeBooking(data.bookings)');
         expect(read('public/sw.js')).toContain("'/scripts/patient-shell/home-booking.js'");
         expect(modSrc).not.toContain('toISOString');
         const pick = new Function(`${modSrc.replace(/^export /m, '')}; return pickHomeBooking;`)();
@@ -29,8 +28,21 @@ describe('patient portal shows staff-created walk-in bookings (source contract)'
         expect(pick(list, at('2026-12-08')).id).toBe(2);
         expect(pick(list, at('2026-12-10')).id).toBe(2);
         expect(pick(list, at('2026-12-11')).id).toBe(3);
-        expect(pick([b(4, '2026-12-12', 'cancelled'), b(1, '2026-12-01')], at('2026-12-08')).id).toBe(4);
-        expect(pick([b(1, '2026-12-01'), b(0, '2026-11-01')], at('2026-12-08')).id).toBe(1);
+        // no upcoming active booking: nothing to show (never a past or cancelled row)
+        expect(pick([b(4, '2026-12-12', 'cancelled'), b(1, '2026-12-01')], at('2026-12-08'))).toBeNull();
+        expect(pick([b(1, '2026-12-01'), b(0, '2026-11-01')], at('2026-12-08'))).toBeNull();
+        expect(pick([b(5, '2026-12-20', 'no_show'), b(6, '2026-12-21', 'completed')], at('2026-12-08'))).toBeNull();
+        expect(pick([], at('2026-12-08'))).toBeNull();
+        expect(pick(undefined, at('2026-12-08'))).toBeNull();
+        expect(pick([b(7, '2026-12-09', 'pending_confirmation')], at('2026-12-08')).id).toBe(7);
+        // caller hides the panel when nothing is picked
+        expect(shell).toMatch(/const booking = data\.success && pickHomeBooking\(data\.bookings \|\| \[\]\);\s*if \(!booking\) return;/);
+    });
+
+    test('sisiwanita/index.html home panel shows only an upcoming active booking', () => {
+        const src = read('public/sisiwanita/index.html');
+        expect(src).not.toMatch(/const booking = data\.bookings\[0\];/);
+        expect(src).toContain('pickUpcomingBooking(data.bookings)');
     });
 
     test('riwayat-kunjungan.html: Walk-in replaces Sesi/slot and cancel is hidden', () => {

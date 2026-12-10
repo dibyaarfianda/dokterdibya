@@ -25,7 +25,7 @@ import { createBugReportController } from './patient-shell/features/bug-report-c
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261210riwayat4';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261210beranda1';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';
@@ -1783,8 +1783,8 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261210riway
                 const response = await fetch('/api/sunday-appointments/my-bookings?status=confirmed,pending,pending_confirmation&_t=' + Date.now(), { headers: { 'Authorization': 'Bearer ' + getToken(), 'Cache-Control': 'no-cache' } });
                 if (response.status === 401) throw new Error('unauthorized');
                 const data = await response.json();
-                if (!data.success || !data.bookings || data.bookings.length === 0) return;
-                const booking = pickHomeBooking(data.bookings);
+                const booking = data.success && pickHomeBooking(data.bookings || []);
+                if (!booking) return;
                 const dateStr = DibyaDateTime.date(String(booking.appointment_date || '').slice(0, 10), { weekday: 'long', day: 'numeric', month: 'long' });
                 document.getElementById('booking-status-title').textContent = booking.status === 'confirmed' ? 'Booking Dikonfirmasi' : 'Menunggu Konfirmasi';
                 document.getElementById('booking-status-desc').textContent = booking.is_walk_in ? dateStr + ' · Walk-in' : dateStr + ' - ' + (booking.slot_time || '-');
