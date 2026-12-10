@@ -66,3 +66,51 @@ test('push_body replaces only the push text; the stored message stays as given (
         'owner-1', 'Tagihan Klinik Privat dr. Dibya', 'Tagihan Klinik Privat dr. Dibya', expect.any(Object)
     );
 });
+
+describe('stale pop ups are skipped', () => {
+    beforeEach(() => db.query.mockReset());
+
+    test('only pop ups from the last 7 days are candidates', async () => {
+        db.query.mockResolvedValueOnce([[]]);
+        const response = await request(app).get('/api/patient-notifications/popup-pending');
+        expect(response.body).toEqual({ success: true, notification: null });
+        expect(db.query.mock.calls[0][0]).toContain('INTERVAL 7 DAY');
+        expect(db.query.mock.calls[0][1]).toEqual(['owner-1']);
+    });
+
+    test('a bill pop up whose bill is no longer awaiting payment is dismissed and the next one is shown', async () => {
+        db.query
+            .mockResolvedValueOnce([[
+                { id: 50, title: 'Tagihan Klinik Privat dr. Dibya', message: '', link: '/riwayat-kunjungan.html?tagihan=DRD1780' },
+                { id: 51, title: 'Tagihan Tambahan Klinik Privat dr. Dibya', message: '', link: '/riwayat-kunjungan.html?tagihan=DRD1780&tambahan=28' }
+            ]])
+            .mockResolvedValueOnce([[{ status: 'paid' }]])       // main bill DRD1780
+            .mockResolvedValueOnce([{ affectedRows: 1 }])        // auto-dismiss 50
+            .mockResolvedValueOnce([[{ status: 'confirmed' }]]); // additional 28
+        const response = await request(app).get('/api/patient-notifications/popup-pending');
+        expect(response.body.notification.id).toBe(51);
+        expect(db.query.mock.calls[1][0]).toContain('sunday_clinic_billings');
+        expect(db.query.mock.calls[1][1]).toEqual(['DRD1780', 'owner-1']);
+        expect(db.query.mock.calls[2][0]).toContain('popup_dismissed_at = NOW()');
+        expect(db.query.mock.calls[2][1]).toEqual([50, 'owner-1']);
+        expect(db.query.mock.calls[3][0]).toContain('sunday_clinic_additional_billings');
+        expect(db.query.mock.calls[3][1]).toEqual(['28', 'DRD1780', 'owner-1']);
+    });
+
+    test('a bill pop up for a missing or cancelled bill is dismissed', async () => {
+        db.query
+            .mockResolvedValueOnce([[{ id: 60, title: 'Tagihan Klinik Privat dr. Dibya', message: '', link: '/riwayat-kunjungan.html?tagihan=DRD0001' }]])
+            .mockResolvedValueOnce([[]])
+            .mockResolvedValueOnce([{ affectedRows: 1 }]);
+        const response = await request(app).get('/api/patient-notifications/popup-pending');
+        expect(response.body).toEqual({ success: true, notification: null });
+        expect(db.query.mock.calls[2][1]).toEqual([60, 'owner-1']);
+    });
+
+    test('a non-bill pop up is returned without a bill lookup', async () => {
+        db.query.mockResolvedValueOnce([[{ id: 70, title: 'Jadwal Berubah', message: 'x', link: '/booking-klinik.html' }]]);
+        const response = await request(app).get('/api/patient-notifications/popup-pending');
+        expect(response.body.notification.id).toBe(70);
+        expect(db.query).toHaveBeenCalledTimes(1);
+    });
+});

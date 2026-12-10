@@ -126,7 +126,7 @@ describe('bill card: patient payment choice and open QRIS (spec 4a, 6)', () => {
         expect(vaStatus.text).toBe('Pasien sedang membayar online (VA BNI), belum masuk. Tanyakan dulu sebelum menerima tunai.');
         expect(vaStatus.qr).toBeNull();
         const qris = { status: 'pending', method_type: 'qris', method_label: 'QRIS', amount_idr: 155000, expires_at: '2026-12-10T04:47:00Z', qr_string: 'QRDATA' };
-        const qrStatus = billPortalStatus({ status: 'confirmed', portal_shown_at: shown, va_payment: qris });
+        const qrStatus = billPortalStatus({ status: 'confirmed', portal_shown_at: shown, va_payment: qris }, new Date('2026-12-10T04:00:00Z'));
         expect(qrStatus.text).toBe('Pasien sedang membayar online (QRIS), belum masuk. Tanyakan dulu sebelum menerima tunai.');
         expect(qrStatus.qr).toEqual({ qrString: 'QRDATA', amountIdr: 155000, expiresTime: '11.47' });
     });

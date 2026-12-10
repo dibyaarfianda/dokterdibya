@@ -226,18 +226,59 @@ router.get('/', verifyPatientToken, async (req, res) => {
     }
 });
 
+const POPUP_MAX_AGE_DAYS = 7;
+const BILL_POPUP_PREFIX = '/riwayat-kunjungan.html?tagihan=';
+
+// True when a pop up links to a Klinik Privat bill of this patient that no longer waits for payment.
+async function billPopupIsStale(link, patientId) {
+    const text = String(link || '');
+    if (text.indexOf(BILL_POPUP_PREFIX) !== 0) return false;
+    const query = new URLSearchParams(text.slice(text.indexOf('?') + 1));
+    const mrId = query.get('tagihan') || '';
+    const additionalId = /^[0-9]{1,12}$/.test(query.get('tambahan') || '') ? query.get('tambahan') : '';
+    const [bills] = additionalId
+        ? await db.query(
+            `SELECT status FROM sunday_clinic_additional_billings
+             WHERE id = ? AND mr_id = ? AND patient_id = ? LIMIT 1`,
+            [additionalId, mrId, patientId]
+        )
+        : await db.query(
+            'SELECT status FROM sunday_clinic_billings WHERE mr_id = ? AND patient_id = ? LIMIT 1',
+            [mrId, patientId]
+        );
+    const bill = bills && bills[0];
+    return !bill || bill.status !== 'confirmed';
+}
+
 router.get('/popup-pending', verifyPatientToken, async (req, res) => {
     const patientId = req.patient?.patientId || req.patient?.id;
     if (!patientId) return res.status(401).json({ success: false, message: 'Patient not authenticated' });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
+        // Pop ups older than POPUP_MAX_AGE_DAYS are never shown (they piled up while this route was
+        // blocked by the patient route whitelist until 2026-12-10).
         const [rows] = await db.query(
             `SELECT id, title, message, link FROM patient_notifications
              WHERE patient_id = ? AND popup_on_open = 1 AND popup_dismissed_at IS NULL
-             ORDER BY created_at ASC, id ASC LIMIT 1`,
+               AND created_at >= NOW() - INTERVAL ${POPUP_MAX_AGE_DAYS} DAY
+             ORDER BY created_at ASC, id ASC LIMIT 20`,
             [patientId]
         );
-        res.json({ success: true, notification: rows[0] || null });
+        let notification = null;
+        for (const row of rows || []) {
+            if (await billPopupIsStale(row.link, patientId)) {
+                // A Klinik Privat bill that is paid, cancelled or gone: close its pop up for good.
+                await db.query(
+                    `UPDATE patient_notifications SET popup_dismissed_at = NOW()
+                     WHERE id = ? AND patient_id = ? AND popup_dismissed_at IS NULL`,
+                    [row.id, patientId]
+                );
+                continue;
+            }
+            notification = row;
+            break;
+        }
+        res.json({ success: true, notification });
     } catch (error) {
         console.error('Error fetching patient popup:', error);
         res.status(500).json({ success: false, message: 'Gagal mengambil pop up pasien' });
