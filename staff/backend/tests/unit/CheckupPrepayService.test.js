@@ -135,7 +135,7 @@ const TOPUP_METHODS = {
     va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' }
 };
 
-function setup({ configured = true, production = false, live = false, topupLive = false, reviewer = true, category = estimate(), methods = PAYMENT_METHODS, ledger: ledgerOverrides = {}, envExtra = {}, accountingGuard = jest.fn(async () => '2026-11-18'), autoPay = null } = {}) {
+function setup({ configured = true, production = false, live = false, topupLive = false, reviewer = true, category = estimate(), methods = PAYMENT_METHODS, ledger: ledgerOverrides = {}, envExtra = {}, accountingGuard = jest.fn(async () => '2026-11-18'), autoPay = null, broadcast = jest.fn() } = {}) {
     const fake = fakeDb();
     const duitku = {
         PAYMENT_METHODS: methods,
@@ -178,11 +178,12 @@ function setup({ configured = true, production = false, live = false, topupLive 
         logger,
         assertAccountingDateOpen: accountingGuard,
         ...(autoPay ? { clinicBillAutoPay: () => autoPay } : {}),
+        broadcast,
         env: { CHECKUP_PREPAY_LIVE: live ? 'true' : 'false', CHECKUP_TOPUP_LIVE: topupLive ? 'true' : 'false', PATIENT_PORTAL_ORIGIN: 'https://sisiwanita.id/', ...envExtra },
         clock: () => T0,
         uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`
     });
-    return { service, fake, duitku, estimates, reviewAccounts, ledger, accountingGuard };
+    return { service, fake, duitku, estimates, reviewAccounts, ledger, accountingGuard, broadcast };
 }
 
 describe('getAvailability', () => {
@@ -1406,6 +1407,19 @@ describe('chooseCash (patient pays cash at the cashier)', () => {
         expect(updates).toHaveLength(1);
         expect(updates[0][1]).toEqual([7, PATIENT.id]);
         expect(ctx.fake.state.billings[0].patient_cash_chosen_at).toBeUndefined();
+    });
+
+    test('the cashier card refreshes: billing_updated after a cash choice and after an online order (spec: button follows the choice)', async () => {
+        const ctx = ctxWith({ main: { status: 'paid', paid_at: T0 } });
+        await ctx.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042', additionalId: 7 });
+        expect(ctx.broadcast).toHaveBeenCalledWith(expect.objectContaining({ type: 'billing_updated', mrId: 'DRD0042', action: 'patient_payment_choice' }));
+        const main = ctxWith();
+        main.fake.state.liveBalances = [];
+        await main.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0042', paymentMethod: 'va_bni' });
+        expect(main.broadcast).toHaveBeenCalledWith(expect.objectContaining({ type: 'billing_updated', mrId: 'DRD0042', action: 'patient_payment_choice' }));
+        const failing = ctxWith();
+        failing.broadcast.mockImplementation(() => { throw new Error('socket down'); });
+        await expect(failing.service.chooseCash({ patientId: PATIENT.id, mrId: 'DRD0042' })).resolves.toMatchObject({ cash_chosen_at: T0 });
     });
 
     test('returns the open online order so the portal can warn, and does not cancel it', async () => {

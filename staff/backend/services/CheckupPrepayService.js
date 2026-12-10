@@ -120,8 +120,20 @@ function createCheckupPrepayService({
     // (executor, {additionalBillingId}) -> throws code SUNDAY_CLINIC_CLOSED when that visit day is closed.
     assertAccountingDateOpen = null,
     // () -> ClinicBillAutoPay instance (payWithSaldo); lazy so the service loads without the billing module.
-    clinicBillAutoPay = () => require('./ClinicBillAutoPay').getClinicBillAutoPay()
+    clinicBillAutoPay = () => require('./ClinicBillAutoPay').getClinicBillAutoPay(),
+    // Socket event to the staff panel; lazy so the service loads without the realtime module.
+    broadcast = event => require('../realtime-sync').broadcast(event)
 }) {
+    // The cashier card follows the patient's choice: tell an open Private Clinic billing page to reload.
+    // Never throws (the patient's request must not fail because the socket did).
+    function notifyStaffBillChoice(mrId) {
+        try {
+            broadcast({ type: 'billing_updated', mrId: String(mrId || '').toUpperCase(), action: 'patient_payment_choice', userId: null, timestamp: clock().toISOString() });
+        } catch (error) {
+            logger.warn('[CheckupPrepay] Staff bill refresh broadcast failed', { mrId, message: error && error.message });
+        }
+    }
+
     // `methods` labels any order (also one paid with a method switched off later);
     // `enabledMethods()` is what a patient may pick now (DUITKU_DISABLED_METHODS).
     const methods = duitku.PAYMENT_METHODS;
@@ -1045,10 +1057,22 @@ function createCheckupPrepayService({
         createTopupOrder,
         getBillPayAvailability,
         getBillForPatient,
-        createBillOrder,
+        createBillOrder: async args => {
+            const order = await createBillOrder(args);
+            notifyStaffBillChoice(args && args.mrId);
+            return order;
+        },
         getAdditionalBillForPatient,
-        createAdditionalBillOrder,
-        chooseCash,
+        createAdditionalBillOrder: async args => {
+            const order = await createAdditionalBillOrder(args);
+            notifyStaffBillChoice(args && args.mrId);
+            return order;
+        },
+        chooseCash: async args => {
+            const result = await chooseCash(args);
+            notifyStaffBillChoice(args && args.mrId);
+            return result;
+        },
         payBillWithSaldo,
         usableLiveSaldo,
         billAmounts,
