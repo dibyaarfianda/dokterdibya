@@ -134,9 +134,9 @@ function createPregnancyTrackerDetails({ db, now = () => new Date(), sessionSett
             const mrIds = visits.map((v) => v.mr_id);
             const [recordRows] = await db.query(
                 `SELECT mr_id, record_type, record_data, version, id FROM medical_records
-                  WHERE mr_id IN (?) AND record_type IN ('usg','physical_exam')
+                  WHERE mr_id IN (?) AND patient_id = ? AND record_type IN ('usg','physical_exam')
                   ORDER BY version DESC, id DESC`,
-                [mrIds]
+                [mrIds, patientId]
             );
             const latest = new Map();
             (recordRows || []).slice()
