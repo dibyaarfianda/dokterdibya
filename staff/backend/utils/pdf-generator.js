@@ -11,8 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const r2Storage = require('../services/r2Storage');
 
-const PAID_STAMP_COLOR = '#c62828';
-const PAID_STAMP_ANGLE = -15;
+const { INVOICE_STYLE, createInvoiceDoc, InvoiceLayout } = require('./invoice-layout');
 
 class PDFGenerator {
     constructor() {
@@ -46,10 +45,6 @@ class PDFGenerator {
     }
 
     /**
-     * Generate Invoice PDF (A6 Format - matching screenshot format)
-     * Uploads to R2: invoices/DDMMYYYY/{mrId}inv.pdf
-     */
-    /**
      * QR image (PNG buffer) for an open QRIS payment, or null. Only a bill that is neither paid nor
      * cancelled gets one (spec 6); a QR that cannot be drawn leaves the invoice without it.
      */
@@ -71,163 +66,97 @@ class PDFGenerator {
         return time === '-' ? '-' : time.replace(':', '.');
     }
 
+    /** Uploads a finished invoice PDF to R2 (invoices/DDMMYYYY/) and resolves with its key. */
+    collectAndUpload(doc, filename, resolve, reject) {
+        const chunks = [];
+        doc.on('data', chunk => chunks.push(chunk));
+        doc.on('end', async () => {
+            try {
+                const pdfBuffer = Buffer.concat(chunks);
+                const dateFolder = this.getDateFolder();
+                const result = await r2Storage.uploadFile(pdfBuffer, filename, 'application/pdf', `invoices/${dateFolder}`);
+                resolve({ filename, r2Key: result.key, url: result.url, size: pdfBuffer.length });
+            } catch (uploadError) {
+                reject(uploadError);
+            }
+        });
+    }
+
+    /**
+     * Cashier invoice for one Klinik Privat bill (main or additional). A5, design B.
+     * Paid = green LUNAS pill; open QRIS order = QR block; cancelled = BATAL pill + audit page.
+     * Uploads to R2: invoices/DDMMYYYY/{reference}inv[-cancelled].pdf
+     */
     async generateInvoice(billingData, patientData, recordData) {
         const qrisImage = await this.buildInvoiceQrisImage(billingData, recordData);
         return new Promise((resolve, reject) => {
             try {
                 const invoiceReference = recordData.invoiceReference || recordData.mrId;
                 const cancelled = billingData.status === 'cancelled';
+                const paid = billingData.status === 'paid';
                 const invoiceTitle = cancelled ? 'INVOICE BATAL' : (recordData.invoiceTitle || 'Invoice Pembayaran');
-                // A6 format: 105mm x 148mm = 297.6 x 419.5 points
-                const doc = new PDFDocument({
-                    size: 'A6',
-                    margin: 15,
-                    info: {
-                        Title: `Invoice ${invoiceReference}`,
-                        Author: 'Dr. Dibya Private Clinic',
-                        Subject: invoiceTitle,
-                        Creator: 'Sunday Clinic System'
-                    }
+                const patientName = patientData.fullName || patientData.full_name || '-';
+                const doc = createInvoiceDoc(PDFDocument, {
+                    Title: `Invoice ${invoiceReference}`,
+                    Author: 'SISIwanita',
+                    Subject: invoiceTitle,
+                    Creator: 'Sunday Clinic System'
                 });
-
-                // Collect PDF as buffer for R2 upload
-                const chunks = [];
-                doc.on('data', chunk => chunks.push(chunk));
-
                 // A cancelled copy must never overwrite the original object in R2.
                 const filename = `${invoiceReference}inv${cancelled ? '-cancelled' : ''}.pdf`;
+                this.collectAndUpload(doc, filename, resolve, reject);
+                const L = new InvoiceLayout(doc);
 
-                const pageWidth = doc.page.width;
-                const leftMargin = 15;
-                const rightMargin = 15;
-                const rightEdge = pageWidth - rightMargin;
-                const contentWidth = rightEdge - leftMargin;
-                let y = 15;
+                const items = billingData.items || [];
+                const tindakanItems = items.filter(item =>
+                    item.item_type === 'tindakan' || item.item_type === 'konsultasi' || item.item_type === 'admin');
+                const obatItems = items.filter(item => item.item_type === 'obat' || item.item_type === 'alkes');
+                const lineTotal = item => (item.quantity || 1) * (item.price || 0);
+                const tindakanTotal = tindakanItems.reduce((sum, item) => sum + lineTotal(item), 0);
+                const obatTotal = obatItems.reduce((sum, item) => sum + lineTotal(item), 0);
+                const grandTotal = tindakanTotal + obatTotal;
 
-                // Header - Clinic Name
-                doc.fontSize(14)
-                   .font('Helvetica-Bold')
-                   .text('Klinik Privat Dr. Dibya', leftMargin, y, { width: contentWidth, align: 'center' });
+                const pill = paid
+                    ? { label: 'Lunas', filled: true, color: INVOICE_STYLE.accent }
+                    : cancelled
+                        ? { label: 'Batal', color: INVOICE_STYLE.danger }
+                        : { label: 'Belum dibayar' };
 
-                y += 18;
-                doc.fontSize(7)
-                   .font('Helvetica')
-                   .text('RSIA Melinda - Jl. Balowerti 2 No. 59, Kediri', leftMargin, y, { width: contentWidth, align: 'center' });
-                y += 10;
-                doc.text('SIP: 503/0126/SIP-SIK/419.104/2024', leftMargin, y, { width: contentWidth, align: 'center' });
+                L.header();
+                L.heading('Invoice', { kicker: invoiceTitle, pill });
+                L.grid([
+                    { label: 'Nomor', value: invoiceReference },
+                    { label: 'No. kunjungan', value: recordData.mrId },
+                    { label: 'Tanggal', value: this.formatDateEuropean() },
+                    { label: 'Pasien', value: patientName, span: 2 },
+                    { label: 'Total', value: this.formatRupiah(grandTotal), bold: true, color: INVOICE_STYLE.accent }
+                ]);
 
-                // Invoice Title with underline
-                y += 18;
-                doc.fontSize(12)
-                   .font('Helvetica-Bold')
-                   .text(invoiceTitle, leftMargin, y, { width: contentWidth, align: 'center' });
-                y += 16;
-                doc.moveTo(leftMargin, y).lineTo(rightEdge, y).lineWidth(0.5).stroke();
-
-                // Patient Info and Date
-                y += 15;
-                doc.fontSize(8).font('Helvetica');
-                doc.text(`Nama Pasien: ${patientData.fullName || patientData.full_name || '-'}`, leftMargin, y);
-                doc.text(`Tanggal: ${this.formatDateEuropean()}`, leftMargin, y, { width: contentWidth, align: 'right' });
-
-                // Separate items by type
-                const tindakanItems = (billingData.items || []).filter(item =>
-                    item.item_type === 'tindakan' || item.item_type === 'konsultasi' || item.item_type === 'admin'
-                );
-                const obatItems = (billingData.items || []).filter(item =>
-                    item.item_type === 'obat' || item.item_type === 'alkes'
-                );
-
-                const tindakanTotal = tindakanItems.reduce((sum, item) =>
-                    sum + ((item.quantity || 1) * (item.price || 0)), 0
-                );
-                const obatTotal = obatItems.reduce((sum, item) =>
-                    sum + ((item.quantity || 1) * (item.price || 0)), 0
-                );
-
-                // Rincian Layanan, Tindakan, and administrative add-ons
+                let index = 0;
                 if (tindakanItems.length > 0) {
-                    y += 20;
-                    doc.fontSize(9).font('Helvetica-Bold')
-                       .text('Rincian Layanan & Administratif', leftMargin, y);
-
-                    y += 12;
-                    doc.fontSize(8).font('Helvetica-Bold');
-                    doc.text('Deskripsi', leftMargin, y);
-                    doc.text('Harga', leftMargin, y, { width: contentWidth, align: 'right' });
-
-                    y += 8;
-                    doc.moveTo(leftMargin, y).lineTo(rightEdge, y).lineWidth(0.3).stroke();
-
-                    y += 8;
-                    doc.font('Helvetica');
-                    tindakanItems.forEach((item) => {
-                        const itemName = item.item_name || item.description || '-';
-                        const price = (item.quantity || 1) * (item.price || 0);
-                        doc.text(itemName, leftMargin, y, { width: contentWidth - 60 });
-                        doc.text(this.formatRupiahSimple(price), leftMargin, y, { width: contentWidth, align: 'right' });
-                        y += 12;
-                    });
-
-                    // Subtotal layanan and administrative add-ons
-                    y += 5;
-                    doc.font('Helvetica-Bold');
-                    doc.text('Subtotal Layanan', leftMargin + 80, y);
-                    doc.text(this.formatRupiah(tindakanTotal), leftMargin, y, { width: contentWidth, align: 'right' });
+                    L.section({ index: ++index, title: 'Layanan & administratif' });
+                    tindakanItems.forEach(item => L.itemRow({
+                        name: item.item_name || item.description || '-',
+                        qty: `${item.quantity || 1} ×`,
+                        amount: this.formatRupiah(lineTotal(item))
+                    }));
+                    L.endItems();
+                    L.line('Subtotal layanan', this.formatRupiah(tindakanTotal), { bold: true });
+                    L.gap(12);
                 }
-
-                // Rincian Obat & Alkes
                 if (obatItems.length > 0) {
-                    y += 20;
-                    doc.fontSize(9).font('Helvetica-Bold')
-                       .text('Rincian Obat & Alkes', leftMargin, y);
-
-                    y += 12;
-                    doc.fontSize(8).font('Helvetica-Bold');
-                    // Column positions for obat table
-                    const col1 = leftMargin;           // Deskripsi
-                    const col2 = leftMargin + 100;     // Jml
-                    const col3 = leftMargin + 130;     // Harga
-                    const col4 = leftMargin + 190;     // Subtotal
-
-                    doc.text('Deskripsi', col1, y);
-                    doc.text('Jml', col2, y);
-                    doc.text('Harga', col3, y);
-                    doc.text('Subtotal', col4, y);
-
-                    y += 8;
-                    doc.moveTo(leftMargin, y).lineTo(rightEdge, y).lineWidth(0.3).stroke();
-
-                    y += 8;
-                    doc.font('Helvetica');
-                    obatItems.forEach((item) => {
-                        const itemName = item.item_name || item.description || '-';
-                        const qty = item.quantity || 1;
-                        const price = item.price || 0;
-                        const subtotal = qty * price;
-
-                        doc.text(itemName, col1, y, { width: 95 });
-                        doc.text(String(qty), col2, y);
-                        doc.text(this.formatRupiahSimple(price), col3, y);
-                        doc.text(this.formatRupiahSimple(subtotal), col4, y);
-                        y += 12;
-                    });
-
-                    // Subtotal Obat & Alkes
-                    y += 5;
-                    doc.font('Helvetica-Bold');
-                    doc.text('Subtotal Obat & Alkes', leftMargin + 80, y);
-                    doc.text(this.formatRupiah(obatTotal), leftMargin, y, { width: contentWidth, align: 'right' });
+                    L.section({ index: ++index, title: 'Obat & alkes' });
+                    obatItems.forEach(item => L.itemRow({
+                        name: item.item_name || item.description || '-',
+                        qty: `${item.quantity || 1} × ${this.formatRupiahSimple(item.price || 0)}`,
+                        amount: this.formatRupiah(lineTotal(item))
+                    }));
+                    L.endItems();
+                    L.line('Subtotal obat & alkes', this.formatRupiah(obatTotal), { bold: true });
+                    L.gap(12);
                 }
 
-                // Grand Total
-                y += 18;
-                doc.moveTo(leftMargin, y).lineTo(rightEdge, y).lineWidth(0.5).stroke();
-
-                y += 12;
-                doc.fontSize(11).font('Helvetica-Bold');
-                doc.text('GRAND TOTAL', leftMargin + 50, y);
-                doc.text(this.formatRupiah(tindakanTotal + obatTotal), leftMargin, y, { width: contentWidth, align: 'right' });
+                L.total('Total tagihan', this.formatRupiah(grandTotal));
 
                 // Bayar di muka (Tahap 2): live prepay saldo that paid, or will pay, this bill.
                 const prepay = !cancelled && recordData && recordData.prepay;
@@ -238,151 +167,76 @@ class PDFGenerator {
                     const online = prepay.online
                         ? Math.min(deduct, Math.max(0, Math.round(Number(prepay.online.amount) || 0)))
                         : 0;
-                    doc.fontSize(9).font('Helvetica');
                     if (online > 0) {
-                        y += 16;
-                        doc.text(`Dibayar online (${prepay.online.label || 'VA/QRIS'})`, leftMargin + 50, y);
-                        doc.text('-' + this.formatRupiah(online), leftMargin, y, { width: contentWidth, align: 'right' });
+                        L.line(`Dibayar online (${prepay.online.label || 'VA/QRIS'})`, '-' + this.formatRupiah(online));
                     }
                     if (deduct - online > 0) {
-                        y += online > 0 ? 13 : 16;
-                        doc.text('Dibayar dari saldo di muka', leftMargin + 50, y);
-                        doc.text('-' + this.formatRupiah(deduct - online), leftMargin, y, { width: contentWidth, align: 'right' });
+                        L.line('Dibayar dari saldo di muka', '-' + this.formatRupiah(deduct - online));
                     }
                     if (online === 0 || Number(prepay.remaining_due_idr) > 0) {
-                        y += 13;
-                        doc.font('Helvetica-Bold');
-                        doc.text('Dibayar tunai/transfer', leftMargin + 50, y);
-                        doc.text(this.formatRupiah(prepay.remaining_due_idr), leftMargin, y, { width: contentWidth, align: 'right' });
+                        L.line('Dibayar tunai/transfer', this.formatRupiah(prepay.remaining_due_idr), { bold: true });
                     }
                 } else if (prepay && prepay.mode === 'preview' && Number(prepay.deduct_idr) > 0) {
-                    doc.fontSize(8).font('Helvetica');
-                    y += 16;
-                    doc.text(`Perkiraan potongan saldo ${this.formatRupiah(prepay.deduct_idr)} (dipotong saat pelunasan)`,
-                        leftMargin, y, { width: contentWidth, align: 'right' });
-                }
-
-                if (billingData.status === 'paid') {
-                    // Reprint after payment: a LUNAS stamp below the totals, never over an amount.
-                    const stampSize = 28;
-                    const halfBox = this.paidStampHalfExtent(stampSize);
-                    let centreY = y + 16 + halfBox;
-                    if (centreY + halfBox > doc.page.height - 15) {
-                        doc.addPage();
-                        centreY = 15 + halfBox;
-                    }
-                    this.drawPaidStamp(doc, { x: leftMargin + contentWidth / 2, y: centreY, size: stampSize });
+                    L.note(`Perkiraan potongan saldo ${this.formatRupiah(prepay.deduct_idr)} (dipotong saat pelunasan)`);
                 }
 
                 if (qrisImage) {
                     // Open QRIS payment: the patient can scan or photograph the QR from the printed invoice.
                     const qris = recordData.qris;
                     const qrSize = 140;
-                    const blockHeight = qrSize + 48;
-                    const bottomLimit = doc.page.height - 15;
-                    y += 18;
-                    if (y + blockHeight > bottomLimit) {
-                        doc.addPage();
-                        y = 15;
-                    }
-                    doc.image(qrisImage, leftMargin + (contentWidth - qrSize) / 2, y, { width: qrSize, height: qrSize });
-                    y += qrSize + 4;
-                    doc.fontSize(10).font('Helvetica-Bold');
-                    doc.text('Rp' + this.formatRupiahSimple(qris.amountIdr), leftMargin, y, { width: contentWidth, align: 'center' });
-                    y += 13;
-                    doc.fontSize(8).font('Helvetica');
-                    doc.text(`Berlaku sampai ${this.formatWibTime(qris.expiresAt)}`, leftMargin, y, { width: contentWidth, align: 'center' });
-                    y += 11;
-                    doc.text('Scan dengan aplikasi bank atau e-wallet', leftMargin, y, { width: contentWidth, align: 'center' });
+                    L.gap(14);
+                    L.ensure(qrSize + 50);
+                    const x = L.left + (L.width - qrSize) / 2;
+                    doc.image(qrisImage, x, L.y, { width: qrSize, height: qrSize });
+                    L.y += qrSize + 4;
+                    doc.font('Helvetica-Bold').fontSize(10).fillColor(INVOICE_STYLE.ink)
+                        .text('Rp' + this.formatRupiahSimple(qris.amountIdr), L.left, L.y, { width: L.width, align: 'center', lineBreak: false });
+                    L.y += 13;
+                    doc.font('Helvetica').fontSize(7.6).fillColor(INVOICE_STYLE.muted)
+                        .text(`Berlaku sampai ${this.formatWibTime(qris.expiresAt)}`, L.left, L.y, { width: L.width, align: 'center', lineBreak: false });
+                    L.y += 10;
+                    doc.text('Scan dengan aplikasi bank atau e-wallet', L.left, L.y, { width: L.width, align: 'center', lineBreak: false });
+                    L.y += 12;
                 }
 
                 if (cancelled) {
                     // Dedicated audit page gives long reasons room without overlapping line items.
                     doc.addPage();
-                    doc.fontSize(13).font('Helvetica-Bold').text('TAGIHAN BATAL', { align: 'center' });
-                    doc.moveDown().fontSize(9).font('Helvetica');
-                    doc.text(`Nomor: ${invoiceReference}`);
-                    doc.text(`Pasien: ${patientData.fullName || patientData.full_name || '-'}`);
-                    doc.text(`Nilai awal: ${this.formatRupiah(billingData.total ?? tindakanTotal + obatTotal)}`);
-                    doc.moveDown();
-                    doc.text('Tidak untuk dibayar. Bukan bukti penerimaan atau pengembalian uang.');
-                    doc.moveDown();
-                    doc.text(`Dibatalkan oleh: ${billingData.cancelled_by_name || billingData.cancelled_by || '-'}`);
+                    L.y = 36;
+                    L.heading('Batal', { kicker: 'Tagihan batal', pill: { label: 'Tidak untuk dibayar', color: INVOICE_STYLE.danger } });
                     const cancellationDate = billingData.cancelled_at ? new Date(billingData.cancelled_at) : null;
-                    doc.text(`Waktu: ${cancellationDate && !Number.isNaN(cancellationDate.valueOf())
-                        ? DibyaDateTime.dateTime(cancellationDate, { timeZone: 'Asia/Jakarta' }) + ' WIB' : '-'}`);
-                    doc.moveDown().text(`Alasan: ${billingData.cancellation_reason || '-'}`);
+                    L.grid([
+                        { label: 'Nomor', value: invoiceReference },
+                        { label: 'Pasien', value: patientName, span: 2 },
+                        { label: 'Nilai awal', value: this.formatRupiah(billingData.total ?? grandTotal), bold: true },
+                        { label: 'Dibatalkan oleh', value: billingData.cancelled_by_name || billingData.cancelled_by || '-' },
+                        { label: 'Waktu', value: cancellationDate && !Number.isNaN(cancellationDate.valueOf())
+                            ? DibyaDateTime.dateTime(cancellationDate, { timeZone: 'Asia/Jakarta' }) + ' WIB' : '-' }
+                    ]);
+                    L.hair(L.y, { color: INVOICE_STYLE.ink, width: 1.2 });
+                    L.y += 8;
+                    L.small('Alasan', L.left, L.y);
+                    L.y += 10;
+                    doc.font('Helvetica').fontSize(8.6).fillColor(INVOICE_STYLE.ink)
+                        .text(String(billingData.cancellation_reason || '-'), L.left, L.y, { width: L.width });
+                    L.y = doc.y + 12;
+                    doc.font('Helvetica').fontSize(7.6).fillColor(INVOICE_STYLE.muted)
+                        .text('Tidak untuk dibayar. Bukan bukti penerimaan atau pengembalian uang.', L.left, L.y, { width: L.width });
                 }
 
-                // Upload to R2 when PDF is complete
-                doc.on('end', async () => {
-                    try {
-                        const pdfBuffer = Buffer.concat(chunks);
-                        const dateFolder = this.getDateFolder();
-                        const r2Key = `invoices/${dateFolder}/${filename}`;
-
-                        // Upload to R2
-                        const result = await r2Storage.uploadFile(
-                            pdfBuffer,
-                            filename,
-                            'application/pdf',
-                            `invoices/${dateFolder}`
-                        );
-
-                        resolve({
-                            filename,
-                            r2Key: result.key,
-                            url: result.url,
-                            size: pdfBuffer.length
-                        });
-                    } catch (uploadError) {
-                        reject(uploadError);
-                    }
-                });
-
+                L.footer(paid
+                    ? 'Simpan invoice ini sebagai bukti pembayaran.'
+                    : cancelled ? 'Tagihan ini dibatalkan.' : 'Bayar di kasir atau lewat portal pasien.');
                 doc.end();
-
             } catch (error) {
                 reject(error);
             }
         });
     }
 
-    /** Width and height of the LUNAS stamp box before rotation. */
-    paidStampBox(size) {
-        return { width: size * 4.5, height: size * 1.45 };
-    }
-
-    /** Half the height the rotated stamp takes on the page: reserve this much above and below its centre. */
-    paidStampHalfExtent(size = 28) {
-        const { width, height } = this.paidStampBox(size);
-        const angle = (PAID_STAMP_ANGLE * Math.PI) / 180;
-        return (width * Math.abs(Math.sin(angle)) + height * Math.cos(angle)) / 2;
-    }
-
-    /**
-     * Red rounded "LUNAS" box centred on (x, y), rotated -15 degrees around its centre, 85% opaque.
-     * Graphics state is saved and restored; the caller sets its own font and size again afterwards.
-     */
-    drawPaidStamp(doc, { x, y, size = 28 }) {
-        const { width, height } = this.paidStampBox(size);
-        doc.save();
-        doc.opacity(0.85);
-        doc.rotate(PAID_STAMP_ANGLE, { origin: [x, y] });
-        doc.lineWidth(Math.max(1.5, size / 12))
-           .strokeColor(PAID_STAMP_COLOR)
-           .roundedRect(x - width / 2, y - height / 2, width, height, size * 0.2)
-           .stroke();
-        doc.fillColor(PAID_STAMP_COLOR).font('Helvetica-Bold').fontSize(size);
-        // Helvetica capitals span 0.72 x size below the text top: put their middle on the centre.
-        doc.text('LUNAS', x - width / 2, y - size * 0.36, { width, align: 'center', lineBreak: false, characterSpacing: size * 0.06 });
-        doc.restore();
-        doc.fillColor('black').strokeColor('black');
-    }
-
     /**
      * One invoice for a whole Klinik Privat visit (patient portal): the main bill and each additional bill
-     * as sections, a LUNAS stamp on paid sections, and the visit total. A5, flows across pages.
+     * as numbered sections with a status pill, and the visit total. A5, design B, flows across pages.
      * visit = { mrId, visitDate, sections: [{ title, reference, items: [{ name, qty, subtotal }], total,
      *           saldoUsed, paymentLabel, paidAt, status }], grandTotal }
      * Uploads to R2: invoices/DDMMYYYY/{mrId}-kunjungan-inv-{timestamp}.pdf
@@ -390,164 +244,65 @@ class PDFGenerator {
     async generateVisitInvoice(visit, patientData) {
         return new Promise((resolve, reject) => {
             try {
-                const margin = 28;
-                const doc = new PDFDocument({
-                    size: 'A5',
-                    margin,
-                    info: {
-                        Title: `Invoice Kunjungan ${visit.mrId}`,
-                        Author: 'SISIwanita',
-                        Subject: 'Invoice Kunjungan',
-                        Creator: 'Sunday Clinic System'
-                    }
+                const doc = createInvoiceDoc(PDFDocument, {
+                    Title: `Invoice Kunjungan ${visit.mrId}`,
+                    Author: 'SISIwanita',
+                    Subject: 'Invoice Kunjungan',
+                    Creator: 'Sunday Clinic System'
                 });
-                const chunks = [];
-                doc.on('data', chunk => chunks.push(chunk));
-
                 const filename = `${visit.mrId}-kunjungan-inv-${Date.now()}.pdf`;
-                const left = margin;
-                const right = doc.page.width - margin;
-                const width = right - left;
-                const bottom = () => doc.page.height - margin;
-                const stampSize = 24;
-                const stampHalf = this.paidStampHalfExtent(stampSize);
-                const stampLane = 130;              // right-hand room kept free for the stamp in a paid section
-                const amountWidth = 90;
-                const qtyRight = right - amountWidth - 6;
-                const nameWidth = width - amountWidth - 50;
-                const rowGap = 3;
-                let y = margin;
-
-                // Header
-                doc.fillColor('black').fontSize(16).font('Helvetica-Bold')
-                   .text('SISIwanita', left, y, { width, align: 'center' });
-                y += 21;
-                doc.fontSize(8).font('Helvetica')
-                   .text('RSIA Melinda - Jl. Balowerti 2 No. 59, Kediri', left, y, { width, align: 'center' });
-                y += 11;
-                doc.text('SIP: 503/0126/SIP-SIK/419.104/2024', left, y, { width, align: 'center' });
-                y += 18;
-                doc.fontSize(13).font('Helvetica-Bold')
-                   .text('Invoice Kunjungan', left, y, { width, align: 'center' });
-                y += 18;
-                doc.moveTo(left, y).lineTo(right, y).lineWidth(0.6).stroke();
-                y += 9;
-                doc.fontSize(9).font('Helvetica');
-                doc.text(`Nama Pasien: ${patientData.fullName || patientData.full_name || '-'}`, left, y, { width: width - 120 });
-                doc.text(`No. MR: ${visit.mrId}`, left, y, { width, align: 'right' });
-                y += 13;
-                doc.text(`Tanggal kunjungan: ${visit.visitDate ? this.formatDateEuropean(visit.visitDate) : '-'}`, left, y);
-                doc.text(`Dicetak: ${this.formatDateEuropean()}`, left, y, { width, align: 'right' });
-                y += 12;
+                this.collectAndUpload(doc, filename, resolve, reject);
+                const L = new InvoiceLayout(doc);
 
                 const sections = Array.isArray(visit.sections) ? visit.sections : [];
-                doc.fontSize(8.5).font('Helvetica');
-                const rowHeight = item => Math.max(11, doc.heightOfString(String(item.name || '-'), { width: nameWidth })) + rowGap;
+                const unpaidTotal = sections
+                    .filter(s => s.status !== 'paid' && s.status !== 'cancelled')
+                    .reduce((sum, s) => sum + (Number(s.total) || 0), 0);
+                const allPaid = sections.length > 0 && unpaidTotal === 0 && sections.some(s => s.status === 'paid');
 
-                sections.forEach((section, index) => {
+                L.header();
+                L.heading('Invoice', { kicker: 'Invoice Kunjungan' });
+                L.grid([
+                    { label: 'No. kunjungan', value: visit.mrId },
+                    { label: 'Tanggal kunjungan', value: visit.visitDate ? this.formatDateEuropean(visit.visitDate) : '-' },
+                    { label: 'Diterbitkan', value: this.formatDateEuropean() },
+                    { label: 'Pasien', value: patientData.fullName || patientData.full_name || '-', span: 2 },
+                    unpaidTotal > 0
+                        ? { label: 'Belum dibayar', value: this.formatRupiah(unpaidTotal), bold: true, color: INVOICE_STYLE.danger }
+                        : { label: 'Status', value: allPaid ? 'Lunas' : '-', bold: true, color: INVOICE_STYLE.accent }
+                ]);
+
+                sections.forEach((section, i) => {
                     const paid = section.status === 'paid';
                     const items = Array.isArray(section.items) ? section.items : [];
                     const saldo = paid ? Math.max(0, Number(section.saldoUsed) || 0) : 0; // nothing is spent before payment
-                    doc.fontSize(8.5).font('Helvetica');
-                    const itemsHeight = items.reduce((sum, item) => sum + rowHeight(item), 0);
-                    const footHeight = paid ? Math.max(28, 2 * stampHalf + 8) : 16;
-                    const estimatedHeight = 16 + 16 + itemsHeight + 8 + 14 + (saldo > 0 ? 13 : 0) + footHeight;
-
-                    y += index === 0 ? 10 : 14;
-                    if (y + estimatedHeight > bottom()) {
-                        doc.addPage();
-                        y = margin;
-                    } else if (index > 0) {
-                        doc.moveTo(left, y - 7).lineTo(right, y - 7).lineWidth(0.3).dash(2, { space: 2 }).stroke().undash();
+                    const pill = paid
+                        ? { label: 'Lunas', filled: true, color: INVOICE_STYLE.accent }
+                        : section.status === 'cancelled'
+                            ? { label: 'Dibatalkan', color: INVOICE_STYLE.danger }
+                            : { label: 'Belum dibayar' };
+                    L.section({ index: i + 1, title: section.title || 'Tagihan', reference: section.reference, pill });
+                    items.forEach(item => L.itemRow({
+                        name: item.name,
+                        qty: `${item.qty == null ? 1 : item.qty} ×`,
+                        amount: this.formatRupiah(item.subtotal)
+                    }));
+                    L.endItems();
+                    L.line('Subtotal', this.formatRupiah(section.total), { bold: true });
+                    if (saldo > 0) L.line('Saldo dipakai', '-' + this.formatRupiah(saldo));
+                    if (paid && (section.paymentLabel || section.paidAt)) {
+                        const when = section.paidAt
+                            ? `${DibyaDateTime.dateTime(section.paidAt, { timeZone: 'Asia/Jakarta' })} WIB` : '';
+                        const label = [section.paymentLabel, when].filter(Boolean).join(' · ');
+                        L.line(label, this.formatRupiah(Math.max(0, (Number(section.total) || 0) - saldo)));
                     }
-
-                    // Section title + reference
-                    doc.fillColor('black').fontSize(10.5).font('Helvetica-Bold')
-                       .text(section.title || 'Tagihan', left, y, { width: width - 140 });
-                    doc.fontSize(8).font('Helvetica')
-                       .text(section.reference || '', left, y + 2, { width, align: 'right' });
-                    y += 16;
-
-                    // Item rows
-                    doc.fontSize(8).font('Helvetica-Bold');
-                    doc.text('Deskripsi', left, y, { width: nameWidth });
-                    doc.text('Jml', qtyRight - 30, y, { width: 30, align: 'right' });
-                    doc.text('Subtotal', right - amountWidth, y, { width: amountWidth, align: 'right' });
-                    y += 11;
-                    doc.moveTo(left, y).lineTo(right, y).lineWidth(0.3).stroke();
-                    y += 5;
-                    doc.fontSize(8.5).font('Helvetica');
-                    items.forEach(item => {
-                        const height = rowHeight(item);
-                        if (y + height > bottom()) {
-                            doc.addPage();
-                            y = margin;
-                            doc.fontSize(8.5).font('Helvetica');
-                        }
-                        doc.text(String(item.name || '-'), left, y, { width: nameWidth });
-                        doc.text(String(item.qty == null ? 1 : item.qty), qtyRight - 30, y, { width: 30, align: 'right' });
-                        doc.text(this.formatRupiah(item.subtotal), right - amountWidth, y, { width: amountWidth, align: 'right' });
-                        y += height;
-                    });
-
-                    // Totals
-                    y += 2;
-                    doc.moveTo(left, y).lineTo(right, y).lineWidth(0.3).stroke();
-                    y += 6;
-                    doc.fontSize(9.5).font('Helvetica-Bold');
-                    doc.text('Total', left, y);
-                    doc.text(this.formatRupiah(section.total), left, y, { width, align: 'right' });
-                    y += 14;
-                    if (saldo > 0) {
-                        doc.fontSize(9).font('Helvetica');
-                        doc.text('Saldo dipakai', left, y);
-                        doc.text('-' + this.formatRupiah(saldo), left, y, { width, align: 'right' });
-                        y += 13;
-                    }
-
-                    if (paid) {
-                        // Payment details on the left, stamp in the right lane below every amount.
-                        const top = y;
-                        doc.fontSize(8.5).font('Helvetica');
-                        if (section.paymentLabel) {
-                            doc.text(`Pembayaran: ${section.paymentLabel}`, left, y, { width: width - stampLane });
-                            y += doc.heightOfString(`Pembayaran: ${section.paymentLabel}`, { width: width - stampLane }) + 2;
-                        }
-                        if (section.paidAt) {
-                            doc.text(`Dibayar: ${DibyaDateTime.dateTime(section.paidAt, { timeZone: 'Asia/Jakarta' })} WIB`, left, y, { width: width - stampLane });
-                            y += 12;
-                        }
-                        this.drawPaidStamp(doc, { x: right - stampLane / 2 + 4, y: top + 6 + stampHalf, size: stampSize });
-                        y = Math.max(y, top + 2 * stampHalf + 8);
-                    } else {
-                        doc.fillColor('black').fontSize(9).font('Helvetica-Oblique');
-                        doc.text(section.status === 'cancelled' ? 'Dibatalkan' : 'Belum dibayar', left, y);
-                        y += 13;
-                    }
+                    L.gap(12);
                 });
 
-                // Visit total
-                y += 12;
-                if (y + 30 > bottom()) {
-                    doc.addPage();
-                    y = margin;
-                }
-                doc.fillColor('black').moveTo(left, y).lineTo(right, y).lineWidth(0.8).stroke();
-                y += 9;
-                doc.fontSize(11.5).font('Helvetica-Bold');
-                doc.text('Total kunjungan', left, y);
-                doc.text(this.formatRupiah(visit.grandTotal), left, y, { width, align: 'right' });
-
-                doc.on('end', async () => {
-                    try {
-                        const pdfBuffer = Buffer.concat(chunks);
-                        const dateFolder = this.getDateFolder();
-                        const result = await r2Storage.uploadFile(pdfBuffer, filename, 'application/pdf', `invoices/${dateFolder}`);
-                        resolve({ filename, r2Key: result.key, url: result.url, size: pdfBuffer.length });
-                    } catch (uploadError) {
-                        reject(uploadError);
-                    }
-                });
+                L.total('Total kunjungan', this.formatRupiah(visit.grandTotal));
+                L.footer(allPaid
+                    ? 'Simpan invoice ini sebagai bukti pembayaran.'
+                    : 'Bayar di kasir atau lewat portal pasien.');
                 doc.end();
             } catch (error) {
                 reject(error);

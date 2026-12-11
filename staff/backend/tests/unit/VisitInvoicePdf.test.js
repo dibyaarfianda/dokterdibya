@@ -37,11 +37,12 @@ test('paid section gets a LUNAS stamp, unpaid gets Belum dibayar', async () => {
     const result = await gen.generateVisitInvoice(visit([{ status: 'paid', saldoUsed: 50000 }, { status: 'confirmed' }]), patient);
     const texts = textSpy.mock.calls.map(c => c[0]);
     expect(texts.filter(t => t === 'LUNAS')).toHaveLength(1);
-    expect(texts).toContain('Belum dibayar');
-    expect(texts).toContain('Invoice Kunjungan');
+    expect(texts).toContain('BELUM DIBAYAR');
+    expect(texts).toContain('INVOICE KUNJUNGAN');
+    expect(texts).toContain('Rp 150.000'); // grid: amount still unpaid
     expect(texts).toContain('SISIwanita');
-    expect(texts).toContain('Tagihan Utama');
-    expect(texts).toContain('Tagihan Tambahan T01');
+    expect(texts).toContain('01  Tagihan Utama');
+    expect(texts).toContain('02  Tagihan Tambahan T01');
     expect(texts).toContain('Saldo dipakai');
     expect(texts).toContain('Total kunjungan');
     expect(result.filename).toMatch(/^DRD1-kunjungan-inv-\d+\.pdf$/);
@@ -64,24 +65,32 @@ test('12 sections flow onto more than one page', async () => {
     expect(addPage).toHaveBeenCalled();
 });
 
-test('drawPaidStamp saves and restores the graphics state', () => {
-    const doc = new PDFDocument({ size: 'A5', margin: 28 });
-    const save = jest.spyOn(doc, 'save');
-    const restore = jest.spyOn(doc, 'restore');
-    const rotate = jest.spyOn(doc, 'rotate');
-    gen.drawPaidStamp(doc, { x: 100, y: 100 });
-    // pdfkit's own text() also saves/restores; the stamp's pair wraps the rotation.
-    expect(save.mock.calls.length).toBe(restore.mock.calls.length);
-    expect(save.mock.invocationCallOrder[0]).toBeLessThan(rotate.mock.invocationCallOrder[0]);
-    expect(restore.mock.invocationCallOrder[restore.mock.calls.length - 1]).toBeGreaterThan(rotate.mock.invocationCallOrder[0]);
-    expect(rotate).toHaveBeenCalledWith(-15, { origin: [100, 100] });
-    doc.end();
+test('cashier invoice shows LUNAS only for a paid bill, BELUM DIBAYAR / BATAL otherwise', async () => {
+    const pills = async status => {
+        const spy = jest.spyOn(PDFDocument.prototype, 'text');
+        await gen.generateInvoice({ ...bill, status }, patient, { mrId: 'DRD1' });
+        const texts = spy.mock.calls.map(c => c[0]);
+        spy.mockRestore();
+        return ['LUNAS', 'BELUM DIBAYAR', 'BATAL'].filter(label => texts.includes(label));
+    };
+    expect(await pills('paid')).toEqual(['LUNAS']);
+    expect(await pills('confirmed')).toEqual(['BELUM DIBAYAR']);
+    expect(await pills('cancelled')).toEqual(['BATAL']);
 });
 
-test('cashier invoice of a paid bill is stamped, unpaid is not', async () => {
-    const stamp = jest.spyOn(gen, 'drawPaidStamp');
+test('both invoices are A5 with a page footer', async () => {
+    const pageSizes = [];
+    const addPage = PDFDocument.prototype.addPage;
+    jest.spyOn(PDFDocument.prototype, 'addPage').mockImplementation(function (options) {
+        const result = addPage.call(this, options);
+        pageSizes.push([Math.round(this.page.width), Math.round(this.page.height)]);
+        return result;
+    });
+    const textSpy = jest.spyOn(PDFDocument.prototype, 'text');
     await gen.generateInvoice({ ...bill, status: 'paid' }, patient, { mrId: 'DRD1' });
-    await gen.generateInvoice({ ...bill, status: 'confirmed' }, patient, { mrId: 'DRD1' });
-    await gen.generateInvoice({ ...bill, status: 'cancelled' }, patient, { mrId: 'DRD1' });
-    expect(stamp).toHaveBeenCalledTimes(1);
+    await gen.generateVisitInvoice(visit([{ status: 'paid' }]), patient);
+    expect(pageSizes).toEqual([[420, 595], [420, 595]]);
+    const texts = textSpy.mock.calls.map(c => c[0]);
+    expect(texts.filter(t => t === '1 / 1')).toHaveLength(2);
+    expect(texts.filter(t => t === 'sisiwanita.id')).toHaveLength(2);
 });
