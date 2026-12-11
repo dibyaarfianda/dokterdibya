@@ -249,4 +249,18 @@ describe('patient route access policy', () => {
             expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
         }
     });
+
+    test('every patient pre-anamnesa route is reachable by a patient token', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const source = fs.readFileSync(path.join(__dirname, '../../routes/patient-pre-anamnesa.js'), 'utf8');
+        const routes = [...source.matchAll(/router\.(get|post|put|patch|delete)\('([^']+)'/g)];
+        expect(routes.length).toBeGreaterThan(0);
+        for (const [, method, route] of routes) {
+            const url = '/api/patient/pre-anamnesa' + route.replace(':appointmentId', '12');
+            expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
+        }
+        expect(isPatientAllowedRoute('DELETE', '/api/patient/pre-anamnesa/12')).toBe(false);
+        expect(isPatientAllowedRoute('GET', '/api/patient/pre-anamnesa/abc')).toBe(false);
+    });
 });
