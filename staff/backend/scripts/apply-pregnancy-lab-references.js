@@ -39,7 +39,7 @@ async function run(db, service, { mrIds, actor, apply, log = console.log }) {
             const old = before.get(p.code);
             if (old !== p) log(`   ${p.name}: ${p.raw_value} | rujukan "${old.reference}" -> "${p.reference}" | satuan "${old.unit}" -> "${p.unit}"`);
         });
-        if (!changed && data.reference_basis === context.basis) { results.push({ mrId, changed: 0 }); continue; }
+        if (!changed) { results.push({ mrId, changed: 0 }); continue; }
         if (!apply) { results.push({ mrId, changed, dryRun: true }); continue; }
         const next = { ...data, reference_basis: context.basis, parameters: parameters.map(p => (before.get(p.code) !== p ? { ...p, reviewed: true } : p)) };
         const saved = await service.save({ id: row.id, patient_id: row.patient_id, mr_id: mrId, data: next, version: row.version, actor: { id: actor } });
