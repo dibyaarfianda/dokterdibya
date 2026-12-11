@@ -20,14 +20,14 @@ import {
     PATIENT_MENU_DATA
 } from './patient-shell/routes.js?v=20261018datetime4';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
-import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261212lab2';
-import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261212lab2';
+import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261212lab3';
+import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261212lab3';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212lab2';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212lab3';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';
@@ -1951,7 +1951,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212lab2'
             const section = document.getElementById('pregnancy-home-section');
             if (!section || document.body.classList.contains('has-birth-congrats')) return;
             try {
-                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261212lab2');
+                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261212lab3');
                 const linkAttrs = href => 'data-shell-action="go" data-shell-href="' + escapeHtml(href) + '"';
                 section.innerHTML = view.renderTrackerCards(view.normalizeTrackerData(data), { linkAttrs });
                 section.hidden = false;
@@ -1960,7 +1960,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212lab2'
                 const images = await view.loadLatestUsg({ token: getToken(), since: view.hphtFromTracker(data) });
                 view.fillUsgCard(section, images, { linkAttrs });
                 view.fillLabCard(section, await view.loadLatestLab({ token: getToken() }), { linkAttrs });
-                import('/scripts/pregnancy-tracker-details.js?v=20261212lab2').then(m => m.mountTrackerDetails(section.appendChild(document.createElement('div')), { token: getToken(), linkAttrs, toast: showToast })).catch(() => {});
+                import('/scripts/pregnancy-tracker-details.js?v=20261212lab3').then(m => m.mountTrackerDetails(section.appendChild(document.createElement('div')), { token: getToken(), linkAttrs, toast: showToast })).catch(() => {});
             } catch (error) {
                 console.error('[Home] Pregnancy tracker cards failed:', error);
                 clearPregnancyHomeCards();
@@ -2865,7 +2865,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212lab2'
             const viewportHeight = getHomeViewportHeight();
             document.documentElement.style.setProperty('--home-viewport-height', Math.ceil(viewportHeight) + 'px');
             if (homeActionGapFrozen || window.scrollY > 4 || document.body.classList.contains('home-actions-revealed')) return;
-            const statusPanel = [...document.querySelectorAll('#quick-status.show,#home-visit-panel.show')].pop();
+            const statusPanel = [...document.querySelectorAll('#quick-status.show,#home-visit-panel.show')].filter(e => e.offsetParent).pop();
             const birthClassCard = document.getElementById('birth-class-home-card');
             const anchor = birthClassCard && birthClassCard.classList.contains('show')
                 ? birthClassCard

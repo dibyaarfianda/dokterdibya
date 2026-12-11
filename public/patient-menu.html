@@ -9,10 +9,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="theme-color" content="#ffffff">
     <title>Portal Pasien - SISIwanita</title>
-    <link rel="manifest" href="/patient-portal.webmanifest?v=20261212lab2">
+    <link rel="manifest" href="/patient-portal.webmanifest?v=20261212lab3">
     <script>
-        window.PATIENT_SHELL_VERSION = '20261212lab2';
-        window.PATIENT_SERVICE_WORKER_URL = '/sw.js?v=20261212lab2';
+        window.PATIENT_SHELL_VERSION = '20261212lab3';
+        window.PATIENT_SERVICE_WORKER_URL = '/sw.js?v=20261212lab3';
     </script>
     <link rel="icon" type="image/png" href="/images/pwa-icons/sw2v8-any-192x192.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/images/pwa-icons/sw2v8-any-180.png">
@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="/styles/patient-my-corner.css?v=20260606roomthemes">
     <script src="/scripts/socket-credentials.js?v=20261020applicationbadge1"></script>
-    <script src="/scripts/patient-session.js?v=20261212lab2"></script>
+    <script src="/scripts/patient-session.js?v=20261212lab3"></script>
     <script src="/scripts/patient-native-app-guard.js?v=20260605pwa1"></script>
     <style>
         :root {
@@ -1266,6 +1266,7 @@
         body.pregnancy-home-rich #pregnancy-home-section { margin-top: var(--home-action-gap, clamp(36px, 16svh, 132px)); }
         body.pregnancy-home-rich #primary-actions-section { margin-top: 18px; }
         body.pregnancy-home-rich #tracker-panel { display: none; }
+        body.pregnancy-home-rich #home-visit-panel.show:not(.warning) { display: none !important; }
         body.pregnancy-home-rich #tracker-panel + .announcement-panel { grid-column: 1 / -1; }
         #primary-actions-section {
             margin-top: var(--home-action-gap, clamp(36px, 16svh, 132px));
@@ -2948,9 +2949,9 @@
             }
         }
     </style>
-    <link rel="stylesheet" href="/styles/patient-queue-view.css?v=20261212lab2">
-    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261212lab2">
-    <script src="/scripts/patient-queue-view.js?v=20261212lab2"></script>
+    <link rel="stylesheet" href="/styles/patient-queue-view.css?v=20261212lab3">
+    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261212lab3">
+    <script src="/scripts/patient-queue-view.js?v=20261212lab3"></script>
 </head>
 <body class="home-sections-locked">
     <div class="topbar-blur-fade" aria-hidden="true">
@@ -3426,10 +3427,10 @@
     </div>
 
     <script src="/scripts/booking-break-display.js?v=20260923-1"></script>
-    <script src="/scripts/pregnancy-report-prompt.js?v=20261212lab2"></script>
-    <script type="module" src="/scripts/patient-menu-shell.js?v=20261212lab2"></script>
+    <script src="/scripts/pregnancy-report-prompt.js?v=20261212lab3"></script>
+    <script type="module" src="/scripts/patient-menu-shell.js?v=20261212lab3"></script>
 
-<script type="module" src="/scripts/patient-inbox-badge.js?v=20261212lab2"></script>
+<script type="module" src="/scripts/patient-inbox-badge.js?v=20261212lab3"></script>
 <script>
     // Show the "Saldo Deposit" entry only when the server says the patient has, or can start, a deposit.
     (function showSaldoDepositEntry() {

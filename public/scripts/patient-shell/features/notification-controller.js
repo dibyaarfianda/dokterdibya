@@ -1,4 +1,4 @@
-import { notificationDestination } from '../notification-link.js?v=20261212lab2';
+import { notificationDestination } from '../notification-link.js?v=20261212lab3';
 const POPUP_WATCH_MS = 30000;
 
 export function createPatientNotificationController(options = {}) {
@@ -74,7 +74,7 @@ export function createPatientNotificationController(options = {}) {
     }
 
     const BILL_LINK_PREFIX = '/riwayat-kunjungan.html?tagihan=';
-    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261212lab2';
+    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261212lab3';
     let billModalLoading = null;
 
     function isBillLink(link) {
