@@ -433,6 +433,52 @@
             color: rgba(255, 255, 255, 0.7);
         }
 
+        /* ========== AI CATEGORY (spec 5.6) ========== */
+        .ai-category-box {
+            margin-top: 16px;
+        }
+
+        .ai-category-status {
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .ai-category-result {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-primary);
+        }
+
+        .ai-category-question p {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-primary);
+            margin: 0 0 10px;
+        }
+
+        .ai-category-options {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .ai-category-option {
+            min-height: 44px;
+            padding: 10px 18px;
+            border: 1px solid var(--accent);
+            border-radius: 999px;
+            background: #ffffff;
+            color: var(--text-primary);
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .ai-category-option:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+
         /* ========== FORM GROUP ========== */
         .form-group {
             margin-top: 20px;
@@ -1085,6 +1131,16 @@
                 <textarea id="chief-complaint" placeholder="Contoh: Kontrol kehamilan rutin, konsultasi masalah haid, dll..." required></textarea>
                 <small>Minimal 10 karakter - membantu dokter mempersiapkan konsultasi</small>
             </div>
+
+            <!-- Category decided by AI (spec 5.6); empty and hidden while the AI is off -->
+            <div class="ai-category-box" id="ai-category-box" hidden>
+                <div class="ai-category-status" id="ai-category-status" hidden></div>
+                <div class="ai-category-result" id="ai-category-result" hidden></div>
+                <div class="ai-category-question" id="ai-category-question" hidden>
+                    <p id="ai-category-question-label"></p>
+                    <div class="ai-category-options" id="ai-category-options"></div>
+                </div>
+            </div>
         </div>
 
         <!-- Step 4: Confirmation -->
@@ -1615,7 +1671,170 @@
 
         function validateComplaint() {
             bookingData.chiefComplaint = document.getElementById('chief-complaint').value.trim();
+            clearAiDecision();
             validateStep(3);
+        }
+
+        // ========== Category decided by AI (spec 5.6) ==========
+        // The server decides consultation_category from the complaint, asking at most two fixed questions.
+        // Gate off, error, timeout or 'fallback' -> the category cards stay and today's behaviour applies.
+        const AI_CATEGORY_URL = '/api/patient/booking-category/classify';
+        const AI_CATEGORY_TIMEOUT_MS = 10000;
+        const AI_CATEGORY_LABELS = { obstetri: 'Kehamilan', gyn_repro: 'Program Hamil', gyn_special: 'Ginekologi Umum' };
+        const aiCategory = {
+            mode: 'unknown',   // 'unknown' until the first answer; 'ai' after a non-fallback answer; 'cards' after a fallback
+            decided: null,     // category decided for the current complaint
+            answers: {},
+            busy: false,
+            seq: 0
+        };
+
+        function aiEl(id) {
+            return document.getElementById(id);
+        }
+
+        function renderAiCategory(view) {
+            const box = aiEl('ai-category-box');
+            const status = aiEl('ai-category-status');
+            const result = aiEl('ai-category-result');
+            const question = aiEl('ai-category-question');
+            status.hidden = true;
+            result.hidden = true;
+            question.hidden = true;
+            if (!view) {
+                box.hidden = true;
+                return;
+            }
+            box.hidden = false;
+            if (view.type === 'loading') {
+                status.textContent = 'Menentukan kategori kunjungan...';
+                status.hidden = false;
+            } else if (view.type === 'decided') {
+                result.textContent = `Kategori kunjungan: ${AI_CATEGORY_LABELS[view.category]}`;
+                result.hidden = false;
+            } else if (view.type === 'ask') {
+                aiEl('ai-category-question-label').textContent = view.question.label;
+                const options = aiEl('ai-category-options');
+                options.replaceChildren();
+                view.question.options.forEach((option) => {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'ai-category-option';
+                    btn.textContent = option.label;
+                    btn.addEventListener('click', () => {
+                        if (aiCategory.busy) return;
+                        aiCategory.answers = { ...aiCategory.answers, [view.question.code]: option.value };
+                        runAiCategory();
+                    });
+                    options.appendChild(btn);
+                });
+                question.hidden = false;
+            }
+        }
+
+        function hideCategoryCards() {
+            document.getElementById('category-grid').style.display = 'none';
+            document.querySelector('#step-3 .step-desc').textContent = 'Ceritakan keluhan Anda';
+        }
+
+        function clearAiDecision() {
+            if (!aiCategory.busy && !aiCategory.decided && !Object.keys(aiCategory.answers).length) return;
+            aiCategory.seq += 1; // drop any answer still in flight for the old complaint
+            aiCategory.busy = false;
+            aiCategory.decided = null;
+            aiCategory.answers = {};
+            renderAiCategory(null);
+        }
+
+        async function requestAiCategory(complaint, answers) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), AI_CATEGORY_TIMEOUT_MS);
+            const payload = JSON.stringify({ complaint, answers });
+            try {
+                const response = await fetch(`${AI_CATEGORY_URL}?_t=${Date.now()}`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}`,
+                        'Cache-Control': 'no-cache'
+                    },
+                    cache: 'no-store',
+                    body: payload,
+                    signal: controller.signal
+                });
+                if (!response.ok) return null;
+                const json = await response.json();
+                return json && json.success ? json : null;
+            } catch (_error) {
+                return null;
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        function useCategoryCards() {
+            aiCategory.mode = 'cards';
+            renderAiCategory(null);
+            proceedFromStep3();
+        }
+
+        async function runAiCategory() {
+            const seq = ++aiCategory.seq;
+            aiCategory.busy = true;
+            const btnNext = document.getElementById('btn-next');
+            btnNext.disabled = true;
+            aiEl('ai-category-options').querySelectorAll('button').forEach((b) => { b.disabled = true; });
+            renderAiCategory({ type: 'loading' });
+
+            const result = await requestAiCategory(bookingData.chiefComplaint, aiCategory.answers);
+            if (seq !== aiCategory.seq) return; // complaint edited meanwhile
+            aiCategory.busy = false;
+
+            const valid = result && (
+                (result.status === 'decided' && AI_CATEGORY_LABELS[result.category]) ||
+                (result.status === 'ask' && result.question && Array.isArray(result.question.options))
+            );
+            if (!valid) {
+                if (aiCategory.mode === 'ai') {
+                    // The AI was answering earlier; it failed now -> bring the cards back for this booking.
+                    document.getElementById('category-grid').style.display = '';
+                    document.querySelector('#step-3 .step-desc').textContent = 'Pilih jenis konsultasi dan ceritakan keluhan Anda';
+                    const selectedCard = document.querySelector('.category-card.selected');
+                    if (selectedCard) {
+                        bookingData.consultationCategory = selectedCard.dataset.value;
+                        bookingData.consultationCategoryLabel = categoryLabels[selectedCard.dataset.value];
+                    }
+                    aiCategory.mode = 'cards';
+                    aiCategory.answers = {};
+                    renderAiCategory(null);
+                    validateStep(3);
+                    return;
+                }
+                useCategoryCards();
+                return;
+            }
+
+            aiCategory.mode = 'ai';
+            hideCategoryCards();
+            if (result.status === 'ask') {
+                renderAiCategory({ type: 'ask', question: result.question });
+                validateStep(3);
+                btnNext.disabled = true; // an answer is needed first
+                return;
+            }
+            aiCategory.decided = result.category;
+            bookingData.consultationCategory = result.category;
+            bookingData.consultationCategoryLabel = AI_CATEGORY_LABELS[result.category];
+            renderAiCategory({ type: 'decided', category: result.category });
+            proceedFromStep3();
+        }
+
+        function proceedFromStep3() {
+            if (currentStep !== 3 || !validateStep(3)) return;
+            showSummary();
+            currentStep++;
+            updateUI();
+            clearAlert();
         }
 
         function validateStep(step) {
@@ -1649,6 +1868,12 @@
                 if (currentStep === 1) {
                     loadSlots();
                 } else if (currentStep === 3) {
+                    if (aiCategory.busy) return;
+                    if (aiCategory.mode !== 'cards' && !aiCategory.decided) {
+                        if (!validateStep(3)) return;
+                        runAiCategory();
+                        return;
+                    }
                     showSummary();
                 }
 

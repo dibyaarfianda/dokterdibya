@@ -263,4 +263,18 @@ describe('patient route access policy', () => {
         expect(isPatientAllowedRoute('DELETE', '/api/patient/pre-anamnesa/12')).toBe(false);
         expect(isPatientAllowedRoute('GET', '/api/patient/pre-anamnesa/abc')).toBe(false);
     });
+
+    test('every patient booking-category route is reachable by a patient token', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const source = fs.readFileSync(path.join(__dirname, '../../routes/patient-booking-category.js'), 'utf8');
+        const routes = [...source.matchAll(/router\.(get|post|put|patch|delete)\('([^']+)'/g)];
+        expect(routes.length).toBeGreaterThan(0);
+        for (const [, method, route] of routes) {
+            const url = '/api/patient/booking-category' + route;
+            expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
+        }
+        expect(isPatientAllowedRoute('GET', '/api/patient/booking-category/classify')).toBe(false);
+        expect(isPatientAllowedRoute('POST', '/api/patient/booking-category/other')).toBe(false);
+    });
 });

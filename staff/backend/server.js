@@ -787,6 +787,8 @@ const { createPatientPregnancyTrackerRouter } = require('./routes/patient-pregna
 app.use('/api/patient/pregnancy-tracker', createPatientPregnancyTrackerRouter());
 const { createPatientPreAnamnesaRouter } = require('./routes/patient-pre-anamnesa');
 app.use('/api/patient/pre-anamnesa', createPatientPreAnamnesaRouter());
+const { createPatientBookingCategoryRouter } = require('./routes/patient-booking-category');
+app.use('/api/patient/booking-category', createPatientBookingCategoryRouter());
 
 // Public visit estimates for the sisiwanita.id home page (no login)
 const { createPublicCheckupEstimatesRouter } = require('./routes/public-checkup-estimates');
