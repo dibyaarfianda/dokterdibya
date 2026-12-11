@@ -5,15 +5,15 @@
     <script defer src="/scripts/date-time-inputs.js?v=20261018datetime4"></script>
     <script src="/scripts/socket-credentials.js?v=20260924realtime2"></script>
     <script src="/scripts/patient-session.js?v=20260924realtime2"></script>
-    <script src="/scripts/visit-booking-rules.js?v=20261210beranda1"></script>
-    <script src="/scripts/clinic-bill-modal.js?v=20261210beranda1"></script>
-    <script src="/scripts/guided-tour.js?v=20261210beranda1"></script>
+    <script src="/scripts/visit-booking-rules.js?v=20261211kategori"></script>
+    <script src="/scripts/clinic-bill-modal.js?v=20261211kategori"></script>
+    <script src="/scripts/guided-tour.js?v=20261211kategori"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <title>Riwayat Kunjungan - SISIwanita</title>
-    <link rel="manifest" href="/patient-portal.webmanifest?v=20261210beranda1">
+    <link rel="manifest" href="/patient-portal.webmanifest?v=20261211kategori">
     <link rel="icon" type="image/png" href="/images/pwa-icons/sw2v8-any-192x192.png">
     <link rel="apple-touch-icon" sizes="180x180" href="/images/pwa-icons/sw2v8-any-180.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -59,7 +59,6 @@
             display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700;
             padding: 4px 9px; border-radius: 999px; color: #ffffff;
         }
-        body.patient-tool-shell .rk-type { font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; background: var(--surface-muted); color: var(--ink-soft); white-space: nowrap; }
         body.patient-tool-shell .rk-date { font-size: 15px; font-weight: 800; color: var(--ink); margin-bottom: 6px; }
         body.patient-tool-shell .rk-info { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
         body.patient-tool-shell .rk-info i { width: 14px; color: var(--green); }
@@ -323,7 +322,6 @@
                         <div class="rk-location">
                             <span style="background: #5c7f72;"><i class="fa-solid fa-house-medical"></i> Klinik Privat</span>
                         </div>
-                        <span class="rk-type">${getCategoryLabel(booking.consultation_category)}</span>
                     </div>
                     <div class="rk-date">${escapeHtml(dateStr)}</div>
                     <div class="rk-info">
@@ -375,7 +373,6 @@
 
         function renderVisitCard(visit) {
             const dateStr = DibyaDateTime.date(new Date(visit.visit_date), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-            const category = visit.mr_category === 'ginekologi' ? 'Ginekologi' : 'Obstetri';
             const locationName = escapeHtml(visit.location_short || visit.location_name || 'Klinik');
             const locationColor = safeColor(visit.location_color);
 
@@ -412,7 +409,6 @@
                 <div class="visit-card" style="border-left: 3px solid ${locationColor} !important;" data-visit-card="${mrAttr}"${tourAttr}>
                     <div class="rk-head">
                         ${locationBadge}
-                        <span class="rk-type">${category}</span>
                     </div>
                     <div class="rk-date">${escapeHtml(dateStr)}</div>
                     <div class="rk-chips">
@@ -471,15 +467,6 @@
             const pay = event.target.closest('[data-pay-bill]');
             if (pay) openBillModal(pay.getAttribute('data-pay-bill'), pay.getAttribute('data-additional'));
         });
-
-        function getCategoryLabel(category) {
-            const map = {
-                'obstetri': 'Obstetri',
-                'gyn_repro': 'Promil',
-                'gyn_special': 'Ginekologi'
-            };
-            return map[category] || 'Konsultasi';
-        }
 
         function escapeHtml(text) {
             if (text === null || text === undefined || text === '') return '';

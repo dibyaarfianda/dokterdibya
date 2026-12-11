@@ -19,7 +19,7 @@ describe('Riwayat Kunjungan on the native shell (source contract)', () => {
         expect(src).toMatch(/<html lang="id" data-trial-nav="off">/);
         expect(src).toContain('window.__patientTrialHeaderInstalled = true;');
         expect(src).toContain('data-tool-shell-active="jadwal"');
-        expect(src).toContain('<script src="/scripts/visit-booking-rules.js?v=20261210beranda1"></script>');
+        expect(src).toContain('<script src="/scripts/visit-booking-rules.js?v=20261211kategori"></script>');
     });
 
     test('upcoming uses the date rule and no_show renders', () => {
@@ -58,5 +58,14 @@ describe('Riwayat Kunjungan on the native shell (source contract)', () => {
 
     test('zoom lock kept', () => {
         expect(src).toMatch(/maximum-scale=1\.0, user-scalable=no/);
+    });
+});
+
+describe('riwayat-kunjungan.html: no category tag', () => {
+    test('cards show no Obstetri/Ginekologi/Promil tag', () => {
+        const page = require('fs').readFileSync(require('path').join(__dirname, '../../../../public/riwayat-kunjungan.html'), 'utf8');
+        expect(page).not.toContain('rk-type');
+        expect(page).not.toContain('getCategoryLabel');
+        expect(page).not.toMatch(/'Obstetri'|'Ginekologi'|'Promil'/);
     });
 });
