@@ -163,6 +163,43 @@ describe('helpers', () => {
         expect(payloadOf({})).toEqual({ complaints: [], answers: {}, story: '' });
     });
 
+    test('payloadOf leaves out a pregnancy list with an unfinished card', () => {
+        const { payloadOf } = load();
+        const body = payloadOf({
+            complaints: ['kontrol_rutin'],
+            answers: { gravida: 3, kehamilan_sebelumnya: [{ outcome: 'lahir_hidup', year: 2019 }, {}], keluarga: ['tidak_ada'] },
+            story: ''
+        });
+        expect(body.answers).not.toHaveProperty('kehamilan_sebelumnya');
+        expect(body.answers).toEqual({ gravida: 3, keluarga: ['tidak_ada'] });
+        const half = payloadOf({ answers: { kehamilan_sebelumnya: [{ outcome: 'abortus' }, { year: 2020 }] } });
+        expect(half.answers).not.toHaveProperty('kehamilan_sebelumnya');
+    });
+
+    test('payloadOf sends a pregnancy list when every card has an outcome', () => {
+        const { payloadOf } = load();
+        const rows = [{ outcome: 'lahir_hidup', year: 2019, babies: [{ weight_g: 3000 }] }, { outcome: 'abortus', kuretase: 'ya' }];
+        expect(payloadOf({ answers: { kehamilan_sebelumnya: rows } }).answers.kehamilan_sebelumnya).toEqual(rows);
+    });
+
+    test('payloadOf sends the explicit way-out (empty list = "Tidak ingat detailnya")', () => {
+        const { payloadOf } = load();
+        expect(payloadOf({ answers: { kehamilan_sebelumnya: [] } }).answers).toEqual({ kehamilan_sebelumnya: [] });
+    });
+
+    test('rendering the pregnancy list never writes state', () => {
+        const fn = JS.slice(JS.indexOf('function pregnancyRows('), JS.indexOf('function commitRows('));
+        expect(fn).toContain('return rows;');
+        expect(fn).not.toMatch(/state\.answers\[[^\]]+\]\s*=/);
+        expect(fn).not.toMatch(/changed\(\)/);
+    });
+
+    test('loading view shows text and a failed send toasts only once', () => {
+        expect(JS).toMatch(/case 'loading':\s*root\.appendChild\(el\('p', '[^']*', 'Memuat\.\.\.'\)\);/);
+        // A failed save already toasted "Belum tersimpan…": send() returns before the submit call.
+        expect(JS).toMatch(/await save\(\);\s*\} catch \(saveError\) \{[\s\S]*?return;\s*\}\s*try \{\s*var res = await api\('POST'/);
+    });
+
     test('localDate uses local date components', () => {
         const { localDate } = load();
         expect(localDate(new Date(2026, 0, 5, 23, 30))).toBe('2026-01-05');

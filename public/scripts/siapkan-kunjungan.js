@@ -163,11 +163,27 @@
         return lines;
     }
 
-    /** Body of every PUT: always the complete state, never a partial object. */
+    /** A pregnancy-list answer (array of row objects) with a card that has no outcome yet. */
+    function isUnfinishedRows(value) {
+        return Array.isArray(value) && value.some(function (row) {
+            return row !== null && typeof row === 'object' && row.outcome !== 'lahir_hidup' && row.outcome !== 'abortus';
+        });
+    }
+
+    /**
+     * Body of every PUT: always the complete state, never a partial object. A pregnancy list with an
+     * unfinished card is left out: the server drops cards without an outcome, so sending it would
+     * turn an unfinished list into a real (shorter or empty) answer. The cards stay on the page.
+     */
     function payloadOf(s) {
+        var answers = {};
+        var src = s.answers && typeof s.answers === 'object' ? s.answers : {};
+        Object.keys(src).forEach(function (key) {
+            if (!isUnfinishedRows(src[key])) answers[key] = src[key];
+        });
         return {
             complaints: Array.isArray(s.complaints) ? s.complaints.slice() : [],
-            answers: s.answers && typeof s.answers === 'object' ? s.answers : {},
+            answers: answers,
             story: typeof s.story === 'string' ? s.story : ''
         };
     }
@@ -456,6 +472,13 @@
         render();
         try {
             await save();
+        } catch (saveError) {
+            // save() already showed its toast or reloaded the page state: no second toast here.
+            state.busy = false;
+            if (saveError.status !== 401) render();
+            return;
+        }
+        try {
             var res = await api('POST', bookingId + '/submit');
             state.data = res.data;
             state.editing = false;
@@ -664,18 +687,25 @@
         box.appendChild(wrap);
     }
 
+    /**
+     * Cards to show. Pure: never writes state. Before the first tap the page shows one empty card per
+     * earlier pregnancy the patient counted; they enter state only through commitRows on a user action.
+     */
     function pregnancyRows(q) {
         var cur = state.answers[q.key];
         if (Array.isArray(cur)) return cur;
-        // First visit to this screen: one empty card per earlier pregnancy the patient counted.
         var g = state.answers.gravida;
         var category = state.data && state.data.booking ? state.data.booking.category : '';
         var count = typeof g === 'number' ? g - (category === 'obstetri' ? 1 : 0) : 1;
         count = Math.max(1, Math.min(HISTORY_MAX, count));
         var rows = [];
         for (var i = 0; i < count; i += 1) rows.push({});
-        state.answers[q.key] = rows;
         return rows;
+    }
+
+    function commitRows(q, rows) {
+        state.answers[q.key] = rows;
+        changed();
     }
 
     function rowChips(options, current, onPick) {
@@ -705,6 +735,7 @@
 
     function renderPregnancyList(q, box) {
         var rows = pregnancyRows(q);
+        var commit = function () { commitRows(q, rows); };
         var thisYear = new Date().getFullYear();
         rows.forEach(function (row, i) {
             var card = el('div', 'sk-preg');
@@ -712,38 +743,38 @@
             head.appendChild(el('strong', '', 'Kehamilan ke-' + (i + 1)));
             head.appendChild(button('sk-link-btn', 'Hapus', function () {
                 rows.splice(i, 1);
-                changed();
+                commit();
                 render();
             }));
             card.appendChild(head);
             card.appendChild(rowChips([['lahir_hidup', 'Lahir'], ['abortus', 'Keguguran']], row.outcome, function (v) {
                 row.outcome = v;
-                changed();
+                commit();
             }));
             card.appendChild(rowNumber('Tahun', row.year, 1950, thisYear, function (v) {
                 if (v === undefined) delete row.year; else row.year = v;
-                changed();
+                commit();
             }));
             if (row.outcome === 'lahir_hidup') {
                 card.appendChild(el('span', 'sk-field-label', 'Usia kehamilan saat lahir'));
-                card.appendChild(rowChips([['aterm', 'Cukup bulan'], ['preterm', 'Kurang bulan']], row.term, function (v) { row.term = v; changed(); }));
+                card.appendChild(rowChips([['aterm', 'Cukup bulan'], ['preterm', 'Kurang bulan']], row.term, function (v) { row.term = v; commit(); }));
                 card.appendChild(el('span', 'sk-field-label', 'Cara lahir'));
-                card.appendChild(rowChips([['normal', 'Normal'], ['sesar', 'Sesar'], ['vakum', 'Vakum'], ['forceps', 'Forceps']], row.delivery_method, function (v) { row.delivery_method = v; changed(); }));
+                card.appendChild(rowChips([['normal', 'Normal'], ['sesar', 'Sesar'], ['vakum', 'Vakum'], ['forceps', 'Forceps']], row.delivery_method, function (v) { row.delivery_method = v; commit(); }));
                 var baby = Array.isArray(row.babies) && row.babies[0] ? row.babies[0] : {};
                 card.appendChild(rowNumber('Berat bayi (gram)', baby.weight_g, 500, 6000, function (v) {
                     if (v === undefined) delete baby.weight_g; else baby.weight_g = v;
                     row.babies = [baby];
-                    changed();
+                    commit();
                 }));
                 card.appendChild(el('span', 'sk-field-label', 'Jenis kelamin'));
                 card.appendChild(rowChips([['L', 'Laki-laki'], ['P', 'Perempuan']], baby.sex, function (v) {
                     baby.sex = v;
                     row.babies = [baby];
-                    changed();
+                    commit();
                 }));
             } else if (row.outcome === 'abortus') {
                 card.appendChild(el('span', 'sk-field-label', 'Dikuret?'));
-                card.appendChild(rowChips([['ya', 'Ya'], ['tidak', 'Tidak']], row.kuretase, function (v) { row.kuretase = v; changed(); }));
+                card.appendChild(rowChips([['ya', 'Ya'], ['tidak', 'Tidak']], row.kuretase, function (v) { row.kuretase = v; commit(); }));
             }
             box.appendChild(card);
         });
@@ -751,7 +782,7 @@
         if (rows.length < HISTORY_MAX) {
             actions.appendChild(button('sk-chip sk-chip-add', '+ Tambah kehamilan', function () {
                 rows.push({});
-                changed();
+                commit();
                 render();
             }));
         }
@@ -957,6 +988,7 @@
         root.textContent = '';
         switch (state.view) {
         case 'loading':
+            root.appendChild(el('p', 'sk-hint sk-loading', 'Memuat...'));
             return;
         case 'notfound':
             renderMessage('Booking tidak ditemukan.', 'Buka halaman ini dari Beranda.');
@@ -1067,5 +1099,6 @@
         document.body.appendChild(overlay);
     }
 
+    render();
     load();
 })();
