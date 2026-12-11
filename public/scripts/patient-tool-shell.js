@@ -376,7 +376,7 @@
         return '<div class="shell-settings-panel">' +
             '<button type="button" class="shell-settings-row" data-shell-action="open-notifications">' +
                 '<i class="fa-solid fa-bell"></i><span><strong>Notifikasi</strong><span>Lihat update pasien dan pengumuman klinik</span></span>' +
-                '<em class="shell-settings-count">' + escapeHtml(count) + '</em>' +
+                (count !== '0' ? '<em class="shell-settings-count">' + escapeHtml(count) + '</em>' : '') +
             '</button>' +
             '<div class="shell-settings-field">' +
                 '<label for="portal-nickname">Nickname Anda</label>' +
@@ -790,7 +790,7 @@
     function loadDocUnreadCounts() {
         var token = getToken();
         if (state.preview || !token || isMockToken(token)) return;
-        import('/scripts/patient-shell/doc-unread.js?v=20261211dokumen1').then(function (mod) {
+        import('/scripts/patient-shell/doc-unread.js?v=20261211notif1').then(function (mod) {
             return mod.loadDocUnread(token);
         }).catch(function () {});
     }
