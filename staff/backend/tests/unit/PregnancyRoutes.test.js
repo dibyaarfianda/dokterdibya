@@ -31,6 +31,7 @@ function makeService(overrides = {}) {
         addExternal: jest.fn().mockResolvedValue({ pregnancy: { id: 8 } }),
         removeExternal: jest.fn().mockResolvedValue({ removed: true }),
         assertCanClose: jest.fn(),
+        usgDating: jest.fn().mockResolvedValue(null),
         ...overrides
     };
 }
@@ -55,7 +56,8 @@ describe('pregnancy routes', () => {
         ['post', '/api/pregnancies/patient/P0001/external'],
         ['put', '/api/pregnancies/7'],
         ['delete', '/api/pregnancies/7?patient_id=P0001'],
-        ['get', '/api/pregnancies/needs-review']
+        ['get', '/api/pregnancies/needs-review'],
+        ['get', '/api/pregnancies/patient/P0001/usg-dating']
     ])('%s %s requires a staff session', async (method, url) => {
         const res = await request(buildApp(makeService()))[method](url);
         expect(res.status).toBe(401);
@@ -241,5 +243,17 @@ describe('pregnancy routes', () => {
             expect(res.status).toBe(400);
             expect(report.reopen).toHaveBeenCalledTimes(1);
         });
+    });
+
+    test('GET usg-dating returns the ongoing pregnancy USG dating, never cached; 400 for a bad id', async () => {
+        const dating = { pregnancy_id: 3, hpht: '2026-01-28', hpl: '2026-11-04', source: 'trimester_1', trimester: 'first', mr_id: 'DRD0' };
+        const service = makeService({ usgDating: jest.fn().mockResolvedValue(dating) });
+        const res = await auth(request(buildApp(service)).get('/api/pregnancies/patient/P0001/usg-dating'));
+        expect(res.status).toBe(200);
+        expect(service.usgDating).toHaveBeenCalledWith('P0001');
+        expect(res.body).toEqual({ success: true, data: dating });
+        expect(res.headers['cache-control']).toContain('no-store');
+        const bad = await auth(request(buildApp(service)).get('/api/pregnancies/patient/P%20%3B/usg-dating'));
+        expect(bad.status).toBe(400);
     });
 });

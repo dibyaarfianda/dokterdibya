@@ -312,7 +312,62 @@ export default {
             this.setupSaveHandler();
             this.initRiwayatPersalinan(state);
             this.mountPregnancyHistory(state);
+            this.prefillFromUsg(state);
         }, 100);
+    },
+
+    /**
+     * Returning pregnant patient: HPHT/HPL follow the USG (trimester 1 first, else the current-trimester tab of the
+     * newest Klinik Privat USG). Fills the form only when this visit has no saved HPHT; otherwise shows the USG
+     * dating as a note. The pregnancy itself is dated server-side. Never breaks the form.
+     */
+    async prefillFromUsg(state) {
+        try {
+            const data = (state && state.recordData) || {};
+            const record = data.record || {};
+            const patientId = data.patientId || data.patient_id || record.patientId || record.patient_id
+                || (state && state.patientData && state.patientData.id) || null;
+            if (!patientId) return;
+            const token = typeof window.getAuthToken === 'function' ? window.getAuthToken() : null;
+            const response = await fetch(`/api/pregnancies/patient/${encodeURIComponent(patientId)}/usg-dating?_t=${Date.now()}`, {
+                headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache' }
+            });
+            const json = response.ok ? await response.json() : null;
+            const dating = json && json.success ? json.data : null;
+            if (!dating || !dating.hpht || !dating.hpl) return;
+            // A visit of another pregnancy never takes this pregnancy's dating.
+            const visitPregnancy = data.pregnancy_id || record.pregnancy_id || null;
+            if (visitPregnancy && String(visitPregnancy) !== String(dating.pregnancy_id)) return;
+
+            const hphtInput = document.getElementById('anamnesa-hpht');
+            const hplInput = document.getElementById('anamnesa-hpl');
+            if (!hphtInput || !hplInput) return;
+            const saved = data.anamnesa || record.anamnesa || {};
+            const savedHpht = typeof saved.hpht === 'string' ? saved.hpht.trim() : '';
+            const label = dating.source === 'trimester_1'
+                ? 'USG Trimester 1'
+                : `USG Trimester ${({ first: '1', second: '2', third: '3' })[dating.trimester] || ''}`.trim();
+            const ddmmyyyy = ymd => String(ymd).split('-').reverse().join('-');
+
+            if (!savedHpht) {
+                hphtInput.value = dating.hpht;
+                hplInput.value = dating.hpl;
+                const ga = this.calculateGestationalAge(dating.hpht);
+                const gaDisplay = document.getElementById('anamnesa-usia-kehamilan-display');
+                if (gaDisplay) gaDisplay.value = ga ? `${ga.weeks} minggu ${ga.days} hari` : '';
+            }
+            const differs = savedHpht && savedHpht !== dating.hpht;
+            const note = document.getElementById('anamnesa-hpl-usg-note') || document.createElement('small');
+            note.id = 'anamnesa-hpl-usg-note';
+            note.className = differs ? 'd-block font-weight-bold' : 'd-block text-info';
+            note.style.color = differs ? '#8a5300' : '';
+            note.textContent = differs
+                ? `Kehamilan mengikuti ${label} (${dating.mr_id}): HPHT ${ddmmyyyy(dating.hpht)}, HPL ${ddmmyyyy(dating.hpl)}.`
+                : `Mengikuti ${label} (${dating.mr_id}).`;
+            if (!note.parentNode) hplInput.parentNode.appendChild(note);
+        } catch (error) {
+            console.warn('[AnamnesaObstetri] USG dating prefill skipped:', error);
+        }
     },
 
     /**

@@ -4,7 +4,8 @@ const CATEGORY_LABELS = {
     rusak: 'Rusak', pecah: 'Pecah', kedaluwarsa: 'Kedaluwarsa', hilang: 'Hilang',
     salah_hitung: 'Salah hitung', opname: 'Opname', lainnya: 'Lainnya'
 };
-const RECON_LABELS = { match: 'Cocok', batch_mismatch: 'Selisih batch', movement_mismatch: 'Selisih mutasi' };
+const RECON_LABELS = { match: 'Cocok', batch_mismatch: 'Selisih batch', movement_mismatch: 'Selisih mutasi', inactive: 'Nonaktif' };
+const RECON_BADGES = { match: 'success', inactive: 'secondary' };
 
 let currentStatus = 'pending';
 let loadedRequests = [];
@@ -239,7 +240,7 @@ function renderReconRow(row) {
         <td data-label="Obat">${escapeHtml(row.name)} <small class="text-muted">${escapeHtml(row.code)}</small></td>
         <td data-label="Stok sistem">${escapeHtml(row.stock)} ${escapeHtml(row.unit)}</td>
         <td data-label="Total batch">${escapeHtml(row.batch_total)} ${escapeHtml(row.unit)}</td>
-        <td data-label="Status"><span class="badge badge-${row.status === 'match' ? 'success' : 'danger'}">${escapeHtml(RECON_LABELS[row.status] || row.status)}</span></td>
+        <td data-label="Status"><span class="badge badge-${RECON_BADGES[row.status] || 'danger'}">${escapeHtml(RECON_LABELS[row.status] || row.status)}</span></td>
     </tr>`;
 }
 
@@ -257,7 +258,7 @@ async function loadDrugAuditReconciliation() {
         const d = res.data.data || {};
         const s = d.summary || {};
         el('drug-audit-baseline-banner')?.classList.toggle('d-none', !!d.baseline);
-        el('drug-audit-recon-summary').textContent = `Cocok ${Number(s.match) || 0} · Selisih batch ${Number(s.batch_mismatch) || 0}`;
+        el('drug-audit-recon-summary').textContent = `Cocok ${Number(s.match) || 0} · Selisih batch ${Number(s.batch_mismatch) || 0} · Nonaktif ${Number(s.inactive) || 0}`;
         const rows = d.rows || [];
         box.innerHTML = rows.length
             ? `<table class="drug-audit-table"><thead><tr><th>Obat</th><th>Stok sistem</th><th>Total batch</th><th>Status</th></tr></thead><tbody>${rows.map(renderReconRow).join('')}</tbody></table>`

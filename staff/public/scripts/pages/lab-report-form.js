@@ -45,7 +45,7 @@ export const PANELS = {
 // Mirrors staff/backend/services/lab-report/pregnancy-reference.js applyPregnancyReferences:
 // fill pregnancy references from the server context; keep staff-typed references and units.
 export function applyPregnancyReferences(parameters, context) {
-    if (!context) return { parameters, changed: 0 };
+    if (!context) return { parameters, changed: 0, basis: '' };
     let changed = 0;
     const next = parameters.map(p => {
         const entry = context.references[p.code];
@@ -58,7 +58,10 @@ export function applyPregnancyReferences(parameters, context) {
         changed++;
         return { ...p, reference, unit, reviewed: false };
     });
-    return { parameters: next, changed };
+    // Basis names only the sources of parameters the report holds; none (e.g. serology only) = no basis line.
+    const sources = [...new Set(next.map(p => context.references[p.code]?.source).filter(Boolean))];
+    const basis = sources.length ? `${context.basis_prefix} - ${sources.join('; ')}` : '';
+    return { parameters: next, changed, basis };
 }
 // Mirrors the server publish rules (staff/backend/services/lab-report/domain.js assertPublishable)
 // so staff can see exactly what still blocks "Terbitkan ke Pasien".

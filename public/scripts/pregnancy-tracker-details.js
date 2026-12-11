@@ -86,6 +86,12 @@ function panel(kicker, body, extraClass) {
         + `<div class="panel-kicker">${esc(kicker)}</div>${body}</section>`;
 }
 
+/** Both cards present: each takes one column; a card without its partner keeps the full width. */
+function pair(a, b) {
+    if (!a || !b) return [a, b];
+    return [a, b].map(html => html.replace('pt-d-card', 'pt-d-card pt-d-half'));
+}
+
 function tile(label, value) {
     return `<div class="pt-d-tile"><div class="pt-d-tile-label">${esc(label)}</div>`
         + `<div class="pt-d-tile-value">${value}</div></div>`;
@@ -250,9 +256,14 @@ function dangerCard(details) {
 export function renderDetailCards(details, options = {}) {
     if (!details) return '';
     const { linkAttrs } = options;
-    const cards = [usgCard(details), chartCard(details), bookingCard(details, linkAttrs)];
+    // Two columns: small cards side by side in pairs; chart, timeline, yoga and danger span the width.
+    const cards = [
+        ...pair(bookingCard(details, linkAttrs), visitsCard(details, linkAttrs)),
+        ...pair(weightCard(details), usgCard(details)),
+        chartCard(details)
+    ];
     if (APPROVED_STATIC_CONTENT) cards.push(timelineCard(details));
-    cards.push(visitsCard(details, linkAttrs), weightCard(details), yogaCard(details));
+    cards.push(yogaCard(details));
     if (APPROVED_STATIC_CONTENT) cards.push(dangerCard(details));
     return `<div class="pt-d-wrap">${cards.filter(Boolean).join('')}</div>`;
 }
@@ -312,6 +323,21 @@ export function bindPreWeightForm(root, { token, onSaved } = {}) {
             if (typeof onSaved === 'function') onSaved(result.value);
         } else {
             showError(result.message);
+        }
+    });
+}
+
+/** Load and render the detail cards into `el` (Beranda); re-renders itself after the pre-weight is saved. */
+export async function mountTrackerDetails(el, { token, linkAttrs, toast } = {}) {
+    if (!el) return;
+    const details = await loadTrackerDetails({ token });
+    if (!details) { el.innerHTML = ''; return; }
+    el.innerHTML = renderDetailCards(details, { linkAttrs });
+    bindPreWeightForm(el, {
+        token,
+        onSaved: () => {
+            if (typeof toast === 'function') toast('Berat sebelum hamil tersimpan', 'success');
+            mountTrackerDetails(el, { token, linkAttrs, toast });
         }
     });
 }

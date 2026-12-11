@@ -172,9 +172,9 @@ describe('pregnancy-tracker.html wiring', () => {
     const page = fs.readFileSync(path.join(root, 'public/pregnancy-tracker.html'), 'utf8');
     const sw = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
     test('versioned imports and css', () => {
-        expect(page).toContain("from '/scripts/pregnancy-tracker-details.js?v=20261212lab1'");
-        expect(page).toContain("from '/scripts/pregnancy-tracker-view.js?v=20261212lab1'");
-        expect(page).toContain('/styles/pregnancy-tracker-view.css?v=20261212lab1');
+        expect(page).toContain("from '/scripts/pregnancy-tracker-details.js?v=20261212antrian1'");
+        expect(page).toContain("from '/scripts/pregnancy-tracker-view.js?v=20261212antrian1'");
+        expect(page).toContain('/styles/pregnancy-tracker-view.css?v=20261212antrian1');
     });
     test('container section follows tracker-content wrapper', () => {
         expect(page).toMatch(/id="tracker-content"[^>]*><\/div>\s*<section id="tracker-details" class="pt-view"><\/section>/);
@@ -188,6 +188,67 @@ describe('pregnancy-tracker.html wiring', () => {
         expect(page).toContain('bindPreWeightForm(');
     });
     test('service worker cache version bumped', () => {
-        expect(sw).toContain("const CACHE_VERSION = '20261212lab1'");
+        expect(sw).toContain("const CACHE_VERSION = '20261212antrian1'");
+    });
+});
+
+describe('mountTrackerDetails (Beranda)', () => {
+    const SRC2 = fs.readFileSync(path.join(root, 'public/scripts/pregnancy-tracker-details.js'), 'utf8').replace(/^export /gm, '');
+    const loadWith = (fetchImpl) => new Function('fetch', `${SRC2}; return { mountTrackerDetails };`)(fetchImpl);
+
+    test('renders the detail cards into the element', async () => {
+        const fetchImpl = jest.fn(async () => ({ ok: true, json: async () => ({ success: true, data: base() }) }));
+        const { mountTrackerDetails } = loadWith(fetchImpl);
+        const el = { innerHTML: 'old', querySelector: () => null };
+        await mountTrackerDetails(el, { token: 't', linkAttrs });
+        expect(el.innerHTML).toContain('pt-d-wrap');
+        expect(fetchImpl.mock.calls[0][1].headers.Authorization).toBe('Bearer t');
+    });
+
+    test('clears the element when there are no details', async () => {
+        const { mountTrackerDetails } = loadWith(jest.fn(async () => ({ ok: true, json: async () => ({ success: true, data: null }) })));
+        const el = { innerHTML: 'old', querySelector: () => null };
+        await mountTrackerDetails(el, { token: 't', linkAttrs });
+        expect(el.innerHTML).toBe('');
+    });
+
+    test('Beranda mounts the detail cards below the tracker', () => {
+        const shell = fs.readFileSync(path.join(root, 'public/scripts/patient-menu-shell.js'), 'utf8');
+        expect(shell).toMatch(/import\('\/scripts\/pregnancy-tracker-details\.js\?v=[^']+'\)\.then\(m => m\.mountTrackerDetails\(section\.appendChild\(document\.createElement\('div'\)\), \{ token: getToken\(\), linkAttrs, toast: showToast \}\)\)\.catch\(\(\) => \{\}\);/);
+    });
+});
+
+describe('two-column layout (pilihan A) and theme fonts', () => {
+    const { renderDetailCards } = load();
+    const kickers = html => [...html.matchAll(/<section class="([^"]+)"><div class="panel-kicker">([^<]+)</g)].map(m => [m[2], /\bpt-d-half\b/.test(m[1])]);
+    const withAll = () => base({ next_booking: { date: '2026-12-20', time_label: '10:00', location_label: 'Klinik Privat', is_walk_in: false }, visits: [{ mr_id: 'DRD1', date: '2026-12-01', ga_days: 120, weight_kg: null, bp: null }] });
+
+    test('pairs Kontrol + Riwayat and Berat + USG; chart and yoga span the full width', () => {
+        const cards = kickers(renderDetailCards(withAll(), { linkAttrs }));
+        expect(cards.map(c => c[0])).toEqual(['Kontrol Berikutnya', 'Riwayat Kunjungan', 'Berat Badan &amp; Tekanan Darah', 'Hasil USG Terakhir', 'Grafik Berat Janin', 'Yoga untuk Ibu Hamil'].filter(k => cards.some(c => c[0] === k)));
+        const half = Object.fromEntries(cards);
+        expect(half['Kontrol Berikutnya']).toBe(true);
+        expect(half['Riwayat Kunjungan']).toBe(true);
+        expect(half['Berat Badan &amp; Tekanan Darah']).toBe(true);
+        expect(half['Hasil USG Terakhir']).toBe(true);
+        expect(half['Yoga untuk Ibu Hamil']).toBe(false);
+        Object.keys(half).filter(k => /Grafik/.test(k)).forEach(k => expect(half[k]).toBe(false));
+    });
+
+    test('a card without its partner takes the full width', () => {
+        const half = Object.fromEntries(kickers(renderDetailCards(base({ latest_usg: null }), { linkAttrs })));
+        expect(half['Berat Badan &amp; Tekanan Darah']).toBe(false);
+    });
+
+    test('grid CSS and theme font sizes', () => {
+        const css = fs.readFileSync(path.join(root, 'public/styles/pregnancy-tracker-view.css'), 'utf8');
+        expect(css).toContain('.pt-view .pt-d-wrap { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));');
+        expect(css).toContain('.pt-view .pt-d-wrap > .pt-d-half { grid-column: auto; }');
+        expect(css).toContain('.pt-view .pt-d-muted { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }');
+        expect(css).toContain('.pt-view .pt-d-tile-label { font-size: 10px;');
+        const detail = css.slice(css.indexOf('/* Detail cards'));
+        expect(detail).not.toMatch(/color: #5f5f5f|font-size: 1[3-5]px/);
+        expect(detail.match(/font-size: 16px/g)).toHaveLength(1);
+        expect(detail).toContain('font-size: 16px; color: var(--ink)'); // input stays 16px (iOS zoom)
     });
 });

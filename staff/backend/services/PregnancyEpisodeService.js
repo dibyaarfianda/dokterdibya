@@ -9,6 +9,7 @@
 
 const { toDateString } = require('./PregnancyEnd');
 const rules = require('./PregnancyEpisodeRules');
+const { usgDatingFor } = require('./PregnancyUsgDating');
 const { PREGNANCY_COMPLICATIONS } = require('../constants/pregnancyComplications');
 const { ROLE_IDS, ROLE_NAMES } = require('../constants/roles');
 
@@ -28,6 +29,7 @@ const TWIN_WINDOW_DAYS = 3;
 const REVIEW_ENDED_MISMATCH = 'HPHT kunjungan tidak cocok dengan kehamilan yang sudah selesai';
 const REVIEW_OLD_VISIT_HPHT = 'HPHT berbeda di kunjungan lama';
 const REVIEW_REPORTED_BIRTH = 'Lahir dilaporkan, belum ditutup';
+const REVIEW_ANAMNESA_VS_USG = 'HPHT anamnesa berbeda dengan USG';
 const LINKED_DELETE_MESSAGE = 'Kehamilan ini terhubung dengan data kelahiran/keguguran atau kunjungan dan tidak dapat dihapus';
 
 class PregnancyEpisodeError extends Error {
@@ -397,6 +399,52 @@ function createPregnancyEpisodeService({ db, now = () => new Date() }) {
         return toDateString(now());
     }
 
+    /**
+     * USG dating wins for an ongoing pregnancy (spec 2026-12-12-pregnancy-dating-from-usg-design.md).
+     * Returns the USG dating used, or null when no USG holds a usable HPL (anamnesa dating stays).
+     * anamnesaHpht: flag the pregnancy when the anamnesa differs from the USG by more than 14 days.
+     */
+    async function applyUsgDating(conn, patientId, pregnancy, actor, anamnesaHpht = null) {
+        if (!pregnancy || pregnancy.status !== 'ongoing') return null;
+        const usg = await usgDatingFor(conn, patientId, pregnancy);
+        if (!usg) return null;
+        const cols = {};
+        if (pregnancy.hpht !== usg.hpht || pregnancy.hpl !== usg.hpl) {
+            cols.hpht = usg.hpht;
+            cols.hpl = usg.hpl;
+        }
+        if (anamnesaHpht && !pregnancy.needs_review
+            && Math.abs(dayNumber(anamnesaHpht) - dayNumber(usg.hpht)) > SAME_PREGNANCY_DAYS) {
+            cols.needs_review = 1;
+            cols.review_reason = REVIEW_ANAMNESA_VS_USG;
+        }
+        if (Object.keys(cols).length) await updateRow(conn, pregnancy.id, cols, actor);
+        return usg;
+    }
+
+    /** Re-date the patient's ongoing pregnancy from USG (after a USG save). Null when nothing applies. */
+    async function refreshUsgDating(patientId, actor) {
+        return withConn(null, async conn => {
+            const rows = await lockPregnancies(conn, patientId);
+            const ongoing = ongoingOf(rows);
+            if (!ongoing) return null;
+            const usg = await applyUsgDating(conn, patientId, ongoing, actor);
+            return usg ? { pregnancy_id: ongoing.id, usg } : null;
+        });
+    }
+
+    /** The ongoing pregnancy's USG dating, read-only (anamnesa form prefill). */
+    async function usgDating(patientId) {
+        const [rows] = await db.query(
+            "SELECT * FROM pregnancies WHERE patient_id = ? AND status = 'ongoing' ORDER BY sequence DESC, id DESC LIMIT 1",
+            [patientId]
+        );
+        const ongoing = hydrate(rows && rows[0]);
+        if (!ongoing) return null;
+        const usg = await usgDatingFor(db, patientId, ongoing);
+        return usg ? { pregnancy_id: ongoing.id, ...usg } : null;
+    }
+
     async function createOngoing(conn, patientId, rows, { hpht, hpl }, actor) {
         const id = await insertRow(conn, {
             patient_id: patientId,
@@ -463,18 +511,25 @@ function createPregnancyEpisodeService({ db, now = () => new Date() }) {
             if (action === 'none') {
                 if (ongoing) {
                     await linkVisit(conn, ongoing.id, mrId, patientId);
-                    return { action, pregnancy: ongoing };
+                    const usg = await applyUsgDating(conn, patientId, ongoing, actor);
+                    return { action, pregnancy: usg ? await fetchOne(conn, ongoing.id) : ongoing };
                 }
                 return { action };
             }
 
             if (action === 'update') {
-                if (await mayChangeDating(conn, patientId, ongoing.id, mrId)) {
+                // USG dating wins; the anamnesa HPHT only dates the pregnancy when no USG has an HPL.
+                // (mayChangeDating is decided before this visit is linked, as before.)
+                const mayChange = await mayChangeDating(conn, patientId, ongoing.id, mrId);
+                await linkVisit(conn, ongoing.id, mrId, patientId);
+                if (await applyUsgDating(conn, patientId, ongoing, actor, hpht)) {
+                    return { action, pregnancy: await fetchOne(conn, ongoing.id) };
+                }
+                if (mayChange) {
                     await updateRow(conn, ongoing.id, { hpht, hpl: validHpl(hpl, hpht) || addDays(hpht, FULL_TERM_DAYS) }, actor);
                 } else if (hpht !== ongoing.hpht) {
                     await updateRow(conn, ongoing.id, { needs_review: 1, review_reason: REVIEW_OLD_VISIT_HPHT }, actor);
                 }
-                await linkVisit(conn, ongoing.id, mrId, patientId);
                 return { action, pregnancy: await fetchOne(conn, ongoing.id) };
             }
 
@@ -484,7 +539,8 @@ function createPregnancyEpisodeService({ db, now = () => new Date() }) {
             if (action === 'start') {
                 const pregnancy = await createOngoing(conn, patientId, rows, { hpht, hpl }, actor);
                 await linkVisit(conn, pregnancy.id, mrId, patientId);
-                return { action, pregnancy };
+                const usg = await applyUsgDating(conn, patientId, pregnancy, actor, hpht);
+                return { action, pregnancy: usg ? await fetchOne(conn, pregnancy.id) : pregnancy };
             }
 
             return {
@@ -507,7 +563,8 @@ function createPregnancyEpisodeService({ db, now = () => new Date() }) {
             // Idempotent retry / double click: the new pregnancy already exists.
             if (ongoing && withinSameWindow(ongoing.hpht, hpht)) {
                 await linkVisit(conn, ongoing.id, mrId, patientId);
-                return { action: 'start', pregnancy: ongoing, already: true };
+                const usg = await applyUsgDating(conn, patientId, ongoing, actor);
+                return { action: 'start', pregnancy: usg ? await fetchOne(conn, ongoing.id) : ongoing, already: true };
             }
 
             // No ongoing pregnancy (direct POST, or a stale form after it ended elsewhere):
@@ -530,9 +587,10 @@ function createPregnancyEpisodeService({ db, now = () => new Date() }) {
                 warning = end.warning;
                 await updateRow(conn, ongoing.id, { ...end.cols, status: 'ended' }, actor);
             }
-            const pregnancy = await createOngoing(conn, patientId, rows, { hpht, hpl }, actor);
+            let pregnancy = await createOngoing(conn, patientId, rows, { hpht, hpl }, actor);
             // This visit carries the new HPHT: it may move off the pregnancy that was just closed.
             await linkVisit(conn, pregnancy.id, mrId, patientId, { replaceFrom: ongoing ? ongoing.id : null });
+            if (await applyUsgDating(conn, patientId, pregnancy, actor, hpht)) pregnancy = await fetchOne(conn, pregnancy.id);
             const result = { action: 'start', pregnancy };
             if (warning) result.warning = warning;
             return result;
@@ -754,6 +812,8 @@ function createPregnancyEpisodeService({ db, now = () => new Date() }) {
         listNeedsReview,
         resolveFromVisit,
         startWithPreviousEnd,
+        refreshUsgDating,
+        usgDating,
         updateHistory,
         addExternal,
         removeExternal,

@@ -11,6 +11,8 @@ const { getGMT7Date, getGMT7Timestamp } = require('../utils/idGenerator');
 const { createPatientNotification } = require('./patient-notifications');
 const realtimeSync = require('../realtime-sync');
 const patientActivityLogger = require('../services/patientActivityLogger');
+const activityLogger = require('../services/activityLogger');
+const { isConsultationCategory } = require('../constants/consultationCategories');
 const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
 const { createPreAnamnesaService } = require('../services/PreAnamnesaService');
 const logger = require('../utils/logger');
@@ -1670,6 +1672,107 @@ router.get('/patient-by-id', verifyStaffToken, async (req, res) => {
  * PUT /api/sunday-appointments/:id/status (STAFF ONLY)
  * Update appointment status
  */
+/**
+ * PATCH /api/sunday-appointments/:id/category
+ * Staff change the booking category from the Klinik Privat list.
+ * If a DRD already exists for this booking, its mr_category changes in the same transaction
+ * (user decision 2026-12-12), so the list and the medical record stay equal.
+ */
+router.patch('/:id/category', verifyStaffToken, async (req, res) => {
+    const category = req.body ? req.body.category : null;
+    if (!isConsultationCategory(category)) {
+        return res.status(400).json({ success: false, message: 'Kategori tidak valid' });
+    }
+
+    let conn;
+    try {
+        conn = await db.getConnection();
+        await conn.beginTransaction();
+
+        const [appointments] = await conn.query(
+            'SELECT id, patient_id, patient_name, appointment_date, session, status, consultation_category FROM sunday_appointments WHERE id = ? FOR UPDATE',
+            [req.params.id]
+        );
+        if (appointments.length === 0) {
+            await conn.rollback();
+            return res.status(404).json({ success: false, message: 'Janji temu tidak ditemukan' });
+        }
+        const appointment = appointments[0];
+
+        const [records] = await conn.query(
+            'SELECT id, mr_id, mr_category FROM sunday_clinic_records WHERE appointment_id = ? FOR UPDATE',
+            [appointment.id]
+        );
+
+        await conn.query(
+            'UPDATE sunday_appointments SET consultation_category = ?, updated_at = NOW() WHERE id = ?',
+            [category, appointment.id]
+        );
+        const changedRecords = records.filter(record => record.mr_category !== category);
+        for (const record of changedRecords) {
+            await conn.query(
+                'UPDATE sunday_clinic_records SET mr_category = ?, updated_at = NOW() WHERE id = ?',
+                [category, record.id]
+            );
+        }
+
+        await conn.commit();
+
+        try {
+            await activityLogger.log({
+                userId: req.user && req.user.id,
+                userName: req.user && req.user.name,
+                action: 'update_appointment_category',
+                entityType: 'sunday_appointments',
+                entityId: String(appointment.id),
+                details: {
+                    appointmentId: appointment.id,
+                    patientId: appointment.patient_id,
+                    oldCategory: appointment.consultation_category || null,
+                    newCategory: category,
+                    records: changedRecords.map(record => ({
+                        mrId: record.mr_id,
+                        oldCategory: record.mr_category
+                    }))
+                }
+            });
+        } catch (logError) {
+            console.error('Failed to log appointment category change:', logError.message);
+        }
+
+        try {
+            realtimeSync.broadcastBookingUpdate({
+                id: appointment.id,
+                patient_name: appointment.patient_name,
+                appointment_date: appointment.appointment_date,
+                session: appointment.session,
+                status: appointment.status
+            });
+        } catch (rtErr) {
+            console.error('Realtime broadcast error:', rtErr.message);
+        }
+
+        return res.json({
+            success: true,
+            message: 'Kategori berhasil diubah',
+            data: {
+                id: appointment.id,
+                old_category: appointment.consultation_category || null,
+                new_category: category,
+                mr_ids: records.map(record => record.mr_id)
+            }
+        });
+    } catch (error) {
+        if (conn) {
+            try { await conn.rollback(); } catch (_) { /* ignore */ }
+        }
+        console.error('Error updating appointment category:', error.message);
+        return res.status(500).json({ success: false, message: 'Terjadi kesalahan' });
+    } finally {
+        if (conn) conn.release();
+    }
+});
+
 router.put('/:id/status', verifyStaffToken, async (req, res) => {
     try {
         const { id } = req.params;

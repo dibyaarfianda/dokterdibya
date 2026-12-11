@@ -13,8 +13,9 @@ function parseCols(sql, re) {
 }
 
 /** In-memory fake of the tables the service touches, keyed on SQL fragments. */
-function makeDb({ pregnancies = [], visits = [], anamnesa = {}, resumes = [] } = {}) {
+function makeDb({ pregnancies = [], visits = [], anamnesa = {}, resumes = [], usg = {} } = {}) {
     const state = {
+        usg,
         pregnancies: pregnancies.map(p => ({ ...p })),
         visits: visits.map(v => ({ ...v })),
         anamnesa,
@@ -26,6 +27,19 @@ function makeDb({ pregnancies = [], visits = [], anamnesa = {}, resumes = [] } =
     };
     async function query(sql, params = []) {
         state.sql.push(sql);
+        if (/^SELECT mr_id, visit_location, DATE_FORMAT/.test(sql)) {
+            const [patient, pregnancyId, from] = params;
+            const rows = state.visits
+                .filter(v => v.patient_id === patient && (v.pregnancy_id === pregnancyId
+                    || (v.pregnancy_id == null && (v.mr_category || 'obstetri') === 'obstetri' && from && String(v.created_at).slice(0, 10) >= from)))
+                .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+                .map(v => ({ mr_id: v.mr_id, visit_location: v.visit_location || 'klinik_private', visit_date: String(v.created_at).slice(0, 10) }));
+            return [rows];
+        }
+        if (/^SELECT mr_id, record_data, version, id FROM medical_records/.test(sql)) {
+            const [, mrIds] = params;
+            return [mrIds.filter(mr => state.usg[mr]).map((mr, i) => ({ mr_id: mr, version: 1, id: i + 1, record_data: JSON.stringify(state.usg[mr]) }))];
+        }
         if (/^SELECT record_data FROM medical_records/.test(sql)) {
             const rec = state.anamnesa[params[0]];
             const owner = state.visits.find(v => v.mr_id === params[0]);
@@ -845,5 +859,75 @@ describe('PregnancyEpisodeService.flagReportedBirth', () => {
     test('rejects an unknown link table', async () => {
         const db = makeDb({ pregnancies: [ongoingPreg()] });
         await expectError(createPregnancyEpisodeService({ db, now: NOW }).flagReportedBirth('P1', 'patients', 7, DOKTER), 400, 'Tabel tautan tidak valid');
+    });
+});
+
+describe('USG dating (spec 2026-12-12-pregnancy-dating-from-usg-design.md)', () => {
+    // ongoingPreg: HPHT 2026-02-01, HPL 2026-11-08. T1 USG at DRD0 says HPL 2026-11-04 (HPHT 2026-01-28).
+    const t1 = { current_trimester: 'first', trimester_1: { edd: '2026-11-04' } };
+
+    test('update: a trimester 1 USG of this pregnancy dates it, not the anamnesa', async () => {
+        const db = makeDb({
+            pregnancies: [ongoingPreg()],
+            visits: [visit('DRD0', '2026-03-20 08:00:00', { pregnancy_id: 1 }), visit('DRD1', '2026-11-01 08:00:00')],
+            anamnesa: { DRD1: { hpht: '2026-02-08', hpl: '2026-11-15' } },
+            usg: { DRD0: t1 }
+        });
+        const res = await createPregnancyEpisodeService({ db, now: NOW }).resolveFromVisit('P1', 'DRD1', DOKTER);
+        expect(res.action).toBe('update');
+        expect(res.pregnancy).toMatchObject({ hpht: '2026-01-28', hpl: '2026-11-04' });
+        expect(db.state.pregnancies[0].needs_review).toBeFalsy();
+        expect(db.state.visits[1].pregnancy_id).toBe(1);
+    });
+
+    test('update: an anamnesa HPHT more than 14 days from the USG flags the pregnancy, dating stays USG', async () => {
+        const db = makeDb({
+            pregnancies: [ongoingPreg({ hpht: '2026-02-10', hpl: '2026-11-17' })],
+            visits: [visit('DRD0', '2026-03-20 08:00:00', { pregnancy_id: 1 }), visit('DRD1', '2026-11-01 08:00:00')],
+            anamnesa: { DRD1: { hpht: '2026-02-20' } },
+            usg: { DRD0: t1 }
+        });
+        const res = await createPregnancyEpisodeService({ db, now: NOW }).resolveFromVisit('P1', 'DRD1', DOKTER);
+        expect(res.pregnancy).toMatchObject({ hpht: '2026-01-28', hpl: '2026-11-04', needs_review: 1,
+            review_reason: 'HPHT anamnesa berbeda dengan USG' });
+    });
+
+    test('start: a new pregnancy is dated from the starting visit USG when it has a trimester 1 HPL', async () => {
+        const db = makeDb({
+            visits: [visit('DRD1', '2026-11-01 08:00:00')],
+            anamnesa: { DRD1: { hpht: '2026-09-25' } },
+            usg: { DRD1: { current_trimester: 'first', trimester_1: { edd: '2027-07-08' } } }
+        });
+        const res = await createPregnancyEpisodeService({ db, now: NOW }).resolveFromVisit('P1', 'DRD1', DOKTER);
+        expect(res.action).toBe('start');
+        expect(res.pregnancy).toMatchObject({ hpht: '2026-10-01', hpl: '2027-07-08' });
+    });
+
+    test('without any USG HPL the anamnesa still dates the pregnancy (new patients)', async () => {
+        const db = makeDb({ pregnancies: [ongoingPreg()], visits: [visit('DRD1', '2026-11-01 08:00:00')],
+            anamnesa: { DRD1: { hpht: '2026-02-08', hpl: '2026-11-15' } }, usg: { DRD1: { current_trimester: 'screening' } } });
+        const res = await createPregnancyEpisodeService({ db, now: NOW }).resolveFromVisit('P1', 'DRD1', DOKTER);
+        expect(res.pregnancy).toMatchObject({ hpht: '2026-02-08', hpl: '2026-11-15' });
+    });
+
+    test('a previous pregnancy USG is never used', async () => {
+        const db = makeDb({
+            pregnancies: [{ id: 9, patient_id: 'P1', sequence: 1, source: 'clinic', status: 'ended', hpht: '2025-01-01', outcome: 'lahir_hidup', ended_on: '2025-10-01' },
+                ongoingPreg({ id: 1, sequence: 2 })],
+            visits: [visit('DRDOLD', '2026-01-25 08:00:00', { pregnancy_id: 9 }), visit('DRD1', '2026-11-01 08:00:00')],
+            anamnesa: { DRD1: { hpht: '2026-02-08', hpl: '2026-11-15' } },
+            usg: { DRDOLD: { current_trimester: 'first', trimester_1: { edd: '2025-10-08' } } }
+        });
+        const res = await createPregnancyEpisodeService({ db, now: NOW }).resolveFromVisit('P1', 'DRD1', DOKTER);
+        expect(res.pregnancy).toMatchObject({ id: 1, hpht: '2026-02-08' });
+    });
+
+    test('refreshUsgDating re-dates the ongoing pregnancy after a USG save, and is a no-op without one', async () => {
+        const db = makeDb({ pregnancies: [ongoingPreg()], visits: [visit('DRD0', '2026-03-20 08:00:00', { pregnancy_id: 1 })], usg: { DRD0: t1 } });
+        const svc = createPregnancyEpisodeService({ db, now: NOW });
+        const res = await svc.refreshUsgDating('P1', DOKTER);
+        expect(res).toMatchObject({ pregnancy_id: 1, usg: { source: 'trimester_1', mr_id: 'DRD0' } });
+        expect(db.state.pregnancies[0]).toMatchObject({ hpht: '2026-01-28', hpl: '2026-11-04' });
+        expect(await svc.refreshUsgDating('P2', DOKTER)).toBeNull();
     });
 });

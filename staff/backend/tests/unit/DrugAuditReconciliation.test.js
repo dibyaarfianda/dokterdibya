@@ -12,8 +12,8 @@ const {
     getReconciliation
 } = require('../../services/DrugAuditReconciliationService');
 
-function row(id, stock, batchTotal) {
-    return { id, code: 'OBT' + id, name: 'Obat ' + id, unit: 'tablet', is_active: 1, stock, batch_total: batchTotal };
+function row(id, stock, batchTotal, isActive = 1) {
+    return { id, code: 'OBT' + id, name: 'Obat ' + id, unit: 'tablet', is_active: isActive, stock, batch_total: batchTotal };
 }
 
 function setup(rows) {
@@ -31,6 +31,22 @@ describe('DrugAuditReconciliation', () => {
         expect(classifyReconciliationRow({ stock: 10, batchTotal: 8, expectedStock: null })).toBe('batch_mismatch');
         expect(classifyReconciliationRow({ stock: 10, batchTotal: 10, expectedStock: 9 })).toBe('movement_mismatch');
         expect(classifyReconciliationRow({ stock: 10, batchTotal: 8, expectedStock: 9 })).toBe('movement_mismatch');
+    });
+
+    test('inactive obat is never counted as match, but a mismatch still wins', () => {
+        expect(classifyReconciliationRow({ stock: 0, batchTotal: 0, expectedStock: null, isActive: false })).toBe('inactive');
+        expect(classifyReconciliationRow({ stock: 5, batchTotal: 3, expectedStock: null, isActive: false })).toBe('batch_mismatch');
+        expect(classifyReconciliationRow({ stock: 5, batchTotal: 5, expectedStock: null, isActive: true })).toBe('match');
+    });
+
+    test('inactive rows get their own count and are left out of onlyMismatch', async () => {
+        setup([row(1, 5, '5'), row(2, 0, null, 0), row(3, 4, '1', 0)]);
+        const all = await getReconciliation();
+        expect(all.rows.map((r) => r.status)).toEqual(['match', 'inactive', 'batch_mismatch']);
+        expect(all.summary).toEqual({ total: 3, match: 1, batch_mismatch: 1, movement_mismatch: 0, inactive: 1 });
+        setup([row(1, 5, '5'), row(2, 0, null, 0), row(3, 4, '1', 0)]);
+        const only = await getReconciliation({ onlyMismatch: true });
+        expect(only.rows.map((r) => r.obat_id)).toEqual([3]);
     });
 
     test('reads inside one consistent snapshot', async () => {
@@ -56,7 +72,7 @@ describe('DrugAuditReconciliation', () => {
         const result = await getReconciliation({ onlyMismatch: true });
         expect(result.rows).toHaveLength(1);
         expect(result.rows[0].obat_id).toBe(3);
-        expect(result.summary).toEqual({ total: 3, match: 2, batch_mismatch: 1, movement_mismatch: 0 });
+        expect(result.summary).toEqual({ total: 3, match: 2, batch_mismatch: 1, movement_mismatch: 0, inactive: 0 });
     });
 
     test('rolls back and releases on error', async () => {

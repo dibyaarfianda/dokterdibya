@@ -110,3 +110,17 @@ test('Beranda has the card and the shell loads it on start and on return', () =>
     expect(shell.match(/loadHomeVisitCard\(\);/g)).toHaveLength(2);
     expect(shell).toContain("querySelectorAll('#quick-status.show,#home-visit-panel.show')");
 });
+
+describe('Kunjungan terakhir while the pregnancy tracker is on the Beranda', () => {
+    const fs2 = require('fs');
+    const path2 = require('path');
+    const base2 = path2.resolve(__dirname, '../../../../public');
+    test('hidden for pregnant patients unless a bill is unpaid', () => {
+        const html = fs2.readFileSync(path2.join(base2, 'patient-menu.html'), 'utf8');
+        expect(html).toContain('body.pregnancy-home-rich #home-visit-panel.show:not(.warning) { display: none !important; }');
+    });
+    test('the first-screen gap ignores a hidden status panel', () => {
+        const shell = fs2.readFileSync(path2.join(base2, 'scripts/patient-menu-shell.js'), 'utf8');
+        expect(shell).toContain("[...document.querySelectorAll('#quick-status.show,#home-visit-panel.show')].filter(e => e.offsetParent).pop()");
+    });
+});

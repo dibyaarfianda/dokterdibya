@@ -10,7 +10,7 @@ const aliases = {
     sk: 'creatinine', kreatinin: 'creatinine', kreatininserumsk: 'creatinine', serumkreatinin: 'creatinine', kreatininserum: 'creatinine', creatinine: 'creatinine',
     gda: 'glucose_random', guladarahacak: 'glucose_random', guladarahsewaktu: 'glucose_random',
     golongandarah: 'blood_group', rhesus: 'rhesus', hbsag: 'hbsag', hiv: 'hiv',
-    syphilis: 'syphilis', shyphilis: 'syphilis', sifilis: 'syphilis'
+    syphilis: 'syphilis', shyphilis: 'syphilis', shypilis: 'syphilis', syphillis: 'syphilis', sypilis: 'syphilis', sifilis: 'syphilis'
 };
 function canonicalCode(value) {
     const clean = text(value, 100).toLowerCase().replace(/[^a-z0-9_]/g, '');
@@ -75,7 +75,10 @@ function assertPublishable(data) {
 }
 function flag(parameter) {
     if (!parameter.reviewed || parameter.numeric_value === null) return '';
-    const range = parameter.reference.replace(/,/g, '.').match(/^\s*(-?\d+(?:\.\d+)?)\s*[-–]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    const reference = parameter.reference.replace(/,/g, '.');
+    const below = reference.match(/^\s*<\s*(\d+(?:\.\d+)?)\s*$/);
+    if (below) return parameter.numeric_value >= Number(below[1]) ? 'H' : '';
+    const range = reference.match(/^\s*(-?\d+(?:\.\d+)?)\s*[-–]\s*(-?\d+(?:\.\d+)?)\s*$/);
     if (!range) return '';
     const low = numericValue(range[1]); const high = numericValue(range[2]);
     if (low === null || high === null || low > high) return '';

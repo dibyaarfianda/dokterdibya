@@ -5,6 +5,7 @@
  *
  * GET    /api/pregnancies/needs-review                    flagged pregnancies (medical_records.view)
  * GET    /api/pregnancies/patient/:patientId              { pregnancies, totals, riwayat_persalinan } (medical_records.view)
+ * GET    /api/pregnancies/patient/:patientId/usg-dating   ongoing pregnancy HPHT/HPL from USG (medical_records.view)
  * POST   /api/pregnancies/patient/:patientId/resolve      { mr_id } visit-page resolve (anamnesa.edit)
  * POST   /api/pregnancies/patient/:patientId/start        { mr_id, previous_end } close previous + start new (anamnesa.edit)
  * POST   /api/pregnancies/patient/:patientId/external     add pregnancy history from outside the clinic (anamnesa.edit)
@@ -105,6 +106,17 @@ function createPregnanciesRouter({
                     riwayat_persalinan: toRiwayatPersalinanList(pregnancies)
                 }
             });
+        } catch (error) {
+            fail(res, error);
+        }
+    });
+
+    // The ongoing pregnancy's HPHT/HPL from USG (anamnesa form prefill); data null when no USG has an HPL.
+    router.get('/patient/:patientId/usg-dating', verifyStaffToken, noStore, async (req, res) => {
+        try {
+            const patientId = patientIdOf(req.params.patientId);
+            if (!patientId) return bad(res, 'ID pasien tidak valid');
+            res.json({ success: true, data: await episodes().usgDating(patientId) });
         } catch (error) {
             fail(res, error);
         }
