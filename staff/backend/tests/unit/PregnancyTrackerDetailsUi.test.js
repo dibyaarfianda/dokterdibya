@@ -157,3 +157,27 @@ describe('network helpers', () => {
         expect((await savePreWeight({ token: 't', weightKg: '55' })).ok).toBe(false);
     });
 });
+
+describe('pregnancy-tracker.html wiring', () => {
+    const page = fs.readFileSync(path.join(root, 'public/pregnancy-tracker.html'), 'utf8');
+    const sw = fs.readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+    test('versioned imports and css', () => {
+        expect(page).toContain("from '/scripts/pregnancy-tracker-details.js?v=20261212hamil1'");
+        expect(page).toContain("from '/scripts/pregnancy-tracker-view.js?v=20261212hamil1'");
+        expect(page).toContain('/styles/pregnancy-tracker-view.css?v=20261212hamil1');
+    });
+    test('container section follows tracker-content wrapper', () => {
+        expect(page).toMatch(/id="tracker-content"[^>]*><\/div>\s*<section id="tracker-details" class="pt-view"><\/section>/);
+    });
+    test('details load only in the server branch', () => {
+        const fnBody = page.slice(page.indexOf('async function loadPregnancyData'), page.indexOf('function renderEmpty'));
+        const calls = fnBody.match(/loadTrackerDetailsCards\(\)/g) || [];
+        expect(calls.length).toBe(1);
+        expect(fnBody).toMatch(/loadTrackerUsg\(trackerData\);\s*if \(trackerData\.source === 'server'\) loadTrackerDetailsCards\(\);/);
+        expect(page).toContain('Berat sebelum hamil tersimpan');
+        expect(page).toContain('bindPreWeightForm(');
+    });
+    test('service worker cache version bumped', () => {
+        expect(sw).toContain("const CACHE_VERSION = '20261212hamil1'");
+    });
+});

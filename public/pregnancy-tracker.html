@@ -26,7 +26,7 @@
     </script>
 <link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260528portal1">
     <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261205riwayat3">
-    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261205riwayat3">
+    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261212hamil1">
 
     <style>
         body.pregnancy-tracker-page .hero-title {
@@ -176,6 +176,7 @@
 
         <div id="content-wrapper">
             <div id="tracker-content" class="pt-view"></div>
+            <section id="tracker-details" class="pt-view"></section>
         </div>
     </main>
 
@@ -211,7 +212,8 @@
     <script src="/scripts/patient-tool-shell.js?v=20260924realtime2"></script>
     <script type="module">
         import { getToken, checkAuth, apiRequest, showToast, escapeHtml } from '/scripts/patient-utils.js';
-        import { getBabySize, getDevelopments, getTip, normalizeTrackerData, renderTrackerCards, loadLatestUsg, fillUsgCard, hphtFromTracker } from '/scripts/pregnancy-tracker-view.js?v=20261205riwayat3';
+        import { getBabySize, getDevelopments, getTip, normalizeTrackerData, renderTrackerCards, loadLatestUsg, fillUsgCard, hphtFromTracker } from '/scripts/pregnancy-tracker-view.js?v=20261212hamil1';
+        import { loadTrackerDetails, renderDetailCards, bindPreWeightForm } from '/scripts/pregnancy-tracker-details.js?v=20261212hamil1';
 
         const HPHT_KEY = 'patient_pregnancy_tracker_hpht_preview';
         const urlParams = new URLSearchParams(window.location.search);
@@ -241,6 +243,7 @@
                     const trackerData = normalizeTrackerData(result.data);
                     renderPregnancyTracker(trackerData);
                     loadTrackerUsg(trackerData);
+                    if (trackerData.source === 'server') loadTrackerDetailsCards();
                     return;
                 }
 
@@ -278,6 +281,7 @@
         }
 
         function renderEmpty(container, message) {
+            clearTrackerDetails();
             setTrackerSource('Belum aktif');
             container.innerHTML = `
                 <section class="section reveal">
@@ -322,6 +326,7 @@
         }
 
         function renderPregnancyTracker(data) {
+            clearTrackerDetails();
             const container = document.getElementById('tracker-content');
             setTrackerSource(data.source === 'local' ? 'Pratinjau HPHT' : data.source === 'mock' ? 'Mock data' : 'Catatan dokter');
             container.innerHTML = `
@@ -338,6 +343,28 @@
                 ` : ''}
                 <section class="section reveal">${renderTrackerCards(data, { linkAttrs: trackerLinkAttrs })}</section>
             `;
+        }
+
+        function clearTrackerDetails() {
+            const section = document.getElementById('tracker-details');
+            if (section) section.innerHTML = '';
+        }
+
+        // Detail cards (doctor data only; never for the local HPHT preview or mock).
+        async function loadTrackerDetailsCards() {
+            const section = document.getElementById('tracker-details');
+            if (!section) return;
+            const token = getToken();
+            const details = await loadTrackerDetails({ token });
+            if (!details) { section.innerHTML = ''; return; }
+            section.innerHTML = renderDetailCards(details, { linkAttrs: trackerLinkAttrs });
+            bindPreWeightForm(section, {
+                token,
+                onSaved: () => {
+                    showToast('Berat sebelum hamil tersimpan', 'success');
+                    loadTrackerDetailsCards();
+                }
+            });
         }
 
         function trackerLinkAttrs(href) {
