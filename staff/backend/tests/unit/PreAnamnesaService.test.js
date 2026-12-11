@@ -69,8 +69,8 @@ function fakeDb(seed = {}) {
             if (/FROM sunday_appointments a WHERE a\.appointment_date = DATE_ADD\(CURDATE\(\), INTERVAL 1 DAY\)/.test(sql)) {
                 return [state.reminderRows || []];
             }
-            if (/^SELECT record_data, created_at FROM medical_records WHERE patient_id = \? AND record_type = 'anamnesa' ORDER BY created_at DESC LIMIT 1/.test(sql)) {
-                return [state.medical.filter(m => m.patient_id === params[0]).slice(0, 1)];
+            if (/^SELECT record_data, created_at FROM medical_records WHERE patient_id = \? AND record_type = 'anamnesa'( AND \(mr_id IS NULL OR mr_id <> \?\))? ORDER BY created_at DESC LIMIT 1/.test(sql)) {
+                return [state.medical.filter(m => m.patient_id === params[0] && (params.length < 2 || m.mr_id !== params[1])).slice(0, 1)];
             }
             if (/^SELECT allergy FROM patients WHERE id = \? LIMIT 1/.test(sql)) {
                 return [state.patients.filter(p => p.id === params[0]).slice(0, 1)];
@@ -254,6 +254,18 @@ describe('loadKnown', () => {
         expect(known.values.siklus_hari).toBe(30);
         expect(known.values.kb).toBe('iud');
     });
+    test('excludeMrId skips this visit and uses the next older row; without it nothing changes', async () => {
+        const db = fakeDb({ medical: [
+            { patient_id: P1, mr_id: 'DRD2', created_at: new Date('2026-12-12T09:00:00+07:00'), record_data: { lama_siklus: '35 hari' } },
+            { patient_id: P1, mr_id: 'DRD1', created_at: new Date('2026-10-05T09:00:00+07:00'), record_data: { lama_siklus: '28 hari' } }
+        ] });
+        expect((await loadKnown(db, P1)).values.siklus_hari).toBe(35);
+        const known = await loadKnown(db, P1, { excludeMrId: 'DRD2' });
+        expect(known.values.siklus_hari).toBe(28);
+        expect(known.origins.siklus_hari).toBe('anamnesa 2026-10-05');
+        const only = fakeDb({ medical: [{ patient_id: P1, mr_id: 'DRD2', created_at: new Date('2026-12-12T09:00:00+07:00'), record_data: {} }] });
+        expect((await loadKnown(only, P1, { excludeMrId: 'DRD2' })).is_returning).toBe(false);
+    });
     test('allergy falls back to patients.allergy with the identity origin', async () => {
         const db = fakeDb({ patients: [{ id: P1, allergy: 'Obat: Amoxicillin\nMakanan: Udang' }] });
         const known = await loadKnown(db, P1);
@@ -280,6 +292,17 @@ describe('proposalForRecord', () => {
         const s = service(fakeDb({ pre: [submittedRow({ status: 'draft' })] }));
         expect(await s.proposalForRecord({ appointmentId: 10, visitCategory: 'obstetri' })).toBeNull();
         expect(await s.proposalForRecord({ appointmentId: 77, visitCategory: 'obstetri' })).toBeNull();
+    });
+    test('forwards mrId so this visit anamnesa is not data_lama', async () => {
+        const db = fakeDb({
+            pre: [submittedRow()],
+            medical: [{ patient_id: P1, mr_id: 'DRD2', created_at: new Date('2026-12-12T09:00:00+07:00'), record_data: { lama_siklus: '35 hari' } }]
+        });
+        const s = service(db);
+        const withMr = await s.proposalForRecord({ appointmentId: 10, visitCategory: 'obstetri', mrId: 'DRD2' });
+        expect(JSON.stringify(withMr.groups)).not.toMatch(/35 hari/);
+        const without = await s.proposalForRecord({ appointmentId: 10, visitCategory: 'obstetri' });
+        expect(JSON.stringify(without.groups)).toMatch(/35 hari/);
     });
     test('groups for a submitted row, without a booking row', async () => {
         const s = service(fakeDb({ pre: [submittedRow()] }));

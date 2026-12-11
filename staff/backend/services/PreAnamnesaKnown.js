@@ -119,11 +119,12 @@ function allergiesFromIdentity(raw) {
     return out;
 }
 
-async function loadKnown(db, patientId) {
+async function loadKnown(db, patientId, { excludeMrId } = {}) {
+    const exclude = excludeMrId !== undefined && excludeMrId !== null && excludeMrId !== '';
     const [recordRows] = await db.query(
         `SELECT record_data, created_at FROM medical_records
-          WHERE patient_id = ? AND record_type = 'anamnesa' ORDER BY created_at DESC LIMIT 1`,
-        [patientId]
+          WHERE patient_id = ? AND record_type = 'anamnesa'${exclude ? ' AND (mr_id IS NULL OR mr_id <> ?)' : ''} ORDER BY created_at DESC LIMIT 1`,
+        exclude ? [patientId, excludeMrId] : [patientId]
     );
     const record = recordRows && recordRows[0] ? recordRows[0] : null;
     const values = {};

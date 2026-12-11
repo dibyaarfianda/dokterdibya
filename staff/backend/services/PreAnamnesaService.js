@@ -164,11 +164,11 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         return getForPatient(patientId, appointmentId);
     }
 
-    async function proposalForRecord({ appointmentId, visitCategory }) {
+    async function proposalForRecord({ appointmentId, visitCategory, mrId }) {
         const row = await loadRow(appointmentId);
         if (!row || row.status !== 'submitted') return null;
         const bookingCategory = CATEGORIES.includes(row.category) ? row.category : 'obstetri';
-        const known = await loadKnown(db, row.patient_id);
+        const known = await loadKnown(db, row.patient_id, { excludeMrId: mrId });
         const proposal = rules.buildProposal({
             visitCategory: CATEGORIES.includes(visitCategory) ? visitCategory : bookingCategory,
             bookingCategory,
