@@ -119,6 +119,29 @@ describe('PreAnamnesaCatalog', () => {
         });
     });
 
+    describe('ask_if', () => {
+        const byKey = key => BASELINE.find(q => q.key === key);
+
+        test('dependent questions name a parent question that comes earlier', () => {
+            const dependents = BASELINE.filter(q => q.ask_if);
+            expect(dependents.map(q => q.key).sort()).toEqual(
+                ['ektopik_ke', 'hasil_skrining', 'kb_gagal_jenis', 'kehamilan_sebelumnya', 'keluarga_lain', 'penyakit_lain'].sort());
+            dependents.forEach(q => {
+                const parents = q.ask_if.any || [q.ask_if.key];
+                parents.forEach(k => {
+                    expect(BASELINE.findIndex(b => b.key === k)).toBeGreaterThanOrEqual(0);
+                    expect(BASELINE.findIndex(b => b.key === k)).toBeLessThan(BASELINE.indexOf(q));
+                });
+            });
+        });
+
+        test('"lainnya" option exists on the parent of penyakit_lain and keluarga_lain', () => {
+            ['penyakit', 'keluarga'].forEach(k => expect(byKey(k).options.map(o => o.value)).toContain('lainnya'));
+            expect(byKey('penyakit_lain').ask_if).toEqual({ key: 'penyakit', includes: 'lainnya' });
+            expect(byKey('keluarga_lain').ask_if).toEqual({ key: 'keluarga', includes: 'lainnya' });
+        });
+    });
+
     describe('COMPLAINTS', () => {
         const CODES = {
             obstetri: ['kontrol_rutin', 'mual_muntah', 'perdarahan', 'nyeri_perut', 'cairan', 'gerakan_janin',

@@ -16,6 +16,9 @@
  *   advisory (DANGER_ADVISORY). Advice only: nothing is blocked.
  * - Every choice/multi/yesno question has a way out; number questions have `unknown_label`, text questions
  *   have `empty_label` (stored as '-'), hpht has the "Lupa" choice (stored as 'lupa').
+ * - `ask_if` (optional, on a baseline question) makes it dependent: `{ key, equals }`, `{ key, includes }`,
+ *   `{ key, gt }` or `{ any: [keys], equals }` read the patient's answer (or the known value) of the parent
+ *   question. The rules module only asks the question when the condition holds.
  * - `erm` maps a baseline answer to the staff anamnesa form field (`obstetri` form or `gyn` form shared by
  *   gyn_repro and gyn_special); `format` names a converter in the rules module.
  */
@@ -116,7 +119,7 @@ const BASELINE = [
     {
         // Detail of each earlier pregnancy: only for patients without pregnancies rows (spec 8.3).
         key: 'kehamilan_sebelumnya', label: 'Ceritakan tiap kehamilan sebelumnya', type: 'pregnancy_list',
-        categories: ['obstetri'], group: 'riwayat', erm: {}
+        categories: ['obstetri'], group: 'riwayat', ask_if: { key: 'gravida', gt: 1 }, erm: {}
     },
     {
         key: 'ektopik', label: 'Pernah hamil di luar kandungan?', type: 'yesno', options: YES_NO,
@@ -126,6 +129,7 @@ const BASELINE = [
     {
         key: 'ektopik_ke', label: 'Pada kehamilan ke berapa?', type: 'number', min: 1, max: 20,
         unknown_label: 'Tidak tahu', categories: ['obstetri'], group: 'riwayat',
+        ask_if: { key: 'ektopik', equals: 'ya' },
         erm: { obstetri: { key: 'ektopik_kehamilan_ke', format: 'int' } }
     },
     {
@@ -152,7 +156,7 @@ const BASELINE = [
     },
     {
         key: 'kb_gagal_jenis', label: 'KB apa yang dipakai saat itu?', type: 'text', empty_label: 'Tidak ada',
-        categories: ['obstetri'], group: 'kb_alergi',
+        categories: ['obstetri'], group: 'kb_alergi', ask_if: { key: 'kb_gagal', equals: 'ya' },
         erm: { obstetri: { key: 'jenis_kb_gagal', format: 'text' } }
     },
     {
@@ -175,28 +179,28 @@ const BASELINE = [
         options: [
             opt('diabetes', 'Kencing manis (diabetes)'), opt('hipertensi', 'Tekanan darah tinggi'),
             opt('jantung', 'Penyakit jantung'), opt('asma', 'Asma'), opt('tiroid', 'Gangguan tiroid'),
-            opt('anemia', 'Kurang darah'), NONE, UNKNOWN
+            opt('anemia', 'Kurang darah'), opt('lainnya', 'Lainnya'), NONE, UNKNOWN
         ],
         categories: ['obstetri'], group: 'penyakit',
         erm: { obstetri: { key: 'detail_riwayat_penyakit', format: 'join_labels' } }
     },
     {
         key: 'penyakit_lain', label: 'Penyakit lain yang belum disebut', type: 'text', empty_label: 'Tidak ada',
-        categories: ['obstetri'], group: 'penyakit',
+        categories: ['obstetri'], group: 'penyakit', ask_if: { key: 'penyakit', includes: 'lainnya' },
         erm: { obstetri: { key: 'detail_riwayat_penyakit', format: 'text' } }
     },
     {
         key: 'keluarga', label: 'Penyakit apa yang ada di keluarga (orang tua, saudara)?', type: 'multi',
         options: [
             opt('diabetes', 'Kencing manis (diabetes)'), opt('hipertensi', 'Tekanan darah tinggi'),
-            opt('kanker', 'Kanker'), opt('jantung', 'Penyakit jantung'), NONE, UNKNOWN
+            opt('kanker', 'Kanker'), opt('jantung', 'Penyakit jantung'), opt('lainnya', 'Lainnya'), NONE, UNKNOWN
         ],
         categories: ALL, group: 'penyakit',
         erm: { obstetri: { key: 'riwayat_keluarga', format: 'join_labels' }, gyn: { key: 'riwayat_keluarga', format: 'join_labels' } }
     },
     {
         key: 'keluarga_lain', label: 'Penyakit keluarga lain yang belum disebut', type: 'text', empty_label: 'Tidak ada',
-        categories: ALL, group: 'penyakit',
+        categories: ALL, group: 'penyakit', ask_if: { key: 'keluarga', includes: 'lainnya' },
         erm: { obstetri: { key: 'riwayat_keluarga', format: 'text' }, gyn: { key: 'riwayat_keluarga', format: 'text' } }
     },
     {
@@ -245,7 +249,9 @@ const BASELINE = [
     },
     {
         key: 'hasil_skrining', label: 'Apa hasil pemeriksaan tersebut?', type: 'text', empty_label: 'Tidak ada',
-        categories: GYN, group: 'riwayat', erm: { gyn: { key: 'hasil_skrining', format: 'text' } }
+        categories: GYN, group: 'riwayat',
+        ask_if: { any: ['skrining_iva', 'skrining_papsmear', 'skrining_kolposkopi'], equals: 'ya' },
+        erm: { gyn: { key: 'hasil_skrining', format: 'text' } }
     }
 ];
 
