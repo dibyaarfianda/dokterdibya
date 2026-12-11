@@ -237,6 +237,7 @@ const ROUTE_PERMISSION_OVERRIDES = new Map([
     ['patients:POST:/api/patients/:id/pregnancy-outcome', 'patients.edit'],
     ['patients:DELETE:/api/patients/:id/pregnancy-outcome/:outcomeId', 'patients.edit'],
     ['pregnancies:GET:/patient/:patientId', 'medical_records.view'],
+    ['pregnancies:GET:/patient/:patientId/usg-dating', 'medical_records.view'],
     ['pregnancies:POST:/patient/:patientId/resolve', 'anamnesa.edit'],
     ['pregnancies:POST:/patient/:patientId/start', 'anamnesa.edit'],
     ['pregnancies:POST:/patient/:patientId/external', 'anamnesa.edit'],

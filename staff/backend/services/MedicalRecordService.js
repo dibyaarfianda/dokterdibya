@@ -118,10 +118,25 @@ function validateChanges(changes) {
     return paths;
 }
 
-class MedicalRecordService {
-    constructor(pool = db) { this.pool = pool; }
+/** Patient whose USG section this committed outcome changed, else null. */
+function usgPatientId(outcome) {
+    if (!outcome) return null;
+    if (outcome.action === 'internal_batch') {
+        const row = Array.isArray(outcome.data) ? outcome.data.find(r => r && r.record_type === 'usg') : null;
+        return row ? row.patient_id : null;
+    }
+    if (outcome.recordType !== 'usg') return null;
+    return (outcome.data && outcome.data.patient_id) || outcome.patientId || null;
+}
 
-    async transaction(work) {
+class MedicalRecordService {
+    /** onUsgCommitted(patientId, actor): post-commit hook after a USG section change (pregnancy dating). */
+    constructor(pool = db, { onUsgCommitted = null } = {}) {
+        this.pool = pool;
+        this.onUsgCommitted = onUsgCommitted;
+    }
+
+    async transaction(work, { actor = null } = {}) {
         const connection = await this.pool.getConnection();
         let begun = false;
         let committed = false;
@@ -139,6 +154,13 @@ class MedicalRecordService {
         const event = { type: 'medical_record:changed', action: outcome.action, recordType: outcome.recordType, count: 1 };
         try { logger.info('Medical record mutation committed', event); } catch (_) { /* telemetry only */ }
         try { realtimeSync.broadcast(event); } catch (_) { /* refresh falls back to HTTP */ }
+        const usgPatient = this.onUsgCommitted ? usgPatientId(outcome) : null;
+        if (usgPatient) {
+            // Pregnancy dating follows the USG (spec 2026-12-12); never fails the committed save.
+            try { await this.onUsgCommitted(usgPatient, actor); } catch (_) {
+                try { logger.warn('Pregnancy USG dating refresh failed'); } catch (__) { /* telemetry only */ }
+            }
+        }
         return outcome;
     }
 
@@ -263,7 +285,7 @@ class MedicalRecordService {
             if (afterSections) await afterSections(connection, { visit, sections: saved });
             return { action: 'internal_batch', mrId, recordType: saved.length === 1 ? saved[0].record_type : 'multiple',
                 version: saved.length === 1 ? saved[0].version : null, data: saved };
-        });
+        }, { actor });
     }
 
     async create({ mrId, patientId, recordType, data, actor: principal, mutateDocuments }) {
@@ -289,7 +311,7 @@ class MedicalRecordService {
                 visitId: visit.id, visitStatus: visit.status, visitLocation: visit.visit_location }) : undefined;
             return { action: 'create', recordType, version, visitLocation: visit.visit_location, documentChange,
                 data: { ...row, version, record_data: clone(data) } };
-        });
+        }, { actor });
     }
 
     async patch({ id, mrId, patientId, recordType, changes, ifMatch, actor: principal, mutateDocuments }) {
@@ -374,7 +396,7 @@ class MedicalRecordService {
                 visitId: visit.id, visitStatus: visit.status, visitLocation: visit.visit_location }) : undefined;
             return { action: 'patch', recordType: row.record_type, version, visitLocation: visit.visit_location, documentChange,
                 data: { ...row, doctor_id: actor.doctorId, doctor_name: actor.name, version, record_data: after } };
-        });
+        }, { actor });
     }
 
     async reset({ mrId, patientId, recordType, ifMatch, actor: principal, delegatedPermission = false }) {
@@ -404,12 +426,19 @@ class MedicalRecordService {
                 'DELETE FROM patient_documents WHERE patient_id = ? AND mr_id = ? AND document_type IN (?)', [visit.patient_id, mrId, docTypes]);
             // Physical objects are intentionally retained. No R2 action may run
             // here: metadata and immutable tombstone are the transaction boundary.
-            return { action: 'reset', recordType, version, deletedCount: 1, deletedDocuments: documents.affectedRows };
-        });
+            return { action: 'reset', recordType, version, deletedCount: 1, deletedDocuments: documents.affectedRows,
+                patientId: visit.patient_id };
+        }, { actor });
     }
 }
 
-module.exports = new MedicalRecordService();
+module.exports = new MedicalRecordService(db, {
+    onUsgCommitted: async (patientId, actor) => {
+        const { createPregnancyEpisodeService } = require('./PregnancyEpisodeService');
+        await createPregnancyEpisodeService({ db }).refreshUsgDating(patientId, actor);
+    }
+});
+module.exports.usgPatientId = usgPatientId;
 module.exports.MedicalRecordService = MedicalRecordService;
 module.exports.MedicalRecordError = MedicalRecordError;
 module.exports.parseIfMatch = parseIfMatch;
