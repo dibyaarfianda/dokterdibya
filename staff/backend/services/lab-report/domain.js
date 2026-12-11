@@ -60,7 +60,7 @@ function normalizeReport(input = {}) {
     return {
         examined_at: examinedAt, technician: text(input.technician, 150), license: text(input.license, 150),
         doctor: text(input.doctor || 'dr. Dibya Arfianda, Sp.OG', 150), request_time: text(input.request_time, 50),
-        notes: text(input.notes, 3000), parameters, sources: Array.isArray(input.sources) ? input.sources : [],
+        notes: text(input.notes, 3000), reference_basis: text(input.reference_basis, 200), parameters, sources: Array.isArray(input.sources) ? input.sources : [],
         source_warnings: Array.isArray(input.source_warnings) ? input.source_warnings.map(x => text(x, 300)).slice(0, 30) : [],
         identity_resolved: input.identity_resolved === true, review_confirmed: input.review_confirmed === true
     };

@@ -1,10 +1,11 @@
 import { getIdToken, TOKEN_KEY } from '../vps-auth-v2.js';
 import { escapeHtml as esc } from '../safe-render.js';
-import { mergeOcrCandidates, statusLabel, currentWib, PANELS, removeLabSource, sameLabContext, mergeSourceWarnings, labSourceBytes, labPrincipal, publishBlockers } from './lab-report-form.js';
+import { mergeOcrCandidates, statusLabel, currentWib, PANELS, removeLabSource, sameLabContext, mergeSourceWarnings, labSourceBytes, labPrincipal, publishBlockers, applyPregnancyReferences } from './lab-report-form.js';
 
 let host; let report = null; let data; let selectedVisit = null; let visits = []; let pendingFiles = []; let previews = [];
 let candidate = null; let generation = 0; let dirty = false; let busy = false; let context = {}; let controller = null;
 let creationToken = '';
+let pregnancyContext = null; let pregnancyKey = '';
 let owner = '';
 let cancelConfirmation = null;
 const can = permission => window.hasAccountPermission ? window.hasAccountPermission(permission) : false;
@@ -14,7 +15,7 @@ const defaults = () => { creationToken = crypto.randomUUID(); return ({ examined
 function clearPreviews() { previews.forEach(url => URL.revokeObjectURL(url)); previews = []; }
 function clearAccountState() {
     cancelConfirmation?.(); busy = false;
-    generation++; controller?.abort(); clearPreviews(); report = null; data = null; selectedVisit = null; visits = []; pendingFiles = []; candidate = null; dirty = false; context = {}; creationToken = ''; owner = '';
+    generation++; controller?.abort(); clearPreviews(); report = null; data = null; selectedVisit = null; pregnancyContext = null; pregnancyKey = ''; visits = []; pendingFiles = []; candidate = null; dirty = false; context = {}; creationToken = ''; owner = '';
     if (host) frame('<p class="lr-empty-small">Sesi atau hak akses berubah. Buka kembali menu Laboratorium.</p>');
 }
 async function verifyOwner(token, bind = false) {
@@ -99,7 +100,8 @@ async function newReport() {
 async function openReport(id) {
     const mine = ++generation; const result = await request(`/${id}`); if (mine !== generation) return;
     report = result.report; data = structuredClone(report.data); selectedVisit = { visit_id: report.visit_id, patient_id: report.patient_id, mr_id: report.mr_id, patient_name: report.patient_name, birth_date: report.birth_date };
-    pendingFiles = []; candidate = null; clearPreviews(); dirty = false; renderEditor();
+    pendingFiles = []; candidate = null; clearPreviews(); dirty = false; pregnancyKey = ''; pregnancyContext = null; renderEditor();
+    await loadPregnancyReference();
 }
 function input(label, key, value, type = 'text', extra = '') {
     return `<label class="lr-field"><span>${label}</span><input type="${type}" data-field="${key}" value="${esc(value || '')}" ${extra}></label>`;
@@ -141,7 +143,7 @@ function renderParameters() {
         const heading = panel !== p.panel ? `<h3>${esc(p.panel || 'Lainnya')}</h3>` : ''; panel = p.panel;
         const ambiguous = /^-?\d{1,3}[.,]\d{3}$/.test(p.raw_value || '');
         return `${heading}<article class="lr-param" data-row="${i}"><div class="lr-param-top"><label class="lr-field"><span>Pemeriksaan</span><input data-param="name" value="${esc(p.name || '')}" aria-label="Nama pemeriksaan"></label><button type="button" class="lr-link lr-danger" data-action="remove-row" data-index="${i}" aria-label="Hapus parameter ${esc(p.name || '')}">Hapus</button></div><div class="lr-param-grid"><label class="lr-field"><span>Hasil</span><input data-param="raw_value" value="${esc(p.raw_value || '')}" inputmode="text" placeholder="Nilai / kualitatif"></label><label class="lr-field"><span>Satuan</span><input data-param="unit" value="${esc(p.unit || '')}" placeholder="Sesuai sumber"></label><label class="lr-field lr-reference"><span>Nilai rujukan</span><input data-param="reference" value="${esc(p.reference || '')}" placeholder="Sesuai sumber"></label></div>
-        ${p.code === 'hb' ? `<label class="lr-field"><span>Rujukan Hb dari format lama (pilihan)</span><select data-hb-reference><option value="">Pilih konteks bila digunakan</option><option value="12.0-15.5|Wanita dewasa">Wanita dewasa</option><option value="11.0-13.9|Wanita hamil trimester 1">Hamil trimester 1</option><option value="10.5-14.8|Wanita hamil trimester 2">Hamil trimester 2</option><option value="11.0-15.0|Wanita hamil trimester 3">Hamil trimester 3</option></select></label>` : ''}
+        ${p.code === 'hb' ? `<label class="lr-field"><span>Rujukan Hb (Williams, pilihan)</span><select data-hb-reference><option value="">Pilih konteks bila digunakan</option><option value="12.0-15.8|Wanita tidak hamil">Wanita tidak hamil</option><option value="11.6-13.9|Wanita hamil trimester 1">Hamil trimester 1</option><option value="9.7-14.8|Wanita hamil trimester 2">Hamil trimester 2</option><option value="9.5-15.0|Wanita hamil trimester 3">Hamil trimester 3</option></select></label>` : ''}
         ${ambiguous ? `<label class="lr-field lr-warning"><span>Pemisah angka ambigu. Konfirmasikan nilai numerik tanpa pemisah ribuan.</span><input type="number" step="any" data-param="numeric_value" value="${p.numeric_value === null || p.numeric_value === undefined ? '' : esc(String(p.numeric_value))}" placeholder="Contoh: 9370 atau 9.37"></label>` : ''}
         <label class="lr-field"><span>Keterangan (opsional)${p.reference_context ? ` · ${esc(p.reference_context)}` : ''}</span><input data-param="note" value="${esc(p.note || '')}"></label><div class="lr-row-review"><span>${p.origin === 'ocr' ? 'OCR · Periksa dengan sumber' : 'Isian manual'}</span><label><input type="checkbox" data-param="reviewed" ${p.reviewed ? 'checked' : ''}> Sudah diperiksa</label></div><p class="lr-row-missing" data-row-missing hidden></p></article>`;
     }).join('');
@@ -184,6 +186,29 @@ function refreshPublishCheck() {
         : `<div class="lr-publish-ready"><strong>Siap diterbitkan.</strong> ${report ? (canPublish ? 'Tekan "Terbitkan ke Pasien" untuk menghapus tanda DRAF.' : '') : 'Simpan draf, lalu tekan "Terbitkan ke Pasien".'}${permission}</div>`;
     if (summary) { summary.hidden = !result.total; summary.textContent = `${result.total} kekurangan sebelum terbit ↑`; }
 }
+// Pregnancy references (Williams Obstetrics) by trimester at the exam date; empty or earlier auto-filled
+// references are filled, staff-typed ones are kept.
+function fillPregnancyReferences() {
+    if (!data) return 0;
+    const result = applyPregnancyReferences(data.parameters, pregnancyContext);
+    data.parameters = result.parameters;
+    if (pregnancyContext) data.reference_basis = data.parameters.some(p => pregnancyContext.references[p.code]) ? pregnancyContext.basis : '';
+    return result.changed;
+}
+async function loadPregnancyReference() {
+    if (!selectedVisit || !data?.examined_at) return;
+    const key = `${selectedVisit.patient_id}|${selectedVisit.mr_id}|${data.examined_at.slice(0, 10)}`;
+    if (key === pregnancyKey) return;
+    const mine = generation;
+    const result = await request(`/pregnancy-reference?${new URLSearchParams({ patient_id: selectedVisit.patient_id, mr_id: selectedVisit.mr_id, examined_at: data.examined_at })}`);
+    if (mine !== generation) return;
+    pregnancyKey = key; pregnancyContext = result.context || null;
+    const basisBefore = data.reference_basis || '';
+    if (!pregnancyContext) data.reference_basis = '';
+    const changed = fillPregnancyReferences();
+    if (changed || (data.reference_basis || '') !== basisBefore) dirty = true;
+    if (changed) { renderEditor(); message(`Nilai rujukan wanita hamil trimester ${pregnancyContext.trimester} diisi untuk ${changed} parameter. Periksa, centang, lalu simpan.`); }
+}
 async function searchVisits(search) {
     const mine = generation;
     const result = await request(`/visits?${new URLSearchParams({ search: search ?? host.querySelector('#lr-patient-search')?.value ?? '' })}`);
@@ -201,7 +226,8 @@ async function chooseVisit(id) {
     }
     selectedVisit = visit || null;
     if (selectedVisit && !data.parameters.length && !pendingFiles.length) data.examined_at = selectedVisit.visit_date || currentWib();
-    dirty = true; renderEditor();
+    dirty = true; pregnancyKey = ''; pregnancyContext = null; renderEditor();
+    await loadPregnancyReference();
 }
 async function saveReport() {
     readEditor();
@@ -280,6 +306,7 @@ async function handleAction(action, button) {
     if (action === 'add-panel') {
         const panel = host.querySelector('#lr-panel').value;
         PANELS[panel].forEach(([code, name, unit]) => { if (!data.parameters.some(p => p.code === code)) data.parameters.push({ code, name, unit, panel, raw_value: '', reference: '', note: '', origin: 'manual', reviewed: false }); });
+        fillPregnancyReferences();
     } else if (action === 'add-row') data.parameters.push({ code: `custom_${Date.now()}`, name: '', panel: 'Lainnya', raw_value: '', unit: '', reference: '', origin: 'manual', reviewed: false });
     else if (action === 'remove-row') data.parameters.splice(Number(button.dataset.index), 1);
     else if (action === 'remove-empty') data.parameters = data.parameters.filter(p => p.raw_value.trim());
@@ -298,6 +325,7 @@ async function handleAction(action, button) {
         if (action === 'replace-ocr' && data.parameters.some(p => p.raw_value) && !await confirmAction('Ganti daftar hasil dengan OCR? Koreksi pada daftar saat ini akan diganti.')) return;
         data.parameters = action === 'replace-ocr' ? candidate.parameters.map(p => ({ ...p })) : mergeOcrCandidates(data.parameters, candidate.parameters);
         data.source_warnings = mergeSourceWarnings(data.source_warnings, candidate.source_warnings); data.identity_resolved = false; data.review_confirmed = false; candidate = null;
+        fillPregnancyReferences();
     } else return;
     dirty = true; renderEditor();
 }
@@ -327,6 +355,7 @@ export async function mountLaboratorium(container, options = {}) {
             try {
                 if (event.target.id === 'lr-visit-select') return chooseVisit(event.target.value);
                 if (event.target.id === 'lr-previous') return await showComparison(event.target.value);
+                if (event.target.dataset?.field === 'examined_at') { readEditor(); return await loadPregnancyReference(); }
                 if (event.target.hasAttribute('data-hb-reference') && event.target.value) {
                     readEditor(); const row = Number(event.target.closest('[data-row]').dataset.row); const [reference, reference_context] = event.target.value.split('|');
                     Object.assign(data.parameters[row], { reference, reference_context, reviewed: false }); dirty = true; renderEditor();

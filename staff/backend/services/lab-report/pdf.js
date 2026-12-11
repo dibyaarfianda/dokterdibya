@@ -97,6 +97,12 @@ async function renderLabPdf({ data, patient, labNumber = '', version = 1, draft 
                 if (note) { doc.font('Helvetica').fontSize(7).fillColor(gray); write(note, left + 9, y + height, { width: width - 18, lineBreak: true }); }
                 y += height + noteHeight + 2;
             });
+            if (data.reference_basis && !comparison) {
+                const basis = `Nilai rujukan: ${data.reference_basis}`;
+                const basisHeight = doc.font('Helvetica').fontSize(7.5).heightOfString(printable(basis), { width });
+                ensureSpace(basisHeight + 16); y += 8;
+                doc.font('Helvetica').fontSize(7.5).fillColor(gray); write(basis, left, y, { width, lineBreak: true }); y += basisHeight + 4;
+            }
             if (data.notes) {
                 const noteHeight = doc.font('Helvetica').fontSize(8).heightOfString(printable(data.notes), { width });
                 ensureSpace(noteHeight + 42); y += 15;
