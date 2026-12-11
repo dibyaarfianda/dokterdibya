@@ -42,6 +42,24 @@ export const PANELS = {
     'Golongan Darah': [['blood_group','Golongan darah',''],['rhesus','Rhesus','']],
     'Serologi': [['hbsag','HBsAg',''],['hiv','HIV',''],['syphilis','Sifilis','']]
 };
+// Mirrors staff/backend/services/lab-report/pregnancy-reference.js applyPregnancyReferences:
+// fill pregnancy references from the server context; keep staff-typed references and units.
+export function applyPregnancyReferences(parameters, context) {
+    if (!context) return { parameters, changed: 0 };
+    let changed = 0;
+    const next = parameters.map(p => {
+        const entry = context.references[p.code];
+        if (!entry) return p;
+        const current = String(p.reference || '').trim();
+        const replaceable = !current || (context.known[p.code] || []).includes(current);
+        const reference = replaceable ? entry.reference : current;
+        const unit = String(p.unit || '').trim() ? p.unit : entry.unit;
+        if (reference === current && unit === p.unit) return p;
+        changed++;
+        return { ...p, reference, unit, reviewed: false };
+    });
+    return { parameters: next, changed };
+}
 // Mirrors the server publish rules (staff/backend/services/lab-report/domain.js assertPublishable)
 // so staff can see exactly what still blocks "Terbitkan ke Pasien".
 const AMBIGUOUS_NUMBER = /^-?\d{1,3}[.,]\d{3}$/;

@@ -6,7 +6,8 @@ const rateLimit = require('express-rate-limit');
 const { verifyStaffToken, requirePermission } = require('../middleware/auth');
 const { LabReportService } = require('../services/lab-report/service');
 const { extractLab } = require('../services/lab-report/ocr');
-const { fail, assertVisit, validateSourceIds } = require('../services/lab-report/domain');
+const { fail, assertVisit, validateSourceIds, text } = require('../services/lab-report/domain');
+const { pregnancyReferenceContext, loadExamPregnancy } = require('../services/lab-report/pregnancy-reference');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 10, fields: 8, fieldSize: 256 * 1024 },
     fileFilter: (_req, file, next) => ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(file.mimetype) ? next(null, true) : next(new Error('Unsupported file')) });
@@ -55,6 +56,12 @@ function createLabRouter({ service = new LabReportService(), extract = extractLa
         const input = body(req);
         if (Object.hasOwn(input, 'id')) fail(400, 'CREATE_ID_FORBIDDEN', 'Gunakan jalur edit untuk laporan tersimpan.');
         res.json({ success: true, report: await service.save(input) });
+    }));
+    router.get('/pregnancy-reference', requirePermission('lab_exam.view'), handler(async (req, res) => {
+        const patientId = text(req.query.patient_id, 20); const mrId = text(req.query.mr_id, 20);
+        if (!patientId || !mrId) fail(400, 'VISIT_REQUIRED', 'Pilih pasien dan DRD terlebih dahulu.');
+        const pregnancy = await loadExamPregnancy(service.pool, { patientId, mrId });
+        res.json({ success: true, context: pregnancyReferenceContext(pregnancy, text(req.query.examined_at, 40)) });
     }));
     router.get('/:id', requirePermission('lab_exam.view'), handler(async (req, res) => res.json({ success: true, report: await service.get(req.params.id) })));
     router.patch('/:id', requirePermission('lab_exam.edit'), multipart, handler(async (req, res) => res.json({ success: true, report: await service.save({ ...body(req), id: req.params.id }) })));
