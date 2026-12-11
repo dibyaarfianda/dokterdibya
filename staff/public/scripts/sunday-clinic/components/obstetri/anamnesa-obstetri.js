@@ -3,6 +3,11 @@
  * Focus: Pregnancy history, obstetric totals, risk factors
  */
 
+// Panel module is loaded lazily (see mountPregnancyHistory); the placeholder markup is static.
+const PatientAnswersPanel = {
+    placeholder: () => '<div id="patient-answers-panel"></div>'
+};
+
 export default {
     /**
      * Render Anamnesa form for Obstetri
@@ -114,6 +119,7 @@ export default {
                     </button>
                 </div>
                 ${metaHtml}
+                ${PatientAnswersPanel.placeholder()}
                 <div id="pregnancy-history-card"></div>
                 <div class="form-group mb-3 sc-form-limit-md">
                     <label class="font-weight-bold text-primary">
@@ -317,6 +323,12 @@ export default {
             const version = encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev');
             const mod = await import('../shared/pregnancy-history-card.js?v=' + version);
             const Card = mod.default;
+            try {
+                const panelMod = await import('../shared/patient-answers-panel.js?v=' + version);
+                panelMod.default.mount(state, { category: 'obstetri', pregnancyCard: Card });
+            } catch (panelError) {
+                console.error('[AnamnesaObstetri] Patient answers panel failed:', panelError);
+            }
             await Card.mount(state, {
                 category: 'obstetri',
                 onLoaded: (data) => Card.prefillTotals(data.totals),

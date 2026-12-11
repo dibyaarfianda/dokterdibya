@@ -13,6 +13,7 @@ class StateManager {
             recordData: null,
             patientData: null,
             appointmentData: null,
+            preAnamnesaData: null,
             intakeData: null,
             billingData: null,
             medicalRecords: null,
@@ -176,6 +177,7 @@ class StateManager {
                 recordData: enrichedRecord,
                 patientData: recordData.patient,
                 appointmentData: recordData.appointment,
+                preAnamnesaData: recordData.preAnamnesa || null,
                 intakeData: recordData.intake,
                 medicalRecords: recordData.medicalRecords,
                 persistedMedicalRecords: recordData.medicalRecords
@@ -238,6 +240,7 @@ class StateManager {
             recordData: null,
             patientData: null,
             appointmentData: null,
+            preAnamnesaData: null,
             intakeData: null,
             billingData: null,
             medicalRecords: null,

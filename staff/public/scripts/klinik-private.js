@@ -356,10 +356,16 @@ function renderAppointments(clinic, appointments) {
             ? ' <span class="badge badge-success klinik-new-patient-badge ml-1" title="Pertama kali ke Private Clinic">Baru</span>'
             : '';
 
+        const preAnamnesaBadge = appointment.pre_anamnesa_submitted
+            ? (appointment.pre_anamnesa_danger
+                ? ' <span class="badge badge-light ml-1" style="color:#8a5300" title="Pasien sudah mengisi anamnesa">Anamnesa pasien ⚠</span>'
+                : ' <span class="badge badge-light ml-1" title="Pasien sudah mengisi anamnesa">Anamnesa pasien ✓</span>')
+            : '';
+
         tr.innerHTML = `
             <td class="text-center">${slotBadge}</td>
             <td>
-                <div class="font-weight-bold ${selesaiClass}">${escapeHtml(appointment.patient_name || '-')}${newPatientBadge}</div>
+                <div class="font-weight-bold ${selesaiClass}">${escapeHtml(appointment.patient_name || '-')}${newPatientBadge}${preAnamnesaBadge}</div>
                 ${infoLine}
             </td>
             <td>${formatAge(appointment.patientAge)}</td>

@@ -459,8 +459,8 @@ const PregnancyHistoryCard = {
         }
     },
 
-    async addExternal() {
-        const payload = await openEndForm({ title: 'Tambah riwayat kehamilan luar', external: true, confirmText: 'Tambah' });
+    async addExternal(prefill = {}) {
+        const payload = await openEndForm({ title: 'Tambah riwayat kehamilan luar', external: true, confirmText: 'Tambah', values: prefill.values });
         if (!payload) return;
         const patientId = this.patientIdOf(this._state);
         const json = await api('POST', `/api/pregnancies/patient/${encodeURIComponent(patientId)}/external`, payload);
