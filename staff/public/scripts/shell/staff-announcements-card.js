@@ -1,6 +1,6 @@
 /**
- * Dashboard card "Pengumuman Staff": the newest active staff announcements, full text, on top of
- * #dashboard-page. Hidden when there is none.
+ * Dashboard card "Pengumuman Staff": the single newest active staff announcement (by created_at,
+ * user decision 2026-12-11), full text, on top of #dashboard-page. Hidden when there is none.
  *
  * The markup is injected here (not in index-adminlte.html, which has a byte budget).
  * Data: GET /api/staff-announcements (any staff token, active only, urgent/important first).
@@ -9,7 +9,7 @@
 import { staffApiRequest } from '../staff-api.js';
 
 const CARD_ID = 'dashboard-staff-announcements';
-const MAX_ITEMS = 3;
+const MAX_ITEMS = 1;
 const CLAMP_PX = 150;
 const REFRESH_MS = 5 * 60 * 1000;
 
@@ -38,9 +38,15 @@ function priorityBadge(priority) {
     return '';
 }
 
-/** Items HTML for the card body; every server value is escaped. */
+function createdTime(item) {
+    const time = new Date(item?.created_at || '').getTime();
+    return Number.isNaN(time) ? 0 : time;
+}
+
+/** Items HTML for the card body, newest first (the API orders by priority); every server value is escaped. */
 export function renderStaffAnnouncementItems(items) {
-    return items.slice(0, MAX_ITEMS).map((item, index) => {
+    const newest = [...items].sort((a, b) => createdTime(b) - createdTime(a));
+    return newest.slice(0, MAX_ITEMS).map((item, index) => {
         const meta = [formatAnnouncementDate(item.created_at), item.created_by_name ? 'dari ' + item.created_by_name : '']
             .filter(Boolean).join(' · ');
         return `

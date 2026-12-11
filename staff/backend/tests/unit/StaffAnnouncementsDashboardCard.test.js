@@ -33,12 +33,16 @@ describe('Dashboard card Pengumuman Staff', () => {
         expect(html).toContain('white-space: pre-wrap');
     });
 
-    test('shows at most three announcements, urgent badge, no badge for normal', async () => {
+    test('shows only the newest announcement by date, even when an older one is urgent', async () => {
         const { renderStaffAnnouncementItems } = await loadModule();
-        const items = [1, 2, 3, 4].map(id => ({ id, title: 'T' + id, message: 'm', priority: id === 1 ? 'urgent' : 'normal' }));
-        const html = renderStaffAnnouncementItems(items);
-        expect((html.match(/data-announcement-id=/g) || []).length).toBe(3);
-        expect(html).toContain('Urgent');
+        const html = renderStaffAnnouncementItems([
+            { id: 1, title: 'Lama urgent', message: 'm', priority: 'urgent', created_at: '2026-12-01T01:00:00.000Z' },
+            { id: 3, title: 'Terbaru', message: 'm', priority: 'normal', created_at: '2026-12-11T10:23:15.000Z' },
+            { id: 2, title: 'Tengah', message: 'm', priority: 'important', created_at: '2026-12-05T01:00:00.000Z' }
+        ]);
+        expect((html.match(/data-announcement-id=/g) || []).length).toBe(1);
+        expect(html).toContain('data-announcement-id="3"');
+        expect(html).not.toContain('Urgent');
         expect(html).not.toContain('Penting');
     });
 
