@@ -52,7 +52,7 @@ Cards per trimester (trimester = same rule as the tracker: < 14 wk = 1, 14–27 
   - `record_type='usg'`: nested `{current_trimester: first|second|screening|third, trimester_1{date, embryo_count, crl, heart_rate, ga_weeks…}, trimester_2{date, fetus_count, presentation, afi, efw, heart_rate…}, screening{…}, trimester_3{…}}`. All four objects are saved, with `''` for empty fields: always pick by `current_trimester` (same as `generateMedicalResume`, `routes/medical-records.js:869-873`). Medify-imported visits are flat (`berat_janin`, `presentasi`, `ketuban`).
   - `record_type='physical_exam'`: flat `{tekanan_darah: "120/80", berat_badan, …}` (Medify: `tensi`).
 - Values are strings: EFW grams (free text), AFI cm, CRL cm, heart_rate bpm.
-- `pre_pregnancy_weight` is never saved, so weight change is measured from the **first visit of this pregnancy that has a weight**, not from before pregnancy.
+- `pre_pregnancy_weight` is never saved by the clinic. **The patient enters it herself (user decision 2026-12-12)**: new nullable column `pregnancies.pre_pregnancy_weight_kg DECIMAL(5,1)` + `pre_pregnancy_weight_at DATETIME` (migration, run before the ff-merge). Per pregnancy, editable by the patient while the pregnancy is ongoing.
 - Next booking: `sunday_appointments` of the patient, status confirmed|pending|pending_confirmation, `appointment_date >= today (WIB)`, earliest first (same rule as `pickHomeBooking`); walk-ins have NULL session/slot and label "Walk-in".
 
 ## Endpoint
@@ -74,6 +74,8 @@ Response (`data`, all parts nullable/empty when absent):
 
 GA at a visit = days between the pregnancy's HPHT (or HPL − 280) and the visit date, in WIB calendar days (`trackerDates`-style, never `new Date('YYYY-MM-DD')`).
 
+`PUT /api/patient/pregnancy-tracker/pre-weight` body `{weight_kg}` — validates 30–200 kg (one decimal), writes the patient's ongoing pregnancy only (404-style "Data kehamilan belum tersedia." when none), no-store, whitelisted. The GET adds `pre_pregnancy_weight_kg` (number|null).
+
 ## Frontend
 
 - New module `public/scripts/pregnancy-tracker-details.js`: `loadTrackerDetails({token})`, `renderDetailCards(details, trimester, {linkAttrs})`, plus static content (timeline, danger signs per trimester, yoga videos).
@@ -82,7 +84,7 @@ GA at a visit = days between the pregnancy's HPHT (or HPL − 280) and the visit
 - Card 1 per trimester: T1 detak jantung, jumlah janin, CRL / usia menurut USG; T2/T3 TBJ, detak jantung, posisi bayi (Kepala / Bokong / Lintang), air ketuban (AFI in cm). Shown with the USG date. Missing value → "—"; no USG → card hidden.
 - Card 2: SVG line of EFW points vs GA. T1 → the fixed text. Fewer than 1 point in T2/T3 → "Belum ada data berat janin".
 - Card 3: next booking (date, session/Walk-in, location) + "Lihat" to `/riwayat-kunjungan.html`; none → "Belum ada jadwal kontrol" + "Booking" to the booking page.
-- Card 6: latest weight and BP with small trend lines; weight change "sejak kunjungan pertama kehamilan ini".
+- Card 6: latest weight and BP with small trend lines. With a pre-pregnancy weight: "+X kg sejak sebelum hamil" and a small "Ubah" link; without: "Isi berat sebelum hamil" (a number input in kg, 30–200, one decimal, + Simpan). No visit weight yet: show the entered pre-pregnancy weight alone.
 - Yoga: YouTube thumbnail button opening the video (with its start time) in a new tab; no embedded player.
 - All user-facing copy in Indonesian, no outcome wording.
 
@@ -98,7 +100,8 @@ GA at a visit = days between the pregnancy's HPHT (or HPL − 280) and the visit
 - EFW parsing: first number in the string, grams; values outside 50–6000 g are dropped from the chart (still shown as text on card 1).
 - AFI shown as a number with "cm", no normal/abnormal label.
 - Booking page link for "Booking": `/booking-appointment.html`.
-- Weight change measured from the first qualifying visit with a weight.
+- Weight change measured from the patient's pre-pregnancy weight; when she has not entered one, from the first qualifying visit with a weight ("sejak kunjungan pertama kehamilan ini").
+- Pre-pregnancy weight is shown only to the patient in this release (not in the staff panel).
 
 ## Release
 
