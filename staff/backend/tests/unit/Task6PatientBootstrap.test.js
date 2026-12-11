@@ -58,7 +58,7 @@ test('deferred bootstrap timing waits for profile, overlaps independent reads, t
         triggerHomeIntroAnimation: noop, scheduleHomeAutoUnlock: noop, loadHomeAnnouncements: noop,
         loadUnreadDocCounts: noop, initializeLiveQueueHome: noop, stopCommunityBadge: null,
         startCommunityBadge: () => noop, isGuestMode: () => false, updateRuangBacaBadges: noop,
-        checkActiveBooking: noop, loadBirthClassHomeCard: noop, checkAttendanceConfirmation: noop,
+        checkActiveBooking: noop, loadHomeVisitCard: noop, loadBirthClassHomeCard: noop, checkAttendanceConfirmation: noop,
         showPendingPatientPopup: noop,
         checkBirthPending: async () => { calls.push('birth-pending'); return false; },
         loadBirthCongratsHome: async () => { calls.push('birth-congrats'); return false; },

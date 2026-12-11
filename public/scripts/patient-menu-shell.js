@@ -20,13 +20,14 @@ import {
     PATIENT_MENU_DATA
 } from './patient-shell/routes.js?v=20261018datetime4';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
-import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261211notif1';
+import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261211kunjungan1';
+import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261211kunjungan1';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211notif1';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211kunjungan1';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';
@@ -1760,6 +1761,10 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211notif
             return loadDocUnread(getToken());
         }
 
+        function loadHomeVisitCard() {
+            return loadHomeVisits(getToken()).then(() => requestAnimationFrame(updateHomeActionGap));
+        }
+
         async function checkActiveBooking() {
             const panel = document.getElementById('quick-status');
             const confirmationReminder = document.getElementById('booking-confirmation-reminder');
@@ -2869,7 +2874,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211notif
             const viewportHeight = getHomeViewportHeight();
             document.documentElement.style.setProperty('--home-viewport-height', Math.ceil(viewportHeight) + 'px');
             if (homeActionGapFrozen || window.scrollY > 4 || document.body.classList.contains('home-actions-revealed')) return;
-            const statusPanel = document.getElementById('quick-status');
+            const statusPanel = [...document.querySelectorAll('#quick-status.show,#home-visit-panel.show')].pop();
             const birthClassCard = document.getElementById('birth-class-home-card');
             const anchor = birthClassCard && birthClassCard.classList.contains('show')
                 ? birthClassCard
@@ -3167,6 +3172,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211notif
             initializeLiveQueueHome();
             updateRuangBacaBadges();
             checkActiveBooking();
+            loadHomeVisitCard();
             loadBirthClassHomeCard();
             await checkAttendanceConfirmation();
             showPendingPatientPopup();
@@ -3334,6 +3340,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211notif
                     loadHomeAnnouncements();
                     loadUnreadDocCounts();
                     checkActiveBooking();
+                    loadHomeVisitCard();
                     showPendingPatientPopup();
                     checkBirthPending({ silent: true });
                     loadBirthCongratsHome();

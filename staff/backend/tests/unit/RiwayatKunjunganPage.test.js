@@ -19,7 +19,7 @@ describe('Riwayat Kunjungan on the native shell (source contract)', () => {
         expect(src).toMatch(/<html lang="id" data-trial-nav="off">/);
         expect(src).toContain('window.__patientTrialHeaderInstalled = true;');
         expect(src).toContain('data-tool-shell-active="jadwal"');
-        expect(src).toContain('<script src="/scripts/visit-booking-rules.js?v=20261211notif1"></script>');
+        expect(src).toContain('<script src="/scripts/visit-booking-rules.js?v=20261211kunjungan1"></script>');
     });
 
     test('upcoming uses the date rule and no_show renders', () => {

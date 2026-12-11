@@ -790,7 +790,7 @@
     function loadDocUnreadCounts() {
         var token = getToken();
         if (state.preview || !token || isMockToken(token)) return;
-        import('/scripts/patient-shell/doc-unread.js?v=20261211notif1').then(function (mod) {
+        import('/scripts/patient-shell/doc-unread.js?v=20261211kunjungan1').then(function (mod) {
             return mod.loadDocUnread(token);
         }).catch(function () {});
     }
