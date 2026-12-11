@@ -1817,4 +1817,5 @@ Spec: `docs/superpowers/specs/2026-12-12-pregnancy-tracker-details-design.md`. P
 - **USG count is an enum:** `single` → "Tunggal", `multiple` → "Kembar", `not_visible` → "—" (user decision: never show "embrio belum terlihat" in the portal). `count` never makes a USG "latest" (the `single` radio is checked by default).
 - **Pre-pregnancy weight** is entered by the patient (`pregnancies.pre_pregnancy_weight_kg/_at`, migration `20261212_pregnancy_pre_weight.sql`). The clinic never saves it.
 - **Cards 4 (timeline) and 9 (tanda bahaya) are hidden** behind `APPROVED_STATIC_CONTENT = false` until dr. Dibya approves the texts. Skrining kelainan kongenital = 21–26 minggu.
-- **Versions:** patient `20261212hamil2`.
+- **"Hasil Lab Terakhir" card** (in the tracker itself, so Beranda + tracker page): newest published `lab_result` document of ANY date (user decision, not only this pregnancy), title + date + "Baru", links to `/hasil-lab.html`; hidden when none or on error. `loadLatestLab` / `fillLabCard` in `pregnancy-tracker-view.js`.
+- **Versions:** patient `20261212hamil2`, lab card `20261212lab1`.
