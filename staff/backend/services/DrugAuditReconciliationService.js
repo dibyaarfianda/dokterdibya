@@ -1,8 +1,11 @@
 const db = require('../db');
 
-function classifyReconciliationRow({ stock, batchTotal, expectedStock }) {
+// Selisih selalu menang (tetap perlu dicek walau obat nonaktif); obat nonaktif tanpa selisih
+// tidak dihitung "Cocok" karena stoknya tidak lagi dipakai dan tidak diaudit.
+function classifyReconciliationRow({ stock, batchTotal, expectedStock, isActive = true }) {
     if (expectedStock != null && stock !== expectedStock) return 'movement_mismatch';
     if (stock !== batchTotal) return 'batch_mismatch';
+    if (!isActive) return 'inactive';
     return 'match';
 }
 
@@ -21,11 +24,12 @@ async function getReconciliation({ onlyMismatch = false } = {}) {
         );
         await connection.commit();
 
-        const summary = { total: 0, match: 0, batch_mismatch: 0, movement_mismatch: 0 };
+        const summary = { total: 0, match: 0, batch_mismatch: 0, movement_mismatch: 0, inactive: 0 };
         const rows = dbRows.map((r) => {
             const stock = Number(r.stock);
             const batchTotal = Number(r.batch_total || 0);
-            const status = classifyReconciliationRow({ stock, batchTotal, expectedStock: null });
+            const isActive = Number(r.is_active) === 1;
+            const status = classifyReconciliationRow({ stock, batchTotal, expectedStock: null, isActive });
             summary.total += 1;
             summary[status] += 1;
             return {
@@ -44,7 +48,7 @@ async function getReconciliation({ onlyMismatch = false } = {}) {
         return {
             baseline: null,
             summary,
-            rows: onlyMismatch ? rows.filter((r) => r.status !== 'match') : rows
+            rows: onlyMismatch ? rows.filter((r) => r.status !== 'match' && r.status !== 'inactive') : rows
         };
     } catch (error) {
         await connection.rollback();
