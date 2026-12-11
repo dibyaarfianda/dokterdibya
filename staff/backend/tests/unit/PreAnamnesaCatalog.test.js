@@ -127,7 +127,8 @@ describe('PreAnamnesaCatalog', () => {
             expect(dependents.map(q => q.key).sort()).toEqual(
                 ['ektopik_ke', 'hasil_skrining', 'kb_gagal_jenis', 'kehamilan_sebelumnya', 'keluarga_lain', 'penyakit_lain'].sort());
             dependents.forEach(q => {
-                const parents = q.ask_if.any || [q.ask_if.key];
+                const conds = q.ask_if.by_category ? Object.values(q.ask_if.by_category) : [q.ask_if];
+                const parents = conds.flatMap(c => c.any || [c.key]);
                 parents.forEach(k => {
                     expect(BASELINE.findIndex(b => b.key === k)).toBeGreaterThanOrEqual(0);
                     expect(BASELINE.findIndex(b => b.key === k)).toBeLessThan(BASELINE.indexOf(q));

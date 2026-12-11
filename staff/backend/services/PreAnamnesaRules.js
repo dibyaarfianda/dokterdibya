@@ -194,18 +194,24 @@ function sanitize({ category, input }) {
 // Which questions are shown
 // ---------------------------------------------------------------------------------------------
 
-function askIfHolds(q, look) {
-    const c = q.ask_if;
+function askIfHolds(q, look, category) {
+    let c = q.ask_if;
     if (!c) return true;
+    if (c.by_category) {
+        c = c.by_category[category];
+        if (!c) return true;
+    }
     if (c.any) return c.any.some(k => look(k) === c.equals);
     const v = look(c.key);
     if (Object.prototype.hasOwnProperty.call(c, 'equals')) return v === c.equals;
     if (Object.prototype.hasOwnProperty.call(c, 'includes')) return Array.isArray(v) && v.includes(c.includes);
     if (Object.prototype.hasOwnProperty.call(c, 'gt')) return typeof v === 'number' && v > c.gt;
+    if (Object.prototype.hasOwnProperty.call(c, 'gte')) return typeof v === 'number' && v >= c.gte;
     return true;
 }
 
-function plan(category, complaintsIn, answersIn, knownIn) {
+/** `opts.ungated`: ignore `known` when choosing questions (used by buildProposal, ruling R9). */
+function plan(category, complaintsIn, answersIn, knownIn, opts = {}) {
     assertCategory(category);
     const known = knownIn && typeof knownIn === 'object' ? knownIn : {};
     const knownValues = known.values && typeof known.values === 'object' ? known.values : {};
@@ -228,20 +234,23 @@ function plan(category, complaintsIn, answersIn, knownIn) {
     const shown = new Set();
     const look = key => {
         if (shown.has(key) && eff[key] !== undefined) return eff[key];
+        if (opts.ungated) return undefined;
         if (knownValues[key] === undefined || knownValues[key] === null) return undefined;
         const def = defs.get(key);
         return def ? normalizeValue(def, knownValues[key]) : undefined;
     };
 
     baselineFor(category).forEach(q => {
-        if (known.is_returning) {
+        if (opts.ungated) {
+            // every question valid for the category; only ask_if (read from the patient's own answers) applies
+        } else if (known.is_returning) {
             if (!(q.key === 'hpht' && gyn)) return;
         } else if (!(q.key === 'hpht' && gyn)) {
             if (knownValues[q.key] !== undefined && knownValues[q.key] !== null && knownValues[q.key] !== '') return;
             if (PREGNANCY_KEYS.has(q.key) && known.has_pregnancy_rows) return;
             if (q.key === 'hpht' && category === 'obstetri' && known.ongoing_hpht) return;
         }
-        if (!askIfHolds(q, look)) return;
+        if (!askIfHolds(q, look, category)) return;
         shown.add(q.key);
         baselineQuestions.push(q);
     });
@@ -469,7 +478,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
     assertCategory(visitCategory);
     const booking = CATEGORIES.includes(bookingCategory) ? bookingCategory : visitCategory;
     const form = visitCategory === 'obstetri' ? 'obstetri' : 'gyn';
-    const p = plan(booking, complaints, answers, known);
+    const p = plan(booking, complaints, answers, known, { ungated: true });
     const { eff } = p;
     const extraText = [];
     const history = [];
@@ -506,7 +515,9 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
 
     // --- data from earlier visits ------------------------------------------------------------
     const origins = p.known.origins && typeof p.known.origins === 'object' ? p.known.origins : {};
+    const ongoingWins = form === 'obstetri' && p.known.ongoing_hpht && isIsoDate(p.known.ongoing_hpht);
     Object.keys(p.knownValues).forEach(key => {
+        if (key === 'hpht' && ongoingWins) return;
         const q = BASELINE.find(b => b.key === key);
         const target = q && q.erm && q.erm[form];
         if (!target || eff[key] !== undefined) return;
@@ -531,7 +542,6 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
     const shortParts = [];
     const sentences = { keluhan_utama: [], riwayat_kehamilan_saat_ini: [], catatan: [] };
     const placeable = { riwayat_kehamilan_saat_ini: form === 'obstetri', catatan: form === 'gyn', keluhan_utama: true };
-    let shortHasSejak = false;
     picked.forEach(c => {
         const questionOf = key => c.questions.find(q => q.key === key);
         const valueOf = key => {
@@ -549,16 +559,12 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
                 const detail = valueOf('lainnya_detail');
                 if (detail) label = detail.text;
             }
-            shortParts.push(label);
-            if (questionOf('sejak')) shortHasSejak = true;
+            const sejakKey = ['sejak', 'sejak_gerak'].find(k => questionOf(k));
+            const sejak = sejakKey ? valueOf(sejakKey) : null;
+            shortParts.push(sejak ? `${label} sejak ${sejak.text}` : label);
         }
     });
-    let shortLine = shortParts.join(', ');
-    if (shortLine && shortHasSejak) {
-        const sejakQ = definitionsFor(booking).get('sejak');
-        const sejak = sejakQ ? sentenceValue(sejakQ, eff.sejak) : null;
-        if (sejak) shortLine += ` sejak ${sejak.text}`;
-    }
+    const shortLine = shortParts.join(', ');
     const keluhanUtama = [shortLine, ...sentences.keluhan_utama].filter(Boolean).join('. ');
     const keluhanFields = [
         ['keluhan_utama', 'Keluhan utama', keluhanUtama],

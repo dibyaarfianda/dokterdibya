@@ -552,5 +552,68 @@ describe('PreAnamnesaRules', () => {
             expect(p.groups.map(g => g.code)).toEqual(['keluhan', 'haid', 'riwayat', 'kb_alergi', 'penyakit', 'data_lama']);
             p.groups.forEach(g => expect(typeof g.label).toBe('string'));
         });
+
+        test('R7: kehamilan_sebelumnya on gyn when gravida >= 1, obstetri when gravida > 1; history kept for gyn', () => {
+            ['gyn_repro', 'gyn_special'].forEach(category => {
+                const base = { category, complaints: [], known: {} };
+                expect(keysOf(buildQuestions({ ...base, answers: { gravida: 0 } }))).not.toContain('kehamilan_sebelumnya');
+                expect(keysOf(buildQuestions({ ...base, answers: { gravida: 1 } }))).toContain('kehamilan_sebelumnya');
+                expect(keysOf(buildQuestions({ ...base, answers: {} }))).not.toContain('kehamilan_sebelumnya');
+            });
+            const ob = { category: 'obstetri', complaints: [], known: {} };
+            expect(keysOf(buildQuestions({ ...ob, answers: { gravida: 1 } }))).not.toContain('kehamilan_sebelumnya');
+            expect(keysOf(buildQuestions({ ...ob, answers: { gravida: 2 } }))).toContain('kehamilan_sebelumnya');
+            const p = buildProposal({
+                visitCategory: 'gyn_special', bookingCategory: 'gyn_special', complaints: [], known: {},
+                answers: { gravida: 1, kehamilan_sebelumnya: [{ outcome: 'abortus', year: 2021, kuretase: 'tidak' }] }, story: ''
+            });
+            expect(p.history).toHaveLength(1);
+            expect(allFields(p).some(f => f.erm_key === 'kehamilan_sebelumnya')).toBe(false);
+        });
+
+        test('R7/R9: gyn_repro gravida 1 history is in the proposal even when pregnancy rows exist', () => {
+            const answers = { gravida: 1, kehamilan_sebelumnya: [{ outcome: 'abortus', year: 2020 }] };
+            const p = buildProposal({
+                visitCategory: 'gyn_repro', bookingCategory: 'gyn_repro', complaints: [], answers,
+                known: { has_pregnancy_rows: true }, story: ''
+            });
+            expect(p.history).toHaveLength(1);
+        });
+
+        test('ongoing pregnancy hpht wins over an old anamnesa hpht (obstetri)', () => {
+            const p = buildProposal({
+                ...base, known: { is_returning: true, ongoing_hpht: '2026-07-01', values: { hpht: '2025-01-01', alergi_obat: '-' }, origins: { hpht: 'anamnesa 2025-02-01' } }
+            });
+            const hphts = allFields(p).filter(f => f.erm_key === 'hpht');
+            expect(hphts).toHaveLength(1);
+            expect(hphts[0]).toMatchObject({ value: '2026-07-01', source: 'previous', origin: 'data kehamilan' });
+        });
+
+        test('sejak is attached to its own complaint', () => {
+            const both = buildProposal({
+                ...base, complaints: ['perdarahan', 'gerakan_janin'], answers: { sejak: '1_3_hari', sejak_gerak: 'hari_ini' }
+            });
+            expect(field(both, 'keluhan', 'keluhan_utama').value)
+                .toBe('Perdarahan / flek sejak 1 sampai 3 hari, Gerakan janin terasa berkurang sejak mulai hari ini');
+            const alone = buildProposal({ ...base, complaints: ['gerakan_janin'], answers: { sejak_gerak: '4_7_hari' } });
+            expect(field(alone, 'keluhan', 'keluhan_utama').value).toBe('Gerakan janin terasa berkurang sejak 4 sampai 7 hari');
+            const noSejak = buildProposal({ ...base, complaints: ['perdarahan', 'kontrol_rutin'], answers: { sejak: '1_3_hari' } });
+            expect(field(noSejak, 'keluhan', 'keluhan_utama').value).toContain('Perdarahan / flek sejak 1 sampai 3 hari');
+            expect(field(noSejak, 'keluhan', 'keluhan_utama').value).not.toMatch(/Kontrol rutin, tidak ada keluhan sejak/);
+        });
+
+        test('R9: the proposal does not depend on known gating', () => {
+            const answers = {
+                gravida: 3, para: 1, abortus: 1, anak_hidup: 1, hpht: '2026-09-02', kb: 'pil', alergi_obat: 'Penisilin',
+                kehamilan_sebelumnya: [{ outcome: 'lahir_hidup', year: 2019, term: 'aterm', delivery_method: 'normal' }]
+            };
+            const run = known => buildProposal({ ...base, complaints: ['kontrol_rutin'], answers, known });
+            const strip = p => JSON.stringify({ groups: p.groups.filter(g => g.code !== 'data_lama'), history: p.history });
+            const plain = strip(run({}));
+            expect(strip(run({ has_pregnancy_rows: true }))).toBe(plain);
+            expect(strip(run({ is_returning: true }))).toBe(plain);
+            expect(strip(run({ ongoing_hpht: '2026-07-01', values: { kb: 'iud', gravida: 5 } }))).toBe(plain);
+            expect(field(run({ has_pregnancy_rows: true }), 'riwayat', 'gravida')).toMatchObject({ value: '3' });
+        });
     });
 });
