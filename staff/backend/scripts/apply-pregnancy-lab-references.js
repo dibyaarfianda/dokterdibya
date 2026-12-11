@@ -32,7 +32,7 @@ async function run(db, service, { mrIds, actor, apply, log = console.log }) {
         const data = parse(row.report_data);
         const context = pregnancyReferenceContext(await loadExamPregnancy(db, { patientId: row.patient_id, mrId }), data.examined_at);
         if (!context) { log(`${mrId}: dilewati (tidak ada kehamilan pada tanggal pemeriksaan)`); results.push({ mrId, skipped: true }); continue; }
-        const { parameters, changed } = applyPregnancyReferences(data.parameters, context);
+        const { parameters, changed, basis } = applyPregnancyReferences(data.parameters, context);
         const before = new Map(data.parameters.map(p => [p.code, p]));
         log(`${mrId} (lap. ${row.id}): trimester ${context.trimester}, ${context.ga_weeks}+${context.ga_days} mgg, ${changed} parameter`);
         parameters.forEach(p => {
@@ -41,7 +41,7 @@ async function run(db, service, { mrIds, actor, apply, log = console.log }) {
         });
         if (!changed) { results.push({ mrId, changed: 0 }); continue; }
         if (!apply) { results.push({ mrId, changed, dryRun: true }); continue; }
-        const next = { ...data, reference_basis: context.basis, parameters: parameters.map(p => (before.get(p.code) !== p ? { ...p, reviewed: true } : p)) };
+        const next = { ...data, reference_basis: basis, parameters: parameters.map(p => (before.get(p.code) !== p ? { ...p, reviewed: true } : p)) };
         const saved = await service.save({ id: row.id, patient_id: row.patient_id, mr_id: mrId, data: next, version: row.version, actor: { id: actor } });
         const published = await service.publish({ id: row.id, version: saved.version, actor: { id: actor } });
         log(`   terbit ulang v${published.published_version}${published.notification_warning ? ' (notifikasi gagal)' : ''}`);

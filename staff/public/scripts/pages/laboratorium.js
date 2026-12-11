@@ -192,7 +192,7 @@ function fillPregnancyReferences() {
     if (!data) return 0;
     const result = applyPregnancyReferences(data.parameters, pregnancyContext);
     data.parameters = result.parameters;
-    if (pregnancyContext) data.reference_basis = data.parameters.some(p => pregnancyContext.references[p.code]) ? pregnancyContext.basis : '';
+    if (pregnancyContext) data.reference_basis = result.basis;
     return result.changed;
 }
 async function loadPregnancyReference() {

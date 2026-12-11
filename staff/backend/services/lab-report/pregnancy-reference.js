@@ -4,10 +4,20 @@
 // "Serum and Blood Constituents" (Abbassi-Ghanavati & Greer). Values are written in the
 // scale staff type results in the lab editor (see PANELS in lab-report-form.js):
 // leukocytes and platelets per microliter, not x10^3.
-// Not in the Williams table, so never filled: MCHC, GDA, blood group, rhesus, serology.
+// Williams has no MCHC, GDA or serology; those come from the sources in SOURCES below.
+// Blood group and rhesus have no reference range, so they are never filled.
 const { datingOf, dayNumber } = require('../CurrentPregnancy');
 
 const SOURCE = 'Williams Obstetrics, Appendix I';
+// Label printed under the table (reference_basis) per source; serology needs none ("Non-reaktif" is not pregnancy-specific).
+const SOURCES = Object.freeze({
+    williams: SOURCE,
+    // Pham HN et al. BMC Pregnancy Childbirth 2023;23:788 (doi 10.1186/s12884-023-06106-2), Table 2: Vietnamese pregnant women, 2.5th-97.5th percentile.
+    pham2023: 'MCHC: Pham dkk., BMC Pregnancy Childbirth 2023',
+    // WHO 2013 (Diabetes Res Clin Pract 2014;103:341-63): random plasma glucose >= 200 mg/dL with symptoms = diabetes in pregnancy.
+    who2013: 'GDA: WHO 2013 (>=200 mg/dL = diabetes dalam kehamilan)',
+    none: ''
+});
 const PREGNANCY_REFERENCES = Object.freeze({
     hb: { unit: 'g/dL', ranges: ['11.6-13.9', '9.7-14.8', '9.5-15.0'] },
     hct: { unit: '%', ranges: ['31.0-41.0', '30.0-39.0', '28.0-40.0'] },
@@ -19,7 +29,12 @@ const PREGNANCY_REFERENCES = Object.freeze({
     ast: { unit: 'U/L', ranges: ['3-23', '3-33', '4-32'] },
     alt: { unit: 'U/L', ranges: ['3-30', '2-33', '2-25'] },
     bun: { unit: 'mg/dL', ranges: ['7-12', '3-13', '3-11'] },
-    creatinine: { unit: 'mg/dL', ranges: ['0.4-0.7', '0.4-0.8', '0.4-0.9'] }
+    creatinine: { unit: 'mg/dL', ranges: ['0.4-0.7', '0.4-0.8', '0.4-0.9'] },
+    mchc: { unit: 'g/dL', ranges: ['31.1-33.9', '31.0-34.1', '30.7-33.9'], source: 'pham2023' },
+    glucose_random: { unit: 'mg/dL', ranges: ['<200', '<200', '<200'], source: 'who2013' },
+    hbsag: { unit: '', ranges: ['Non-reaktif', 'Non-reaktif', 'Non-reaktif'], source: 'none' },
+    hiv: { unit: '', ranges: ['Non-reaktif', 'Non-reaktif', 'Non-reaktif'], source: 'none' },
+    syphilis: { unit: '', ranges: ['Non-reaktif', 'Non-reaktif', 'Non-reaktif'], source: 'none' }
 });
 const MAX_GA_DAYS = 45 * 7;
 
@@ -38,10 +53,12 @@ function pregnancyReferenceContext(pregnancy, examinedAt) {
     const trimester = trimesterFor(gaDays);
     if (!trimester) return null;
     const references = {};
-    Object.entries(PREGNANCY_REFERENCES).forEach(([code, entry]) => { references[code] = { unit: entry.unit, reference: entry.ranges[trimester - 1] }; });
+    Object.entries(PREGNANCY_REFERENCES).forEach(([code, entry]) => {
+        references[code] = { unit: entry.unit, reference: entry.ranges[trimester - 1], source: SOURCES[entry.source || 'williams'] };
+    });
     return {
         trimester, ga_weeks: Math.floor(gaDays / 7), ga_days: gaDays % 7,
-        basis: `Wanita hamil trimester ${trimester} (usia kehamilan ${Math.floor(gaDays / 7)}+${gaDays % 7} minggu) - ${SOURCE}`,
+        basis_prefix: `Wanita hamil trimester ${trimester} (usia kehamilan ${Math.floor(gaDays / 7)}+${gaDays % 7} minggu)`,
         references,
         known: Object.fromEntries(Object.entries(PREGNANCY_REFERENCES).map(([code, entry]) => [code, entry.ranges.slice()]))
     };
@@ -61,10 +78,10 @@ async function loadExamPregnancy(db, { patientId, mrId }) {
 /**
  * Fill pregnancy references into parameters. A reference is replaced only when it is empty or is one of
  * the Williams values for that code (an earlier auto-fill); a staff-typed reference is kept. Unit is filled
- * only when empty. Returns { parameters, changed }.
+ * only when empty. Returns { parameters, changed, basis }.
  */
 function applyPregnancyReferences(parameters, context) {
-    if (!context) return { parameters, changed: 0 };
+    if (!context) return { parameters, changed: 0, basis: '' };
     let changed = 0;
     const next = parameters.map(p => {
         const entry = context.references[p.code];
@@ -77,7 +94,10 @@ function applyPregnancyReferences(parameters, context) {
         changed++;
         return { ...p, reference, unit, reviewed: false };
     });
-    return { parameters: next, changed };
+    // Basis names only the sources of parameters the report holds; none (e.g. serology only) = no basis line.
+    const sources = [...new Set(next.map(p => context.references[p.code]?.source).filter(Boolean))];
+    const basis = sources.length ? `${context.basis_prefix} - ${sources.join('; ')}` : '';
+    return { parameters: next, changed, basis };
 }
 
-module.exports = { PREGNANCY_REFERENCES, SOURCE, trimesterFor, pregnancyReferenceContext, loadExamPregnancy, applyPregnancyReferences };
+module.exports = { PREGNANCY_REFERENCES, SOURCE, SOURCES, trimesterFor, pregnancyReferenceContext, loadExamPregnancy, applyPregnancyReferences };

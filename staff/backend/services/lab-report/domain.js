@@ -75,7 +75,10 @@ function assertPublishable(data) {
 }
 function flag(parameter) {
     if (!parameter.reviewed || parameter.numeric_value === null) return '';
-    const range = parameter.reference.replace(/,/g, '.').match(/^\s*(-?\d+(?:\.\d+)?)\s*[-–]\s*(-?\d+(?:\.\d+)?)\s*$/);
+    const reference = parameter.reference.replace(/,/g, '.');
+    const below = reference.match(/^\s*<\s*(\d+(?:\.\d+)?)\s*$/);
+    if (below) return parameter.numeric_value >= Number(below[1]) ? 'H' : '';
+    const range = reference.match(/^\s*(-?\d+(?:\.\d+)?)\s*[-–]\s*(-?\d+(?:\.\d+)?)\s*$/);
     if (!range) return '';
     const low = numericValue(range[1]); const high = numericValue(range[2]);
     if (low === null || high === null || low > high) return '';
