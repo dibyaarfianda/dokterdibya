@@ -829,6 +829,7 @@ body.patient-tool-shell .reveal:nth-child(7) {
 }
 
 body:not(.header-animated).patient-tool-shell .brand,
+body:not(.header-animated).patient-tool-shell #home-bell-btn,
 body:not(.header-animated).patient-tool-shell #home-notif-btn,
 body:not(.header-animated).patient-tool-shell #user-avatar,
 body:not(.header-animated).patient-tool-shell .hero-card .status-chip,
@@ -839,6 +840,7 @@ body:not(.header-animated).patient-tool-shell .hero-card .today-row {
 }
 
 body:not(.header-animated).patient-tool-shell .brand,
+body:not(.header-animated).patient-tool-shell #home-bell-btn,
 body:not(.header-animated).patient-tool-shell #home-notif-btn,
 body:not(.header-animated).patient-tool-shell #user-avatar,
 body:not(.header-animated).patient-tool-shell .hero-card .status-chip,
@@ -853,6 +855,7 @@ body:not(.header-animated).patient-tool-shell .hero-card .hero-title {
 }
 
 body.header-animated.patient-tool-shell .brand { animation: shellFadeUp 900ms cubic-bezier(0.2, 0.75, 0.22, 1) 120ms both; }
+body.header-animated.patient-tool-shell #home-bell-btn,
 body.header-animated.patient-tool-shell #home-notif-btn,
 body.header-animated.patient-tool-shell #user-avatar { animation: shellFadeUp 900ms cubic-bezier(0.2, 0.75, 0.22, 1) 220ms both; }
 body.header-animated.patient-tool-shell .hero-card .status-chip { animation: shellFadeUp 900ms cubic-bezier(0.2, 0.75, 0.22, 1) 180ms both; }
@@ -910,6 +913,7 @@ body.header-animated.patient-tool-shell .hero-card .today-row { animation: shell
     body.patient-tool-shell.kick-counter-page .hero-card .hero-copy,
     body.patient-tool-shell.kick-counter-page .hero-card .today-row,
     body.patient-tool-shell.kick-counter-page .brand,
+    body.patient-tool-shell.kick-counter-page #home-bell-btn,
     body.patient-tool-shell.kick-counter-page #home-notif-btn,
     body.patient-tool-shell.kick-counter-page #user-avatar,
     body.patient-tool-shell.tanya-dokter-page .reveal,
@@ -918,6 +922,7 @@ body.header-animated.patient-tool-shell .hero-card .today-row { animation: shell
     body.patient-tool-shell.tanya-dokter-page .tool-retrofit-hero .hero-copy,
     body.patient-tool-shell.tanya-dokter-page .tool-retrofit-hero .today-row,
     body.patient-tool-shell.tanya-dokter-page .brand,
+    body.patient-tool-shell.tanya-dokter-page #home-bell-btn,
     body.patient-tool-shell.tanya-dokter-page #home-notif-btn,
     body.patient-tool-shell.tanya-dokter-page #user-avatar,
     body.patient-tool-shell.pregnancy-tracker-page .reveal,
@@ -926,6 +931,7 @@ body.header-animated.patient-tool-shell .hero-card .today-row { animation: shell
     body.patient-tool-shell.pregnancy-tracker-page .hero-card .hero-copy,
     body.patient-tool-shell.pregnancy-tracker-page .hero-card .today-row,
     body.patient-tool-shell.pregnancy-tracker-page .brand,
+    body.patient-tool-shell.pregnancy-tracker-page #home-bell-btn,
     body.patient-tool-shell.pregnancy-tracker-page #home-notif-btn,
     body.patient-tool-shell.pregnancy-tracker-page #user-avatar,
     body.patient-tool-shell.contraction-timer-page .reveal,
@@ -934,6 +940,7 @@ body.header-animated.patient-tool-shell .hero-card .today-row { animation: shell
     body.patient-tool-shell.contraction-timer-page .hero-card .hero-copy,
     body.patient-tool-shell.contraction-timer-page .hero-card .today-row,
     body.patient-tool-shell.contraction-timer-page .brand,
+    body.patient-tool-shell.contraction-timer-page #home-bell-btn,
     body.patient-tool-shell.contraction-timer-page #home-notif-btn,
     body.patient-tool-shell.contraction-timer-page #user-avatar,
     body.patient-tool-shell.fertility-calendar-page .reveal,
@@ -942,6 +949,7 @@ body.header-animated.patient-tool-shell .hero-card .today-row { animation: shell
     body.patient-tool-shell.fertility-calendar-page .hero-card .hero-copy,
     body.patient-tool-shell.fertility-calendar-page .hero-card .today-row,
     body.patient-tool-shell.fertility-calendar-page .brand,
+    body.patient-tool-shell.fertility-calendar-page #home-bell-btn,
     body.patient-tool-shell.fertility-calendar-page #home-notif-btn,
     body.patient-tool-shell.fertility-calendar-page #user-avatar,
     body.patient-tool-shell.vitamin-schedule-page .reveal,
@@ -950,6 +958,7 @@ body.header-animated.patient-tool-shell .hero-card .today-row { animation: shell
     body.patient-tool-shell.vitamin-schedule-page .hero-card .hero-copy,
     body.patient-tool-shell.vitamin-schedule-page .hero-card .today-row,
     body.patient-tool-shell.vitamin-schedule-page .brand,
+    body.patient-tool-shell.vitamin-schedule-page #home-bell-btn,
     body.patient-tool-shell.vitamin-schedule-page #home-notif-btn,
     body.patient-tool-shell.vitamin-schedule-page #user-avatar,
     body.patient-tool-shell.booking-klinik-page *,
