@@ -33,6 +33,10 @@ async function requireOpenAccountingDate(req, res, next) {
 router.get('/check-existing', verifyToken, handlers.getCheckExisting);
 router.get('/directory', verifyToken, handlers.getDirectory);
 router.get('/records/:mrId', verifyToken, handlers.getRecordsByMrId);
+// Same auth chain as POST /api/medical-records for an anamnesa write.
+router.post('/pre-anamnesa/:id/reviewed', verifyStaffToken,
+    requirePermission('medical_records.create', 'medical_records.anamnesa_write'),
+    handlers.postPreAnamnesaReviewed);
 router.get('/records/:mrId/planned-sc', verifyToken, handlers.getPlannedScByMrId);
 router.post('/records/:mrId/planned-sc/:surgeryId/cancel', verifyStaffToken, requirePermission('docboard.write'), handlers.cancelPlannedScByMrId);
 router.post('/records/:mrId/:section', verifyToken, handlers.postRecordsByMrIdBySection);

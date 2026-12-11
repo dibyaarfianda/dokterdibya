@@ -12,6 +12,14 @@ const { createPatientNotification } = require('./patient-notifications');
 const realtimeSync = require('../realtime-sync');
 const patientActivityLogger = require('../services/patientActivityLogger');
 const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
+const { createPreAnamnesaService } = require('../services/PreAnamnesaService');
+const logger = require('../utils/logger');
+
+let preAnamnesaService = null;
+function getPreAnamnesaService() {
+    if (!preAnamnesaService) preAnamnesaService = createPreAnamnesaService({ db });
+    return preAnamnesaService;
+}
 const {
     createWalkInBooking, WalkInError, WALK_IN_LABEL, WALK_IN_SOURCE, PORTAL_SOURCE,
     WALK_IN_FORBIDDEN_STATUSES, isWalkIn, isValidDateString, INVALID_WALK_IN_DATE_MESSAGE
@@ -1543,7 +1551,16 @@ router.get('/list', verifyStaffToken, async (req, res) => {
             visitRows.forEach(row => firstPrivateVisit.set(String(row.patient_id), row.first_visit_date));
         }
 
+        // Patient pre-visit anamnesa flags (one batch call); a failure leaves both flags false.
+        let preAnamnesaFlags = new Map();
+        try {
+            preAnamnesaFlags = await getPreAnamnesaService().flagsForAppointments(appointments.map(apt => apt.id)) || new Map();
+        } catch (preError) {
+            logger.error('Failed to load pre-anamnesa queue flags', { error: preError.message });
+        }
+
         const formatted = appointments.map(apt => {
+            const preFlags = preAnamnesaFlags.get(apt.id) || {};
             const firstVisitDate = firstPrivateVisit.get(String(apt.patient_id));
             const isNewPatient = Boolean(apt.patient_id)
                 && (!firstVisitDate || firstVisitDate >= formatDateLocal(apt.appointment_date));
@@ -1556,6 +1573,8 @@ router.get('/list', verifyStaffToken, async (req, res) => {
                 ...apt,
                 is_walk_in: isWalkIn(apt),
                 is_new_patient: isNewPatient,
+                pre_anamnesa_submitted: Boolean(preFlags.submitted),
+                pre_anamnesa_danger: Boolean(preFlags.danger),
                 patientAge,
                 patientBirthDate: birthIso,
                 dateFormatted: DibyaDateTime.date(new Date(apt.appointment_date), {

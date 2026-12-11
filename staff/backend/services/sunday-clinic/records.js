@@ -33,6 +33,13 @@ const { updateQueueStatus } = require('./queue');
 const { assertNoCancelledBillingEvidence } = require('./billing-cancellation');
 const { assertNoPrepaySaldoEvidence } = require('../PatientCreditLedger');
 const surgeryService = require('../SurgeryService');
+const { createPreAnamnesaService } = require('../PreAnamnesaService');
+
+let preAnamnesaService = null;
+function getPreAnamnesaService() {
+    if (!preAnamnesaService) preAnamnesaService = createPreAnamnesaService({ db });
+    return preAnamnesaService;
+}
 
 async function getCheckExisting(req, res, next) {
     try {
@@ -256,6 +263,24 @@ async function getRecordsByMrId(req, res, next) {
 
         const summary = buildAggregateSummary(record, patient, appointment, intake);
 
+        // Patient pre-visit anamnesa proposal; a failure here must never break the record endpoint.
+        let preAnamnesa = null;
+        if (record.appointmentId) {
+            try {
+                preAnamnesa = await getPreAnamnesaService().proposalForRecord({
+                    appointmentId: record.appointmentId,
+                    visitCategory: record.mr_category,
+                    mrId: record.mrId
+                }) || null;
+            } catch (preError) {
+                logger.error('Failed to load pre-anamnesa proposal', {
+                    mrId: normalizedMrId,
+                    error: preError.message
+                });
+                preAnamnesa = null;
+            }
+        }
+
         res.json({
             success: true,
             data: {
@@ -264,7 +289,8 @@ async function getRecordsByMrId(req, res, next) {
                 appointment,
                 intake,
                 medicalRecords,
-                summary
+                summary,
+                preAnamnesa
             }
         });
     } catch (error) {
@@ -273,6 +299,20 @@ async function getRecordsByMrId(req, res, next) {
             error: error.message
         });
         next(error);
+    }
+}
+
+async function postPreAnamnesaReviewed(req, res, next) {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ success: false, message: 'ID pra-anamnesa tidak valid.' });
+    }
+    try {
+        await getPreAnamnesaService().markReviewed(id, req.user && req.user.name);
+        return res.json({ success: true });
+    } catch (error) {
+        logger.error('Failed to mark pre-anamnesa reviewed', { id, error: error.message });
+        return next(error);
     }
 }
 
@@ -803,6 +843,7 @@ module.exports = {
     getCheckExisting,
     getDirectory,
     getRecordsByMrId,
+    postPreAnamnesaReviewed,
     getPlannedScByMrId,
     cancelPlannedScByMrId,
     postRecordsByMrIdBySection,
