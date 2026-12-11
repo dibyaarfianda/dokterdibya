@@ -99,6 +99,7 @@ export function renderTrackerCards(data, { linkAttrs } = {}) {
         </div>
 
         <div class="pt-panel tool-panel pt-usg-card" data-pt-usg hidden></div>
+        <div class="pt-panel tool-panel pt-usg-card pt-lab-card" data-pt-lab hidden></div>
 
         <div class="pregnancy-stats-grid">
             <div class="pt-panel tool-panel stat-tile">
@@ -214,6 +215,58 @@ export function fillUsgCard(root, images, { linkAttrs } = {}) {
                 </button>`;
             }).join('')}
         </div>
+    `;
+    card.hidden = false;
+}
+
+const LAB_URL = '/hasil-lab.html';
+
+/**
+ * The patient's newest published lab result (any date), or null.
+ * Never throws: any failure returns null and the card stays hidden.
+ */
+export async function loadLatestLab({ token } = {}) {
+    if (!token) return null;
+    try {
+        const response = await fetch('/api/patient-documents/my-documents?type=lab_result&_t=' + Date.now(), {
+            headers: { 'Authorization': 'Bearer ' + token, 'Cache-Control': 'no-cache' }
+        });
+        if (!response.ok) return null;
+        const json = await response.json();
+        const docs = json && json.success && Array.isArray(json.documents) ? json.documents : [];
+        const when = doc => new Date(doc.published_at || doc.created_at).getTime();
+        return docs
+            .filter(doc => doc && doc.file_url && Number.isFinite(when(doc)))
+            .sort((a, b) => when(b) - when(a))[0] || null;
+    } catch (error) {
+        return null;
+    }
+}
+
+/** Fill the "Hasil Lab Terakhir" card inside `root`; hidden when there is no result. */
+export function fillLabCard(root, doc, { linkAttrs } = {}) {
+    const card = root && root.querySelector('[data-pt-lab]');
+    if (!card) return;
+    if (!doc) {
+        card.hidden = true;
+        card.innerHTML = '';
+        return;
+    }
+    const attrs = typeof linkAttrs === 'function' ? linkAttrs : (href => `onclick="location.href='${esc(href)}'"`);
+    const date = shortDate(doc.published_at || doc.created_at);
+    card.innerHTML = `
+        <div class="pt-usg-head">
+            <div class="panel-kicker">Hasil Lab Terakhir</div>
+            <button type="button" class="pt-usg-more soundable" ${attrs(LAB_URL)}>Lainnya <i class="fa-solid fa-chevron-right"></i></button>
+        </div>
+        <button type="button" class="pt-lab-item soundable" ${attrs(LAB_URL)}>
+            <span class="pt-lab-icon"><i class="fa-solid fa-flask"></i></span>
+            <span class="pt-lab-text">
+                <span class="pt-lab-title">${esc(doc.title || 'Hasil lab')}</span>
+                <span class="pt-lab-date">${esc(date)}</span>
+            </span>
+            ${!doc.first_viewed_at ? '<span class="pt-lab-new">Baru</span>' : ''}
+        </button>
     `;
     card.hidden = false;
 }
