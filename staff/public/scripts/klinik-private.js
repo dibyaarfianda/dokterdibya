@@ -334,7 +334,11 @@ function renderAppointments(clinic, appointments) {
             'gyn_repro': '<span class="badge badge-success">Reproduksi</span>',
             'gyn_special': '<span class="badge badge-warning">Ginekologi</span>'
         };
-        const categoryBadge = categoryBadges[appointment.consultation_category] || '<span class="badge badge-secondary">-</span>';
+        const categoryBadgeHtml = categoryBadges[appointment.consultation_category] || '<span class="badge badge-secondary">-</span>';
+        // Staff with online_queue.write can change the category (also the DRD's, if already created).
+        const categoryBadge = hasAccountPermission('online_queue.write')
+            ? `<button type="button" class="btn btn-link p-0 text-nowrap klinik-category-btn" title="Ubah kategori" onclick="window.handleKlinikChangeCategory && window.handleKlinikChangeCategory(${Number(appointment.id)})">${categoryBadgeHtml} <i class="fas fa-pen text-muted" style="font-size: 10px;"></i></button>`
+            : categoryBadgeHtml;
 
         const complaint = appointment.chief_complaint ? escapeHtml(appointment.chief_complaint) : '-';
         const statusMeta = getStatusMeta(appointment.status);
@@ -439,6 +443,95 @@ window.handleKlinikConfirmationPopup = async function(id) {
         showTemporaryToast(error.message || 'Gagal mengirim popup konfirmasi.');
     }
 };
+
+const CATEGORY_CHOICES = [
+    { value: 'obstetri', icon: 'fa-baby text-info', label: 'Obstetri', desc: 'Kehamilan & Persalinan' },
+    { value: 'gyn_repro', icon: 'fa-venus text-success', label: 'Ginekologi Reproduksi', desc: 'Program Hamil, KB' },
+    { value: 'gyn_special', icon: 'fa-microscope text-warning', label: 'Ginekologi Khusus', desc: 'Kista, Miom, dll' }
+];
+
+window.handleKlinikChangeCategory = function(id) {
+    if (!hasAccountPermission('online_queue.write')) return;
+    const appointment = state.appointments.find(apt => String(apt.id) === String(id));
+    if (appointment) showChangeCategoryModal(appointment);
+};
+
+function showChangeCategoryModal(appointment) {
+    document.getElementById('category-change-modal')?.remove();
+    const current = appointment.consultation_category || '';
+    const options = CATEGORY_CHOICES.map(choice => `
+        <label class="category-option d-block mb-2">
+            <input type="radio" name="change_category" value="${choice.value}" ${current === choice.value ? 'checked' : ''}>
+            <span class="ml-2"><i class="fas ${choice.icon} mr-1"></i> <strong>${choice.label}</strong> - ${choice.desc}</span>
+        </label>`).join('');
+
+    document.body.insertAdjacentHTML('beforeend', `
+        <div class="modal fade" id="category-change-modal" tabindex="-1" role="dialog">
+            <div class="modal-dialog modal-dialog-centered" role="document">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title"><i class="fas fa-tag mr-2"></i>Ubah Kategori</h5>
+                        <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
+                    </div>
+                    <div class="modal-body">
+                        <p class="mb-3">Pasien: <strong>${escapeHtml(appointment.patient_name || '-')}</strong></p>
+                        <div class="category-options">${options}</div>
+                        <p class="small text-muted mb-0 mt-2">Jika pasien sudah diperiksa, kategori DRD-nya ikut diubah.</p>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
+                        <button type="button" class="btn btn-primary" id="btn-save-category-change">
+                            <i class="fas fa-save mr-1"></i>Simpan
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    `);
+
+    const modal = $('#category-change-modal');
+    modal.modal('show');
+    modal.on('hidden.bs.modal', function() { this.remove(); });
+
+    const saveBtn = document.getElementById('btn-save-category-change');
+    saveBtn.addEventListener('click', async () => {
+        const selected = document.querySelector('input[name="change_category"]:checked')?.value;
+        if (!selected) {
+            showTemporaryToast('Pilih kategori terlebih dahulu.');
+            return;
+        }
+        if (selected === current) {
+            modal.modal('hide');
+            return;
+        }
+        saveBtn.disabled = true;
+        try {
+            const response = await fetch(`${API_BASE}/${appointment.id}/category`, {
+                method: 'PATCH',
+                headers: {
+                    'Authorization': `Bearer ${getToken()}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ category: selected })
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || 'Gagal mengubah kategori');
+            }
+            modal.modal('hide');
+            if (typeof window.showToast === 'function') {
+                window.showToast('success', data.message || 'Kategori berhasil diubah');
+            } else {
+                showTemporaryToast(data.message || 'Kategori berhasil diubah');
+            }
+            await loadUpcomingAppointments({ force: true });
+        } catch (error) {
+            console.error('Klinik Private: gagal mengubah kategori', error);
+            showTemporaryToast(error.message || 'Gagal mengubah kategori.');
+            saveBtn.disabled = false;
+        }
+    });
+}
 
 function showCategoryModal(appointment) {
     // Remove existing modal if any
