@@ -77,13 +77,32 @@ describe('renderDetailCards', () => {
         const noPre = renderDetailCards(base({ vitals }), { linkAttrs });
         expect(noPre).toContain('data-pt-preweight');
         expect(noPre).toContain('Isi berat sebelum hamil');
-        expect(noPre).toContain('type="number" step="0.1" min="30" max="200" inputmode="decimal"');
+        expect(noPre).toContain('type="text" inputmode="decimal"');
         expect(noPre).toContain('sejak kunjungan pertama kehamilan ini');
         expect(noPre).toContain('110/70');
         const withPre = renderDetailCards(base({ vitals, pre_pregnancy_weight_kg: 55 }), { linkAttrs });
         expect(withPre).toContain('+5 kg sejak sebelum hamil');
         expect(withPre).toContain('data-pt-preweight hidden');
         expect(withPre).toContain('Ubah');
+    });
+    test('pre-weight input is text with decimal keypad', () => {
+        const html = load().renderDetailCards(base(), { linkAttrs });
+        expect(html).toMatch(/<input[^>]*type="text"[^>]*inputmode="decimal"/);
+        expect(html).not.toContain('type="number"');
+    });
+    test('USG tiles follow the USG own trimester, not the current one', () => {
+        const html = load().renderDetailCards(base({ trimester: 2, latest_usg: { ...usg2, trimester_key: 'first', crl: '4 cm', count: '1', efw_g: null, efw_text: null } }), { linkAttrs });
+        expect(html).toContain('CRL');
+        expect(html).toContain('Jumlah janin');
+        expect(html).not.toContain('TBJ');
+    });
+    test('sparklines need two points', () => {
+        const { renderDetailCards } = load();
+        const two = renderDetailCards(base({ vitals: [{ date: '2026-12-01', weight_kg: 60, bp: '120/80' }, { date: '2026-11-01', weight_kg: 58, bp: '110/70' }] }), { linkAttrs });
+        expect((two.match(/class="pt-d-spark"/g) || []).length).toBe(2);
+        expect(two).toContain('aria-hidden="true"><polyline');
+        const one = renderDetailCards(base({ vitals: [{ date: '2026-12-01', weight_kg: 60, bp: '120/80' }] }), { linkAttrs });
+        expect(one).not.toContain('pt-d-spark');
     });
     test('static content hidden by default, shown when approved', () => {
         const hidden = load().renderDetailCards(base(), { linkAttrs });

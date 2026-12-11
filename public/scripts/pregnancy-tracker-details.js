@@ -99,7 +99,7 @@ function usgCard(details) {
     const usg = details.latest_usg;
     if (!usg) return '';
     const key = usg.trimester_key;
-    const early = Number(details.trimester) === 1 && key !== 'flat' && key !== 'screening';
+    const early = key === 'first';
     let tiles;
     if (early) {
         tiles = tile('Detak jantung', show(usg.heart_rate))
@@ -176,15 +176,26 @@ function visitsCard(details, linkAttrs) {
         + linkButton(linkAttrs, '/riwayat-kunjungan.html', 'Semua kunjungan'));
 }
 
+function sparkline(values) {
+    const nums = values.filter(v => Number.isFinite(v));
+    if (nums.length < 2) return '';
+    const W = 60, H = 18, min = Math.min(...nums), max = Math.max(...nums), span = max - min || 1;
+    const pts = nums.map((v, i) => `${(2 + i / (nums.length - 1) * (W - 4)).toFixed(1)},${(H - 2 - (v - min) / span * (H - 4)).toFixed(1)}`).join(' ');
+    return `<svg class="pt-d-spark" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline class="pt-d-line" fill="none" points="${pts}"/></svg>`;
+}
+
 function weightCard(details) {
     const vitals = details.vitals || [];
     const withWeight = vitals.filter(v => Number.isFinite(Number(v.weight_kg)) && v.weight_kg !== null);
     const latestBp = vitals.find(v => filled(v.bp));
     const pre = Number.isFinite(Number(details.pre_pregnancy_weight_kg)) && details.pre_pregnancy_weight_kg !== null
         ? Number(details.pre_pregnancy_weight_kg) : null;
+    const oldestFirst = vitals.slice().reverse();
+    const weightSpark = sparkline(oldestFirst.map(v => (v.weight_kg === null || v.weight_kg === undefined ? NaN : Number(v.weight_kg))));
+    const sysSpark = sparkline(oldestFirst.map(v => { const m = /^(\d{2,3})\//.exec(String(v.bp || '')); return m ? Number(m[1]) : NaN; }));
     let body = '<div class="pt-d-tiles">'
-        + tile('Berat badan', withWeight.length ? `${esc(formatKg(withWeight[0].weight_kg))} kg` : (pre !== null ? `${esc(formatKg(pre))} kg` : DASH))
-        + tile('Tekanan darah', latestBp ? esc(latestBp.bp) : DASH) + '</div>';
+        + tile('Berat badan', (withWeight.length ? `${esc(formatKg(withWeight[0].weight_kg))} kg` : (pre !== null ? `${esc(formatKg(pre))} kg` : DASH)) + weightSpark)
+        + tile('Tekanan darah', (latestBp ? esc(latestBp.bp) : DASH) + sysSpark) + '</div>';
     if (withWeight.length) {
         let base = null;
         let since = '';
@@ -198,14 +209,14 @@ function weightCard(details) {
     if (pre === null) {
         body += '<form class="pt-d-form" data-pt-preweight novalidate>'
             + '<label class="pt-d-label" for="pt-d-preweight">Isi berat sebelum hamil</label>'
-            + '<div class="pt-d-form-row"><input id="pt-d-preweight" name="weight_kg" class="pt-d-input" type="number" step="0.1" min="30" max="200" inputmode="decimal" placeholder="kg">'
+            + '<div class="pt-d-form-row"><input id="pt-d-preweight" name="weight_kg" class="pt-d-input" type="text" inputmode="decimal" placeholder="kg">'
             + '<button type="submit" class="pt-d-btn">Simpan</button></div>'
             + '<p class="pt-d-error" data-pt-preweight-error role="alert" hidden></p></form>';
     } else {
         body += `<p class="pt-d-muted">Berat sebelum hamil ${esc(formatKg(pre))} kg · <a href="#" class="pt-d-link" data-pt-preweight-edit>Ubah</a></p>`
             + '<form class="pt-d-form" data-pt-preweight hidden novalidate>'
             + '<label class="pt-d-label" for="pt-d-preweight">Isi berat sebelum hamil</label>'
-            + `<div class="pt-d-form-row"><input id="pt-d-preweight" name="weight_kg" class="pt-d-input" type="number" step="0.1" min="30" max="200" inputmode="decimal" value="${esc(pre)}">`
+            + `<div class="pt-d-form-row"><input id="pt-d-preweight" name="weight_kg" class="pt-d-input" type="text" inputmode="decimal" value="${esc(pre)}">`
             + '<button type="submit" class="pt-d-btn">Simpan</button></div>'
             + '<p class="pt-d-error" data-pt-preweight-error role="alert" hidden></p></form>';
     }
