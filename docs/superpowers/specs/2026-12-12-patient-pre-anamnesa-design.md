@@ -1,6 +1,7 @@
 # Patient Pre-Visit Anamnesa ("Siapkan Kunjungan") — Design
 
-Date: 2026-12-12. Status: draft, waiting for user approval.
+Date: 2026-12-12. Status: revised 2026-12-12 after user changes (mandatory
+filling, old data for returning patients); waiting for user approval.
 
 ## 1. Intent
 
@@ -11,7 +12,9 @@ gyn_repro, gyn_special). Staff check and accept the answers instead of typing
 them, so the visit can go straight to the physical and obstetric/gynecologic
 examination.
 
-The patient must not feel bored or forced.
+The patient must not feel bored. Filling is mandatory (user decision,
+12 Dec 2026), so the form has to stay short: a returning patient answers only
+her current complaint.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -19,9 +22,12 @@ The patient must not feel bored or forced.
 
 - Staff anamnesa time drops: accepting answers replaces typing.
 - Every answer maps to an existing ERM anamnesa field of the visit category.
-- The patient is asked only what the system does not know yet.
+- A returning patient (she has a saved anamnesa from an earlier visit) fills
+  only her current complaint; her old data is proposed to staff as it is.
+- A new patient answers the baseline questions once.
 - The patient can also tell her story in her own words, as long as she wants.
-- Filling is optional and can be stopped and continued at any time.
+- Filling is mandatory for portal bookings: the portal keeps opening the form
+  until it is sent. It can be stopped and continued at any time.
 
 **Non-goals**
 
@@ -39,7 +45,11 @@ The patient must not feel bored or forced.
   patient answers (walk-in started without a booking, patient skipped).
 - A patient reports a danger sign days before the visit and sees nothing but
   "Terima kasih".
-- Booking becomes longer or a booking is blocked because the form is not filled.
+- Booking becomes longer, or a booking is cancelled, expired or refused
+  because the form is not filled. The lock only steers the portal; the booking
+  stays valid and staff fill the anamnesa as today.
+- A patient cannot pay, see her saldo or cancel her booking because of the lock.
+- The portal becomes unusable because the lock check failed (it must fail open).
 
 ## 3. Constraints found in the code
 
@@ -71,11 +81,21 @@ The patient must not feel bored or forced.
 
 | | After booking (chosen) | Inside booking |
 |---|---|---|
-| Flow | Offered on the booking success screen, optional | A required booking step |
+| Flow | Opened from the booking success screen, after the booking is saved | A required booking step |
 | Risk | Some patients do not fill it | Longer booking, some abandon; stale answers for bookings made far ahead |
 
 The user chose **after booking**, with a reminder the day before and the option
 to fill it in the waiting room.
+
+**What happens when the patient does not fill it** (user decision, replaces
+the earlier "optional")
+
+- **A. The portal is locked to the form until it is sent (chosen).** The
+  booking stays valid; a patient who never opens the portal again is handled
+  by staff as today.
+- B. No attendance confirmation before filling; the booking expires at 14:00.
+  Rejected: the clinic loses visits because of a form.
+- C. A required booking step. Rejected: longer booking, abandoned bookings.
 
 **How questions follow the complaint**
 
@@ -103,20 +123,24 @@ complaints, tell her story, or both.
 
 ### 5.1 Entry points
 
-1. **Booking success screen** (`booking-klinik.html`): card "Siapkan kunjungan
-   Anda (±2 menit). Jawaban Anda membantu dokter, sehingga saat datang bisa
-   langsung diperiksa." Buttons "Mulai" and "Nanti saja". When the prepay card
-   is also shown, this card comes after it.
-2. **Beranda booking panel** (`patient-shell/home-booking.js`): line "Siapkan
-   kunjungan" / "Lanjutkan (3 dari 7)" / "Sudah diisi · Ubah".
-3. **Reminder** the day before at 18:00 WIB, only when not submitted: one
-   portal notification + push, type `'system'`, title "Siapkan kunjungan Anda
-   besok", link to the page. No second reminder. A booking made after that
-   time gets no reminder (the success screen already offered it).
-4. **Waiting room**: the same Beranda line; nothing else is built.
+1. **Booking success screen** (`booking-klinik.html`): card "Satu langkah
+   lagi: siapkan kunjungan Anda (±2 menit). Jawaban Anda membantu dokter,
+   sehingga saat datang bisa langsung diperiksa." One button "Mulai". There is
+   no "Nanti saja". When the prepay card is also shown, this card comes after
+   it. Without a prepay card the page goes to the form instead of Beranda.
+2. **Portal lock** (section 5.5): Beranda and the other portal pages open the
+   form while it is not sent.
+3. **Beranda booking panel**: after sending, line "Anamnesa sudah diisi ·
+   Ubah". For a walk-in booking that is not sent: "Siapkan kunjungan" /
+   "Lanjutkan (3 dari 7)".
+4. **Reminder** the day before at 18:00 WIB, only when not submitted: one
+   portal notification + push, type `'system'`, title "Lengkapi anamnesa
+   sebelum kunjungan besok", link to the page. No second reminder.
+5. **Waiting room**: the lock and the Beranda line; nothing else is built.
 
-Walk-in bookings made by staff appear in the portal too, so entry points 2
-and 4 work for them.
+Walk-in bookings made by staff appear in the portal too. They are **not
+locked** (the patient is already at the clinic) and get no reminder; she may
+fill the form through the Beranda line.
 
 ### 5.2 Page
 
@@ -127,7 +151,9 @@ New page `public/siapkan-kunjungan.html?booking=<id>` on the native shell
 - Answers are chips, yes/no, number steppers, date picker, month-year picker.
   Typing only for "Lainnya" and the story.
 - Every answer is saved at once (draft). Closing the page loses nothing.
-- Every question except the first has "Lewati".
+- There is no "Lewati". Every question must be answered, and every question
+  has a way out that is a real answer: "Tidak ada", "Tidak tahu" or, for the
+  last period, "Lupa". The story stays optional.
 - Plain words: "Hari pertama haid terakhir", not HPHT.
 
 Order:
@@ -137,17 +163,24 @@ Order:
    booking is shown above: "Saat booking Anda menulis: …".
 2. **Follow-up questions** of each picked complaint (3 to 6 each; a question
    shared by two complaints is asked once).
-3. **Baseline questions** of the category that the system does not know
-   (section 6).
-4. **"Masih sama?"** One screen listing what the system already knows
-   (allergies, cycle, KB, history), each line with "Ubah". One tap on "Masih
-   sama" confirms all.
-5. **Story**: "Ada yang ingin ditambahkan? Ceritakan di sini." Auto-growing
+3. **Baseline questions** (section 6), **only for a new patient**: a patient
+   with no saved anamnesa from an earlier visit. A value the system already
+   holds (for example allergies from the identity form) is not asked.
+   A returning patient gets no baseline question, with one exception: on a
+   gyn_repro or gyn_special booking "Hari pertama haid terakhir" is asked at
+   every visit, because it changes every month.
+4. **Story**: "Ada yang ingin ditambahkan? Ceritakan di sini." Auto-growing
    textarea, no visible counter, technical limit 10.000 characters.
-6. **Summary** of the answers, then "Kirim". After sending: "Terima kasih.
+5. **Summary** of the answers, then "Kirim". "Kirim" is enabled only when at
+   least one complaint is picked and every question shown is answered. After sending: "Terima kasih.
    Jawaban Anda sudah diterima klinik." and a link back to Beranda.
 
-A patient who chose only the story path skips step 2 and still gets 3 to 6.
+"Ceritakan dengan kata-kata sendiri" counts as a complaint choice; the story
+is then required (at least 10 characters). That patient skips step 2 and
+still gets steps 3 to 5.
+
+There is no "Masih sama?" screen: old data is not shown to the patient and
+not confirmed by her (user decision). Staff check it when they accept it.
 
 ### 5.3 Editing and locking
 
@@ -169,16 +202,41 @@ one, the next screen is an advisory before the questions continue:
 The exact text and the list of ⚠ answers need dr. Dibya's approval. The first
 version does not alert staff automatically (user decision, 12 Dec 2026).
 
+### 5.5 Portal lock
+
+While a patient has a pending form, the portal opens the form instead of the
+page she asked for.
+
+- **Pending** = the gate (section 10) is on for her, and her earliest booking
+  that is active (status `confirmed`, `pending` or `pending_confirmation`,
+  dated today or later), `booking_source = 'portal'`, has no submitted
+  pre-anamnesa and no clinic record yet ("Periksa" not pressed).
+- **Locked pages:** Beranda (`patient-menu.html`) and every page on the tool
+  shell. **Never locked:** `siapkan-kunjungan.html` itself,
+  `bayar-estimasi.html`, `riwayat-kunjungan.html`, `saldo-saya.html`, the
+  login pages and `patient-intake.html` (payment, saldo and the existing
+  identity gate keep working; the identity gate runs first).
+- The form page shows a link "Tidak jadi datang? Batalkan booking" that uses
+  the existing patient cancel flow, so the lock never traps a patient who
+  wants to cancel. After cancelling there is nothing pending.
+- The check is one small request per page load. If it fails or times out the
+  page opens normally (fail open).
+- A draft does not lift the lock; only "Kirim" does. Editing after sending
+  never locks again.
+
 ## 6. Baseline questions and ERM mapping
 
 "Known" means: a value exists in the newest saved anamnesa of the patient (any
 category, converted through the table below), the ongoing `pregnancies` row,
-or `patients.allergy` / the identity form. Known values go to the "Masih
-sama?" screen; unknown ones are asked.
+or `patients.allergy` / the identity form. Known values are never asked; they
+are proposed to staff labelled "data kunjungan sebelumnya" (section 8.2).
+
+A **returning patient** (she has at least one saved anamnesa) is asked none of
+the questions below, except the last period on gyn bookings (section 5.2).
 
 | Patient question | obstetri key | gyn_repro / gyn_special key | Conversion |
 |---|---|---|---|
-| Hari pertama haid terakhir (date, "Tidak ingat") | `hpht` (form derives `hpl`) | `hpht` | For obstetri with an ongoing `pregnancies` row: not asked, shown as known |
+| Hari pertama haid terakhir (date, or the choice "Lupa") | `hpht` (form derives `hpl`) | `hpht` | "Lupa" proposes no date; the panel shows "Haid terakhir: pasien lupa". Obstetri with an ongoing `pregnancies` row: not asked, the row's HPHT is proposed. Gyn: asked at every visit |
 | Usia pertama kali haid | `usia_menarche` ("12 tahun") | `usia_menarche` (12) | |
 | Haid biasanya tiap berapa hari | `lama_siklus` ("28 hari") | `siklus_mens` (28) | |
 | Haid teratur? | `siklus_teratur` (Ya/Tidak) | — (not asked) | |
@@ -294,8 +352,12 @@ sent is not shown.
 - Filled inputs get a short highlight so staff see what changed.
 - Nothing is saved until staff press the existing "Simpan". The save path is
   unchanged.
-- "Masih sama" values the patient confirmed are proposed like any other value,
-  marked "(data lama, dikonfirmasi pasien)".
+- Old data (known values the patient was not asked) is proposed like any
+  other value, in its own group "Data kunjungan sebelumnya", each line marked
+  with where it comes from ("anamnesa <tanggal>", "formulir identitas",
+  "data kehamilan"). It is not confirmed by the patient, so the group has its
+  own "Pakai" and is not included in "Pakai semua" (my call: staff should look
+  at it once before it enters the new record).
 - When the visit category differs from the booking category (staff changed it
   at "Periksa"), the stored answers are converted with the section 6 table for
   the visit category; answers without a field there stay visible as text.
@@ -335,8 +397,7 @@ stays visible, collapsed, on later opens of the same visit.
 
 `patient_pre_anamnesa`: `id`, `patient_id`, `appointment_id` (UNIQUE),
 `category`, `complaints` JSON (codes), `answers` JSON (canonical snake_case
-keys of section 6 and 7), `confirmed_known` JSON (keys confirmed with "Masih
-sama"), `story` TEXT, `danger_flags` JSON, `status` ENUM('draft','submitted'),
+keys of section 6 and 7), `story` TEXT, `danger_flags` JSON, `status` ENUM('draft','submitted'),
 `progress_done`, `progress_total`, `submitted_at`, `reminder_sent_at`,
 `reviewed_by`, `reviewed_at`, `catalog_version`, `created_at`, `updated_at`.
 
@@ -360,7 +421,10 @@ question logic.
   values, saved answers, `locked`.
 - `PUT /api/patient/pre-anamnesa/:appointmentId` → save answers (draft or
   after submit, while not locked).
-- `POST /api/patient/pre-anamnesa/:appointmentId/submit`.
+- `POST /api/patient/pre-anamnesa/:appointmentId/submit` (refused with 400
+  while a shown question is unanswered).
+- `GET /api/patient/pre-anamnesa/pending` → `{ pending: { appointment_id } }`
+  or `{ pending: null }` (section 5.5).
 
 Patient id comes from the token only; another patient's booking → 404.
 No-cache headers. Answers are validated against the catalog (unknown keys
@@ -389,8 +453,8 @@ walk-in bookings dated today or later.
 
 ## 10. Rollout gate
 
-- Env `PRE_ANAMNESA_LIVE=true` turns the patient entry points, the page and
-  the reminder on. Optional pilot list `PRE_ANAMNESA_PATIENTS` (comma-separated
+- Env `PRE_ANAMNESA_LIVE=true` turns the patient entry points, the page, the
+  portal lock and the reminder on. While it is off nothing is locked. Optional pilot list `PRE_ANAMNESA_PATIENTS` (comma-separated
   patient ids; empty = everyone), same pattern as `CLINIC_BILL_PAY_PATIENTS`.
 - Deployed **off**. Turned on only after dr. Dibya approves section 5.4 and
   section 7, first for the test patient (P2026669).
@@ -403,7 +467,10 @@ walk-in bookings dated today or later.
   merged); conversion to ERM keys for each category, including the differing
   keys and values; sentence templates; validation; lock rule; reminder
   selection (WIB day); `patientRouteAccess` covers every route of the new
-  router.
+  router; returning patient gets complaint questions only (plus the last
+  period on gyn); submit refused while a question is unanswered; pending
+  rule (walk-in, submitted, clinic record, gate off → not pending); the lock
+  script fails open.
 - Staff panel: "Pakai" fills only empty inputs; conflict line; form without
   answers renders exactly as before for all three categories.
 - Browser check on a phone-sized viewport: full flow with the test patient for
@@ -420,6 +487,15 @@ walk-in bookings dated today or later.
 4. Story limit 10.000 characters; the story is never inserted automatically.
 5. One reminder only, at 18:00 the day before.
 6. The patient can edit until "Periksa".
+13. Filling is mandatory through the portal lock (user decision). Claude's
+    calls inside it: payment, saldo, visit history and the identity form are
+    never locked; the form page offers booking cancellation; walk-ins are not
+    locked; the check fails open.
+14. No "Lewati"; every question has "Tidak ada" / "Tidak tahu"; the last
+    period has "Lupa" (user decision).
+15. Returning patients fill only the complaint; old data goes to staff
+    unconfirmed (user decision). Claude's calls: the last period is still
+    asked on gyn bookings; the old-data group is outside "Pakai semua".
 7. Danger signs show an advisory to the patient; staff are not alerted
    automatically in the first version, and an unsent draft with a danger sign
    is not visible to staff. Submitted danger answers are highlighted for staff.

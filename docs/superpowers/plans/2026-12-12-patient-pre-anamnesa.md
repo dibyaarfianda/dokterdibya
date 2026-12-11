@@ -4,6 +4,8 @@
 
 **Goal:** A patient with a Private Clinic booking answers complaint-driven anamnesa questions in the portal; staff accept the answers into the ERM anamnesa form of the visit category.
 
+**Revised 2026-12-12** for the spec revision: filling is mandatory (portal lock, no "Lewati"), returning patients answer only the complaint, the last period has "Lupa".
+
 **Architecture:** A backend catalog holds all questions and the mapping to ERM keys. Pure rules turn catalog + known data into a question list (patient side) and a proposal (staff side). Answers live in their own table keyed by `appointment_id`; the module never writes `medical_records` or `pregnancies`. The patient page renders what the server sends. A shared staff panel fills the existing form inputs; the existing "Simpan" saves.
 
 **Tech Stack:** Node/Express, MySQL (mysql2), Jest + supertest (`staff/backend/tests/unit`), vanilla JS (patient portal native shell, staff ES modules), node-cron.
@@ -16,6 +18,8 @@
 - No AI calls.
 - The module never writes `medical_records` or `pregnancies`.
 - The staff anamnesa form must render and save exactly as before when no pre-anamnesa exists.
+- Filling is mandatory through the portal lock (spec 5.5); the lock never cancels, expires or refuses a booking, never locks `siapkan-kunjungan.html`, `bayar-estimasi.html`, `riwayat-kunjungan.html`, `saldo-saya.html`, login pages or `patient-intake.html`, never locks walk-in bookings, and fails open.
+- No "Lewati" and no "Masih sama?" screen. Every question has a real way-out answer ("Tidak ada" / "Tidak tahu"; last period: "Lupa").
 - Patient-facing: deployed OFF. `PRE_ANAMNESA_LIVE=true` turns it on; `PRE_ANAMNESA_PATIENTS` (comma-separated patient ids, empty = everyone) limits it.
 - Patient responses: `Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate`, `Pragma: no-cache`, `Expires: 0`. Patient id only from `req.patient.id`. Every patient route whitelisted in `security/patientRouteAccess.js`.
 - snake_case keys. Dates are WIB calendar days as `'YYYY-MM-DD'`; never `toISOString()` for date-only values; never `new Date('YYYY-MM-DD')` for day math.
@@ -34,7 +38,8 @@
 2. **Visit category differs from booking category** (staff changed it at "Periksa") → proposal is built for the visit category; answers with no field there appear under `extra_text`, nothing throws. (Task 2)
 3. **Stored answers from an older catalog version** (a key or option no longer exists) → ignored in the question list and proposal, shown nowhere, no crash. (Task 2)
 4. **Story or "Lainnya" text containing HTML** (`<img onerror=…>`) → rendered as text in the staff panel and the patient summary. (Task 6, 7)
-5. **Save after lock** (staff pressed "Periksa" while the patient's page is open) → 409 `LOCKED`; page switches to read-only with "Jawaban Anda sudah dibaca klinik." (Task 3, 7)
+5. **Lock check fails** (API error, timeout, logged-out token) → the portal page opens normally; and a patient with a pending form can still open payment, saldo and visit history pages and cancel her booking from the form page. (Task 3, 8)
+6. **Save after "Periksa"** (staff pressed "Periksa" while the patient's page is open) → 409 `LOCKED`; page switches to read-only with "Jawaban Anda sudah dibaca klinik." (Task 3, 7)
 
 ---
 
@@ -65,7 +70,7 @@
 - Produces: `module.exports = { CATALOG_VERSION, CATEGORIES, BASELINE, COMPLAINTS, DANGER_ADVISORY, STORY_MAX }`
   - `CATALOG_VERSION = 1`, `STORY_MAX = 10000`, `CATEGORIES = ['obstetri','gyn_repro','gyn_special']`
   - `DANGER_ADVISORY = 'Keluhan ini sebaiknya tidak menunggu jadwal. Segera ke IGD rumah sakit terdekat atau hubungi klinik.'`
-  - `BASELINE`: ordered array of `{ key, label, type, options?, min?, max?, categories:[...], group, erm: { obstetri?: {key, format}, gyn?: {key, format} } }`. `type` ∈ `date_or_unknown | number | choice | multi | text | yesno | pregnancy_list`. `group` ∈ `haid | riwayat | kb_alergi | penyakit`. `format` names a converter in Task 2 (`'int'`, `'suffix_tahun'`, `'suffix_hari'`, `'ya_tidak_cap'`, `'ya_tidak_lower'`, `'kb_label'`, `'kb_code'`, `'bool'`, `'text'`, `'date'`, `'join_labels'`).
+  - `BASELINE`: ordered array of `{ key, label, type, options?, min?, max?, categories:[...], group, erm: { obstetri?: {key, format}, gyn?: {key, format} } }`. `type` ∈ `date_or_unknown | number | choice | multi | text | yesno | pregnancy_list`. Every `choice`/`multi`/`yesno` question (baseline and complaint) has an option with `value` `tidak_ada` or `tidak_tahu` unless its options are already exhaustive (yes/no, sedikit/normal/banyak); `number` questions carry `unknown_label: 'Tidak tahu'`; `hpht` is `date_or_unknown` with `unknown_label: 'Lupa'` (stored value `'lupa'`); `text` questions carry `empty_label: 'Tidak ada'` (stored value `'-'`). `group` ∈ `haid | riwayat | kb_alergi | penyakit`. `format` names a converter in Task 2 (`'int'`, `'suffix_tahun'`, `'suffix_hari'`, `'ya_tidak_cap'`, `'ya_tidak_lower'`, `'kb_label'`, `'kb_code'`, `'bool'`, `'text'`, `'date'`, `'join_labels'`).
   - `COMPLAINTS[category]`: array of `{ code, label, questions:[{ key, label, type, options?:[{value,label,danger?:true}], danger_any?:true }], sentence, erm_target }`. Question keys are unique per category (a question shared by two complaints uses the same key and is asked once). `erm_target` ∈ `'riwayat_kehamilan_saat_ini' | 'keluhan_utama' | 'catatan'`.
 
 Canonical baseline keys (spec section 6), exactly: `hpht`, `usia_menarche`, `siklus_hari`, `siklus_teratur`, `durasi_haid`, `jumlah_haid`, `nyeri_haid`, `gravida`, `para`, `abortus`, `anak_hidup`, `kehamilan_sebelumnya`, `ektopik`, `ektopik_ke`, `cara_persalinan`, `kb`, `kb_gagal`, `kb_gagal_jenis`, `alergi_obat`, `alergi_makanan`, `alergi_lingkungan`, `penyakit`, `penyakit_lain`, `keluarga`, `keluarga_lain`, `riwayat_kista`, `riwayat_mioma`, `riwayat_endometriosis`, `riwayat_benjolan`, `penyakit_kandungan_lain`, `riwayat_perdarahan_hub`, `riwayat_keputihan`, `riwayat_pengobatan_gyn`, `skrining_iva`, `skrining_papsmear`, `skrining_kolposkopi`, `hasil_skrining`.
@@ -74,12 +79,14 @@ Option values copied from the ERM forms: `jumlah_haid` sedikit/normal/banyak; `n
 
 Complaints, follow-up questions and ⚠ marks: copy spec section 7 tables exactly (complaint codes in snake_case, e.g. `kontrol_rutin`, `perdarahan`, `lainnya`). `erm_target`: obstetri complaints → `riwayat_kehamilan_saat_ini`; gyn_special → `keluhan_utama`; gyn_repro → `catatan` for the promil questions (lama menikah, lama mencoba, pemeriksaan, pasangan), `keluhan_utama` for the rest.
 
-Migration: `CREATE TABLE IF NOT EXISTS patient_pre_anamnesa` with the columns of spec 9.1. `patient_id VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL`, `appointment_id INT NOT NULL`, `UNIQUE KEY uq_pre_anamnesa_appointment (appointment_id)`, `KEY idx_pre_anamnesa_patient (patient_id)`, `status ENUM('draft','submitted') NOT NULL DEFAULT 'draft'`, JSON columns nullable, `story TEXT NULL`, `reviewed_by VARCHAR(64) NULL`, engine/charset as `20261123_pregnancies.sql`. No foreign keys (appointments are archived with the same id).
+Migration: `CREATE TABLE IF NOT EXISTS patient_pre_anamnesa` with the columns of spec 9.1. `patient_id VARCHAR(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL`, `appointment_id INT NOT NULL`, `UNIQUE KEY uq_pre_anamnesa_appointment (appointment_id)`, `KEY idx_pre_anamnesa_patient (patient_id)`, `status ENUM('draft','submitted') NOT NULL DEFAULT 'draft'`, JSON columns nullable (there is no `confirmed_known` column), `story TEXT NULL`, `reviewed_by VARCHAR(64) NULL`, engine/charset as `20261123_pregnancies.sql`. No foreign keys (appointments are archived with the same id).
 
 - [ ] **Step 1: Write the failing test** `PreAnamnesaCatalog.test.js`:
   - every `BASELINE` key is unique and equals the canonical list above (same order not required);
   - every `erm.*.key` is one of the real form keys (list them in the test from spec section 6);
   - every category in `COMPLAINTS` has `kontrol_rutin` (obstetri only) and `lainnya`; question keys unique within a category;
+  - `hpht` has `unknown_label === 'Lupa'`; every baseline and complaint question passes a helper `hasWayOut(question)` (exhaustive options, or an unknown/empty label, or a `tidak_ada`/`tidak_tahu` option);
+  - every category has the complaint `cerita` (label "Ceritakan dengan kata-kata sendiri", no questions);
   - obstetri `gerakan_janin` complaint has a question with `danger_any: true`; `perdarahan` has an option `banyak` with `danger: true`;
   - migration file contains `CREATE TABLE IF NOT EXISTS patient_pre_anamnesa` and `UNIQUE KEY uq_pre_anamnesa_appointment (appointment_id)`.
 - [ ] **Step 2: Run it, expect FAIL** (module not found).
@@ -98,21 +105,27 @@ Migration: `CREATE TABLE IF NOT EXISTS patient_pre_anamnesa` with the columns of
 **Interfaces:**
 - Consumes: Task 1 catalog.
 - Produces:
-  - `sanitize({ category, input }) -> { complaints: string[], answers: object, confirmed_known: string[], story: string }` — drops unknown complaint codes/keys/option values, clamps numbers to min/max, trims text to 500 chars, story to `STORY_MAX`, `kehamilan_sebelumnya` to 15 rows with only the fields of spec section 6.
-  - `buildQuestions({ category, complaints, known }) -> { complaint_options:[{code,label}], questions:[{key,label,type,options,section:'complaint'|'baseline'}], known_items:[{key,label,display}] }` — baseline questions whose key is in `known.values` go to `known_items`; `gravida/para/abortus/anak_hidup/kehamilan_sebelumnya` are omitted entirely when `known.has_pregnancy_rows`; obstetri `hpht` is a known item when `known.ongoing_hpht` exists.
+  - `sanitize({ category, input }) -> { complaints: string[], answers: object, story: string }` — drops unknown complaint codes/keys/option values, clamps numbers to min/max, trims text to 500 chars, story to `STORY_MAX`, `kehamilan_sebelumnya` to 15 rows with only the fields of spec section 6.
+  - `buildQuestions({ category, complaints, known }) -> { complaint_options:[{code,label}], questions:[{key,label,type,options,unknown_label?,empty_label?,section:'complaint'|'baseline'}] }` — when `known.is_returning`: no baseline question, except `hpht` when `category` is `gyn_repro` or `gyn_special`. Otherwise: baseline questions whose key is in `known.values` are omitted; `gravida/para/abortus/anak_hidup/kehamilan_sebelumnya` are omitted when `known.has_pregnancy_rows`; obstetri `hpht` is omitted when `known.ongoing_hpht` exists.
+  - `missing({ category, complaints, answers, story, known }) -> string[]` — `['complaints']` when none picked; `['story']` when `cerita` is picked and the story is shorter than 10 characters; plus the keys of shown questions without an answer.
   - `dangerFlags({ category, complaints, answers }) -> string[]` (question keys).
-  - `progress({ category, complaints, answers, confirmed_known, known }) -> { done:number, total:number }`.
-  - `buildProposal({ visitCategory, bookingCategory, complaints, answers, confirmed_known, known, story }) -> { groups:[{ code, label, summary, fields:[{ erm_key, value, display, source:'patient'|'confirmed' }] }], history:[{ outcome, year, term, delivery_method, kuretase, babies:[{alive:true,weight_g,sex}], display }], extra_text:string[], story, danger:string[] }`
-    - group codes `keluhan`, `haid`, `riwayat`, `kb_alergi`, `penyakit`.
+  - `progress({ category, complaints, answers, story, known }) -> { done:number, total:number }`.
+  - `buildProposal({ visitCategory, bookingCategory, complaints, answers, known, story }) -> { groups:[{ code, label, summary, fields:[{ erm_key, value, display, source:'patient'|'previous', origin? }] }], history:[{ outcome, year, term, delivery_method, kuretase, babies:[{alive:true,weight_g,sex}], display }], extra_text:string[], story, danger:string[] }`
+    - group codes `keluhan`, `haid`, `riwayat`, `kb_alergi`, `penyakit`, and `data_lama` (label "Data kunjungan sebelumnya").
     - `keluhan` group: `keluhan_utama` = complaint labels joined + "sejak …" (+ other follow-ups for gyn); obstetri follow-ups → `riwayat_kehamilan_saat_ini`; promil → `catatan`.
     - `history` values use the pregnancy card's vocabulary: `outcome` `lahir_hidup|abortus`, `delivery_method` one of `'Spt B (Spontan)','SC (Caesar)','Vakum','Forceps'`, `term` `aterm|preterm`, `sex` `L|P`, `kuretase` `Ya|Tidak`.
-    - `confirmed_known` keys produce fields with `source:'confirmed'` and the known value.
+    - every `known.values` key the patient did not answer produces a field in `data_lama` with `source:'previous'` and `origin` = `known.origins[key]`; a key she answered this time is not repeated there.
+    - `hpht: 'lupa'` produces no `hpht` field; the `haid` group summary says `'Haid terakhir: pasien lupa'`. Stored way-out values `tidak_tahu` produce no field; `tidak_ada` / `'-'` produce `'-'` for text fields and nothing for selects.
     - never emits `record_datetime`, `usia_kehamilan`, `hpl`.
 
 - [ ] **Step 1: Write the failing tests:**
   - `sanitize` drops an unknown key and an option value not in the catalog; story of 12000 chars is cut to 10000.
   - `buildQuestions` obstetri with `complaints:['perdarahan','nyeri_perut']` asks the shared "sejak kapan" key once.
-  - `buildQuestions` with `known.values = { alergi_obat: '-', siklus_hari: 28 }` puts both in `known_items`, not `questions`.
+  - `buildQuestions` new patient with `known.values = { alergi_obat: '-', siklus_hari: 28 }` asks neither.
+  - `buildQuestions` with `known.is_returning = true`: obstetri → only complaint questions; `gyn_special` → complaint questions plus `hpht`.
+  - `missing`: no complaint → `['complaints']`; `cerita` with a 5-character story → `['story']`; one unanswered shown question → its key; all answered → `[]`.
+  - `buildProposal` with `answers.hpht = 'lupa'` has no `hpht` field and the summary text above.
+  - `buildProposal` returning patient: `known.values = { kb: 'iud' }`, `known.origins = { kb: 'anamnesa 2026-10-02' }` → group `data_lama` holds `metode_kb` (gyn) with `source:'previous'`.
   - `buildQuestions` with `known.has_pregnancy_rows = true` has no `gravida` question and no `kehamilan_sebelumnya`.
   - `buildProposal` conversions: `siklus_hari: 28` → obstetri `{erm_key:'lama_siklus', value:'28 hari'}`, gyn `{erm_key:'siklus_mens', value:'28'}`; `usia_menarche: 12` → `'12 tahun'` / `'12'`; `kb:'suntik_3bln'` → obstetri `metode_kb_terakhir:'Suntik 3 Bulan'`, gyn `metode_kb:'suntik_3bln'`; `kb_gagal:'ya'` → obstetri `'Ya'`, gyn `'ya'`; `ektopik:'ya'` → obstetri `riwayat_ektopik:'Pernah'`.
   - sentence: obstetri, complaint `perdarahan`, sejak "3 hari", banyak, nyeri ya → `riwayat_kehamilan_saat_ini` contains `'Perdarahan sejak 3 hari, jumlah banyak, disertai nyeri perut'`.
@@ -137,22 +150,23 @@ Migration: `CREATE TABLE IF NOT EXISTS patient_pre_anamnesa` with the columns of
 **Interfaces:**
 - Consumes: Task 2 functions; `require('./CurrentPregnancy')` `loadCurrentPregnancies(db, [patientId])`, `datingOf(row)`.
 - Produces:
-  - `loadKnown(db, patientId) -> { values: object, has_pregnancy_rows: boolean, ongoing_hpht: string|null }`. Sources: newest `medical_records` row `WHERE patient_id = ? AND record_type = 'anamnesa' ORDER BY created_at DESC LIMIT 1` (read `record_data` top level and `record_data.anamnesa`), converted back to canonical keys (reverse of the Task 2 converters; a value that does not parse is treated as unknown; `'-'` and `''` count as unknown except for the three `alergi_*` keys where `'-'` is a known "tidak ada"); allergies fall back to `patients.allergy` lines `Obat: …` / `Makanan: …` / `Lingkungan: …`; `SELECT COUNT(*) FROM pregnancies WHERE patient_id = ?`; ongoing row via `loadCurrentPregnancies`.
+  - `loadKnown(db, patientId) -> { values: object, origins: object, is_returning: boolean, has_pregnancy_rows: boolean, ongoing_hpht: string|null }`. `is_returning` = an anamnesa `medical_records` row exists for the patient. `origins[key]` ∈ `'anamnesa <YYYY-MM-DD>'`, `'formulir identitas'`, `'data kehamilan'`. `hpht` from an old anamnesa is never a known value (it is visit-specific); only the ongoing pregnancy's HPHT is. Sources: newest `medical_records` row `WHERE patient_id = ? AND record_type = 'anamnesa' ORDER BY created_at DESC LIMIT 1` (read `record_data` top level and `record_data.anamnesa`), converted back to canonical keys (reverse of the Task 2 converters; a value that does not parse is treated as unknown; `'-'` and `''` count as unknown except for the three `alergi_*` keys where `'-'` is a known "tidak ada"); allergies fall back to `patients.allergy` lines `Obat: …` / `Makanan: …` / `Lingkungan: …`; `SELECT COUNT(*) FROM pregnancies WHERE patient_id = ?`; ongoing row via `loadCurrentPregnancies`.
   - `class PreAnamnesaError extends Error { code; status }`.
   - `createPreAnamnesaService({ db, env = process.env, now = () => new Date() })` returning:
     - `availability(patientId) -> { available, reason? }` (gate, same shape as `getBillPayAvailability`, `CheckupPrepayService.js:475-483`).
-    - `getForPatient(patientId, appointmentId) -> { available, active, locked, booking:{ id, date, category, chief_complaint, is_walk_in }, status, complaints, answers, confirmed_known, story, danger_flags, progress, complaint_options, questions, known_items, danger_advisory }`
+    - `getForPatient(patientId, appointmentId) -> { available, active, locked, booking:{ id, date, category, chief_complaint, is_walk_in }, status, complaints, answers, story, danger_flags, progress, missing, complaint_options, questions, danger_advisory }`
     - `save(patientId, appointmentId, input) -> same shape` (upsert; `status` unchanged)
     - `submit(patientId, appointmentId) -> same shape` (`status='submitted'`, `submitted_at` set once and kept on re-submit)
     - `proposalForRecord({ appointmentId, visitCategory }) -> proposal | null` (null unless a `submitted` row exists; adds `id`, `submitted_at`, `reviewed_at`)
     - `markReviewed(id, staffName) -> boolean` (sets `reviewed_by/reviewed_at` only when null)
     - `flagsForAppointments(appointmentIds) -> Map<number, { submitted:boolean, danger:boolean }>` (one query, submitted rows only)
     - `reminderTargets() -> [{ appointment_id, patient_id }]` and `markReminded(appointmentId)`.
+    - `pendingFor(patientId) -> { appointment_id } | null` — gate on for her AND her earliest booking with `booking_source = 'portal'`, one of the three active statuses, `appointment_date >= today (WIB)`, that has no `submitted` pre-anamnesa row and no `sunday_clinic_records` row. One query.
   - Rules inside the service:
     - booking lookup: `SELECT id, patient_id, appointment_date, consultation_category, chief_complaint, status, booking_source FROM sunday_appointments WHERE id = ?`; missing or `patient_id` different → `PreAnamnesaError('NOT_FOUND', 404)`.
     - `active` = status in `('confirmed','pending','pending_confirmation')` AND `appointment_date >= today (WIB)`.
     - `locked` = a `sunday_clinic_records` row with that `appointment_id` exists.
-    - `save`/`submit`: gate off → `('NOT_AVAILABLE', 403)`; not active → `('INACTIVE', 409)`; locked → `('LOCKED', 409)`. `submit` with no complaint and empty story → `('EMPTY', 400, 'Pilih keluhan atau tulis cerita Anda terlebih dahulu.')`.
+    - `save`/`submit`: gate off → `('NOT_AVAILABLE', 403)`; not active → `('INACTIVE', 409)`; locked → `('LOCKED', 409)`. `submit` when `missing(...)` is not empty → `('INCOMPLETE', 400, 'Masih ada pertanyaan yang belum dijawab.')` with `error.missing` = the list.
     - `category` stored = the booking's `consultation_category` (default `obstetri`), `catalog_version` = `CATALOG_VERSION`, `danger_flags`, `progress_done/total` recomputed on every save.
     - `reminderTargets`: bookings with `appointment_date = DATE_ADD(CURDATE(), INTERVAL 1 DAY)`, `booking_source = 'portal'`, the three active statuses, no `patient_pre_anamnesa` row with `status='submitted'` or `reminder_sent_at IS NOT NULL`, filtered by the gate/pilot list.
     - `markReminded` upserts a draft row with `reminder_sent_at = NOW()`.
@@ -160,9 +174,11 @@ Migration: `CREATE TABLE IF NOT EXISTS patient_pre_anamnesa` with the columns of
 - [ ] **Step 1: Write the failing tests** (fake db that matches normalized SQL, as `CheckupPrepayService.test.js` `fakeDb()`):
   - gate: `PRE_ANAMNESA_LIVE` unset → `availability` `{available:false}`; `'true'` + pilot `'P1,P2'` → P3 not available, P1 available.
   - **Review Focus 1:** booking of another patient → `getForPatient` rejects with code `NOT_FOUND`; cancelled booking → `active:false`, `save` rejects `INACTIVE`; booking dated yesterday → `active:false`.
-  - **Review Focus 5:** clinic record exists → `getForPatient` `locked:true`; `save` and `submit` reject `LOCKED`.
+  - **Review Focus 6:** clinic record exists → `getForPatient` `locked:true`; `save` and `submit` reject `LOCKED`.
   - `save` then `submit` keeps the first `submitted_at` on a second submit.
-  - `submit` with nothing → `EMPTY`.
+  - `submit` with no complaint → `INCOMPLETE` with `missing` containing `'complaints'`; with one shown question unanswered → `INCOMPLETE` naming its key.
+  - `pendingFor`: portal booking tomorrow, nothing sent → its id; submitted → null; clinic record exists → null; walk-in booking only → null; gate off → null and no booking query runs; two bookings → the earlier date.
+  - `loadKnown`: patient with an anamnesa row → `is_returning:true`; old anamnesa `hpht` is not in `values`.
   - `proposalForRecord` returns null for a draft row; returns groups for a submitted row; works when the `sunday_appointments` row no longer exists (archived) by reading category from the pre-anamnesa row.
   - `loadKnown`: anamnesa `{ lama_siklus: '28 hari', alergi_obat: '-', usia_menarche: '' }` → `values.siklus_hari === 28`, `values.alergi_obat === '-'`, no `usia_menarche`; gyn row `{ siklus_mens: '30', metode_kb: 'iud' }` → `siklus_hari 30`, `kb 'iud'`.
   - `reminderTargets` SQL contains `booking_source = 'portal'`.
@@ -185,14 +201,15 @@ Migration: `CREATE TABLE IF NOT EXISTS patient_pre_anamnesa` with the columns of
 - Consumes: `createPreAnamnesaService`, `PreAnamnesaError`.
 - Produces: `createPatientPreAnamnesaRouter({ service, verifyPatientToken, logger } = {})` mounted at `/api/patient/pre-anamnesa`:
   - `GET /:appointmentId` → `{ success:true, data }`
-  - `PUT /:appointmentId` body `{ complaints, answers, confirmed_known, story }` → `{ success:true, data }`
-  - `POST /:appointmentId/submit` → `{ success:true, data }`
+  - `PUT /:appointmentId` body `{ complaints, answers, story }` → `{ success:true, data }`
+  - `POST /:appointmentId/submit` → `{ success:true, data }`; `INCOMPLETE` → 400 `{ success:false, code, message, missing }`
+  - `GET /pending` → `{ success:true, pending: { appointment_id } | null }` (registered BEFORE `/:appointmentId`; a service error → 200 `{ success:true, pending:null }`, logged)
   - `PreAnamnesaError` → its `status` with `{ success:false, code, message }`; non-numeric `appointmentId` → 404; other errors → 500 "Terjadi kesalahan. Silakan coba lagi."
-  - Rules: `createRule('GET,PUT', /^\/api\/patient\/pre-anamnesa\/\d+$/)`-equivalent entries and `createRule('POST', /^\/api\/patient\/pre-anamnesa\/\d+\/submit$/)` (follow the file's `createRule` usage for multiple methods).
+  - Rules: `createRule('GET,PUT', /^\/api\/patient\/pre-anamnesa\/\d+$/)`-equivalent entries and `createRule('POST', /^\/api\/patient\/pre-anamnesa\/\d+\/submit$/)` (follow the file's `createRule` usage for multiple methods), plus `createRule('GET', /^\/api\/patient\/pre-anamnesa\/pending$/)`.
 
 Follow `routes/patient-pregnancy-tracker.js` (factory, `noStore`, lazy default service).
 
-- [ ] **Step 1: Write the failing tests** (pattern of `PatientPregnancyTrackerRoutes.test.js`): GET passes `req.patient.id` and the numeric id to the service and sends the no-store headers; `LOCKED` → 409 with `code:'LOCKED'`; `NOT_FOUND` → 404; `/abc` → 404. In `patientRouteAccess.test.js` add the every-route loop for `routes/patient-pre-anamnesa.js` (replace `:appointmentId` with `12`) and a deny case `DELETE /api/patient/pre-anamnesa/12`.
+- [ ] **Step 1: Write the failing tests** (pattern of `PatientPregnancyTrackerRoutes.test.js`): GET passes `req.patient.id` and the numeric id to the service and sends the no-store headers; `LOCKED` → 409 with `code:'LOCKED'`; `NOT_FOUND` → 404; `/abc` → 404; `/pending` reaches `pendingFor(req.patient.id)` (not the `:appointmentId` handler) and answers `pending:null` when the service throws. In `patientRouteAccess.test.js` add the every-route loop for `routes/patient-pre-anamnesa.js` (replace `:appointmentId` with `12`) and a deny case `DELETE /api/patient/pre-anamnesa/12`.
 - [ ] **Step 2: Run both test files, expect FAIL.**
 - [ ] **Step 3: Implement router, mount, rules.**
 - [ ] **Step 4: Run, expect PASS.**
@@ -237,6 +254,7 @@ Follow `routes/patient-pregnancy-tracker.js` (factory, `noStore`, lazy default s
   - `planFill(fields, readValue) -> { fill:[field], conflicts:[{field, current}] , same:[field] }` — pure: empty current → fill; equal → same; different → conflict. An unchecked checkbox counts as empty.
   - `applyGroup(code)`, `applyAll()`, `replaceField(ermKey)`; after setting a value dispatch `input` and `change` events (the obstetri HPHT calculator listens), add class `sc-filled-by-patient` for 3 s.
   - History lines: button "Tambahkan ke riwayat" calls `pregnancyCard.addExternal({ values })`; hidden when the card is read-only (`category === 'gyn'`) or `canEdit()` is false.
+  - Group `data_lama` renders with its own "Pakai", each line showing `origin`; `applyAll()` skips it.
   - First successful apply calls `POST /api/sunday-clinic/pre-anamnesa/:id/reviewed` once (use the component's existing API helper/token pattern; do not hardcode token keys).
   - All patient text goes through an `escapeHtml`.
 - `pregnancy-history-card.js`: `addExternal(prefill = {})` passes `values: prefill.values` into `openEndForm` (which already accepts `opts.values`); no other behaviour change.
@@ -248,6 +266,7 @@ Panel layout: spec 8.2 sketch. Danger answers first, colour `#8a5300`. Story col
 
 - [ ] **Step 1: Write the failing tests** (vm style of `PregnancyHistoryCardUi.test.js`):
   - `planFill`: empty → fill; equal → same; different → conflict.
+  - `applyAll()` on a proposal with groups `haid` and `data_lama` fills the `haid` inputs and leaves the `data_lama` inputs empty.
   - `mount` with `preAnamnesaData: null` and no complaint leaves the placeholder empty.
   - `mount` with only `chiefComplaint` renders "Keluhan saat booking" and no "Pakai".
   - **Review Focus 4:** story `<img src=x onerror=alert(1)>` → rendered HTML contains `&lt;img` and no `<img`.
@@ -268,21 +287,23 @@ Panel layout: spec 8.2 sketch. Danger answers first, colour `#8a5300`. Story col
 
 **Interfaces:**
 - Consumes: Task 4 API; `window.PatientSession.getToken()/clearAuth()`; `window.PatientToolShell.init({ activeNav: 'jadwal', unlockOnReady: true })` (check the real nav key for Jadwal in `patient-tool-shell.js`).
-- Produces: page at `/siapkan-kunjungan.html?booking=<id>`; pure helpers exposed for tests on `window.SiapkanKunjungan = { stepsFor(data), nextStep(steps, index, answers), summaryLines(data) }`.
+- Produces: page at `/siapkan-kunjungan.html?booking=<id>`; pure helpers exposed for tests on `window.SiapkanKunjungan = { stepsFor(data), nextStep(steps, index, answers), summaryLines(data), canSend(data) }` (`canSend` = `data.missing.length === 0`).
 
 Skeleton: copy `public/saldo-saya.html` (head, body classes, topbar, hero "Siapkan kunjungan.", `#loading-state`, `#content-wrapper`, bottom sheet/nav, toast). Use the current patient version string in every `?v=`.
 
 Behaviour (spec 5.2, 5.3, 5.4):
-- Steps in order: complaint chips + "Ceritakan dengan kata-kata sendiri" → follow-up questions → baseline questions → one "Masih sama?" screen (`known_items`, each with "Ubah") → story → summary + "Kirim".
+- Steps in order: complaint chips (the chip `cerita` is shown as the button "Ceritakan dengan kata-kata sendiri") → follow-up questions → baseline questions (only those the server sends) → story → summary + "Kirim".
 - After the complaint step, PUT then re-read `questions` from the response (the server decides the list).
-- One question per screen; chips/yes-no/number stepper/date/month-year inputs; "Lewati" on every question except the first; "Kembali"; thin progress bar from `progress`.
+- One question per screen; chips/yes-no/number stepper/date/month-year inputs; no "Lewati": "Lanjut" is disabled until the question is answered; `unknown_label` / `empty_label` render as a chip that answers the question ("Lupa", "Tidak tahu", "Tidak ada"); "Kembali"; thin progress bar from `progress`.
+- "Kirim" is disabled while `missing` is not empty; a 400 `INCOMPLETE` jumps to the first missing question.
+- Below the summary and on the complaint step: link "Tidak jadi datang? Batalkan booking" → the existing patient cancel flow (read how Beranda's booking panel cancels in `patient-menu-shell.js` and call the same endpoint with the same confirmation text); after cancelling go to `/patient-menu.html`.
 - Each answer → debounced PUT (600 ms); a failed PUT shows a toast "Belum tersimpan. Periksa koneksi Anda." and retries on the next change.
 - When an answer adds a key to `danger_flags`, show the `danger_advisory` screen with one button "Saya mengerti", then continue.
 - Story: auto-growing textarea, no counter, `maxlength="10000"`.
 - States: `available:false` → "Fitur ini belum tersedia."; `active:false` → "Booking tidak aktif."; `locked` or 409 `LOCKED` → read-only summary with "Jawaban Anda sudah dibaca klinik."; submitted and not locked → summary with "Ubah jawaban"; after "Kirim" → "Terima kasih. Jawaban Anda sudah diterima klinik." + link to `/patient-menu.html`.
 - 401 → `/patient-login.html?next=` + current URL. All dynamic text via `textContent` or an escape helper.
 
-- [ ] **Step 1: Write the failing tests:** HTML has the locked viewport string, no `dibya` logo path, no `vh` in the CSS file; JS (loaded with `new Function`, `export`-free IIFE) — `stepsFor` returns `['complaint', …questions, 'known', 'story', 'summary']` and omits `'known'` when `known_items` is empty; `summaryLines` escapes `<b>`; source contains `Booking tidak aktif.` and `Jawaban Anda sudah dibaca klinik.`.
+- [ ] **Step 1: Write the failing tests:** HTML has the locked viewport string, no `dibya` logo path, no `vh` in the CSS file; JS (loaded with `new Function`, `export`-free IIFE) — `stepsFor` returns `['complaint', …questions, 'story', 'summary']`; `canSend` is false when `missing` has an entry; source contains no `Lewati` and no `Masih sama`; source contains `Batalkan booking`; `summaryLines` escapes `<b>`; source contains `Booking tidak aktif.` and `Jawaban Anda sudah dibaca klinik.`.
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement page, script, styles.**
 - [ ] **Step 4: Run, expect PASS; run `WebHardeningPlan.test.js` and `PatientPortalNoDibyaLogo.test.js`, expect PASS.**
@@ -293,18 +314,20 @@ Behaviour (spec 5.2, 5.3, 5.4):
 ### Task 8: Entry points and reminder
 
 **Files:**
-- Create: `public/scripts/patient-shell/home-pre-anamnesa.js`
+- Create: `public/scripts/patient-shell/home-pre-anamnesa.js`, `public/scripts/patient-shell/pre-anamnesa-lock.js`
+- Modify: `public/scripts/patient-tool-shell.js` (dynamic import of the lock module, same way it imports `doc-unread.js`)
 - Modify: `public/booking-klinik.html` (success handling, lines 1733-1757), `public/patient-menu.html` (one empty `<div id="home-pre-anamnesa"></div>` inside `#quick-status` after `#booking-status-desc`; a static import tag for the module with the page's `?v=`), `staff/backend/services/appointmentScheduler.js` (`initSchedulers`, line 626)
 - Test: `staff/backend/tests/unit/PreAnamnesaEntryPoints.test.js`
 
 **Interfaces:**
 - Consumes: Task 4 GET; `pickHomeBooking` result (the booking id shown on Beranda); `/book` response `appointmentId`; `createPatientNotification` from `routes/patient-notifications`; `reminderTargets`, `markReminded`.
 - Produces:
-  - `home-pre-anamnesa.js` exports `preAnamnesaLine(data) -> { text, href } | null` (pure) and `mountHomePreAnamnesa(bookingId)`; text: not started → "Siapkan kunjungan"; draft → `Lanjutkan (${done} dari ${total})`; submitted and not locked → "Sudah diisi · Ubah"; `available:false`, `active:false` or locked → `null` (nothing rendered). It listens for the booking panel itself: read how `checkActiveBooking()` exposes the chosen booking and hook without adding code to `patient-menu-shell.js` (e.g. the module calls the same bookings endpoint and `pickHomeBooking`); if that is impossible within the byte budget, stop and report.
-  - Booking success: after a successful `/book`, fetch `GET /api/patient/pre-anamnesa/<appointmentId>`; when `available`, show a card (after the prepay card when both exist) with the copy of spec 5.1 and buttons "Mulai" (→ page) and "Nanti saja" (→ `/patient-menu.html`); when a card is shown the 3 s auto-redirect is skipped (as with the prepay card). Fetch failure → current behaviour unchanged.
-  - Scheduler: `cron.schedule('5 18 * * *', sendPreAnamnesaReminders, { timezone: 'Asia/Jakarta' })`; exported `sendPreAnamnesaReminders({ service, notify })`: for each target `notify({ patient_id, type:'system', title:'Siapkan kunjungan Anda besok', message:'', push_body:'Siapkan kunjungan Anda besok', link:'/siapkan-kunjungan.html?booking=<id>', icon:'fa fa-clipboard-list', popup_on_open:false, send_push:true })` then `markReminded`; one failing patient does not stop the loop.
+  - `home-pre-anamnesa.js` exports `preAnamnesaLine(data) -> { text, href } | null` (pure) and `mountHomePreAnamnesa(bookingId)`; text: not started → "Siapkan kunjungan"; draft → `Lanjutkan (${done} dari ${total})`; submitted and not locked → "Anamnesa sudah diisi · Ubah"; `available:false`, `active:false` or locked → `null` (nothing rendered). It listens for the booking panel itself: read how `checkActiveBooking()` exposes the chosen booking and hook without adding code to `patient-menu-shell.js` (e.g. the module calls the same bookings endpoint and `pickHomeBooking`); if that is impossible within the byte budget, stop and report.
+  - Booking success: after a successful `/book`, fetch `GET /api/patient/pre-anamnesa/<appointmentId>`; when `available`, show a card (after the prepay card when both exist) with the copy of spec 5.1 and one button "Mulai" (→ page), no "Nanti saja"; when the prepay card is shown too, this card comes after it and nothing redirects automatically; without a prepay card the 3 s redirect goes to the form page instead of `/patient-menu.html`. Fetch failure or `available:false` → current behaviour unchanged.
+  - `pre-anamnesa-lock.js` exports `shouldLock(pathname, pending) -> string | null` (pure; returns `/siapkan-kunjungan.html?booking=<id>` or null; null for the never-locked pages of spec 5.5 and when `pending` is null) and `runPreAnamnesaLock()` which fetches `GET /api/patient/pre-anamnesa/pending` with the patient token and a 4 s `AbortController` timeout, then `location.replace(...)`; any error, non-200 or missing token → does nothing. Loaded on Beranda by a static import tag in `patient-menu.html` and on tool-shell pages by `patient-tool-shell.js`; same `?v=` specifier in both. It must run after the existing identity-form gate has had its chance (if `location.pathname` is `/patient-intake.html` it never runs).
+  - Scheduler: `cron.schedule('5 18 * * *', sendPreAnamnesaReminders, { timezone: 'Asia/Jakarta' })`; exported `sendPreAnamnesaReminders({ service, notify })`: for each target `notify({ patient_id, type:'system', title:'Lengkapi anamnesa sebelum kunjungan besok', message:'', push_body:'Lengkapi anamnesa sebelum kunjungan besok', link:'/siapkan-kunjungan.html?booking=<id>', icon:'fa fa-clipboard-list', popup_on_open:false, send_push:true })` then `markReminded`; one failing patient does not stop the loop.
 
-- [ ] **Step 1: Write the failing tests:** `preAnamnesaLine` for the four states; `sendPreAnamnesaReminders` with two targets where the first `notify` rejects still notifies the second and marks only the second; notification has `type:'system'` and the link; `booking-klinik.html` source contains `siapkan-kunjungan.html?booking=`; `patient-menu-shell.js` byte size is unchanged from base (`git show HEAD:… | wc -c`).
+- [ ] **Step 1: Write the failing tests:** `shouldLock('/patient-menu.html', {appointment_id:7})` → `'/siapkan-kunjungan.html?booking=7'`; null for `/siapkan-kunjungan.html`, `/bayar-estimasi.html`, `/riwayat-kunjungan.html`, `/saldo-saya.html`, `/patient-intake.html`, `/patient-login.html` and for `pending:null`; `runPreAnamnesaLock` with a `fetch` that rejects, that returns 500, and with no token never calls `location.replace` (**Review Focus 5**); `booking-klinik.html` source has no `Nanti saja`; `preAnamnesaLine` for the four states; `sendPreAnamnesaReminders` with two targets where the first `notify` rejects still notifies the second and marks only the second; notification has `type:'system'` and the link; `booking-klinik.html` source contains `siapkan-kunjungan.html?booking=`; `patient-menu-shell.js` byte size is unchanged from base (`git show HEAD:… | wc -c`).
 - [ ] **Step 2: Run, expect FAIL.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run, expect PASS; run the Wave4/Wave5 modularization budget suites, expect PASS.**
