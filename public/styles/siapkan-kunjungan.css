@@ -1,0 +1,410 @@
+/* Portal "Siapkan kunjungan" (public/siapkan-kunjungan.html). Pixel units only: Android WebView
+   miscalculates viewport-height units. */
+
+#sk-app {
+    display: grid;
+    gap: 14px;
+    margin-top: 14px;
+}
+
+#sk-app .sk-card {
+    position: relative;
+    display: grid;
+    gap: 14px;
+    padding: 20px 18px 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-solid);
+    box-shadow: var(--shadow-soft);
+    overflow: hidden;
+}
+
+#sk-app .sk-center { text-align: center; justify-items: center; }
+
+#sk-app .sk-progress {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: var(--surface-muted);
+}
+
+#sk-app .sk-progress-fill {
+    display: block;
+    width: 0;
+    height: 4px;
+    background: var(--green);
+    transition: width 0.3s ease;
+}
+
+#sk-app .sk-step { display: grid; gap: 12px; }
+
+#sk-app .sk-question {
+    margin: 4px 0 0;
+    font-family: var(--display);
+    font-size: 20px;
+    line-height: 1.3;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+#sk-app .sk-hint,
+.sk-modal .sk-hint {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--muted);
+}
+
+#sk-app .sk-warn,
+.sk-modal .sk-warn { color: #b91c1c; }
+
+#sk-app .sk-warn:empty,
+.sk-modal .sk-warn:empty { display: none; }
+
+#sk-app .sk-note {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--ink-soft);
+    overflow-wrap: anywhere;
+}
+
+#sk-app .sk-note-label { color: var(--muted); }
+
+/* ---------------------------------------------------------------- Chips */
+
+#sk-app .sk-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+#sk-app .sk-chip {
+    min-height: 48px;
+    padding: 12px 18px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--surface-solid);
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+#sk-app .sk-chip.is-selected {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: #ffffff;
+}
+
+#sk-app .sk-chips-small .sk-chip {
+    min-height: 42px;
+    padding: 9px 14px;
+    font-size: 14px;
+}
+
+#sk-app .sk-chip-add { border-style: dashed; }
+
+#sk-app .sk-story-btn {
+    min-height: 52px;
+    padding: 14px 18px;
+    border: 1.5px dashed var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#sk-app .sk-story-btn.is-selected {
+    border-style: solid;
+    border-color: var(--ink);
+    background: var(--ink);
+    color: #ffffff;
+}
+
+/* ---------------------------------------------------------------- Inputs */
+
+#sk-app .sk-stepper {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+#sk-app .sk-step-btn {
+    width: 52px;
+    height: 52px;
+    flex: 0 0 52px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: 50%;
+    background: var(--surface-solid);
+    color: var(--ink);
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+}
+
+#sk-app .sk-number,
+#sk-app .sk-date,
+#sk-app .sk-textarea,
+.sk-modal .sk-textarea {
+    width: 100%;
+    min-height: 52px;
+    padding: 12px 14px;
+    border: 1.5px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-solid);
+    color: var(--ink);
+    font: inherit;
+    font-size: 16px;
+    box-sizing: border-box;
+}
+
+#sk-app .sk-number {
+    width: 110px;
+    text-align: center;
+    font-size: 20px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+#sk-app .sk-number-wide { width: 160px; text-align: left; font-size: 16px; }
+
+#sk-app .sk-textarea,
+.sk-modal .sk-textarea {
+    resize: none;
+    line-height: 1.5;
+    overflow: hidden;
+}
+
+#sk-app .sk-story { min-height: 120px; }
+
+#sk-app .sk-field { display: grid; gap: 6px; }
+
+#sk-app .sk-field-label,
+.sk-modal .sk-field-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+}
+
+#sk-app .sk-preg {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted);
+}
+
+#sk-app .sk-preg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+}
+
+/* ---------------------------------------------------------------- Buttons */
+
+#sk-app .sk-actions,
+.sk-modal .sk-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: space-between;
+    margin-top: 4px;
+}
+
+#sk-app .sk-btn,
+.sk-modal .sk-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 50px;
+    padding: 12px 20px;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    flex: 1 1 0;
+}
+
+#sk-app .sk-btn-primary,
+.sk-modal .sk-btn-primary {
+    background: var(--ink);
+    color: #ffffff;
+}
+
+#sk-app .sk-btn-ghost,
+.sk-modal .sk-btn-ghost {
+    border-color: var(--line-strong);
+    background: var(--surface-solid);
+    color: var(--ink);
+}
+
+.sk-modal .sk-btn-danger {
+    background: #b91c1c;
+    color: #ffffff;
+}
+
+#sk-app .sk-btn:disabled,
+.sk-modal .sk-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+#sk-app .sk-btn-block { width: 100%; flex: 1 1 100%; }
+
+#sk-app .sk-link-btn,
+#sk-app .sk-cancel-link {
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: var(--ink-soft);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+#sk-app .sk-cancel-link {
+    justify-self: center;
+    color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- Advisory */
+
+#sk-app .sk-advisory {
+    display: grid;
+    gap: 12px;
+    justify-items: center;
+    padding: 20px 6px 6px;
+    text-align: center;
+}
+
+#sk-app .sk-advisory-icon {
+    font-size: 34px;
+    color: #b91c1c;
+}
+
+#sk-app .sk-advisory-text {
+    margin: 0;
+    font-size: 17px;
+    line-height: 1.5;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+/* ---------------------------------------------------------------- Summary */
+
+#sk-app .sk-summary { display: grid; }
+
+#sk-app .sk-sum-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+}
+
+#sk-app .sk-sum-row:first-child { border-top: 0; }
+
+#sk-app .sk-sum-text { display: grid; gap: 3px; min-width: 0; }
+
+#sk-app .sk-sum-label {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+#sk-app .sk-sum-value {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#sk-app .sk-sum-value.is-missing { color: #8a5300; }
+
+#sk-app .sk-sum-edit {
+    flex: 0 0 auto;
+    padding: 6px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--surface-solid);
+    color: var(--ink);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+#sk-app .sk-missing {
+    display: grid;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(183, 121, 46, 0.12);
+    color: #8a5300;
+    font-size: 13px;
+}
+
+#sk-app .sk-missing p { margin: 0; color: #8a5300; }
+
+/* ---------------------------------------------------------------- Cancel modal */
+
+.sk-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 2000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(17, 17, 17, 0.45);
+}
+
+.sk-modal {
+    display: grid;
+    gap: 10px;
+    width: 100%;
+    max-width: 420px;
+    padding: 20px 18px;
+    border-radius: var(--radius);
+    background: var(--surface-solid, #ffffff);
+    box-shadow: var(--shadow);
+    box-sizing: border-box;
+}
+
+.sk-modal .sk-question {
+    margin: 0;
+    font-family: var(--display);
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.sk-modal-kicker {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
