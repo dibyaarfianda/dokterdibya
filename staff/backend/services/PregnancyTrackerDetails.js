@@ -12,7 +12,7 @@ const { getSessionSettings, getSessionLabelFromSettings } = require('./booking-s
 
 const WEIGHT_MESSAGE = 'Berat sebelum hamil harus 30–200 kg.';
 const NO_PREGNANCY_MESSAGE = 'Data kehamilan belum tersedia.';
-const USG_VALUE_KEYS = ['heart_rate', 'count', 'crl', 'efw_g', 'efw_text', 'presentation', 'afi'];
+const USG_VALUE_KEYS = ['heart_rate', 'crl', 'efw_g', 'efw_text', 'presentation', 'afi'];
 
 class PregnancyTrackerDetailsError extends Error {
     constructor(status, code, message) {
@@ -148,7 +148,9 @@ function createPregnancyTrackerDetails({ db, now = () => new Date(), sessionSett
 
             visits.forEach((v) => {
                 const visitGa = hpht ? rules.daysBetween(hpht, v.visit_date) : null;
-                const usg = rules.pickUsg(latest.get(`${v.mr_id}|usg`), v.visit_date);
+                const usgData = latest.get(`${v.mr_id}|usg`);
+                const usg = rules.pickUsg(usgData, v.visit_date);
+                if (rules.screeningFilled(usgData)) result.usg_done.screening = true;
                 const exam = latest.get(`${v.mr_id}|physical_exam`) || {};
 
                 result.visits.push({ mr_id: v.mr_id, date: v.visit_date, ga_label: rules.gaLabel(visitGa), efw_g: usg ? usg.efw_g : null });

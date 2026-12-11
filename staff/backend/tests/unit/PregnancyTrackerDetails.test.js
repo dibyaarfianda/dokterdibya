@@ -109,6 +109,22 @@ describe('getDetails', () => {
         expect(r.usg_done).toEqual({ first: true, screening: true, third: true });
     });
 
+    test('a USG with only a count is not latest and not done', async () => {
+        const countOnly = { mr_id: 'V2', record_type: 'usg', version: 1, record_data: JSON.stringify({ current_trimester: 'second', trimester_2: { fetus_count: 'single' } }) };
+        const older = { mr_id: 'V1', record_type: 'usg', version: 1, record_data: JSON.stringify({ current_trimester: 'second', trimester_2: { efw: '800' } }) };
+        const r = await svc(makeDb({ visits: [visit({ mr_id: 'V1', visit_date: '2026-09-01' }), visit({ mr_id: 'V2', visit_date: '2026-11-01' })], records: [countOnly, older] })).getDetails('P1');
+        expect(r.latest_usg.efw_g).toBe(800);
+        expect(r.latest_usg.count).toBeNull();
+    });
+
+    test('usg_done.screening from a real screening object', async () => {
+        const rec = (obj) => ({ mr_id: 'V1', record_type: 'usg', version: 1, record_data: JSON.stringify({ current_trimester: 'screening', screening: obj }) });
+        const yes = await svc(makeDb({ visits: [visit({ mr_id: 'V1' })], records: [rec({ date: '2026-12-01', gender: '', checks: ['jantung'] })] })).getDetails('P1');
+        expect(yes.usg_done.screening).toBe(true);
+        const no = await svc(makeDb({ visits: [visit({ mr_id: 'V1' })], records: [rec({ date: '', gender: '', checks: [], fetus_count: 'single' })] })).getDetails('P1');
+        expect(no.usg_done.screening).toBe(false);
+    });
+
     test('ignores medical records of another patient with the same mr_id', async () => {
         const other = usgRec('V1', 'third', 'trimester_3');
         other.patient_id = 'P2';

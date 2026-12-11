@@ -12,6 +12,10 @@ const TRIMESTER_OBJECT = { first: 'trimester_1', second: 'trimester_2', screenin
 const PRESENTATION_LABEL = { cephalic: 'Kepala di bawah', breech: 'Bokong', shoulder: 'Lintang' };
 
 function ymdToUtcDay(ymd) {
+    if (ymd instanceof Date) {
+        if (Number.isNaN(ymd.getTime())) return null;
+        return Date.UTC(ymd.getFullYear(), ymd.getMonth(), ymd.getDate()) / DAY_MS;
+    }
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(ymd || ''));
     if (!m) return null;
     return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / DAY_MS;
@@ -36,9 +40,10 @@ function trimesterOf(weeks) {
 
 function hphtOf(pregnancy) {
     if (!pregnancy) return null;
-    if (pregnancy.hpht) return String(pregnancy.hpht).slice(0, 10);
     const hpl = ymdToUtcDay(pregnancy.hpl);
-    return hpl === null ? null : utcDayToYmd(hpl - 280);
+    if (hpl !== null) return utcDayToYmd(hpl - 280);
+    const hpht = ymdToUtcDay(pregnancy.hpht);
+    return hpht === null ? null : utcDayToYmd(hpht);
 }
 
 function daysBetween(fromYmd, toYmd) {
@@ -88,6 +93,28 @@ function presentationText(value) {
     return PRESENTATION_LABEL[s.toLowerCase()] || s;
 }
 
+const COUNT_LABEL = { single: 'Tunggal', multiple: 'Kembar', not_visible: null };
+
+function countText(value) {
+    const s = text(value);
+    if (!s) return null;
+    return Object.prototype.hasOwnProperty.call(COUNT_LABEL, s) ? COUNT_LABEL[s] : s;
+}
+
+function screeningFilled(recordData) {
+    if (!recordData || typeof recordData !== 'object' || recordData.current_trimester !== 'screening') return false;
+    const sc = recordData.screening;
+    if (!sc || typeof sc !== 'object') return false;
+    return Object.keys(sc).some((k) => {
+        if (k === 'fetus_count' || k === 'embryo_count') return false;
+        const v = sc[k];
+        if (typeof v === 'string') return v.trim() !== '';
+        if (v === true) return true;
+        if (Array.isArray(v)) return v.length > 0;
+        return false;
+    });
+}
+
 function pickUsg(recordData, visitDateYmd) {
     if (!recordData || typeof recordData !== 'object') return null;
     const key = recordData.current_trimester;
@@ -98,14 +125,14 @@ function pickUsg(recordData, visitDateYmd) {
             date: text(t.date) || visitDateYmd || null,
             trimester_key: key,
             heart_rate: text(t.heart_rate),
-            count: text(t.embryo_count) || text(t.fetus_count),
+            count: countText(t.embryo_count) || countText(t.fetus_count),
             crl: text(t.crl) || text(t.crl_cm),
             efw_g: parseEfwGrams(t.efw),
             efw_text: text(t.efw),
             presentation: presentationText(t.presentation),
             afi: text(t.afi)
         };
-        const hasValue = ['heart_rate', 'count', 'crl', 'efw_g', 'efw_text', 'presentation', 'afi'].some((k) => out[k] !== null);
+        const hasValue = ['heart_rate', 'crl', 'efw_g', 'efw_text', 'presentation', 'afi'].some((k) => out[k] !== null);
         return hasValue ? out : null;
     }
     const flat = {
@@ -168,5 +195,5 @@ function pickNextBooking(sundayRows, hospitalRows, todayYmd) {
 
 module.exports = {
     trimesterOf, hphtOf, daysBetween, gaLabel,
-    parseEfwGrams, parseWeightKg, parseBp, pickUsg, pickNextBooking
+    parseEfwGrams, screeningFilled, parseWeightKg, parseBp, pickUsg, pickNextBooking
 };

@@ -12,10 +12,22 @@ describe('PregnancyTrackerDetailsRules', () => {
 
     test('hphtOf and daysBetween', () => {
         expect(R.hphtOf({ hpht: null, hpl: '2027-03-10' })).toBe('2026-06-03');
-        expect(R.hphtOf({ hpht: '2026-01-05', hpl: '2027-03-10' })).toBe('2026-01-05');
         expect(R.hphtOf({ hpht: null, hpl: null })).toBeNull();
         expect(R.daysBetween('2026-06-03', '2026-11-15')).toBe(165);
         expect(R.daysBetween('2026-03-01', '2026-02-28')).toBe(-1);
+    });
+
+    test('hphtOf dates from HPL first, then HPHT', () => {
+        expect(R.hphtOf({ hpht: '2026-01-05', hpl: '2027-03-10' })).toBe('2026-06-03');
+        expect(R.hphtOf({ hpht: null, hpl: '2027-03-10' })).toBe('2026-06-03');
+        expect(R.hphtOf({ hpht: '2026-01-05', hpl: null })).toBe('2026-01-05');
+        expect(R.hphtOf({ hpht: null, hpl: null })).toBeNull();
+    });
+
+    test('hphtOf and daysBetween accept Date objects via local components', () => {
+        expect(R.hphtOf({ hpht: new Date(2026, 0, 5), hpl: null })).toBe('2026-01-05');
+        expect(R.hphtOf({ hpht: null, hpl: new Date(2027, 2, 10) })).toBe('2026-06-03');
+        expect(R.daysBetween(new Date(2026, 5, 3), new Date(2026, 10, 15))).toBe(165);
     });
 
     test('gaLabel', () => {
@@ -49,6 +61,15 @@ describe('PregnancyTrackerDetailsRules', () => {
 
     describe('pickUsg', () => {
         const visit = '2026-12-05';
+        test('maps real count values', () => {
+            const only = (t, extra) => ({ current_trimester: 'first', trimester_1: { date: '', heart_rate: '', crl: '', embryo_count: '', ...t }, ...extra });
+            expect(R.pickUsg(only({ embryo_count: 'single' }), visit)).toBeNull();
+            expect(R.pickUsg(only({ embryo_count: 'multiple', heart_rate: '150' }), visit)).toMatchObject({ count: 'Kembar' });
+            expect(R.pickUsg(only({ embryo_count: 'single', heart_rate: '150' }), visit)).toMatchObject({ count: 'Tunggal' });
+            expect(R.pickUsg(only({ embryo_count: 'not_visible', crl: '1.2' }), visit)).toMatchObject({ count: null, crl: '1.2' });
+            const f = { current_trimester: 'second', trimester_2: { fetus_count: 'multiple', efw: '610' } };
+            expect(R.pickUsg(f, visit)).toMatchObject({ count: 'Kembar' });
+        });
         test('ignores filled inactive tabs', () => {
             const rd = {
                 current_trimester: 'second',

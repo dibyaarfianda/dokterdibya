@@ -95,6 +95,11 @@ function linkButton(linkAttrs, href, text) {
     return `<a class="pt-d-btn" href="${esc(href)}"${attrs(linkAttrs, href)}>${esc(text)}</a>`;
 }
 
+function withUnit(value, unit) {
+    return /^\s*\d+(?:[.,]\d+)?\s*$/.test(String(value === null || value === undefined ? '' : value))
+        ? show(`${String(value).trim()} ${unit}`) : show(value);
+}
+
 function usgCard(details) {
     const usg = details.latest_usg;
     if (!usg) return '';
@@ -102,9 +107,9 @@ function usgCard(details) {
     const early = key === 'first';
     let tiles;
     if (early) {
-        tiles = tile('Detak jantung', show(usg.heart_rate))
+        tiles = tile('Detak jantung', withUnit(usg.heart_rate, 'x/menit'))
             + tile('Jumlah janin', show(usg.count))
-            + tile('CRL', show(usg.crl));
+            + tile('CRL', withUnit(usg.crl, 'cm'));
     } else {
         const tbj = Number.isFinite(Number(usg.efw_g)) && usg.efw_g !== null && usg.efw_g !== ''
             ? `${esc(usg.efw_g)} g` : show(usg.efw_text);

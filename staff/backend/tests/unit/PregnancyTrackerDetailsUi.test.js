@@ -28,6 +28,16 @@ describe('renderDetailCards', () => {
         expect(html).toContain('Detak jantung');
         expect(html).toContain('Jumlah janin');
         expect(html).toContain('CRL');
+        expect(html).toContain('160 x/menit');
+        expect(html).toContain('1.2 cm');
+    });
+    test('units only on bare numbers', () => {
+        const { renderDetailCards } = load();
+        const html = renderDetailCards(base({ trimester: 1, ga_days: 56, latest_usg: { ...usg2, trimester_key: 'first', heart_rate: '150', count: null, crl: '12 mm', efw_g: null, efw_text: null, presentation: null, afi: null } }), { linkAttrs });
+        expect(html).toContain('12 mm');
+        expect(html).not.toContain('12 mm cm');
+        const html2 = renderDetailCards(base({ trimester: 1, ga_days: 56, latest_usg: { ...usg2, trimester_key: 'first', heart_rate: '150', count: null, crl: '1.2', efw_g: null, efw_text: null, presentation: null, afi: null } }), { linkAttrs });
+        expect(html2).toContain('1.2 cm');
     });
     test('T2 shows TBJ 610 g, presentation, AFI in cm', () => {
         const { renderDetailCards } = load();
