@@ -1,3 +1,5 @@
+import { paintSheetCounts } from './doc-unread.js?v=20261211dokumen1';
+
 const RUANG_BACA_BADGE_KEY = 'patient_ruang_baca_opened_v1';
 
 function escapeHtml(value) {
@@ -49,6 +51,7 @@ export function createPatientSheetController(options = {}) {
             + (item[3] ? '<em class="feature-new-badge">' + escapeHtml(item[3]) + '</em>' : '')
             + '</a>'
         )).join('');
+        paintSheetCounts(menu);
         overlay.classList.add('active');
         sheet.classList.add('active');
     }

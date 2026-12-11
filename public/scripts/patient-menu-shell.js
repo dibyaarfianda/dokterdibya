@@ -20,12 +20,13 @@ import {
     PATIENT_MENU_DATA
 } from './patient-shell/routes.js?v=20261018datetime4';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
+import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261211dokumen1';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211kategori';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211dokumen1';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';
@@ -1755,17 +1756,8 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211kateg
             }
         }
 
-        async function loadUnreadDocCounts() {
-            try {
-                const response = await fetch('/api/patient-documents/unread-counts?_t=' + Date.now(), { headers: { 'Authorization': 'Bearer ' + getToken(), 'Cache-Control': 'no-cache' } });
-                const data = await response.json();
-                const total = data.success && data.counts ? Number(data.counts.total || 0) : 0;
-                const badge = document.getElementById('doc-nav-badge');
-                if (total > 0) {
-                    badge.textContent = total > 99 ? '99+' : total;
-                    badge.style.display = 'grid';
-                } else badge.style.display = 'none';
-            } catch (error) {}
+        function loadUnreadDocCounts() {
+            return loadDocUnread(getToken());
         }
 
         async function checkActiveBooking() {

@@ -49,7 +49,7 @@
     };
 
     // Guided tour (spec section 7, patient steps 1-4): one tour per screen, shown once, replayable.
-    var TOUR_URL = '/scripts/guided-tour.js?v=20261211kategori';
+    var TOUR_URL = '/scripts/guided-tour.js?v=20261211dokumen1';
     var TOURS = {
         details: {
             id: 'bill-modal',

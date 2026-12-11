@@ -706,6 +706,7 @@
                 (item[3] ? '<em class="feature-new-badge">' + escapeHtml(item[3]) + '</em>' : '') +
                 '</a>';
         }).join('');
+        if (window.PatientDocUnread) window.PatientDocUnread.paintSheetCounts(menu);
 
         overlay.classList.add('active');
         sheet.classList.add('active');
@@ -785,6 +786,15 @@
         triggerIntro();
     }
 
+    // Red count on the Dokumen nav button + per-item counts in the Dokumen sheet (shared module).
+    function loadDocUnreadCounts() {
+        var token = getToken();
+        if (state.preview || !token || isMockToken(token)) return;
+        import('/scripts/patient-shell/doc-unread.js?v=20261211dokumen1').then(function (mod) {
+            return mod.loadDocUnread(token);
+        }).catch(function () {});
+    }
+
     function init(options) {
         options = options || {};
         state.preview = options.preview === true;
@@ -803,6 +813,7 @@
                 state.notifications = notifications;
                 updateNotificationBadge(notifications.filter(function (notification) { return !notification.read_at; }).length);
             }).catch(function () {});
+            loadDocUnreadCounts();
             if (options.unlockOnReady) showContent(options);
         });
 
