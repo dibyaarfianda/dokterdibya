@@ -474,6 +474,23 @@ function humanize(key) {
     return s[0].toUpperCase() + s.slice(1);
 }
 
+/** Staff-facing danger lines: { key, label, answer } where answer is the patient's own danger answer. */
+function dangerDetails(p, keys) {
+    return keys.map(key => {
+        const q = p.complaintQuestions.find(x => x.key === key);
+        const v = p.eff[key];
+        let answer = '';
+        if (q.danger_any) {
+            const s = sentenceValue(q, v);
+            answer = s ? s.text : optionLabel(q, Array.isArray(v) ? v[0] : v);
+        } else {
+            const values = Array.isArray(v) ? v : [v];
+            answer = (q.options || []).filter(o => o.danger && values.includes(o.value)).map(o => o.label).join(', ');
+        }
+        return { key, label: q.label, answer };
+    });
+}
+
 function buildProposal({ visitCategory, bookingCategory, complaints, answers, known, story }) {
     assertCategory(visitCategory);
     const booking = CATEGORIES.includes(bookingCategory) ? bookingCategory : visitCategory;
@@ -601,7 +618,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
         history,
         extra_text: extraText,
         story: (typeof story === 'string' ? story : '').slice(0, STORY_MAX),
-        danger: dangerFlags({ category: booking, complaints: p.complaints, answers: eff })
+        danger: dangerDetails(p, dangerFlags({ category: booking, complaints: p.complaints, answers: eff }))
     };
 }
 

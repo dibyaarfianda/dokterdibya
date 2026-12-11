@@ -285,6 +285,26 @@ describe('PreAnamnesaRules', () => {
         });
     });
 
+    describe('buildProposal danger shape', () => {
+        test('danger option: label is the question, answer is the patient danger option', () => {
+            const p = buildProposal({
+                visitCategory: 'obstetri', bookingCategory: 'obstetri', complaints: ['mual_muntah'],
+                answers: { bisa_makan_minum: 'tidak_bisa' }, known: {}, story: ''
+            });
+            expect(p.danger).toEqual([{ key: 'bisa_makan_minum', label: 'Apakah masih bisa makan dan minum?', answer: 'Tidak bisa sama sekali' }]);
+        });
+        test('danger_any question uses the sejak text', () => {
+            const p = buildProposal({
+                visitCategory: 'obstetri', bookingCategory: 'obstetri', complaints: ['gerakan_janin'],
+                answers: { sejak_gerak: 'hari_ini' }, known: {}, story: ''
+            });
+            expect(p.danger).toHaveLength(1);
+            expect(p.danger[0].key).toBe('sejak_gerak');
+            expect(p.danger[0].label).toBe('Sejak kapan gerakan janin terasa berkurang?');
+            expect(p.danger[0].answer).toMatch(/hari ini/i);
+        });
+    });
+
     describe('dangerFlags', () => {
         test('gerakan_janin flags on any answer', () => {
             expect(dangerFlags({ category: 'obstetri', complaints: ['gerakan_janin'], answers: { sejak_gerak: 'hari_ini' } }))
@@ -419,7 +439,7 @@ describe('PreAnamnesaRules', () => {
             expect(riwayat.value).toContain('Perdarahan sejak 1 sampai 3 hari, jumlah banyak, disertai nyeri perut');
             expect(riwayat.value).not.toContain('berupa');
             expect(field(p, 'keluhan', 'keluhan_utama').value).toBe('Perdarahan / flek sejak 1 sampai 3 hari');
-            expect(p.danger).toEqual(['jumlah']);
+            expect(p.danger.map(d => d.key)).toEqual(['jumlah']);
         });
 
         test('answers of an unanswered question never leave a dangling bracket', () => {

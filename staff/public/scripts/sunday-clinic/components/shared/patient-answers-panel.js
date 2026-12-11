@@ -107,9 +107,21 @@ function bookingComplaint(state) {
 }
 
 function dangerText(item) {
-    if (item && typeof item === 'object') return item.label || item.key || '';
-    const s = str(item).replace(/_/g, ' ');
-    return s ? s[0].toUpperCase() + s.slice(1) : '';
+    if (item && typeof item === 'object') return item.answer ? `${item.label || item.key || ''}: ${item.answer}` : (item.label || item.key || '');
+    return str(item);
+}
+
+const STYLE_ID = 'patient-answers-panel-style';
+const STYLE_CSS = '@keyframes sc-filled-by-patient-fade{from{background-color:#fff3cd;box-shadow:0 0 0 3px #ffe08a}to{background-color:transparent;box-shadow:0 0 0 0 transparent}}'
+    + '.sc-filled-by-patient{animation:sc-filled-by-patient-fade 3s ease-out}';
+
+function ensureStyle() {
+    if (!document.head || typeof document.createElement !== 'function') return;
+    if (document.getElementById(STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = STYLE_CSS;
+    document.head.appendChild(style);
 }
 
 const PatientAnswersPanel = {
@@ -161,12 +173,18 @@ const PatientAnswersPanel = {
         return Array.from(document.querySelectorAll(`input[name="${t.radio}"]`));
     },
 
+    _hasSaved(ermKey) {
+        const saved = this._state && this._state.recordData && this._state.recordData.anamnesa;
+        return !!saved && saved[ermKey] !== undefined && saved[ermKey] !== null && saved[ermKey] !== '';
+    },
+
     readValue(field) {
         const t = this._target(field.erm_key);
         if (!t) return '';
         if (typeof t === 'object') {
             const checked = this._radiosOf(field.erm_key).find(r => r.checked);
-            if (!checked || checked.value === RADIO_DEFAULTS[t.radio]) return '';
+            if (!checked) return '';
+            if (checked.value === RADIO_DEFAULTS[t.radio] && !this._hasSaved(field.erm_key)) return '';
             return checked.value;
         }
         const el = document.getElementById(t);
@@ -298,6 +316,7 @@ const PatientAnswersPanel = {
                 headers: authHeaders()
             });
             if (!response.ok) this._reviewedSent = false;
+            else p.reviewed_at = new Date().toISOString();
         } catch (error) {
             this._reviewedSent = false;
         }
@@ -403,6 +422,7 @@ const PatientAnswersPanel = {
         this._storyOpen = false;
         const container = document.getElementById(PANEL_ID);
         if (!container) return;
+        ensureStyle();
         this.render();
         if (!container._paWired && typeof container.addEventListener === 'function') {
             container._paWired = true;

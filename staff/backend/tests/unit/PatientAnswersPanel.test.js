@@ -23,10 +23,13 @@ function context() {
         return elements.get(id);
     };
     const timers = [];
+    const appended = [];
     const ctx = vm.createContext({
         window: { getAuthToken: () => 'fake', hasAccountPermission: () => true, STAFF_CACHE_VERSION: 't' },
         document: {
-            getElementById: node,
+            head: { appendChild: el => { appended.push(el); elements.set(el.id, el); } },
+            createElement: () => makeEl(),
+            getElementById: id => (id === 'patient-answers-panel-style' && !elements.has(id) ? null : node(id)),
             querySelectorAll: sel => {
                 const m = /name="([^"]+)"/.exec(sel);
                 return m && radios.has(m[1]) ? radios.get(m[1]) : [];
@@ -41,7 +44,7 @@ function context() {
     const source = fs.readFileSync(path.join(root, 'shared/patient-answers-panel.js'), 'utf8')
         .replace(/^import .*;\r?\n/gm, '').replace('export default PatientAnswersPanel;', 'globalThis.Panel = PatientAnswersPanel;');
     vm.runInContext(source, ctx);
-    return { ctx, node, radios, timers, Panel: ctx.Panel };
+    return { ctx, node, radios, timers, appended, Panel: ctx.Panel };
 }
 
 const proposal = (over) => Object.assign({
@@ -102,10 +105,11 @@ describe('mount', () => {
 
     test('data_lama has its own Pakai with origin, danger shown first in dark amber', () => {
         const { node, Panel } = context();
-        Panel.mount(obstetriState(proposal({ danger: ['perdarahan_banyak'] })), { category: 'obstetri' });
+        Panel.mount(obstetriState(proposal({ danger: [{ key: 'bisa_makan_minum', label: 'Apakah masih bisa makan dan minum?', answer: 'Tidak bisa sama sekali' }] })), { category: 'obstetri' });
         const html = node('patient-answers-panel').innerHTML;
         expect(html).toContain('anamnesa 2026-11-02');
         expect(html).toContain('data-pa-action="group" data-pa-code="data_lama"');
+        expect(html).toContain('Apakah masih bisa makan dan minum?: Tidak bisa sama sekali');
         expect(html).toContain('#8a5300');
         expect(html.indexOf('#8a5300')).toBeLessThan(html.indexOf('Haid'));
     });
@@ -165,6 +169,52 @@ describe('apply', () => {
         Panel.mount(obstetriState(proposal({ story: 'Sejak minggu lalu' })), { category: 'obstetri' });
         await Panel.appendStory();
         expect(node('anamnesa-keluhan-utama').value).toBe('Nyeri perut\nSejak minggu lalu');
+    });
+});
+
+describe('fix round 1', () => {
+    const ektopik = () => proposal({ groups: [{ code: 'riwayat', label: 'Riwayat', summary: 'x', fields: [
+        { erm_key: 'riwayat_ektopik', value: 'Pernah', display: 'Pernah', label: 'Ektopik', source: 'patient' }
+    ] }] });
+    const setup = saved => {
+        const c = context();
+        const tidak = makeEl({ type: 'radio', value: 'Tidak pernah', checked: true });
+        const pernah = makeEl({ type: 'radio', value: 'Pernah' });
+        c.radios.set('anamnesa-riwayat-ektopik', [tidak, pernah]);
+        const state = obstetriState(ektopik());
+        state.recordData = { anamnesa: saved ? { riwayat_ektopik: 'Tidak pernah' } : {} };
+        c.Panel.mount(state, { category: 'obstetri' });
+        return { c, pernah };
+    };
+    test('default ectopic answer is empty when nothing is saved', async () => {
+        const { c, pernah } = setup(false);
+        await c.Panel.applyGroup('riwayat');
+        expect(pernah.checked).toBe(true);
+    });
+    test('a saved ectopic answer is a conflict with Ganti', async () => {
+        const { c, pernah } = setup(true);
+        const r = await c.Panel.applyGroup('riwayat');
+        expect(pernah.checked).toBe(false);
+        expect(r.conflicts).toHaveLength(1);
+        await c.Panel.replaceField('riwayat_ektopik');
+        expect(pernah.checked).toBe(true);
+    });
+    test('mount injects the highlight style once', () => {
+        const { appended, Panel } = context();
+        Panel.mount(obstetriState(), { category: 'obstetri' });
+        Panel.mount(obstetriState(), { category: 'obstetri' });
+        expect(appended).toHaveLength(1);
+        expect(appended[0].id).toBe('patient-answers-panel-style');
+        expect(appended[0].textContent).toContain('.sc-filled-by-patient');
+    });
+    test('remount does not post reviewed twice after success', async () => {
+        const { ctx, Panel } = context();
+        const st = obstetriState();
+        Panel.mount(st, { category: 'obstetri' });
+        await Panel.applyAll();
+        Panel.mount(st, { category: 'obstetri' });
+        await Panel.applyAll();
+        expect(ctx.fetch.mock.calls.filter(c => String(c[0]).includes('/reviewed'))).toHaveLength(1);
     });
 });
 
