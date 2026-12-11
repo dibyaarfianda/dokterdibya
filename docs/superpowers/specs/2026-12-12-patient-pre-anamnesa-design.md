@@ -1,0 +1,440 @@
+# Patient Pre-Visit Anamnesa ("Siapkan Kunjungan") — Design
+
+Date: 2026-12-12. Status: draft, waiting for user approval.
+
+## 1. Intent
+
+A patient who has a Private Clinic booking answers the anamnesa herself in the
+portal before she arrives. The questions follow her complaint and the visit
+category, and the answers line up with the anamnesa form of the ERM (obstetri,
+gyn_repro, gyn_special). Staff check and accept the answers instead of typing
+them, so the visit can go straight to the physical and obstetric/gynecologic
+examination.
+
+The patient must not feel bored or forced.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+
+- Staff anamnesa time drops: accepting answers replaces typing.
+- Every answer maps to an existing ERM anamnesa field of the visit category.
+- The patient is asked only what the system does not know yet.
+- The patient can also tell her story in her own words, as long as she wants.
+- Filling is optional and can be stopped and continued at any time.
+
+**Non-goals**
+
+- No new field in the three ERM anamnesa forms. No change to resume medis.
+- No AI: no generated questions, no summarising of the story.
+- No change to the 4 booking steps.
+- The Android native app is not updated.
+- The patient identity form (`patient-intake.html`) is not changed.
+
+**Anti-goals** (a failure even if it works)
+
+- A patient answer becomes part of the medical record without a staff member
+  accepting it.
+- The staff form stops working, or works differently, for a visit without
+  patient answers (walk-in started without a booking, patient skipped).
+- A patient reports a danger sign days before the visit and sees nothing but
+  "Terima kasih".
+- Booking becomes longer or a booking is blocked because the form is not filled.
+
+## 3. Constraints found in the code
+
+- The three ERM forms and their keys (verified 2026-12-12):
+  - obstetri: `components/obstetri/anamnesa-obstetri.js`, collected in
+    `sunday-clinic/main.js` `saveAnamnesa`.
+  - gyn_repro / gyn_special: `components/gyn_*/anamnesa-gyn_*.js`
+    `collectFormData`. **The two forms have identical fields**; there is no
+    promil-specific field.
+- Same concept, different key or value per form: `lama_siklus` (text) vs
+  `siklus_mens` (number); `metode_kb_terakhir` (free text) vs `metode_kb`
+  (select); `kegagalan_kb` `Ya/Tidak` vs `ya/tidak`; `usia_menarche` text vs
+  number.
+- A new visit starts with an empty anamnesa. Data from older visits comes only
+  through "Salin Data dari Kunjungan Ini".
+- The booking complaint (`sunday_appointments.chief_complaint`) never reaches
+  the staff form today (the gyn forms read `state.recordData.appointment`,
+  which does not exist; the backend returns `chiefComplaint`). Existing bug.
+- Patient routes must be whitelisted in `security/patientRouteAccess.js`.
+- `patient-menu-shell.js` and `index-adminlte.html` have byte budgets; new
+  markup and helpers go in modules.
+- Anamnesa fields are snake_case. Dates are WIB calendar days; never
+  `toISOString()` for date-only values.
+- `patient_notifications.type` is an ENUM; use `'system'`.
+
+## 4. Approaches
+
+**When the patient fills it**
+
+| | After booking (chosen) | Inside booking |
+|---|---|---|
+| Flow | Offered on the booking success screen, optional | A required booking step |
+| Risk | Some patients do not fill it | Longer booking, some abandon; stale answers for bookings made far ahead |
+
+The user chose **after booking**, with a reminder the day before and the option
+to fill it in the waiting room.
+
+**How questions follow the complaint**
+
+- **A. Complaint picked from a list, fixed follow-up questions (chosen).**
+  Predictable, each question can be approved by the doctor. Complaints outside
+  the list get only general questions.
+- **B. Free text, AI writes the follow-up questions.** Most flexible; medical
+  questions cannot be approved one by one, costs per use, patient waits.
+  Rejected for the first version.
+- **C. By category only.** Simplest, but asks irrelevant questions.
+
+The user chose **A and added a free story path**: the patient may pick
+complaints, tell her story, or both.
+
+**How answers reach the ERM** (my call)
+
+- **Proposal panel, staff accept (chosen).** Answers are stored apart from
+  `medical_records`. The staff anamnesa page shows them in a panel; "Pakai"
+  copies them into the form inputs; the normal "Simpan" writes the record.
+- Writing a draft `medical_records` row for the patient: rejected, it puts
+  unverified patient text into the record and collides with the record's
+  version/If-Match save flow.
+
+## 5. Patient experience
+
+### 5.1 Entry points
+
+1. **Booking success screen** (`booking-klinik.html`): card "Siapkan kunjungan
+   Anda (±2 menit). Jawaban Anda membantu dokter, sehingga saat datang bisa
+   langsung diperiksa." Buttons "Mulai" and "Nanti saja". When the prepay card
+   is also shown, this card comes after it.
+2. **Beranda booking panel** (`patient-shell/home-booking.js`): line "Siapkan
+   kunjungan" / "Lanjutkan (3 dari 7)" / "Sudah diisi · Ubah".
+3. **Reminder** the day before at 18:00 WIB, only when not submitted: one
+   portal notification + push, type `'system'`, title "Siapkan kunjungan Anda
+   besok", link to the page. No second reminder. A booking made after that
+   time gets no reminder (the success screen already offered it).
+4. **Waiting room**: the same Beranda line; nothing else is built.
+
+Walk-in bookings made by staff appear in the portal too, so entry points 2
+and 4 work for them.
+
+### 5.2 Page
+
+New page `public/siapkan-kunjungan.html?booking=<id>` on the native shell
+(pattern `saldo-saya.html`), locked zoom viewport, SISIwanita assets only.
+
+- One question per screen, large tap targets, a thin progress bar, "Kembali".
+- Answers are chips, yes/no, number steppers, date picker, month-year picker.
+  Typing only for "Lainnya" and the story.
+- Every answer is saved at once (draft). Closing the page loses nothing.
+- Every question except the first has "Lewati".
+- Plain words: "Hari pertama haid terakhir", not HPHT.
+
+Order:
+
+1. **Complaint** (multi-select chips for the booking category, section 7) plus
+   a button "Ceritakan dengan kata-kata sendiri". The complaint typed at
+   booking is shown above: "Saat booking Anda menulis: …".
+2. **Follow-up questions** of each picked complaint (3 to 6 each; a question
+   shared by two complaints is asked once).
+3. **Baseline questions** of the category that the system does not know
+   (section 6).
+4. **"Masih sama?"** One screen listing what the system already knows
+   (allergies, cycle, KB, history), each line with "Ubah". One tap on "Masih
+   sama" confirms all.
+5. **Story**: "Ada yang ingin ditambahkan? Ceritakan di sini." Auto-growing
+   textarea, no visible counter, technical limit 10.000 characters.
+6. **Summary** of the answers, then "Kirim". After sending: "Terima kasih.
+   Jawaban Anda sudah diterima klinik." and a link back to Beranda.
+
+A patient who chose only the story path skips step 2 and still gets 3 to 6.
+
+### 5.3 Editing and locking
+
+- After "Kirim" the patient may reopen and change answers until staff press
+  "Periksa" for that booking (a `sunday_clinic_records` row exists for the
+  `appointment_id`). From then on the page is read-only: "Jawaban Anda sudah
+  dibaca klinik."
+- Booking cancelled, expired or no_show: the page shows "Booking tidak aktif."
+  The stored answers are kept, not reused for another booking.
+
+### 5.4 Danger signs
+
+Some answers are danger signs (section 7, marked ⚠). When the patient picks
+one, the next screen is an advisory before the questions continue:
+
+> "Keluhan ini sebaiknya tidak menunggu jadwal. Segera ke IGD rumah sakit
+> terdekat atau hubungi klinik."
+
+The exact text and the list of ⚠ answers need dr. Dibya's approval. The first
+version does not alert staff automatically (my call; see section 12).
+
+## 6. Baseline questions and ERM mapping
+
+"Known" means: a value exists in the newest saved anamnesa of the patient (any
+category, converted through the table below), the ongoing `pregnancies` row,
+or `patients.allergy` / the identity form. Known values go to the "Masih
+sama?" screen; unknown ones are asked.
+
+| Patient question | obstetri key | gyn_repro / gyn_special key | Conversion |
+|---|---|---|---|
+| Hari pertama haid terakhir (date, "Tidak ingat") | `hpht` (form derives `hpl`) | `hpht` | For obstetri with an ongoing `pregnancies` row: not asked, shown as known |
+| Usia pertama kali haid | `usia_menarche` ("12 tahun") | `usia_menarche` (12) | |
+| Haid biasanya tiap berapa hari | `lama_siklus` ("28 hari") | `siklus_mens` (28) | |
+| Haid teratur? | `siklus_teratur` (Ya/Tidak) | — (not asked) | |
+| Haid biasanya berapa hari | — | `durasi_mens` | |
+| Banyaknya darah haid | — | `jumlah_perdarahan` sedikit/normal/banyak | |
+| Nyeri saat haid | — | `dismenore` tidak_ada/ringan/berat | |
+| Pernah hamil? berapa kali, lahir, keguguran, anak hidup | `gravida` `para` `abortus` `anak_hidup` | same keys | Not asked when the patient has `pregnancies` rows; staff totals stay the source |
+| Tiap kehamilan sebelumnya: tahun, cukup bulan?, cara lahir, berat, jenis kelamin; keguguran: tahun, kuret? | `riwayat_persalinan[]` | — | Only for a patient with no `pregnancies` rows; see section 8.3 |
+| Pernah hamil di luar kandungan? | `riwayat_ektopik`, `ektopik_kehamilan_ke` | — | |
+| Cara persalinan terakhir | — | `cara_persalinan` belum_pernah/normal/sesar/vakum | |
+| KB terakhir | `metode_kb_terakhir` (label text) | `metode_kb` (code) | Chips = the 8 gyn options |
+| Pernah hamil saat memakai KB? KB apa? | `kegagalan_kb` Ya/Tidak, `jenis_kb_gagal` | `kegagalan_kb` ya/tidak | |
+| Alergi obat / makanan / lainnya | `alergi_obat` `alergi_makanan` `alergi_lingkungan` | same | |
+| Penyakit yang pernah/sedang diderita (chips + lainnya) | `detail_riwayat_penyakit` (text) | — | |
+| Penyakit dalam keluarga (chips: DM, hipertensi, kanker, jantung, lainnya) | `riwayat_keluarga` (text) | `riwayat_keluarga` | |
+| Pernah didiagnosis: kista, mioma, endometriosis, benjolan | — | `riwayat_kista` `riwayat_mioma` `riwayat_endometriosis` `riwayat_benjolan`, `penyakit_kandungan_lain` | |
+| Pernah berdarah setelah berhubungan? Sering keputihan? | — | `riwayat_perdarahan_hub` `riwayat_keputihan` | |
+| Pernah operasi/pengobatan kandungan? | — | `riwayat_pengobatan_gyn` | |
+| Pernah IVA / pap smear / kolposkopi? hasilnya | — | `skrining_iva` `skrining_papsmear` `skrining_kolposkopi` `hasil_skrining` | |
+
+Complaint answers and the story have no structured ERM field. They become
+sentences:
+
+| Source | obstetri | gyn_repro / gyn_special |
+|---|---|---|
+| Complaint labels + "sejak" | `keluhan_utama` | `keluhan_utama` |
+| Other follow-up answers | `riwayat_kehamilan_saat_ini` | appended to `keluhan_utama` |
+| Promil answers (section 7.2) | — | `catatan` |
+| Story | shown as is; staff may insert it into `keluhan_utama` | same |
+
+Example: "Perdarahan sejak 3 hari, jumlah banyak, disertai nyeri perut bawah."
+
+Never proposed by the patient: `record_datetime`, `usia_kehamilan`, `hpl`.
+
+## 7. Complaint lists (draft, needs dr. Dibya's approval)
+
+The lists, questions and wording below are a draft written by Claude, not
+medical content from a verified source. Nothing is shown to patients before
+the doctor approves it (section 10).
+
+### 7.1 obstetri — "Kehamilan"
+
+| Complaint | Follow-up questions |
+|---|---|
+| Kontrol rutin, tidak ada keluhan | none |
+| Mual / muntah | sejak kapan; berapa kali sehari; masih bisa makan-minum? (⚠ tidak bisa sama sekali) |
+| Perdarahan / flek | sejak kapan; flek atau darah segar; banyaknya (⚠ banyak); nyeri perut? |
+| Nyeri perut / kencang-kencang | sejak kapan; hilang timbul atau terus-menerus (⚠ terus-menerus/teratur makin sering); di mana |
+| Keluar cairan dari jalan lahir | sejak kapan; merembes atau banyak (⚠ banyak); warna |
+| Gerakan janin terasa berkurang | sejak kapan (⚠ any answer) |
+| Pusing / bengkak / pandangan kabur | yang mana; sejak kapan (⚠ pandangan kabur or nyeri kepala hebat) |
+| Keputihan / gatal | sejak kapan; warna; gatal/bau? |
+| Lainnya | free text |
+
+### 7.2 gyn_repro — "Program Hamil"
+
+| Complaint | Follow-up questions |
+|---|---|
+| Ingin hamil, belum pernah hamil | lama menikah; lama mencoba; pernah periksa/berobat promil? apa; pasangan pernah diperiksa? |
+| Ingin hamil lagi | lama mencoba; pernah periksa/berobat? apa |
+| Haid tidak teratur | sejak kapan; jarak antar haid |
+| Pernah keguguran, ingin periksa | berapa kali; terakhir kapan |
+| Konsultasi hasil pemeriksaan | hasil apa (chips: USG, lab, sperma, HSG, lainnya) |
+| Lainnya | free text |
+
+### 7.3 gyn_special — "Ginekologi Umum"
+
+| Complaint | Follow-up questions |
+|---|---|
+| Perdarahan di luar haid | sejak kapan; banyaknya (⚠ banyak disertai lemas/pusing); setelah berhubungan? |
+| Haid tidak teratur / tidak haid | sejak kapan; jarak antar haid; mungkin hamil? |
+| Nyeri haid / nyeri perut bawah | sejak kapan; saat haid saja?; seberapa mengganggu (⚠ hebat mendadak) |
+| Keputihan / gatal | sejak kapan; warna; gatal/bau? |
+| Benjolan | di mana; sejak kapan; membesar? nyeri? |
+| Konsultasi KB | KB sekarang; ingin apa (pasang, lepas, ganti, keluhan) |
+| Skrining (pap smear / IVA) | pernah sebelumnya? kapan |
+| Keluhan menopause | haid terakhir kapan; keluhan (chips) |
+| Lainnya | free text |
+
+## 8. Staff experience
+
+### 8.1 Queue
+
+On the Klinik Privat booking cards (scheduled and walk-in) a small mark
+"Anamnesa pasien ✓" appears when the patient has submitted. When the submitted
+answers contain a danger sign the mark is amber: "Anamnesa pasien ⚠", and the
+panel (8.2) shows that answer first, in dark amber `#8a5300`. The booking list
+row carries `pre_anamnesa_danger` for this. Drafts that were never sent are
+not shown to staff, danger sign or not (open question, section 12 call 7).
+
+### 8.2 Panel in the anamnesa section
+
+A shared module (`components/shared/patient-answers-panel.js`) mounted at the
+top of the anamnesa section of all three categories, only when a submitted
+pre-anamnesa exists for the visit's `appointment_id`. A draft that was never
+sent is not shown.
+
+```
+┌ Jawaban pasien · dikirim 11 Des 19.42 ──────── [Pakai semua] ┐
+│ Keluhan saat booking: "kontrol hamil, kadang flek"            │
+│ Keluhan    Perdarahan/flek sejak 3 hari, flek…      [Pakai]   │
+│ Haid       Haid terakhir 02/09/2026 · tiap 28 hari  [Pakai]   │
+│ Riwayat    Hamil ke-2, 1 lahir normal (2023)        [Pakai]   │
+│ KB/Alergi  KB suntik 3 bulan · alergi: tidak ada    [Pakai]   │
+│ Cerita pasien  "Sejak minggu lalu saya merasa…"               │
+│                [Masukkan ke keluhan utama]  [Selengkapnya]    │
+└───────────────────────────────────────────────────────────────┘
+```
+
+- "Pakai" fills the form inputs of that group. It fills **empty inputs only**;
+  an input that already has a different value is left alone and the line shows
+  "Berbeda dengan isian: …" with "Ganti" per field.
+- Filled inputs get a short highlight so staff see what changed.
+- Nothing is saved until staff press the existing "Simpan". The save path is
+  unchanged.
+- "Masih sama" values the patient confirmed are proposed like any other value,
+  marked "(data lama, dikonfirmasi pasien)".
+- When the visit category differs from the booking category (staff changed it
+  at "Periksa"), the stored answers are converted with the section 6 table for
+  the visit category; answers without a field there stay visible as text.
+- The booking complaint line is shown even when the patient filled nothing
+  (fixes the existing bug); in that case the panel has only that line.
+
+### 8.3 Obstetric history from the patient
+
+Only for a patient with no `pregnancies` rows. The accepted history must go
+**through the "Riwayat Kehamilan Sebelumnya" card** (`pregnancy-history-card.js`),
+not into the form's "Riwayat Persalinan" list directly. Reason: since stage 2
+the diagnosis G/P/A come from the pregnancy totals, and the card's
+`onHistoryChanged` replaces the whole list from the pregnancy table, so rows
+added only to the list would be discarded and never reach the diagnosis.
+
+- The history group has no plain "Pakai". Each pregnancy the patient reported
+  is a line with "Tambahkan ke riwayat", which opens the card's existing
+  add-previous-pregnancy form prefilled with her answers (year, term, delivery
+  method, weight, sex; or abortus year and kuretase). Staff check and save with
+  the card's own button, permissions and API. The result is a normal
+  staff-entered `pregnancies` row (source external).
+- The module itself never writes to `pregnancies`.
+- On a gyn visit the card is read-only, so the history lines are shown as text
+  only; `gravida`/`para`/`abortus`/`anak_hidup` and `cara_persalinan` are
+  proposed with the normal "Pakai".
+- Ectopic history (`riwayat_ektopik`, `ektopik_kehamilan_ke`) uses the normal
+  "Pakai" on the obstetri form.
+
+### 8.4 After use
+
+Pressing any "Pakai" marks the pre-anamnesa `reviewed` (who, when). The panel
+stays visible, collapsed, on later opens of the same visit.
+
+## 9. Data and API
+
+### 9.1 Table (migration `20261212_patient_pre_anamnesa.sql`)
+
+`patient_pre_anamnesa`: `id`, `patient_id`, `appointment_id` (UNIQUE),
+`category`, `complaints` JSON (codes), `answers` JSON (canonical snake_case
+keys of section 6 and 7), `confirmed_known` JSON (keys confirmed with "Masih
+sama"), `story` TEXT, `danger_flags` JSON, `status` ENUM('draft','submitted'),
+`progress_done`, `progress_total`, `submitted_at`, `reminder_sent_at`,
+`reviewed_by`, `reviewed_at`, `catalog_version`, `created_at`, `updated_at`.
+
+No runtime `CREATE TABLE`. Patient merge and patient deletion must handle the
+table. `sunday_appointments` archiving must not orphan it silently (builder:
+check the archive procedure and keep the row readable by `appointment_id`).
+
+### 9.2 Question catalog
+
+One backend module (for example `staff/backend/constants/preAnamnesaCatalog.js`)
+holds, per category: complaints, follow-up questions, baseline questions,
+answer options, danger flags, the ERM key mapping and the sentence templates.
+It has a `version`. The server builds the question list for a booking (drops
+known items, merges shared questions) and the staff proposal (ERM keys per
+visit category). The patient page renders what the server sends; it holds no
+question logic.
+
+### 9.3 Patient API (`routes/patient-pre-anamnesa.js`, whitelisted)
+
+- `GET /api/patient/pre-anamnesa/:appointmentId` → state, question list, known
+  values, saved answers, `locked`.
+- `PUT /api/patient/pre-anamnesa/:appointmentId` → save answers (draft or
+  after submit, while not locked).
+- `POST /api/patient/pre-anamnesa/:appointmentId/submit`.
+
+Patient id comes from the token only; another patient's booking → 404.
+No-cache headers. Answers are validated against the catalog (unknown keys
+dropped, option values checked, story length capped).
+
+### 9.4 Staff API
+
+- `GET /api/sunday-clinic/records/:mrId` gains `preAnamnesa` (proposal already
+  converted for the visit category, or `null`) and the booking complaint.
+- `POST /api/sunday-clinic/pre-anamnesa/:id/reviewed`.
+- The Klinik Privat booking list rows gain `pre_anamnesa_submitted`.
+
+Staff permissions follow the existing anamnesa read/write permissions.
+
+### 9.5 Reminder
+
+A job in `appointmentScheduler.js` at 18:00 WIB: portal bookings for tomorrow
+(`booking_source = 'portal'`, status `confirmed`, `pending` or
+`pending_confirmation`) without a submitted pre-anamnesa and without
+`reminder_sent_at` → one notification each. **Walk-in bookings never get the
+reminder** (a walk-in gets no reminders, CLAUDE.md section 56). It respects the
+gate in section 10.
+
+The entry points and the page accept the same three statuses, for portal and
+walk-in bookings dated today or later.
+
+## 10. Rollout gate
+
+- Env `PRE_ANAMNESA_LIVE=true` turns the patient entry points, the page and
+  the reminder on. Optional pilot list `PRE_ANAMNESA_PATIENTS` (comma-separated
+  patient ids; empty = everyone), same pattern as `CLINIC_BILL_PAY_PATIENTS`.
+- Deployed **off**. Turned on only after dr. Dibya approves section 5.4 and
+  section 7, first for the test patient (P2026669).
+- The staff panel needs no gate: it shows only when answers exist. The booking
+  complaint line (bug fix) is live at deploy.
+
+## 11. Testing
+
+- Unit: catalog → question list (known values dropped, shared questions
+  merged); conversion to ERM keys for each category, including the differing
+  keys and values; sentence templates; validation; lock rule; reminder
+  selection (WIB day); `patientRouteAccess` covers every route of the new
+  router.
+- Staff panel: "Pakai" fills only empty inputs; conflict line; form without
+  answers renders exactly as before for all three categories.
+- Browser check on a phone-sized viewport: full flow with the test patient for
+  each category; resume after closing; story of several thousand characters.
+- Full unit suite on base and head before deploy.
+
+## 12. Calls made by Claude (please check)
+
+1. Answers are stored apart and proposed to staff; nothing is written to
+   `medical_records` by the module.
+2. "Pakai" fills empty inputs only; differing values need "Ganti" per field.
+3. Promil answers go to `catatan`, because the gyn_repro form has no promil
+   fields and no field is added.
+4. Story limit 10.000 characters; the story is never inserted automatically.
+5. One reminder only, at 18:00 the day before.
+6. The patient can edit until "Periksa".
+7. Danger signs show an advisory to the patient; staff are not alerted
+   automatically in the first version, and an unsent draft with a danger sign
+   is not visible to staff. Submitted danger answers are highlighted for staff.
+   **Open: the user decides whether the clinic should be alerted at once.**
+11. Patient-reported previous pregnancies are accepted through the pregnancy
+    history card, one by one, not through "Pakai" (section 8.3).
+12. The reminder goes to portal bookings only; walk-ins are excluded.
+8. Deployed off behind `PRE_ANAMNESA_LIVE`, pilot with the test patient first.
+9. Walk-in bookings can use it through the Beranda panel.
+10. The complaint typed at booking stays required and unchanged.
+
+## 13. Left to the builder
+
+- Exact visual design of the page within the native shell.
+- File and function names, the canonical key names inside `answers`.
+- How "known" values are read (one service; newest anamnesa per patient).
+- Version bumps: patient `CACHE_VERSION`, staff version and release staging.
+- CLAUDE.md section for the feature after it is live.
