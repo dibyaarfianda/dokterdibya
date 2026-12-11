@@ -313,6 +313,33 @@ function startDocBoardAlarmScheduler() {
     logger.info('[Scheduler] DocBoard alarm scheduler started (runs every minute, Asia/Jakarta)');
 }
 
+let liveQueueAutoOpenRunning = false;
+
+/**
+ * Open the patient live queue 60 minutes before the first booked session (every minute check).
+ */
+function startLiveQueueAutoOpenJob() {
+    cron.schedule('* * * * *', async () => {
+        if (liveQueueAutoOpenRunning) return;
+        liveQueueAutoOpenRunning = true;
+        try {
+            const LiveQueueAutoToggle = require('./LiveQueueAutoToggle');
+            const result = await LiveQueueAutoToggle.runAutoOpen();
+            if (result.opened || result.reason === 'schema_missing') {
+                logger.info('[Scheduler] Live queue auto-open', result);
+            }
+        } catch (error) {
+            logger.error('[Scheduler] Error in live queue auto-open job:', error);
+        } finally {
+            liveQueueAutoOpenRunning = false;
+        }
+    }, {
+        timezone: 'Asia/Jakarta'
+    });
+
+    logger.info('[Scheduler] Live queue auto-open job started (runs every minute, Asia/Jakarta)');
+}
+
 /**
  * Cleanup old policy log entries daily at 03:00 WIB
  */
@@ -629,6 +656,7 @@ function initSchedulers() {
     startPublicCodeScheduler();
     startSurgeryReminderScheduler();
     startDocBoardAlarmScheduler();
+    startLiveQueueAutoOpenJob();
     startPolicyLogCleanupScheduler();
     startRuleExecCleanupScheduler();
     startDailyMetricsScheduler();
