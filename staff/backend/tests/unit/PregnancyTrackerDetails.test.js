@@ -25,7 +25,7 @@ function makeDb({ pregnancy = PREG, visits = [], records = [], sunday = [], hosp
                     || (v.pregnancy_id == null && v.mr_category === 'obstetri' && v.visit_date >= hpht)));
             return [rows.map((v) => ({ mr_id: v.mr_id, visit_date: v.visit_date }))];
         }
-        if (/FROM medical_records/.test(sql)) return [records.filter((r) => params[0].includes(r.mr_id) && (r.patient_id === undefined || r.patient_id === params[1]))];
+        if (/FROM medical_records/.test(sql)) return [records.filter((r) => params[0].includes(r.mr_id) && (!/patient_id = \?/.test(sql) || r.patient_id === undefined || r.patient_id === params[1]))];
         if (/FROM sunday_appointments/.test(sql)) { if (failBooking) throw new Error('boom'); return [sunday]; }
         if (/FROM appointments/.test(sql)) return [hospital];
         if (/^UPDATE pregnancies SET/.test(sql)) { state.updates.push({ sql, params }); return [{ affectedRows: 1 }]; }
