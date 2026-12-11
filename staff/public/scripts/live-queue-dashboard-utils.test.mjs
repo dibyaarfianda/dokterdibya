@@ -43,11 +43,17 @@ test('online queue shows the patient view with masked names, slot numbers and pa
   assert.doesNotMatch(html, /Nama Rahasia|Keluhan rahasia|DRD9999|<table|small-box|openSundayClinicWithMrId/);
 });
 
-test('online queue honors the same hidden and empty states as the patient portal', () => {
+test('online queue shows the empty state like the patient portal', () => {
   assert.match(renderOnlineQueuePageHtml([], { isQueueVisible: true }), /Tidak ada antrian hari ini/);
-  const hidden = renderOnlineQueuePageHtml([{ masked_name: 'A***', session: 1 }], { isQueueVisible: false });
-  assert.match(hidden, /Antrian belum dibuka hari ini/);
-  assert.doesNotMatch(hidden, /A\*\*\*/);
+});
+
+test('staff always see today\'s bookings, even while the portal queue is hidden', () => {
+  const hidden = renderOnlineQueuePageHtml([{ masked_name: 'A***', session: 1, slot_number: 2 }], { isQueueVisible: false });
+  assert.match(hidden, /A\*\*\*/);
+  assert.doesNotMatch(hidden, /Antrian belum dibuka hari ini\.<br>/);
+  assert.match(hidden, /belum ditampilkan di portal pasien/);
+  const shown = renderOnlineQueuePageHtml([{ masked_name: 'A***', session: 1, slot_number: 2 }], { isQueueVisible: true });
+  assert.doesNotMatch(shown, /belum ditampilkan di portal pasien/);
 });
 
 test('renderLiveQueueHtml escapes patient text and renders status badges', () => {

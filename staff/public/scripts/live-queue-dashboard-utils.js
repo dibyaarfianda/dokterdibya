@@ -115,7 +115,8 @@ export function renderOnlineQueuePageHtml(queueItems = [], options = {}) {
         <div class="patient-queue-view">
           <div class="patient-queue-heading">Antrian Klinik Hari Ini <span class="patient-queue-live">LIVE</span></div>
           <div class="patient-queue-doctor" aria-live="polite">${PatientQueueView.renderDoctorStatusHtml({ doctor_arrived: doctorArrived, is_on_break: isOnBreak })}</div>
-          ${PatientQueueView.renderPatientQueueHtml(items, { visible: isQueueVisible })}
+          ${isQueueVisible ? '' : '<div class="alert alert-warning py-2 px-3 mb-2 small" role="status"><i class="fas fa-eye-slash mr-1"></i>Antrian belum ditampilkan di portal pasien. Pasien melihat "Antrian belum dibuka" sampai tombol <strong>Portal sembunyi</strong> diubah menjadi <strong>Portal tampil</strong>.</div>'}
+          ${PatientQueueView.renderPatientQueueHtml(items, { visible: true })}
           <p class="privacy-note"><i class="fa fa-lock"></i> Nama pasien lain disamarkan untuk menjaga privasi</p>
         </div>
       </div>
