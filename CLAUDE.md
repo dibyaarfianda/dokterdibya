@@ -1811,11 +1811,11 @@ Spec: `docs/superpowers/specs/2026-12-10-portal-visits-cleanup-design.md`. Plan:
 
 Spec: `docs/superpowers/specs/2026-12-12-pregnancy-tracker-details-design.md`. Plan: `docs/superpowers/plans/2026-12-12-pregnancy-tracker-details.md`.
 
-- **Where:** only `public/pregnancy-tracker.html` (section `#tracker-details`, module `public/scripts/pregnancy-tracker-details.js`), loaded only when the tracker came from the server. Beranda and the "Foto USG Terakhir" card are unchanged.
+- **Where:** `public/pregnancy-tracker.html` and, since `20261212lab2` (user request "lengkapi"), also the Beranda tracker (`mountTrackerDetails` appended inside `#pregnancy-home-section`, no hero/title). Originally only `public/pregnancy-tracker.html` (section `#tracker-details`, module `public/scripts/pregnancy-tracker-details.js`), loaded only when the tracker came from the server. Beranda and the "Foto USG Terakhir" card are unchanged.
 - **API:** `GET /api/patient/pregnancy-tracker/details` and `PUT /api/patient/pregnancy-tracker/pre-weight` `{weight_kg}` (accepts "55,5"; 30–200 kg) in `routes/patient-pregnancy-tracker.js`, whitelisted in `security/patientRouteAccess.js`. Service `services/PregnancyTrackerDetails.js`, rules `services/PregnancyTrackerDetailsRules.js`.
 - **Dating = the tracker's:** reference HPHT = `hpl − 280` when HPL exists, else `hpht` (user decision; never HPHT-first, or the ring and the cards disagree). Visits = linked to the ongoing pregnancy, plus unlinked obstetri visits on/after that HPHT; only finalized/amended records; `medical_records` is always filtered by `patient_id` too (an `mr_id` is not unique per patient).
 - **USG count is an enum:** `single` → "Tunggal", `multiple` → "Kembar", `not_visible` → "—" (user decision: never show "embrio belum terlihat" in the portal). `count` never makes a USG "latest" (the `single` radio is checked by default).
 - **Pre-pregnancy weight** is entered by the patient (`pregnancies.pre_pregnancy_weight_kg/_at`, migration `20261212_pregnancy_pre_weight.sql`). The clinic never saves it.
 - **Cards 4 (timeline) and 9 (tanda bahaya) are hidden** behind `APPROVED_STATIC_CONTENT = false` until dr. Dibya approves the texts. Skrining kelainan kongenital = 21–26 minggu.
 - **"Hasil Lab Terakhir" card** (in the tracker itself, so Beranda + tracker page): newest published `lab_result` document of ANY date (user decision, not only this pregnancy), title + date + "Baru", links to `/hasil-lab.html`; hidden when none or on error. `loadLatestLab` / `fillLabCard` in `pregnancy-tracker-view.js`.
-- **Versions:** patient `20261212hamil2`, lab card `20261212lab1`.
+- **Versions:** patient `20261212hamil2`, lab card `20261212lab1`, Beranda details `20261212lab2`.

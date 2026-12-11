@@ -315,3 +315,18 @@ export function bindPreWeightForm(root, { token, onSaved } = {}) {
         }
     });
 }
+
+/** Load and render the detail cards into `el` (Beranda); re-renders itself after the pre-weight is saved. */
+export async function mountTrackerDetails(el, { token, linkAttrs, toast } = {}) {
+    if (!el) return;
+    const details = await loadTrackerDetails({ token });
+    if (!details) { el.innerHTML = ''; return; }
+    el.innerHTML = renderDetailCards(details, { linkAttrs });
+    bindPreWeightForm(el, {
+        token,
+        onSaved: () => {
+            if (typeof toast === 'function') toast('Berat sebelum hamil tersimpan', 'success');
+            mountTrackerDetails(el, { token, linkAttrs, toast });
+        }
+    });
+}
