@@ -74,11 +74,60 @@ describe('patient booking category route', () => {
         expect(res.body).toEqual({ success: true, status: 'fallback', reason: 'not_enabled' });
     });
 
+    test('GET /status requires a patient session', async () => {
+        const res = await request(buildApp({ isEnabled: jest.fn() })).get('/api/patient/booking-category/status');
+        expect(res.status).toBe(401);
+    });
+
+    test.each([true, false])('GET /status returns ai=%s from the classifier, never cached', async (enabled) => {
+        const classifier = { isEnabled: jest.fn().mockReturnValue(enabled), classify: jest.fn() };
+        const res = await request(buildApp(classifier)).get('/api/patient/booking-category/status').set('x-test-patient', 'P0001');
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, ai: enabled });
+        expect(classifier.classify).not.toHaveBeenCalled();
+        expectNoStore(res);
+    });
+
+    test('GET /status with the real classifier follows the gate', async () => {
+        const off = createBookingCategoryClassifier({ env: { BOOKING_CATEGORY_AI_LIVE: 'true' }, logger });
+        const on = createBookingCategoryClassifier({ env: { BOOKING_CATEGORY_AI_LIVE: 'true', ANTHROPIC_API_KEY: 'test-key-not-real' }, logger, client: { messages: { create: jest.fn() } } });
+        const resOff = await request(buildApp(off)).get('/api/patient/booking-category/status').set('x-test-patient', 'P0001');
+        const resOn = await request(buildApp(on)).get('/api/patient/booking-category/status').set('x-test-patient', 'P0001');
+        expect(resOff.body).toEqual({ success: true, ai: false });
+        expect(resOn.body).toEqual({ success: true, ai: true });
+    });
+
     test('unexpected error -> 500 generic, no complaint in the log', async () => {
         const classifier = { classify: jest.fn().mockRejectedValue(new Error('db down')) };
         const res = await request(buildApp(classifier)).post(URL).set('x-test-patient', 'P0001').send({ complaint: 'keluhan rahasia sekali' });
         expect(res.status).toBe(500);
         expect(res.body.success).toBe(false);
         expect(JSON.stringify(logger.error.mock.calls)).not.toContain('rahasia');
+    });
+});
+
+describe('booking-klinik.html AI category status', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const html = fs.readFileSync(path.join(__dirname, '../../../../public/booking-klinik.html'), 'utf8');
+
+    test('calls the status route on load with a 2.5 s timeout', () => {
+        expect(html).toContain("'/api/patient/booking-category/status'");
+        expect(html).toMatch(/AI_CATEGORY_STATUS_TIMEOUT_MS\s*=\s*2500/);
+        expect(html).toMatch(/loadAiCategoryStatus\(\)/);
+    });
+
+    test('hides the cards only when the status answer is ai === true', () => {
+        const fn = html.match(/async function loadAiCategoryStatus\(\)\s*\{([\s\S]*?)\n {8}\}/);
+        expect(fn).not.toBeNull();
+        expect(fn[1]).toMatch(/json\.ai === true/);
+        expect(fn[1]).toContain('hideCategoryCards()');
+        const hideCalls = [...html.matchAll(/hideCategoryCards\(\)/g)].length;
+        // definition + status (ai === true) + classify non-fallback answer
+        expect(hideCalls).toBe(3);
+    });
+
+    test('step-4 summary after an AI decision uses the card labels', () => {
+        expect(html).toMatch(/bookingData\.consultationCategoryLabel = categoryLabels\[result\.category\]/);
     });
 });

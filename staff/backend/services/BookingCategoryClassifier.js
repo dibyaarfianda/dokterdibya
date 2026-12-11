@@ -165,6 +165,10 @@ function createBookingCategoryClassifier({
         return false;
     }
 
+    function isEnabled() {
+        return env.BOOKING_CATEGORY_AI_LIVE === 'true' && Boolean(env.ANTHROPIC_API_KEY);
+    }
+
     async function callAi(complaint, answers) {
         if (!aiClient) aiClient = createDefaultClient();
         const controller = new AbortController();
@@ -203,14 +207,15 @@ function createBookingCategoryClassifier({
     }
 
     async function classify({ patientId, complaint, answers } = {}) {
-        const text = typeof complaint === 'string' ? complaint.trim() : '';
+        // The complaint is wrapped in <keluhan>; strip any such tag the patient typed.
+        const text = typeof complaint === 'string' ? complaint.replace(/<\s*\/?\s*keluhan\s*>/gi, '').trim() : '';
         if (text.length < MIN_COMPLAINT) {
             throw new BookingCategoryError('INVALID', 400, 'Keluhan minimal 10 karakter.');
         }
         const cleanComplaint = text.slice(0, MAX_COMPLAINT);
         const cleanAnswers = sanitizeAnswers(answers);
 
-        if (env.BOOKING_CATEGORY_AI_LIVE !== 'true' || !env.ANTHROPIC_API_KEY) {
+        if (!isEnabled()) {
             return { status: 'fallback', reason: 'not_enabled' };
         }
         if (rateLimited(patientId)) {
@@ -244,7 +249,7 @@ function createBookingCategoryClassifier({
         return result;
     }
 
-    return { classify };
+    return { classify, isEnabled };
 }
 
 module.exports = {

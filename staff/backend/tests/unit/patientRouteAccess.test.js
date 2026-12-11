@@ -274,6 +274,8 @@ describe('patient route access policy', () => {
             const url = '/api/patient/booking-category' + route;
             expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
         }
+        expect(isPatientAllowedRoute('GET', '/api/patient/booking-category/status')).toBe(true);
+        expect(isPatientAllowedRoute('POST', '/api/patient/booking-category/status')).toBe(false);
         expect(isPatientAllowedRoute('GET', '/api/patient/booking-category/classify')).toBe(false);
         expect(isPatientAllowedRoute('POST', '/api/patient/booking-category/other')).toBe(false);
     });

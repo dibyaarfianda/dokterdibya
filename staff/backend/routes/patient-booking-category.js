@@ -6,6 +6,8 @@
  * POST /api/patient/booking-category/classify  body { complaint, answers }
  *   -> { success, status:'decided', category, source } | { success, status:'ask', question } | { success, status:'fallback', reason }
  *
+ * GET  /api/patient/booking-category/status    -> { success, ai } (ai = the classifier gate is open)
+ *
  * The patient id comes only from the session (req.patient.id).
  */
 
@@ -35,6 +37,16 @@ function createPatientBookingCategoryRouter({
         if (!defaultClassifier) defaultClassifier = createBookingCategoryClassifier({ logger });
         return defaultClassifier;
     };
+
+    router.get('/status', verifyPatientToken, noStore, (req, res) => {
+        let ai = false;
+        try {
+            ai = cls().isEnabled() === true;
+        } catch (error) {
+            logger.error('[PatientBookingCategory] status failed', { name: error && error.name });
+        }
+        res.json({ success: true, ai });
+    });
 
     router.post('/classify', verifyPatientToken, noStore, async (req, res) => {
         try {

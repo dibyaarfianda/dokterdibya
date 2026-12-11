@@ -1680,12 +1680,15 @@
         // Gate off, error, timeout or 'fallback' -> the category cards stay and today's behaviour applies.
         const AI_CATEGORY_URL = '/api/patient/booking-category/classify';
         const AI_CATEGORY_TIMEOUT_MS = 10000;
+        const AI_CATEGORY_STATUS_URL = '/api/patient/booking-category/status';
+        const AI_CATEGORY_STATUS_TIMEOUT_MS = 2500;
         const AI_CATEGORY_LABELS = { obstetri: 'Kehamilan', gyn_repro: 'Program Hamil', gyn_special: 'Ginekologi Umum' };
         const aiCategory = {
             mode: 'unknown',   // 'unknown' until the first answer; 'ai' after a non-fallback answer; 'cards' after a fallback
             decided: null,     // category decided for the current complaint
             answers: {},
             busy: false,
+            cardsHidden: false,
             seq: 0
         };
 
@@ -1733,8 +1736,20 @@
         }
 
         function hideCategoryCards() {
+            aiCategory.cardsHidden = true;
             document.getElementById('category-grid').style.display = 'none';
             document.querySelector('#step-3 .step-desc').textContent = 'Ceritakan keluhan Anda';
+        }
+
+        function showCategoryCards() {
+            aiCategory.cardsHidden = false;
+            document.getElementById('category-grid').style.display = '';
+            document.querySelector('#step-3 .step-desc').textContent = 'Pilih jenis konsultasi dan ceritakan keluhan Anda';
+            const selectedCard = document.querySelector('.category-card.selected');
+            if (selectedCard) {
+                bookingData.consultationCategory = selectedCard.dataset.value;
+                bookingData.consultationCategoryLabel = categoryLabels[selectedCard.dataset.value];
+            }
         }
 
         function clearAiDecision() {
@@ -1795,15 +1810,10 @@
                 (result.status === 'ask' && result.question && Array.isArray(result.question.options))
             );
             if (!valid) {
-                if (aiCategory.mode === 'ai') {
-                    // The AI was answering earlier; it failed now -> bring the cards back for this booking.
-                    document.getElementById('category-grid').style.display = '';
-                    document.querySelector('#step-3 .step-desc').textContent = 'Pilih jenis konsultasi dan ceritakan keluhan Anda';
-                    const selectedCard = document.querySelector('.category-card.selected');
-                    if (selectedCard) {
-                        bookingData.consultationCategory = selectedCard.dataset.value;
-                        bookingData.consultationCategoryLabel = categoryLabels[selectedCard.dataset.value];
-                    }
+                if (aiCategory.cardsHidden) {
+                    // The cards were hidden (status said AI is on, or the AI answered earlier) and the AI
+                    // failed now -> bring the cards back and let the patient pick on this step.
+                    showCategoryCards();
                     aiCategory.mode = 'cards';
                     aiCategory.answers = {};
                     renderAiCategory(null);
@@ -1824,7 +1834,7 @@
             }
             aiCategory.decided = result.category;
             bookingData.consultationCategory = result.category;
-            bookingData.consultationCategoryLabel = AI_CATEGORY_LABELS[result.category];
+            bookingData.consultationCategoryLabel = categoryLabels[result.category];
             renderAiCategory({ type: 'decided', category: result.category });
             proceedFromStep3();
         }
@@ -1836,6 +1846,28 @@
             updateUI();
             clearAlert();
         }
+
+        // On load: hide the category cards only when the server says the AI decides (ai === true).
+        // ai:false, an error or a timeout keep the cards exactly as today.
+        async function loadAiCategoryStatus() {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), AI_CATEGORY_STATUS_TIMEOUT_MS);
+            try {
+                const response = await fetch(`${AI_CATEGORY_STATUS_URL}?_t=${Date.now()}`, {
+                    headers: { 'Authorization': `Bearer ${token}`, 'Cache-Control': 'no-cache' },
+                    cache: 'no-store',
+                    signal: controller.signal
+                });
+                if (!response.ok) return;
+                const json = await response.json();
+                if (json && json.success && json.ai === true && aiCategory.mode === 'unknown') hideCategoryCards();
+            } catch (_error) {
+                // keep the cards
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+        loadAiCategoryStatus();
 
         function validateStep(step) {
             let isValid = false;
