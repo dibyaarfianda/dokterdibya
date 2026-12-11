@@ -242,13 +242,22 @@ describe('anamnesa-obstetri.js mounts the answers panel independently (Minor 7)'
         expect(p.mount).toHaveBeenCalledTimes(1);
         expect(p.mount.mock.calls[0][1]).toMatchObject({ category: 'obstetri', pregnancyCard: null });
     });
-    test('card mount throws: the panel still mounts, without a card', async () => {
+    test('card data request hangs: the panel mounts anyway, before the card finishes', async () => {
+        const p = panel();
+        const card = { mount: jest.fn(() => new Promise(() => {})) };
+        const ctx = loadObstetri(async spec => ({ default: spec.includes('pregnancy-history-card') ? card : p }));
+        ctx.Comp.mountPregnancyHistory({ id: 1 });
+        for (let i = 0; i < 10; i += 1) await Promise.resolve();
+        expect(card.mount).toHaveBeenCalledTimes(1);
+        expect(p.mount).toHaveBeenCalledTimes(1);
+        expect(p.mount.mock.calls[0][1].pregnancyCard).toBe(card);
+    });
+    test('card mount throws: the panel is already mounted and the form survives', async () => {
         const p = panel();
         const card = { mount: jest.fn(async () => { throw new Error('mount failed'); }) };
         const ctx = loadObstetri(async spec => ({ default: spec.includes('pregnancy-history-card') ? card : p }));
-        await ctx.Comp.mountPregnancyHistory({ id: 1 });
+        await expect(ctx.Comp.mountPregnancyHistory({ id: 1 })).resolves.toBeUndefined();
         expect(p.mount).toHaveBeenCalledTimes(1);
-        expect(p.mount.mock.calls[0][1].pregnancyCard).toBeNull();
     });
     test('card mounted: the panel gets the card', async () => {
         const p = panel();
