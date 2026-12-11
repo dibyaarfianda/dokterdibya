@@ -537,7 +537,7 @@ async function sendAnnouncementToAllPatients(announcement) {
                 'announcement',
                 announcement.title,
                 announcement.message.substring(0, 200),
-                `/patient-menu.html#pengumuman`,
+                '/info-terbaru.html',
                 icon,
                 iconColor
             ]);
@@ -564,7 +564,7 @@ async function sendAnnouncementToAllPatients(announcement) {
                     type: 'announcement',
                     announcement_id: String(announcement.id),
                     priority: announcement.priority || 'normal',
-                    url: '/patient-menu.html#pengumuman'
+                    url: '/info-terbaru.html'
                 }
             );
             logger.info(`Push broadcast: ${pushResult.sent} sent, ${pushResult.failed} failed`);

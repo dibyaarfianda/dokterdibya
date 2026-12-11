@@ -319,7 +319,7 @@
         } catch (error) {}
         // Open what the notification is about (same rule as the home modal and /notifikasi.html).
         try {
-            var linkModule = await import('/scripts/patient-shell/notification-link.js?v=20261212hamil1');
+            var linkModule = await import('/scripts/patient-shell/notification-link.js?v=20261212hamil2');
             var href = linkModule.notificationDestination(notification);
             if (href) window.location.assign(href);
         } catch (error) {}
@@ -365,14 +365,7 @@
         return state.portalSettings;
     }
 
-    function getDisplayedNotificationCount() {
-        var badge = document.getElementById('notif-badge');
-        var value = badge && badge.style.display !== 'none' ? badge.textContent : '';
-        return value || '0';
-    }
-
     function renderSettingsModal() {
-        var count = getDisplayedNotificationCount();
         var settings = state.portalSettings || {};
         var nickname = settings.nickname || '';
         var sound = settings.notification_sound || 'default';
@@ -380,10 +373,6 @@
             return '<option value="' + value + '"' + (sound === value ? ' selected' : '') + '>' + label + '</option>';
         };
         return '<div class="shell-settings-panel">' +
-            '<button type="button" class="shell-settings-row" data-shell-action="open-notifications">' +
-                '<i class="fa-solid fa-bell"></i><span><strong>Notifikasi</strong><span>Lihat update pasien dan pengumuman klinik</span></span>' +
-                (count !== '0' ? '<em class="shell-settings-count">' + escapeHtml(count) + '</em>' : '') +
-            '</button>' +
             '<div class="shell-settings-field">' +
                 '<label for="portal-nickname">Nickname Anda</label>' +
                 '<input id="portal-nickname" class="shell-settings-input" maxlength="40" value="' + escapeHtml(nickname) + '" placeholder="Contoh: Bunda">' +
@@ -631,6 +620,22 @@
             notifButton.setAttribute('data-shell-action', 'open-settings');
             var icon = notifButton.querySelector('i');
             if (icon) icon.className = 'fa-solid fa-gear';
+            // Notifikasi has its own bell between the saldo chip and the gear; the unread count moves onto it.
+            var bell = document.getElementById('home-bell-btn');
+            if (!bell) {
+                bell = document.createElement('button');
+                bell.type = 'button';
+                bell.id = 'home-bell-btn';
+                bell.className = 'icon-btn soundable';
+                bell.innerHTML = '<i class="fa-solid fa-bell"></i>';
+                notifButton.parentNode.insertBefore(bell, notifButton);
+            }
+            bell.setAttribute('aria-label', 'Notifikasi');
+            bell.setAttribute('aria-haspopup', 'dialog');
+            bell.setAttribute('data-shell-action', 'open-notifications');
+            bell.removeAttribute('onclick');
+            var badge = document.getElementById('notif-badge');
+            if (badge && badge.parentNode !== bell) bell.appendChild(badge);
         }
         if (avatarButton) {
             avatarButton.setAttribute('aria-haspopup', 'dialog');
@@ -796,7 +801,7 @@
     function loadDocUnreadCounts() {
         var token = getToken();
         if (state.preview || !token || isMockToken(token)) return;
-        import('/scripts/patient-shell/doc-unread.js?v=20261212hamil1').then(function (mod) {
+        import('/scripts/patient-shell/doc-unread.js?v=20261212hamil2').then(function (mod) {
             return mod.loadDocUnread(token);
         }).catch(function () {});
     }

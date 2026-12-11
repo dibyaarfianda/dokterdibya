@@ -122,14 +122,3 @@ describe('every shell uses the same doc-unread module (one module instance per p
         expect(fn.indexOf('const total')).toBeLessThan(fn.indexOf('if (total > 0'));
     });
 });
-
-describe('Pengaturan: Notifikasi row shows a red count only when there is something unread', () => {
-    test.each([
-        ['public/scripts/patient-menu-shell.js', 'settings-count'],
-        ['public/scripts/patient-tool-shell.js', 'shell-settings-count']
-    ])('%s hides the count when it is 0', (file, cls) => {
-        const src = read(file);
-        expect(src).toContain(`(count !== '0' ? '<em class="${cls}">' + escapeHtml(count) + '</em>' : '')`);
-        expect(src).not.toContain(`'<em class="${cls}">' + escapeHtml(count) + '</em>' +`);
-    });
-});

@@ -8,6 +8,7 @@ const router = express.Router();
 const db = require('../db');
 const { validateOperationalSchemaScope } = require('../services/OperationalSchemaValidator');
 const { verifyPatientToken } = require('../middleware/auth');
+const { mergeInfoFeed } = require('../services/PatientInfoFeed');
 
 let queueReminderSchemaReady = false;
 
@@ -375,6 +376,7 @@ router.get('/with-announcements', verifyPatientToken, async (req, res) => {
                 'announcement' as type,
                 title,
                 SUBSTRING(message, 1, 200) as message,
+                message as full_message,
                 NULL as link,
                 CASE priority
                     WHEN 'urgent' THEN 'fa fa-exclamation-triangle'
@@ -401,10 +403,9 @@ router.get('/with-announcements', verifyPatientToken, async (req, res) => {
             LIMIT ?
         `, [parseInt(limit)]);
 
-        // Combine and sort by date
-        const combined = [...notifications, ...announcements]
-            .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-            .slice(0, parseInt(limit));
+        // Combine and sort by date; an announcement already sent to this
+        // patient as a notification is shown once (the notification copy).
+        const combined = mergeInfoFeed(notifications, announcements, limit);
 
         // Get unread count
         const [countResult] = await db.query(

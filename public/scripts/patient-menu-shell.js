@@ -20,14 +20,14 @@ import {
     PATIENT_MENU_DATA
 } from './patient-shell/routes.js?v=20261018datetime4';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
-import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261212hamil1';
-import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261212hamil1';
+import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261212hamil2';
+import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261212hamil2';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212hamil1';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212hamil2';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';
@@ -269,24 +269,13 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212hamil
             }
         }
 
-        function getDisplayedNotificationCount() {
-            const badge = document.getElementById('notif-badge');
-            const value = badge && badge.style.display !== 'none' ? badge.textContent : '';
-            return value || '0';
-        }
-
         function renderSettingsModal() {
-            const count = getDisplayedNotificationCount();
             const nickname = portalSettings.nickname || '';
             const sound = portalSettings.notification_sound || 'default';
             const option = function(value, label) {
                 return '<option value="' + value + '"' + (sound === value ? ' selected' : '') + '>' + label + '</option>';
             };
             return '<div class="settings-panel">' +
-                '<button type="button" class="settings-row soundable" data-shell-action="open-settings-notifications">' +
-                    '<i class="fa-solid fa-bell"></i><span><strong>Notifikasi</strong><span>Lihat update pasien dan pengumuman klinik</span></span>' +
-                    (count !== '0' ? '<em class="settings-count">' + escapeHtml(count) + '</em>' : '') +
-                '</button>' +
                 '<div class="settings-field">' +
                     '<label for="portal-nickname">Nickname Anda</label>' +
                     '<input id="portal-nickname" class="settings-input" maxlength="40" value="' + escapeHtml(nickname) + '" placeholder="Contoh: Bunda">' +

@@ -67,7 +67,7 @@ describe('staff and patient shell wave 1 contracts', () => {
         expect(shell).toContain('bindPatientNavigation(shellActionHandlers);');
         expect(notificationController).toContain('data-shell-action="mark-all-notifications"');
         expect(notificationController).toContain('data-shell-action="mark-notification-read"');
-        expect(shell).toContain('data-shell-action="open-settings-notifications"');
+        expect(shell).toContain("'open-settings-notifications': function");
         expect(shell).toContain('data-shell-action="test-portal-sound"');
         expect(shell).toContain('data-shell-action="save-portal-settings"');
         expect(shell).toContain('data-shell-action="profile-photo-picker" data-photo-mode="camera"');

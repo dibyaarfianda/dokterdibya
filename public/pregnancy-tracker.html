@@ -25,8 +25,8 @@
         window.__patientPortalHeaderInstalled = true;
     </script>
 <link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260528portal1">
-    <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261205riwayat3">
-    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261212hamil1">
+    <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261212hamil2">
+    <link rel="stylesheet" href="/styles/pregnancy-tracker-view.css?v=20261212hamil2">
 
     <style>
         body.pregnancy-tracker-page .hero-title {
@@ -209,11 +209,11 @@
 
     <div id="toast-container"></div>
 
-    <script src="/scripts/patient-tool-shell.js?v=20260924realtime2"></script>
+    <script src="/scripts/patient-tool-shell.js?v=20261212hamil2"></script>
     <script type="module">
         import { getToken, checkAuth, apiRequest, showToast, escapeHtml } from '/scripts/patient-utils.js';
-        import { getBabySize, getDevelopments, getTip, normalizeTrackerData, renderTrackerCards, loadLatestUsg, fillUsgCard, hphtFromTracker } from '/scripts/pregnancy-tracker-view.js?v=20261212hamil1';
-        import { loadTrackerDetails, renderDetailCards, bindPreWeightForm } from '/scripts/pregnancy-tracker-details.js?v=20261212hamil1';
+        import { getBabySize, getDevelopments, getTip, normalizeTrackerData, renderTrackerCards, loadLatestUsg, fillUsgCard, hphtFromTracker } from '/scripts/pregnancy-tracker-view.js?v=20261212hamil2';
+        import { loadTrackerDetails, renderDetailCards, bindPreWeightForm } from '/scripts/pregnancy-tracker-details.js?v=20261212hamil2';
 
         const HPHT_KEY = 'patient_pregnancy_tracker_hpht_preview';
         const urlParams = new URLSearchParams(window.location.search);
