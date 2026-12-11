@@ -10,7 +10,7 @@ const aliases = {
     sk: 'creatinine', kreatinin: 'creatinine', kreatininserumsk: 'creatinine', serumkreatinin: 'creatinine', kreatininserum: 'creatinine', creatinine: 'creatinine',
     gda: 'glucose_random', guladarahacak: 'glucose_random', guladarahsewaktu: 'glucose_random',
     golongandarah: 'blood_group', rhesus: 'rhesus', hbsag: 'hbsag', hiv: 'hiv',
-    syphilis: 'syphilis', shyphilis: 'syphilis', sifilis: 'syphilis'
+    syphilis: 'syphilis', shyphilis: 'syphilis', shypilis: 'syphilis', syphillis: 'syphilis', sypilis: 'syphilis', sifilis: 'syphilis'
 };
 function canonicalCode(value) {
     const clean = text(value, 100).toLowerCase().replace(/[^a-z0-9_]/g, '');

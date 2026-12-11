@@ -73,6 +73,7 @@ describe('pregnancy lab references (Williams Obstetrics Appendix I)', () => {
         expect(flag({ reviewed: true, numeric_value: 10.5, reference: '9.7-14.8' })).toBe('');
         expect(flag({ reviewed: true, numeric_value: 200, reference: '<200' })).toBe('H');
         expect(flag({ reviewed: true, numeric_value: 94, reference: '<200' })).toBe('');
+        expect(require('../../services/lab-report/domain').canonicalCode('Shypilis')).toBe('syphilis');
         const data = normalizeReport({ examined_at: '2026-12-06T09:29', parameters: [], reference_basis: 'Wanita hamil trimester 1' });
         expect(data.reference_basis).toBe('Wanita hamil trimester 1');
     });

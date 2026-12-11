@@ -10,6 +10,7 @@
  *   node scripts/apply-pregnancy-lab-references.js --actor <staff user id> --mr DRD1745 --mr DRD1747   (dry run)
  *   node scripts/apply-pregnancy-lab-references.js --actor <staff user id> --mr DRD1745 --apply
  */
+const { canonicalCode } = require('../services/lab-report/domain');
 const { pregnancyReferenceContext, loadExamPregnancy, applyPregnancyReferences } = require('../services/lab-report/pregnancy-reference');
 
 const parse = value => typeof value === 'string' ? JSON.parse(value) : value;
@@ -30,6 +31,8 @@ async function run(db, service, { mrIds, actor, apply, log = console.log }) {
         const row = rows[0];
         if (Number(row.published_version) !== Number(row.version)) { log(`${mrId}: dilewati (ada draf belum terbit)`); results.push({ mrId, skipped: true }); continue; }
         const data = parse(row.report_data);
+        // Same code the save will store (normalizeReport), so aliases such as 'shypilis' match the reference table.
+        data.parameters = data.parameters.map(p => ({ ...p, code: canonicalCode(p.code?.startsWith('custom_') ? p.name : p.code || p.name) }));
         const context = pregnancyReferenceContext(await loadExamPregnancy(db, { patientId: row.patient_id, mrId }), data.examined_at);
         if (!context) { log(`${mrId}: dilewati (tidak ada kehamilan pada tanggal pemeriksaan)`); results.push({ mrId, skipped: true }); continue; }
         const { parameters, changed, basis } = applyPregnancyReferences(data.parameters, context);

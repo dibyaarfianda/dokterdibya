@@ -73,7 +73,8 @@ async function renderLabPdf({ data, patient, labNumber = '', version = 1, draft 
             doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7.5);
             titles.forEach((title, i) => write(title, columns[i] + 6, y + 10)); y += 35;
         }
-        function ensureSpace(height) { if (y + height > doc.page.height - 85) { doc.addPage(); header(true); tableHeader(); } }
+        // The table header repeats on a new page only when table rows follow; basis, notes and signature start without it.
+        function ensureSpace(height, tableRows = true) { if (y + height > doc.page.height - 85) { doc.addPage(); header(true); if (tableRows) tableHeader(); } }
         try {
             header(); tableHeader(); let panel = '';
             const rows = comparison ? comparison.rows : data.parameters;
@@ -100,16 +101,16 @@ async function renderLabPdf({ data, patient, labNumber = '', version = 1, draft 
             if (data.reference_basis && !comparison) {
                 const basis = `Nilai rujukan: ${data.reference_basis}`;
                 const basisHeight = doc.font('Helvetica').fontSize(7.5).heightOfString(printable(basis), { width });
-                ensureSpace(basisHeight + 16); y += 8;
+                ensureSpace(basisHeight + 16, false); y += 8;
                 doc.font('Helvetica').fontSize(7.5).fillColor(gray); write(basis, left, y, { width, lineBreak: true }); y += basisHeight + 4;
             }
             if (data.notes) {
                 const noteHeight = doc.font('Helvetica').fontSize(8).heightOfString(printable(data.notes), { width });
-                ensureSpace(noteHeight + 42); y += 15;
+                ensureSpace(noteHeight + 42, false); y += 15;
                 doc.font('Helvetica-Bold').fontSize(8).fillColor(navy); write('CATATAN', left, y); y += 16;
                 doc.font('Helvetica').fontSize(8).fillColor(gray); write(data.notes, left, y, { width, lineBreak: true }); y += noteHeight + 15;
             }
-            ensureSpace(132); y += 18;
+            ensureSpace(132, false); y += 18;
             doc.moveTo(left, y).lineTo(left + width, y).strokeColor('#DCE5EC').stroke(); y += 14;
             doc.font('Helvetica').fontSize(7).fillColor(gray);
             write('H = di atas rujukan  |  L = di bawah rujukan', left, y);
