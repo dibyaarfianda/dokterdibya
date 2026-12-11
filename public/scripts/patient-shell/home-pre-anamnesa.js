@@ -2,7 +2,7 @@
 // #home-pre-anamnesa inside #quick-status for the same booking the panel shows
 // (pickHomeBooking on /my-bookings). Renders nothing when the server says the feature is off,
 // the booking is inactive or staff already opened the visit, and on any error.
-import { pickHomeBooking } from './home-booking.js?v=20261212lab1';
+import { pickHomeBooking } from './home-booking.js?v=20261212anamn1';
 
 const PAGE = '/siapkan-kunjungan.html?booking=';
 const LINE_STYLE = 'display:inline-block;margin-top:4px;font-size:13px;font-weight:600;color:inherit;text-decoration:underline;';

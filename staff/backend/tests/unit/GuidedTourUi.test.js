@@ -273,7 +273,7 @@ describe('portal bill modal tours (clinic-bill-modal.js)', () => {
         expect(script).toContain("'bill-choice'");
         expect(script).toMatch(/GuidedTour\.link\(/);
         expect(script).toMatch(/GuidedTour\.start\(/);
-        expect(script).toContain("'/scripts/guided-tour.js?v=20261212antrian1'");
+        expect(script).toContain("'/scripts/guided-tour.js?v=20261212anamn1'");
     });
 
     test('one Escape closes only the top-most layer', () => {
@@ -306,7 +306,7 @@ describe('pay page tours (checkup-prepay.js)', () => {
         expect(script).toContain("'bill-qris'");
         expect(script).toMatch(/order\.kind !== 'clinic_bill'/);
         expect(script).toMatch(/GuidedTour\.link\(/);
-        expect(read('public', 'bayar-estimasi.html')).toContain('<script src="/scripts/guided-tour.js?v=20261212antrian1"></script>');
+        expect(read('public', 'bayar-estimasi.html')).toContain('<script src="/scripts/guided-tour.js?v=20261212anamn1"></script>');
     });
 });
 
@@ -318,7 +318,7 @@ describe('Riwayat Kunjungan tour', () => {
         expect(html).toContain('data-tour="riwayat-bill"');
         expect(html).toContain(PATIENT_STEPS[7]);
         expect(html).toContain("'riwayat'");
-        expect(html).toContain('<script src="/scripts/guided-tour.js?v=20261212antrian1"></script>');
+        expect(html).toContain('<script src="/scripts/guided-tour.js?v=20261212anamn1"></script>');
         expect(html).toContain('id="riwayat-tour-link"');
     });
 
