@@ -806,6 +806,18 @@
         }).catch(function () {});
     }
 
+    // Pre-visit anamnesa lock (spec 5.5): opens the form while the server reports one pending.
+    // The module skips the never-locked pages and fails open; once per page load.
+    function runPreAnamnesaLock() {
+        if (window.__preAnamnesaLockStarted) return;
+        var token = getToken();
+        if (!token || isMockToken(token) || window.PatientSession?.isDemoMode?.()) return;
+        window.__preAnamnesaLockStarted = true;
+        import('/scripts/patient-shell/pre-anamnesa-lock.js?v=20261212lab1').then(function (mod) {
+            return mod.runPreAnamnesaLock({ token: token });
+        }).catch(function () {});
+    }
+
     function init(options) {
         options = options || {};
         state.preview = options.preview === true;
@@ -864,4 +876,5 @@
     window.openProfileModal = openProfileModal;
     window.openProfilePhotoPicker = openProfilePhotoPicker;
     window.scrollTopHome = scrollTopHome;
+    runPreAnamnesaLock();
 })();

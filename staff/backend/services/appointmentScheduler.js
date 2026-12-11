@@ -548,6 +548,66 @@ function startNoShowJob() {
     logger.info('[Scheduler] No-show job started (runs daily at 00:30 WIB)');
 }
 
+const PRE_ANAMNESA_REMINDER_TITLE = 'Lengkapi anamnesa sebelum kunjungan besok';
+let defaultPreAnamnesaService = null;
+
+/**
+ * Day-before reminder for the patient pre-visit anamnesa (spec 9.5): one portal notification + push
+ * per portal booking for tomorrow that has no submitted form and no earlier reminder. Gate and
+ * pilot list are applied by service.reminderTargets(). One failing patient never stops the loop;
+ * a booking is marked reminded only after its notification was stored.
+ * cron passes its own argument (a Date); anything that is not an options object means defaults.
+ */
+async function sendPreAnamnesaReminders(options) {
+    const opts = options && typeof options === 'object' && !(options instanceof Date) ? options : {};
+    let service = opts.service;
+    if (!service) {
+        if (!defaultPreAnamnesaService) {
+            const { createPreAnamnesaService } = require('./PreAnamnesaService');
+            defaultPreAnamnesaService = createPreAnamnesaService({ db });
+        }
+        service = defaultPreAnamnesaService;
+    }
+    const notify = opts.notify || require('../routes/patient-notifications').createPatientNotification;
+    const summary = { targets: 0, sent: 0, failed: 0 };
+    let targets = [];
+    try {
+        targets = await service.reminderTargets();
+    } catch (error) {
+        logger.error('[Scheduler] Pre-anamnesa reminder targets failed:', error.message);
+        return summary;
+    }
+    summary.targets = targets.length;
+    for (const target of targets) {
+        try {
+            const result = await notify({
+                patient_id: target.patient_id,
+                type: 'system',
+                title: PRE_ANAMNESA_REMINDER_TITLE,
+                message: '',
+                push_body: PRE_ANAMNESA_REMINDER_TITLE,
+                link: `/siapkan-kunjungan.html?booking=${target.appointment_id}`,
+                icon: 'fa fa-clipboard-list',
+                popup_on_open: false,
+                send_push: true
+            });
+            if (result && result.success === false) throw new Error(result.error || 'notification not stored');
+            await service.markReminded(target.appointment_id);
+            summary.sent += 1;
+        } catch (error) {
+            summary.failed += 1;
+            logger.warn('[Scheduler] Pre-anamnesa reminder failed', { appointmentId: target.appointment_id, message: error.message });
+        }
+    }
+    if (summary.targets) logger.info('[Scheduler] Pre-anamnesa reminders', summary);
+    return summary;
+}
+
+function startPreAnamnesaReminderJob() {
+    cron.schedule('5 18 * * *', sendPreAnamnesaReminders, { timezone: 'Asia/Jakarta' });
+    logger.info('[Scheduler] Pre-anamnesa reminder job started (runs daily at 18:05 WIB; PRE_ANAMNESA_LIVE gated)');
+}
+
 /**
  * Seed the attendance confirmation announcement (runs once, idempotent)
  */
@@ -635,6 +695,7 @@ function initSchedulers() {
     startPracticeConfirmationSender();
     startPracticeConfirmationExpiryJob();
     startNoShowJob();
+    startPreAnamnesaReminderJob();
     startWhatsAppReminderScheduler();
 
     // Run async migrations + seed (non-blocking)
@@ -654,5 +715,6 @@ module.exports = {
     findAndCompleteAppointmentByBilling,
     generatePublicCodeNow,
     markPastBookingsNoShow,
+    sendPreAnamnesaReminders,
     AUTO_CONFIRM_LOCATIONS
 };

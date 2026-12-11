@@ -1435,6 +1435,27 @@
             return card;
         }
 
+        // Pre-visit anamnesa (spec 5.1): form link for the new booking, only when the server says the
+        // feature is open for this patient. Any failure returns null and keeps today's success screen.
+        async function preAnamnesaHrefFor(appointmentId) {
+            if (prepayDemoMode() || !/^\d+$/.test(String(appointmentId ?? ''))) return null;
+            try {
+                const body = await prepayFetchJson(`/api/patient/pre-anamnesa/${encodeURIComponent(appointmentId)}`);
+                const state = body && body.data;
+                if (!state || state.available !== true || state.active !== true || state.locked) return null;
+                return `/siapkan-kunjungan.html?booking=${encodeURIComponent(appointmentId)}`;
+            } catch (_error) {
+                return null;
+            }
+        }
+
+        function buildPreAnamnesaCard(href) {
+            const card = prepayEl('div', null, 'border:1px solid rgba(0,0,0,0.12);border-radius:16px;padding:16px;margin-top:12px;background:#fff;color:#0a0a0a;');
+            card.appendChild(prepayEl('p', 'Satu langkah lagi: siapkan kunjungan Anda (±2 menit). Jawaban Anda membantu dokter, sehingga saat datang bisa langsung diperiksa.', 'font-size:14px;margin:0;line-height:1.5;'));
+            card.appendChild(prepayButton('Mulai', href, true));
+            return card;
+        }
+
         // Handle 401 - redirect to login
         function handle401(response) {
             if (response.status === 401) {
@@ -1743,11 +1764,24 @@
                 } catch (_error) {
                     prepayChoice = null;
                 }
+                const preAnamnesaHref = await preAnamnesaHrefFor(data.appointmentId);
 
                 if (prepayChoice) {
                     // Optional: pay the package estimate now (becomes saldo, deducted from the bill) or at the visit.
+                    // The pre-anamnesa card comes after it; nothing redirects automatically.
                     showAlert(successHtml, 'success');
-                    document.querySelector('#alert-container .alert')?.appendChild(prepayChoice);
+                    const alertBox = document.querySelector('#alert-container .alert');
+                    alertBox?.appendChild(prepayChoice);
+                    if (preAnamnesaHref) alertBox?.appendChild(buildPreAnamnesaCard(preAnamnesaHref));
+                } else if (preAnamnesaHref) {
+                    showAlert(`${successHtml}
+                        Anda akan dialihkan ke halaman persiapan kunjungan...
+                    `, 'success');
+                    document.querySelector('#alert-container .alert')?.appendChild(buildPreAnamnesaCard(preAnamnesaHref));
+
+                    setTimeout(() => {
+                        window.location.href = preAnamnesaHref;
+                    }, 3000);
                 } else {
                     showAlert(`${successHtml}
                         Anda akan dialihkan ke portal...
