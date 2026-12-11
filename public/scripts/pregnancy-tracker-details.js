@@ -86,6 +86,12 @@ function panel(kicker, body, extraClass) {
         + `<div class="panel-kicker">${esc(kicker)}</div>${body}</section>`;
 }
 
+/** Both cards present: each takes one column; a card without its partner keeps the full width. */
+function pair(a, b) {
+    if (!a || !b) return [a, b];
+    return [a, b].map(html => html.replace('pt-d-card', 'pt-d-card pt-d-half'));
+}
+
 function tile(label, value) {
     return `<div class="pt-d-tile"><div class="pt-d-tile-label">${esc(label)}</div>`
         + `<div class="pt-d-tile-value">${value}</div></div>`;
@@ -250,9 +256,14 @@ function dangerCard(details) {
 export function renderDetailCards(details, options = {}) {
     if (!details) return '';
     const { linkAttrs } = options;
-    const cards = [usgCard(details), chartCard(details), bookingCard(details, linkAttrs)];
+    // Two columns: small cards side by side in pairs; chart, timeline, yoga and danger span the width.
+    const cards = [
+        ...pair(bookingCard(details, linkAttrs), visitsCard(details, linkAttrs)),
+        ...pair(weightCard(details), usgCard(details)),
+        chartCard(details)
+    ];
     if (APPROVED_STATIC_CONTENT) cards.push(timelineCard(details));
-    cards.push(visitsCard(details, linkAttrs), weightCard(details), yogaCard(details));
+    cards.push(yogaCard(details));
     if (APPROVED_STATIC_CONTENT) cards.push(dangerCard(details));
     return `<div class="pt-d-wrap">${cards.filter(Boolean).join('')}</div>`;
 }
