@@ -19,6 +19,9 @@
  * - `ask_if` (optional, on a baseline question) makes it dependent: `{ key, equals }`, `{ key, includes }`,
  *   `{ key, gt }`, `{ key, gte }`, `{ by_category: { <category>: condition } }` or `{ any: [keys], equals }` read the patient's answer (or the known value) of the parent
  *   question. The rules module only asks the question when the condition holds.
+ * - `label_by_category` (optional) replaces `label` for the named categories.
+ * - `skip_if_asked` (optional, on a complaint question) names a baseline question that asks the same thing:
+ *   when that baseline question is shown in the same form, the complaint question is not asked.
  * - `erm` maps a baseline answer to the staff anamnesa form field (`obstetri` form or `gyn` form shared by
  *   gyn_repro and gyn_special); `format` names a converter in the rules module.
  */
@@ -97,7 +100,9 @@ const BASELINE = [
         erm: { gyn: { key: 'dismenore', format: 'text' } }
     },
     {
+        // Obstetri counts the current pregnancy; gyn patients are not pregnant now (see kehamilan_sebelumnya ask_if).
         key: 'gravida', label: 'Sudah berapa kali hamil (termasuk yang sekarang)?', type: 'number', min: 0, max: 20,
+        label_by_category: { gyn_repro: 'Berapa kali Anda pernah hamil?', gyn_special: 'Berapa kali Anda pernah hamil?' },
         unknown_label: 'Tidak tahu', categories: ALL, group: 'riwayat',
         erm: { obstetri: { key: 'gravida', format: 'int' }, gyn: { key: 'gravida', format: 'int' } }
     },
@@ -286,7 +291,8 @@ const GATAL_BAU = {
     options: [opt('gatal', 'Gatal'), opt('bau', 'Berbau'), NONE]
 };
 const JARAK_HAID = {
-    key: 'jarak_haid', label: 'Biasanya haid datang tiap berapa hari?', type: 'choice',
+    // Same question as the baseline cycle length: not asked when siklus_hari is asked in the same form.
+    key: 'jarak_haid', label: 'Biasanya haid datang tiap berapa hari?', type: 'choice', skip_if_asked: 'siklus_hari',
     options: [
         opt('kurang_21', 'Kurang dari 21 hari'), opt('21_35', '21 sampai 35 hari'),
         opt('36_60', '36 sampai 60 hari'), opt('lebih_60', 'Lebih dari 60 hari'), UNKNOWN
@@ -540,7 +546,8 @@ const COMPLAINTS = {
         {
             code: 'menopause', label: 'Keluhan menopause',
             questions: [
-                { key: 'haid_terakhir_menopause', label: 'Kapan haid terakhir?', type: 'choice',
+                // Same question as the baseline hpht: not asked when hpht is asked in the same form.
+                { key: 'haid_terakhir_menopause', label: 'Kapan haid terakhir?', type: 'choice', skip_if_asked: 'hpht',
                     options: [opt('kurang_6_bulan', 'Kurang dari 6 bulan lalu'), opt('6_12_bulan', '6 sampai 12 bulan lalu'),
                         opt('lebih_1_tahun', 'Lebih dari 1 tahun lalu'), UNKNOWN] },
                 { key: 'keluhan_menopause', label: 'Keluhan apa yang dirasakan?', type: 'multi',

@@ -1848,7 +1848,7 @@
         }
 
         // On load: hide the category cards only when the server says the AI decides (ai === true).
-        // ai:false, an error or a timeout keep the cards exactly as today.
+        // ai:false keeps the cards and skips the AI; an error or a timeout keep today's behaviour.
         async function loadAiCategoryStatus() {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), AI_CATEGORY_STATUS_TIMEOUT_MS);
@@ -1861,6 +1861,8 @@
                 if (!response.ok) return;
                 const json = await response.json();
                 if (json && json.success && json.ai === true && aiCategory.mode === 'unknown') hideCategoryCards();
+                // AI off: "Lanjut" uses the cards directly, no /classify call and no "Menentukan kategori..." flicker.
+                if (json && json.success && json.ai === false && aiCategory.mode === 'unknown') aiCategory.mode = 'cards';
             } catch (_error) {
                 // keep the cards
             } finally {

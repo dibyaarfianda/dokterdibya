@@ -79,6 +79,11 @@ function definitionsFor(category) {
     return defs;
 }
 
+/** Question label for the category (`label_by_category` overrides `label`). */
+function labelOf(q, category) {
+    return q.label_by_category && q.label_by_category[category] ? q.label_by_category[category] : q.label;
+}
+
 function pickComplaints(category, complaints) {
     const wanted = new Set(Array.isArray(complaints) ? complaints : []);
     return COMPLAINTS[category].map(c => c.code).filter(code => wanted.has(code));
@@ -219,17 +224,19 @@ function plan(category, complaintsIn, answersIn, knownIn, opts = {}) {
     const eff = effectiveAnswers(category, answersIn);
     const defs = definitionsFor(category);
 
-    const complaintQuestions = [];
+    const pickedQuestions = [];
     const seen = new Set();
     COMPLAINTS[category].filter(c => complaints.includes(c.code)).forEach(c => {
         c.questions.forEach(q => {
             if (seen.has(q.key)) return;
             seen.add(q.key);
-            complaintQuestions.push(q);
+            pickedQuestions.push(q);
         });
     });
 
     const gyn = GYN.includes(category);
+    // R19: obstetri always needs the last period unless an ongoing pregnancy row already dates it.
+    const obstetriHpht = category === 'obstetri' && !known.ongoing_hpht;
     const baselineQuestions = [];
     const shown = new Set();
     const look = key => {
@@ -243,23 +250,30 @@ function plan(category, complaintsIn, answersIn, knownIn, opts = {}) {
     baselineFor(category).forEach(q => {
         if (opts.ungated) {
             // every question valid for the category; only ask_if (read from the patient's own answers) applies
+        } else if (q.key === 'hpht') {
+            if (!gyn && !obstetriHpht) return;
         } else if (known.is_returning) {
-            if (!(q.key === 'hpht' && gyn)) return;
-        } else if (!(q.key === 'hpht' && gyn)) {
+            return;
+        } else {
             if (knownValues[q.key] !== undefined && knownValues[q.key] !== null && knownValues[q.key] !== '') return;
             if (PREGNANCY_KEYS.has(q.key) && known.has_pregnancy_rows) return;
-            if (q.key === 'hpht' && category === 'obstetri' && known.ongoing_hpht) return;
         }
         if (!askIfHolds(q, look, category)) return;
         shown.add(q.key);
         baselineQuestions.push(q);
     });
 
+    // A complaint follow-up that repeats a baseline question shown in this form is not asked. The proposal
+    // (ungated) keeps every follow-up so a stored answer still reaches the sentence (ruling R9).
+    const complaintQuestions = opts.ungated
+        ? pickedQuestions
+        : pickedQuestions.filter(q => !(q.skip_if_asked && shown.has(q.skip_if_asked)));
+
     return { complaints, eff, complaintQuestions, baselineQuestions, known, knownValues };
 }
 
-function toQuestion(q, section) {
-    const out = { key: q.key, label: q.label, type: q.type, section };
+function toQuestion(q, section, category) {
+    const out = { key: q.key, label: labelOf(q, category), type: q.type, section };
     if (q.options) out.options = q.options.map(o => (o.danger ? { value: o.value, label: o.label, danger: true } : { value: o.value, label: o.label }));
     if (q.unknown_label) out.unknown_label = q.unknown_label;
     if (q.empty_label) out.empty_label = q.empty_label;
@@ -278,8 +292,8 @@ function buildQuestions({ category, complaints, known, answers }) {
     return {
         complaint_options: COMPLAINTS[category].map(c => ({ code: c.code, label: c.label })),
         questions: [
-            ...p.complaintQuestions.map(q => toQuestion(q, 'complaint')),
-            ...p.baselineQuestions.map(q => toQuestion(q, 'baseline'))
+            ...p.complaintQuestions.map(q => toQuestion(q, 'complaint', category)),
+            ...p.baselineQuestions.map(q => toQuestion(q, 'baseline', category))
         ]
     };
 }
@@ -519,14 +533,14 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
         if (!target) {
             if (!UNKNOWN_ANSWERS.has(raw) && raw !== 'tidak_ada') {
                 const shown = Array.isArray(raw) ? raw.map(x => optionLabel(q, x)).join(', ') : q.type === 'choice' || q.type === 'yesno' ? optionLabel(q, raw) : String(raw);
-                extraText.push(`${q.label}: ${shown}`);
+                extraText.push(`${labelOf(q, booking)}: ${shown}`);
             }
             return;
         }
         const conv = convert(q, target, raw);
         if (!conv) return;
         addField(lists[q.group], {
-            erm_key: target.key, value: conv.value, display: conv.display, label: q.label, source: 'patient'
+            erm_key: target.key, value: conv.value, display: conv.display, label: labelOf(q, booking), source: 'patient'
         });
     });
 
@@ -535,6 +549,8 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
     const ongoingWins = form === 'obstetri' && p.known.ongoing_hpht && isIsoDate(p.known.ongoing_hpht);
     Object.keys(p.knownValues).forEach(key => {
         if (key === 'hpht' && ongoingWins) return;
+        // Pregnancy totals come from the pregnancies table when it has rows, never from an old anamnesa.
+        if (PREGNANCY_KEYS.has(key) && p.known.has_pregnancy_rows) return;
         const q = BASELINE.find(b => b.key === key);
         const target = q && q.erm && q.erm[form];
         if (!target || eff[key] !== undefined) return;
@@ -542,7 +558,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
         if (raw === undefined) return;
         const conv = convert(q, target, raw);
         if (!conv) return;
-        const field = { erm_key: target.key, value: conv.value, display: conv.display, label: q.label, source: 'previous' };
+        const field = { erm_key: target.key, value: conv.value, display: conv.display, label: labelOf(q, booking), source: 'previous' };
         if (origins[key]) field.origin = origins[key];
         addField(lists.data_lama, field);
     });

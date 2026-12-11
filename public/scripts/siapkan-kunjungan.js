@@ -146,11 +146,13 @@
         var complaints = Array.isArray(data.complaints) ? data.complaints : [];
         var answers = data.answers || {};
         var options = Array.isArray(data.complaint_options) ? data.complaint_options : [];
-        var labels = complaints.map(function (code) {
+        // The story chip ("cerita") has its own row below: it is not listed as a complaint.
+        var labels = complaints.filter(function (code) { return code !== 'cerita'; }).map(function (code) {
             var hit = options.filter(function (o) { return o.code === code; })[0];
             return hit ? hit.label : code;
         });
-        var lines = [summaryRow('complaint', 'Keluhan', labels.length ? labels.join(', ') : 'Belum dipilih', !labels.length, editable)];
+        var complaintText = labels.length ? labels.join(', ') : (complaints.length ? 'Lihat cerita Anda' : 'Belum dipilih');
+        var lines = [summaryRow('complaint', 'Keluhan', complaintText, !complaints.length, editable)];
         (Array.isArray(data.questions) ? data.questions : []).forEach(function (q) {
             var text = answerText(q, answers[q.key]);
             lines.push(summaryRow(q.key, q.label, text === null ? 'Belum dijawab' : text, text === null, editable));
@@ -188,7 +190,33 @@
         };
     }
 
+    function stepOfMissingIn(data, key) {
+        if (key === 'complaints') return 'complaint';
+        if (key === 'story') return 'story';
+        return stepsFor(data).indexOf(key) !== -1 ? key : 'complaint';
+    }
+
+    function resumeStepOf(data) {
+        if (!data.complaints || !data.complaints.length) return 'complaint';
+        if (Array.isArray(data.missing) && data.missing.length) return stepOfMissingIn(data, data.missing[0]);
+        return 'summary';
+    }
+
+    /**
+     * Which view (and wizard step) the page opens for server data. A sent form that the patient later
+     * changed into an incomplete one (complete === false) opens at the first missing question, so she
+     * can finish it and press "Kirim" again; `complete` missing (older server) counts as complete.
+     */
+    function routeFor(data, editing) {
+        if (!data.available) return { view: 'unavailable', step: null };
+        if (data.locked) return { view: 'locked', step: null };
+        if (!data.active) return { view: 'inactive', step: null };
+        if (data.status === 'submitted' && !editing && data.complete !== false) return { view: 'submitted', step: null };
+        return { view: 'wizard', step: editing ? 'summary' : resumeStepOf(data) };
+    }
+
     window.SiapkanKunjungan = {
+        routeFor: routeFor,
         stepsFor: stepsFor,
         nextStep: nextStep,
         summaryLines: summaryLines,
@@ -318,15 +346,7 @@
     }
 
     function stepOfMissing(key) {
-        if (key === 'complaints') return 'complaint';
-        if (key === 'story') return 'story';
-        return stepsFor(state.data).indexOf(key) !== -1 ? key : 'complaint';
-    }
-
-    function resumeStep(data) {
-        if (!data.complaints || !data.complaints.length) return 'complaint';
-        if (Array.isArray(data.missing) && data.missing.length) return stepOfMissing(data.missing[0]);
-        return 'summary';
+        return stepOfMissingIn(state.data, key);
     }
 
     function adopt(data) {
@@ -340,14 +360,9 @@
         (data.danger_flags || []).forEach(function (k) { state.seenDanger[k] = true; });
         if (heroDate) heroDate.textContent = data.booking ? bookingDateText(data.booking.date) : '-';
 
-        if (!data.available) state.view = 'unavailable';
-        else if (data.locked) state.view = 'locked';
-        else if (!data.active) state.view = 'inactive';
-        else if (data.status === 'submitted' && !state.editing) state.view = 'submitted';
-        else {
-            state.view = 'wizard';
-            state.step = state.editing ? 'summary' : resumeStep(data);
-        }
+        var route = routeFor(data, state.editing);
+        state.view = route.view;
+        if (route.step) state.step = route.step;
         render();
     }
 

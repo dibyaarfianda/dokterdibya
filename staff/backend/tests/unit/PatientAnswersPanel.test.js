@@ -258,3 +258,67 @@ describe('source wiring', () => {
         expect(kp).toContain('pre_anamnesa_danger');
     });
 });
+
+describe('final review fixes', () => {
+    const isOpen = html => /<details[^>]*\sopen>/.test(html);
+
+    test('Important 1: the panel stays open after the first Pakai marks it reviewed', async () => {
+        const { node, Panel } = context();
+        Panel.mount(obstetriState(), { category: 'obstetri' });
+        expect(isOpen(node('patient-answers-panel').innerHTML)).toBe(true);
+        node('anamnesa-lama-siklus').value = '30 hari';
+        await Panel.applyGroup('haid');
+        expect(Panel._proposal.reviewed_at).toBeTruthy();
+        Panel.render();
+        const html = node('patient-answers-panel').innerHTML;
+        expect(isOpen(html)).toBe(true);
+        expect(html).toContain('Berbeda dengan isian');
+    });
+
+    test('Important 1: a proposal already reviewed starts collapsed', () => {
+        const { node, Panel } = context();
+        Panel.mount(obstetriState(proposal({ reviewed_at: '2026-12-12T03:00:00.000Z' })), { category: 'obstetri' });
+        expect(isOpen(node('patient-answers-panel').innerHTML)).toBe(false);
+    });
+
+    test('Important 1: the live open/closed state of <details> survives a render', () => {
+        const { node, Panel } = context();
+        Panel.mount(obstetriState(), { category: 'obstetri' });
+        const container = node('patient-answers-panel');
+        container.querySelector = sel => (sel === 'details' ? { open: false } : null);
+        Panel.render();
+        expect(isOpen(container.innerHTML)).toBe(false);
+        container.querySelector = sel => (sel === 'details' ? { open: true } : null);
+        Panel.render();
+        expect(isOpen(container.innerHTML)).toBe(true);
+    });
+
+    test('Important 3: a sent form changed into an incomplete one shows the amber header line', () => {
+        const { node, Panel } = context();
+        Panel.mount(obstetriState(proposal({ complete: false })), { category: 'obstetri' });
+        const html = node('patient-answers-panel').innerHTML;
+        const summary = html.slice(html.indexOf('<summary'), html.indexOf('</summary>'));
+        expect(summary).toContain('Diubah pasien setelah dikirim, belum lengkap');
+        expect(summary).toContain('#8a5300');
+        const done = context();
+        done.Panel.mount(obstetriState(proposal({ complete: true })), { category: 'obstetri' });
+        expect(done.node('patient-answers-panel').innerHTML).not.toContain('belum lengkap');
+        const old = context();
+        old.Panel.mount(obstetriState(proposal()), { category: 'obstetri' });
+        expect(old.node('patient-answers-panel').innerHTML).not.toContain('belum lengkap');
+    });
+
+    test('Cosmetic 2: a checkbox conflict shows Ya/Tidak, not true/false', async () => {
+        const g = context();
+        g.Panel.mount(obstetriState(proposal({ groups: [{ code: 'riwayat', label: 'Riwayat', summary: 'x', fields: [
+            { erm_key: 'riwayat_kista', value: false, display: 'Tidak', label: 'Kista', source: 'patient' }
+        ] }] })), { category: 'gyn' });
+        g.node('riwayat-kista').type = 'checkbox';
+        g.node('riwayat-kista').checked = true;
+        await g.Panel.applyGroup('riwayat');
+        const html = g.node('patient-answers-panel').innerHTML;
+        expect(html).toContain('Berbeda dengan isian');
+        expect(html).toContain('isian: Ya');
+        expect(html).not.toContain('isian: true');
+    });
+});

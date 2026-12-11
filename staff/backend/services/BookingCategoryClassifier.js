@@ -14,7 +14,7 @@ const defaultLogger = require('../utils/logger');
 
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 const AI_TIMEOUT_MS = 8000;
-const MAX_TOKENS = 1024;
+const MAX_TOKENS = 2048;
 const MIN_COMPLAINT = 10;
 const MAX_COMPLAINT = 2000;
 const RATE_LIMIT = 20;
@@ -190,7 +190,14 @@ function createBookingCategoryClassifier({
                 system: SYSTEM_PROMPT,
                 messages: [{ role: 'user', content: buildUserContent(complaint, answers) }]
             }, { timeout: timeoutMs, maxRetries: 0, signal: controller.signal });
-            return parseOutput(await Promise.race([request, timeout]));
+            const response = await Promise.race([request, timeout]);
+            try {
+                return parseOutput(response);
+            } catch (parseError) {
+                // Only the stop reason travels to the log, never the model text (it may echo the complaint).
+                parseError.stopReason = response && response.stop_reason ? String(response.stop_reason) : null;
+                throw parseError;
+            }
         } finally {
             clearTimeout(timer);
         }
@@ -227,7 +234,9 @@ function createBookingCategoryClassifier({
         try {
             output = await callAi(cleanComplaint, cleanAnswers);
         } catch (error) {
-            logger.warn('[BookingCategory] AI failed', { patientId, error: error && error.name, status: error && error.status });
+            logger.warn('[BookingCategory] AI failed', {
+                patientId, error: error && error.name, status: error && error.status, stopReason: (error && error.stopReason) || null
+            });
             const rule = ruleCategory(cleanAnswers);
             if (rule.category) {
                 const result = { status: 'decided', category: rule.category, source: 'rule' };

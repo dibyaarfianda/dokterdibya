@@ -232,3 +232,19 @@ describe('createBookingCategoryClassifier.classify', () => {
         });
     });
 });
+
+describe('Minor 5: max_tokens and stop_reason logging', () => {
+    test('requests max_tokens 2048', async () => {
+        const { classifier, create } = build();
+        await classifier.classify({ patientId: 'P1', complaint: COMPLAINT, answers: {} });
+        expect(create.mock.calls[0][0].max_tokens).toBe(2048);
+    });
+    test('an unparsable answer logs stop_reason, never the complaint', async () => {
+        const logger = makeLogger();
+        const { classifier } = build({ logger, impl: async () => ({ stop_reason: 'max_tokens', content: [{ type: 'text', text: '{"category": "obs' }] }) });
+        await expect(classifier.classify({ patientId: 'P1', complaint: COMPLAINT })).resolves.toEqual({ status: 'fallback', reason: 'ai_error' });
+        expect(logger.warn).toHaveBeenCalledWith('[BookingCategory] AI failed', expect.objectContaining({ stopReason: 'max_tokens' }));
+        const logged = JSON.stringify([...logger.warn.mock.calls, ...logger.info.mock.calls]);
+        expect(logged).not.toContain('telat haid');
+    });
+});

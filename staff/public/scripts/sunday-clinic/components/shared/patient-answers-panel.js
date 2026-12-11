@@ -136,6 +136,7 @@ const PatientAnswersPanel = {
     _conflicts: {},
     _reviewedSent: false,
     _storyOpen: false,
+    _open: true,
 
     placeholder() {
         return `<div id="${PANEL_ID}"></div>`;
@@ -232,11 +233,20 @@ const PatientAnswersPanel = {
         return p && Array.isArray(p.groups) ? p.groups.find(g => g.code === code) : null;
     },
 
+    /** What the form holds, in words: a checkbox reads "Ya"/"Tidak", never true/false. */
+    _currentDisplay(ermKey, current) {
+        const el = this._elementOf(ermKey);
+        if (el && el.type === 'checkbox') return current === 'true' ? 'Ya' : 'Tidak';
+        return current;
+    },
+
     _applyFields(fields) {
         const plan = this.planFill(fields, f => this.readValue(f));
         const filled = [];
         plan.fill.forEach(f => { if (this.writeValue(f)) filled.push(f); });
-        plan.conflicts.forEach(c => { this._conflicts[c.field.erm_key] = c; });
+        plan.conflicts.forEach(c => {
+            this._conflicts[c.field.erm_key] = { ...c, display: this._currentDisplay(c.field.erm_key, c.current) };
+        });
         plan.fill.concat(plan.same).forEach(f => { delete this._conflicts[f.erm_key]; });
         return { filled, conflicts: plan.conflicts, same: plan.same };
     },
@@ -347,7 +357,7 @@ const PatientAnswersPanel = {
         const groups = (p.groups || []).map(g => {
             const conflicts = (g.fields || []).filter(f => this._conflicts[f.erm_key]).map(f => {
                 const c = this._conflicts[f.erm_key];
-                return `<div class="small ml-3" style="color:${AMBER}">Berbeda dengan isian: ${esc(f.label)} &mdash; pasien: ${esc(f.display)}, isian: ${esc(c.current)}
+                return `<div class="small ml-3" style="color:${AMBER}">Berbeda dengan isian: ${esc(f.label)} &mdash; pasien: ${esc(f.display)}, isian: ${esc(c.display !== undefined ? c.display : c.current)}
                     <button type="button" class="btn btn-xs btn-outline-warning ml-1" data-pa-action="replace" data-pa-key="${esc(f.erm_key)}">Ganti</button></div>`;
             }).join('');
             const origins = g.code === 'data_lama'
@@ -377,9 +387,13 @@ const PatientAnswersPanel = {
         const applyAll = canEdit() && (p.groups || []).some(g => !SKIP_IN_APPLY_ALL.has(g.code))
             ? '<button type="button" class="btn btn-sm btn-primary" data-pa-action="all">Pakai semua</button>'
             : '';
-        const open = p.reviewed_at ? '' : ' open';
+        // Open state is decided once at mount and then follows the staff member (see render()).
+        const open = this._open ? ' open' : '';
+        const incomplete = p.complete === false
+            ? `<div class="small font-weight-bold" style="color:${AMBER}">Diubah pasien setelah dikirim, belum lengkap</div>`
+            : '';
         return `<details class="sc-card mb-3 p-2" style="border-left:4px solid ${danger.length ? AMBER : '#17a2b8'}"${open}>
-            <summary class="font-weight-bold" style="cursor:pointer">Jawaban pasien${sent ? ` &middot; dikirim ${esc(sent)}` : ''}${p.reviewed_at ? ' &middot; sudah dilihat' : ''}</summary>
+            <summary class="font-weight-bold" style="cursor:pointer">Jawaban pasien${sent ? ` &middot; dikirim ${esc(sent)}` : ''}${p.reviewed_at ? ' &middot; sudah dilihat' : ''}${incomplete}</summary>
             <div class="mt-2">
                 <div class="text-right mb-1">${applyAll}</div>
                 ${dangerHtml}${complaintLine}${groups}${history}${extra}${story}
@@ -390,6 +404,9 @@ const PatientAnswersPanel = {
     render() {
         const container = document.getElementById(PANEL_ID);
         if (!container) return;
+        // Keep what the staff member did with the <details> (open or closed) across re-renders.
+        const details = typeof container.querySelector === 'function' ? container.querySelector('details') : null;
+        if (details) this._open = !!details.open;
         container.innerHTML = this.renderHtml();
     },
 
@@ -420,9 +437,13 @@ const PatientAnswersPanel = {
         this._conflicts = {};
         this._reviewedSent = false;
         this._storyOpen = false;
+        // Decided once: open until staff have used the answers before; never re-decided on render.
+        this._initiallyOpen = !(this._proposal && this._proposal.reviewed_at);
+        this._open = this._initiallyOpen;
         const container = document.getElementById(PANEL_ID);
         if (!container) return;
         ensureStyle();
+        container.innerHTML = '';
         this.render();
         if (!container._paWired && typeof container.addEventListener === 'function') {
             container._paWired = true;

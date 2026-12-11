@@ -356,3 +356,50 @@ describe('no runtime DDL', () => {
         expect(text).not.toMatch(/ALTER TABLE|CREATE TABLE/i);
     });
 });
+
+describe('final review fixes', () => {
+    const fullRow = (over = {}) => ({
+        id: 5, patient_id: P1, appointment_id: 10, category: 'gyn_repro', status: 'submitted',
+        complaints: JSON.stringify(['lainnya']), answers: JSON.stringify({ lainnya_detail: 'Nyeri perut', hpht: 'lupa' }),
+        story: '', submitted_at: '2026-12-12 10:00:00', reviewed_at: null, ...over
+    });
+    const returning = [{ patient_id: P1, mr_id: 'DRD0', created_at: new Date('2026-10-01T09:00:00+07:00'), record_data: {} }];
+
+    test('Important 3: present() exposes complete; an edit after Kirim keeps submitted but complete:false', async () => {
+        const db = fakeDb({ bookings: [booking({ consultation_category: 'gyn_repro' })], pre: [fullRow()], medical: returning });
+        const s = service(db);
+        const sent = await s.getForPatient(P1, 10);
+        expect(sent.status).toBe('submitted');
+        expect(sent.complete).toBe(true);
+        const edited = await s.save(P1, 10, { complaints: ['lainnya', 'haid_tidak_teratur'], answers: { lainnya_detail: 'Nyeri perut', hpht: 'lupa' } });
+        expect(edited.status).toBe('submitted');
+        expect(edited.complete).toBe(false);
+        expect(edited.missing.length).toBeGreaterThan(0);
+    });
+
+    test('Important 3: proposalForRecord carries complete', async () => {
+        const ok = service(fakeDb({ pre: [fullRow()], medical: returning }));
+        expect((await ok.proposalForRecord({ appointmentId: 10, visitCategory: 'gyn_repro' })).complete).toBe(true);
+        const gap = service(fakeDb({ pre: [fullRow({ answers: JSON.stringify({ lainnya_detail: 'Nyeri perut' }) })], medical: returning }));
+        expect((await gap.proposalForRecord({ appointmentId: 10, visitCategory: 'gyn_repro' })).complete).toBe(false);
+    });
+
+    test('Minor 6: gate closed returns the minimal shape without any known query', async () => {
+        const db = fakeDb({ bookings: [booking()] });
+        const s = service(db, {});
+        const out = await s.getForPatient(P1, 10);
+        expect(out).toMatchObject({
+            available: false, active: true, locked: false,
+            booking: { id: 10, date: '2026-12-13', category: 'obstetri', is_walk_in: false },
+            status: 'draft', complete: false, questions: [], missing: [], complaints: []
+        });
+        expect(db.state.log.filter(l => /medical_records|pregnancies|FROM patients|sunday_clinic_records/.test(l))).toEqual([]);
+    });
+
+    test('Minor 6: gate closed still answers 404 for another patient booking', async () => {
+        const s = service(fakeDb({ bookings: [booking({ patient_id: 'P9' })] }), {});
+        await rejects(s.getForPatient(P1, 10), 'NOT_FOUND', 404);
+        const pilot = service(fakeDb({ bookings: [booking()] }), { PRE_ANAMNESA_LIVE: 'true', PRE_ANAMNESA_PATIENTS: 'P777' });
+        expect((await pilot.getForPatient(P1, 10)).available).toBe(false);
+    });
+});

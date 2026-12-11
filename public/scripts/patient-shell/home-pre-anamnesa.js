@@ -12,9 +12,11 @@ export function preAnamnesaLine(data) {
     const id = data.booking && data.booking.id;
     if (!/^\d+$/.test(String(id == null ? '' : id))) return null;
     const href = PAGE + id;
-    if (data.status === 'submitted') return { text: 'Anamnesa sudah diisi · Ubah', href };
     const done = Number(data.progress && data.progress.done) || 0;
     const total = Number(data.progress && data.progress.total) || 0;
+    // A sent form changed afterwards into an incomplete one (complete === false) asks to continue.
+    if (data.status === 'submitted' && data.complete !== false) return { text: 'Anamnesa sudah diisi · Ubah', href };
+    if (data.status === 'submitted') return { text: `Lanjutkan (${done} dari ${total})`, href };
     if (done > 0 && total > 0) return { text: `Lanjutkan (${done} dari ${total})`, href };
     return { text: 'Siapkan kunjungan', href };
 }

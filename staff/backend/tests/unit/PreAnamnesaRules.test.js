@@ -109,7 +109,7 @@ describe('PreAnamnesaRules', () => {
 
     describe('buildQuestions', () => {
         test('shared since-when key is asked once', () => {
-            const res = buildQuestions({ category: 'obstetri', complaints: ['perdarahan', 'nyeri_perut'], known: { is_returning: true } });
+            const res = buildQuestions({ category: 'obstetri', complaints: ['perdarahan', 'nyeri_perut'], known: { is_returning: true, ongoing_hpht: '2026-07-01' } });
             const keys = keysOf(res);
             expect(keys.filter(k => k === 'sejak')).toHaveLength(1);
             expect(keys).toEqual(['sejak', 'jenis_darah', 'jumlah', 'nyeri_perut_ikut', 'pola_nyeri', 'lokasi_nyeri']);
@@ -117,7 +117,7 @@ describe('PreAnamnesaRules', () => {
         });
 
         test('keeps the catalog order, not the order the complaints were picked', () => {
-            const res = buildQuestions({ category: 'obstetri', complaints: ['nyeri_perut', 'perdarahan'], known: { is_returning: true } });
+            const res = buildQuestions({ category: 'obstetri', complaints: ['nyeri_perut', 'perdarahan'], known: { is_returning: true, ongoing_hpht: '2026-07-01' } });
             expect(keysOf(res)).toEqual(['sejak', 'jenis_darah', 'jumlah', 'nyeri_perut_ikut', 'pola_nyeri', 'lokasi_nyeri']);
         });
 
@@ -144,8 +144,8 @@ describe('PreAnamnesaRules', () => {
             expect(keysOf(res)).toContain('alergi_makanan');
         });
 
-        test('returning patient: obstetri asks only complaint questions', () => {
-            const res = buildQuestions({ category: 'obstetri', complaints: ['mual_muntah'], known: { is_returning: true } });
+        test('returning patient with an ongoing pregnancy row: obstetri asks only complaint questions', () => {
+            const res = buildQuestions({ category: 'obstetri', complaints: ['mual_muntah'], known: { is_returning: true, ongoing_hpht: '2026-07-01' } });
             expect(res.questions.every(q => q.section === 'complaint')).toBe(true);
         });
 
@@ -223,7 +223,8 @@ describe('PreAnamnesaRules', () => {
     });
 
     describe('missing and progress', () => {
-        const known = { is_returning: true };
+        // Returning obstetri patient with an ongoing pregnancy row: only complaint questions (ruling R19).
+        const known = { is_returning: true, ongoing_hpht: '2026-07-01' };
 
         test('no complaint', () => {
             expect(missing({ category: 'obstetri', complaints: [], answers: {}, story: '', known })).toEqual(['complaints']);

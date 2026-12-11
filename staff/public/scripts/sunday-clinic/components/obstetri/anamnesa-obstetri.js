@@ -371,19 +371,16 @@ export default {
     },
 
     /**
-     * Load the pregnancy history card (never breaks the form on failure).
+     * Load the pregnancy history card and the "Jawaban pasien" panel (never breaks the form on failure).
+     * The two are independent: the panel mounts even when the card fails, and gets the card only when
+     * the card mounted ("Tambahkan ke riwayat" needs it).
      */
     async mountPregnancyHistory(state) {
+        const version = encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev');
+        let mountedCard = null;
         try {
-            const version = encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev');
             const mod = await import('../shared/pregnancy-history-card.js?v=' + version);
             const Card = mod.default;
-            try {
-                const panelMod = await import('../shared/patient-answers-panel.js?v=' + version);
-                panelMod.default.mount(state, { category: 'obstetri', pregnancyCard: Card });
-            } catch (panelError) {
-                console.error('[AnamnesaObstetri] Patient answers panel failed:', panelError);
-            }
             await Card.mount(state, {
                 category: 'obstetri',
                 onLoaded: (data) => Card.prefillTotals(data.totals),
@@ -393,8 +390,15 @@ export default {
                     if (replaced) Card.prefillTotals(data.totals, true);
                 }
             });
+            mountedCard = Card;
         } catch (error) {
             console.error('[AnamnesaObstetri] Pregnancy history card failed:', error);
+        }
+        try {
+            const panelMod = await import('../shared/patient-answers-panel.js?v=' + version);
+            panelMod.default.mount(state, { category: 'obstetri', pregnancyCard: mountedCard });
+        } catch (panelError) {
+            console.error('[AnamnesaObstetri] Patient answers panel failed:', panelError);
         }
     },
 

@@ -79,6 +79,16 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
     const categoryOf = booking => (CATEGORIES.includes(booking.consultation_category) ? booking.consultation_category : 'obstetri');
     const isActive = booking => ACTIVE_STATUSES.includes(booking.status) && (dayOf(booking.appointment_date) || '') >= today();
 
+    function bookingBlock(booking) {
+        return {
+            id: booking.id,
+            date: dayOf(booking.appointment_date),
+            category: categoryOf(booking),
+            chief_complaint: booking.chief_complaint || null,
+            is_walk_in: booking.booking_source === 'walk_in'
+        };
+    }
+
     function present({ booking, row, locked, known, gate }) {
         const category = categoryOf(booking);
         const complaints = parseJson(row && row.complaints, []);
@@ -87,24 +97,21 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         const clean = rules.sanitize({ category, input: { complaints, answers, story } });
         const input = { category, complaints: clean.complaints, answers: clean.answers, story: clean.story, known };
         const built = rules.buildQuestions(input);
+        const missing = rules.missing(input);
         return {
             available: gate.available,
             active: isActive(booking),
             locked,
-            booking: {
-                id: booking.id,
-                date: dayOf(booking.appointment_date),
-                category,
-                chief_complaint: booking.chief_complaint || null,
-                is_walk_in: booking.booking_source === 'walk_in'
-            },
+            booking: bookingBlock(booking),
             status: row ? row.status : 'draft',
             complaints: clean.complaints,
             answers: clean.answers,
             story: clean.story,
             danger_flags: rules.dangerFlags(input),
             progress: rules.progress(input),
-            missing: rules.missing(input),
+            missing,
+            // A sent form edited afterwards keeps status 'submitted' (spec 5.5) but may have gaps again.
+            complete: missing.length === 0,
             complaint_options: built.complaint_options,
             questions: built.questions,
             danger_advisory: DANGER_ADVISORY
@@ -117,7 +124,34 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         return { booking, row, locked, known, gate: gateOpen(patientId) };
     }
 
+    /**
+     * Gate closed: the ownership check still runs (404 for another patient's booking), but no answer,
+     * known-value or clinic-record query. Every field the page and the Beranda read stays safe.
+     */
+    function closedShape(booking, gate) {
+        return {
+            available: false,
+            reason: gate.reason,
+            active: isActive(booking),
+            locked: false,
+            booking: bookingBlock(booking),
+            status: 'draft',
+            complaints: [],
+            answers: {},
+            story: '',
+            danger_flags: [],
+            progress: { done: 0, total: 0 },
+            missing: [],
+            complete: false,
+            complaint_options: [],
+            questions: [],
+            danger_advisory: DANGER_ADVISORY
+        };
+    }
+
     async function getForPatient(patientId, appointmentId) {
+        const gate = gateOpen(patientId);
+        if (!gate.available) return closedShape(await loadBooking(patientId, appointmentId), gate);
         return present(await load(patientId, appointmentId));
     }
 
@@ -169,15 +203,21 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         if (!row || row.status !== 'submitted') return null;
         const bookingCategory = CATEGORIES.includes(row.category) ? row.category : 'obstetri';
         const known = await loadKnown(db, row.patient_id, { excludeMrId: mrId });
+        const complaints = parseJson(row.complaints, []);
+        const answers = parseJson(row.answers, {});
+        const story = row.story || '';
         const proposal = rules.buildProposal({
             visitCategory: CATEGORIES.includes(visitCategory) ? visitCategory : bookingCategory,
             bookingCategory,
-            complaints: parseJson(row.complaints, []),
-            answers: parseJson(row.answers, {}),
-            story: row.story || '',
+            complaints,
+            answers,
+            story,
             known
         });
-        return { ...proposal, id: row.id, submitted_at: row.submitted_at, reviewed_at: row.reviewed_at || null };
+        // Measured against the booking category the patient answered for, with earlier visits only.
+        const clean = rules.sanitize({ category: bookingCategory, input: { complaints, answers, story } });
+        const complete = rules.missing({ category: bookingCategory, ...clean, known }).length === 0;
+        return { ...proposal, complete, id: row.id, submitted_at: row.submitted_at, reviewed_at: row.reviewed_at || null };
     }
 
     async function markReviewed(id, staffName) {
