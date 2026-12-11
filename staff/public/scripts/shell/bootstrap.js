@@ -260,6 +260,11 @@ async function bootstrapStaffShell() {
             () => import('./prepay-paid-toast.js').then(module => module.initPrepayPaidToast()),
             2000
         );
+        // Dashboard card "Pengumuman Staff" (markup injected by the module, not in index-adminlte.html).
+        scheduleDeferredStartup(
+            () => import('./staff-announcements-card.js').then(module => module.initStaffAnnouncementsCard()),
+            1500
+        );
         runIdle(() => {
             try {
                 initSessionManager();
