@@ -21,7 +21,6 @@ describe('notificationDestination', () => {
         ['/riwayat-kunjungan.html?tagihan=DRD1780&tambahan=31', '/riwayat-kunjungan.html?tagihan=DRD1780&tambahan=31'],
         ['/tanya-dokter.html?questionId=12', '/tanya-dokter.html?questionId=12'],
         ['/community-chat.html?room=3', '/community-chat.html?room=3'],
-        ['/patient-menu.html#pengumuman', '/patient-menu.html#pengumuman'],
         ['https://sisiwanita.id/antrian.html', '/antrian.html']
     ])('follows its own link %s', (link, expected) => {
         expect(dest({ type: 'system', link }, at('/notifikasi.html'))).toBe(expected);
@@ -46,6 +45,13 @@ describe('notificationDestination', () => {
     test('a bare /patient-menu.html link is decided by type (old document notifications)', () => {
         expect(dest({ type: 'document', title: 'Dokumen Baru Tersedia', link: '/patient-menu.html' }, at('/notifikasi.html'))).toBe('/dokumen-medis.html');
         expect(dest({ type: 'system', link: '/patient-menu.html' }, at('/notifikasi.html'))).toBeNull();
+    });
+
+    test('announcements open Info Terbaru (old #pengumuman links too)', () => {
+        expect(dest({ type: 'announcement', link: '/patient-menu.html#pengumuman' }, at('/patient-menu.html'))).toBe('/info-terbaru.html');
+        expect(dest({ type: 'announcement', link: '/info-terbaru.html' }, at('/notifikasi.html'))).toBe('/info-terbaru.html');
+        expect(dest({ type: 'announcement' }, at('/notifikasi.html'))).toBe('/info-terbaru.html');
+        expect(dest({ type: 'announcement' }, at('/info-terbaru.html'))).toBeNull();
     });
 
     test('stays when there is nowhere to go or the page is already open', () => {

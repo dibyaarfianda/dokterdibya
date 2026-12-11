@@ -10,8 +10,13 @@ const TYPE_PAGES = {
     appointment: '/booking-klinik.html',
     new_usg: '/album-usg.html',
     new_lab: '/hasil-lab.html',
-    new_document: '/dokumen-medis.html'
+    new_document: '/dokumen-medis.html',
+    announcement: '/info-terbaru.html'
 };
+
+// Links that name no real destination: the bare home page, and the old announcement anchor
+// "#pengumuman" (no such section exists, 12 Dec 2026). Decide by type instead.
+const VAGUE_PATHS = new Set(['/patient-menu.html', '/patient-menu.html#pengumuman']);
 
 function parseData(data) {
     if (data && typeof data === 'object') return data;
@@ -37,8 +42,7 @@ export function notificationDestination(item, options = {}) {
     const origin = options.origin || (typeof window !== 'undefined' ? window.location.origin : '');
     const currentPath = options.currentPath || (typeof window !== 'undefined' ? window.location.pathname : '');
     const data = parseData(item.data);
-    // A bare "/patient-menu.html" says nothing about where to go: decide by type instead.
-    const useful = path => (path && path !== '/patient-menu.html' ? path : null);
+    const useful = path => (path && !VAGUE_PATHS.has(path) ? path : null);
     let href = useful(sameSitePath(item.link, origin)) || useful(sameSitePath(data.link, origin));
     if (!href) {
         href = TYPE_PAGES[item.type] || null;

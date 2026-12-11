@@ -319,7 +319,7 @@
         } catch (error) {}
         // Open what the notification is about (same rule as the home modal and /notifikasi.html).
         try {
-            var linkModule = await import('/scripts/patient-shell/notification-link.js?v=20261212lonceng1');
+            var linkModule = await import('/scripts/patient-shell/notification-link.js?v=20261212umum1');
             var href = linkModule.notificationDestination(notification);
             if (href) window.location.assign(href);
         } catch (error) {}
@@ -801,7 +801,7 @@
     function loadDocUnreadCounts() {
         var token = getToken();
         if (state.preview || !token || isMockToken(token)) return;
-        import('/scripts/patient-shell/doc-unread.js?v=20261212lonceng1').then(function (mod) {
+        import('/scripts/patient-shell/doc-unread.js?v=20261212umum1').then(function (mod) {
             return mod.loadDocUnread(token);
         }).catch(function () {});
     }
