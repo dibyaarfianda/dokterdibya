@@ -167,7 +167,7 @@ one, the next screen is an advisory before the questions continue:
 > terdekat atau hubungi klinik."
 
 The exact text and the list of ⚠ answers need dr. Dibya's approval. The first
-version does not alert staff automatically (my call; see section 12).
+version does not alert staff automatically (user decision, 12 Dec 2026).
 
 ## 6. Baseline questions and ERM mapping
 
@@ -267,7 +267,7 @@ On the Klinik Privat booking cards (scheduled and walk-in) a small mark
 answers contain a danger sign the mark is amber: "Anamnesa pasien ⚠", and the
 panel (8.2) shows that answer first, in dark amber `#8a5300`. The booking list
 row carries `pre_anamnesa_danger` for this. Drafts that were never sent are
-not shown to staff, danger sign or not (open question, section 12 call 7).
+not shown to staff, danger sign or not (user decision, section 12 call 7).
 
 ### 8.2 Panel in the anamnesa section
 
@@ -423,7 +423,8 @@ walk-in bookings dated today or later.
 7. Danger signs show an advisory to the patient; staff are not alerted
    automatically in the first version, and an unsent draft with a danger sign
    is not visible to staff. Submitted danger answers are highlighted for staff.
-   **Open: the user decides whether the clinic should be alerted at once.**
+   **User decision (12 Dec 2026): no staff alert; the advisory to the patient
+   is enough.**
 11. Patient-reported previous pregnancies are accepted through the pregnancy
     history card, one by one, not through "Pakai" (section 8.3).
 12. The reminder goes to portal bookings only; walk-ins are excluded.
