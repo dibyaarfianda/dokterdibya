@@ -56,6 +56,8 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/checkup-prepay/refund-requests/12/cancel'],
         ['GET', '/api/patient/pregnancy-report/status'],
         ['POST', '/api/patient/pregnancy-report'],
+        ['GET', '/api/patient/pregnancy-tracker/details'],
+        ['PUT', '/api/patient/pregnancy-tracker/pre-weight'],
         ['POST', '/api/patient-billing/bill-7/create-payment'],
         ['GET', '/api/announcements/active'],
         ['POST', '/api/announcements/9/like'],
@@ -151,6 +153,9 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/pregnancy-report/status'],
         ['GET', '/api/patient/pregnancy-report'],
         ['DELETE', '/api/patient/pregnancy-report'],
+        ['GET', '/api/patient/pregnancy-tracker/other'],
+        ['POST', '/api/patient/pregnancy-tracker/details'],
+        ['GET', '/api/patient/pregnancy-tracker/pre-weight'],
         ['POST', '/api/webhooks/duitku/callback'],
         ['GET', '/api/polls/staff/list']
     ])('denies staff operation %s %s', (method, url) => {
@@ -229,6 +234,18 @@ describe('patient route access policy', () => {
         expect(routes.length).toBeGreaterThan(0);
         for (const [, method, route] of routes) {
             const url = '/api/patient/visits' + (route === '/' ? '' : route.replace(':mrId', 'DRD1700').replace(':id', '5'));
+            expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
+        }
+    });
+
+    test('every patient pregnancy-tracker route is reachable by a patient token', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const source = fs.readFileSync(path.join(__dirname, '../../routes/patient-pregnancy-tracker.js'), 'utf8');
+        const routes = [...source.matchAll(/router\.(get|post|put|patch|delete)\('([^']+)'/g)];
+        expect(routes.length).toBeGreaterThan(0);
+        for (const [, method, route] of routes) {
+            const url = '/api/patient/pregnancy-tracker' + (route === '/' ? '' : route);
             expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
         }
     });
