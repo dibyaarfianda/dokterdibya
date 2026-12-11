@@ -472,6 +472,7 @@
         })();
 
         import { getToken, checkAuth, apiRequest, showToast, formatRelativeTime, showEmptyState, escapeHtml } from '/scripts/patient-utils.js';
+        import { notificationDestination } from '/scripts/patient-shell/notification-link.js?v=20261211notif2';
 
         // State
         let allNotifications = [];
@@ -617,7 +618,7 @@
             const timeStr = formatRelativeTime(notif.created_at);
 
             return `
-                <div class="notif-card ${isUnread ? 'unread' : ''}" onclick="openNotification('${notif.id}', '${notif.type}', '${escapeHtml(JSON.stringify(notif.data || {}))}')">
+                <div class="notif-card ${isUnread ? 'unread' : ''}" role="button" tabindex="0" data-notification-id="${escapeHtml(String(notif.id))}" onclick="openNotification(this.dataset.notificationId)">
                     <div class="notif-card-inner">
                         <div class="notif-icon">
                             <i class="${iconClass}"></i>
@@ -635,82 +636,20 @@
             `;
         }
 
-        // Open notification
-        async function openNotification(id, type, dataStr) {
-            // Mark as read
+        // Open notification: mark it read, then go where it points (shared rule with the portal modals).
+        async function openNotification(id) {
+            const notif = allNotifications.find(n => String(n.id) === String(id));
             try {
                 await apiRequest(`/api/patient-notifications/${id}/read`, { method: 'POST' });
-
-                // Update local state
-                const notif = allNotifications.find(n => n.id == id);
                 if (notif) notif.read_at = new Date().toISOString();
-
-                // Update counts
                 const unreadCount = allNotifications.filter(n => !n.read_at).length;
                 document.getElementById('count-unread').textContent = `(${unreadCount})`;
-
                 renderNotifications();
             } catch (e) {
                 console.error('Error marking read:', e);
             }
-
-            const chatLink = allNotifications.find(n => String(n.id) === String(id))?.link;
-            if (chatLink) {
-                const destination = new URL(chatLink, window.location.origin);
-                if (destination.origin === window.location.origin && ['/community-chat.html', '/pesan.html'].includes(destination.pathname)) {
-                    window.location.assign(destination.href);
-                    return;
-                }
-            }
-
-            // Navigate based on type
-            let data = {};
-            try { data = JSON.parse(dataStr); } catch (e) {}
-
-            switch (type) {
-                case 'question_reply':
-                case 'thread_closed':
-                    window.location.href = `/tanya-dokter.html#history`;
-                    break;
-                case 'booking_confirmed':
-                case 'booking_cancelled':
-                case 'appointment':
-                    window.location.href = '/booking-klinik.html';
-                    break;
-                case 'new_usg':
-                    window.location.href = '/album-usg.html';
-                    break;
-                case 'new_lab':
-                    window.location.href = '/hasil-lab.html';
-                    break;
-                case 'new_document':
-                    window.location.href = '/dokumen-medis.html';
-                    break;
-                case 'document':
-                    // Legacy type - check link or title to determine destination
-                    if (data.link) {
-                        window.location.href = data.link;
-                    } else {
-                        // Try to determine from notification content
-                        const notif = allNotifications.find(n => n.id == id);
-                        if (notif) {
-                            const title = (notif.title || '').toLowerCase();
-                            if (title.includes('usg')) {
-                                window.location.href = '/album-usg.html';
-                            } else if (title.includes('lab')) {
-                                window.location.href = '/hasil-lab.html';
-                            } else {
-                                window.location.href = '/dokumen-medis.html';
-                            }
-                        } else {
-                            window.location.href = '/dokumen-medis.html';
-                        }
-                    }
-                    break;
-                default:
-                    // Stay on page
-                    break;
-            }
+            const href = notificationDestination(notif);
+            if (href) window.location.assign(href);
         }
 
         // Mark all as read

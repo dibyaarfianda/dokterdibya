@@ -1,3 +1,4 @@
+import { notificationDestination } from '../notification-link.js?v=20261211notif2';
 const POPUP_WATCH_MS = 30000;
 
 export function createPatientNotificationController(options = {}) {
@@ -73,7 +74,7 @@ export function createPatientNotificationController(options = {}) {
     }
 
     const BILL_LINK_PREFIX = '/riwayat-kunjungan.html?tagihan=';
-    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261211kunjungan1';
+    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261211notif2';
     let billModalLoading = null;
 
     function isBillLink(link) {
@@ -211,15 +212,10 @@ export function createPatientNotificationController(options = {}) {
                 headers: { 'Authorization': 'Bearer ' + getToken() }
             });
         } catch (_error) {}
-        if (item?.link) {
-            const destination = new URL(item.link, window.location.origin);
-            if (destination.origin === window.location.origin && destination.pathname === '/community-chat.html') {
-                window.location.assign(destination.href);
-            } else if (destination.origin === window.location.origin && isBillLink(item.link)) {
-                // Riwayat Kunjungan opens the bill modal from ?tagihan=.
-                window.location.assign(destination.href);
-            }
-        }
+        // Open what the notification is about (its link, else a page by type). Bill links open the
+        // bill modal on Riwayat Kunjungan via ?tagihan=.
+        const href = notificationDestination(item);
+        if (href) window.location.assign(href);
     }
 
     async function markAllRead(event) {

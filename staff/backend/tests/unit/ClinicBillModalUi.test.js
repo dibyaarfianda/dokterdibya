@@ -123,8 +123,9 @@ describe('notification pop up opens the bill modal', () => {
     test('markRead follows a bill link to Riwayat Kunjungan', () => {
         const script = source();
         const markRead = script.slice(script.indexOf('async function markRead'), script.indexOf('async function markAllRead'));
-        expect(markRead).toContain('isBillLink(');
-        expect(markRead).toContain('window.location.assign(destination.href)');
+        // Bill links (/riwayat-kunjungan.html?tagihan=...) go through the shared rule (PatientNotificationLink.test.js).
+        expect(markRead).toContain('const href = notificationDestination(item);');
+        expect(markRead).toContain('window.location.assign(href)');
     });
 
     test('the patient menu shell is not edited for this (byte budget)', () => {

@@ -1,1 +1,1 @@
-importScripts('/sw.js?v=20261211kunjungan1');
+importScripts('/sw.js?v=20261211notif2');

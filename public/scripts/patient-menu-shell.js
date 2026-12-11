@@ -20,14 +20,14 @@ import {
     PATIENT_MENU_DATA
 } from './patient-shell/routes.js?v=20261018datetime4';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
-import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261211kunjungan1';
-import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261211kunjungan1';
+import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261211notif2';
+import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261211notif2';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211kunjungan1';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261211notif2';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';
