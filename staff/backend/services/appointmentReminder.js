@@ -53,7 +53,7 @@ Tanggal: ${date}
 Sesi: ${sessionLabel}
 Keluhan: ${appointment.chief_complaint || '-'}
 
-Mohon datang 15 menit sebelum waktu yang dijadwalkan.
+Mohon datang berdasarkan antrian online: datanglah saat tersisa 2 antrian sebelum giliran Anda.
 
 Jika ingin membatalkan atau mengubah jadwal, silakan hubungi kami.
 
