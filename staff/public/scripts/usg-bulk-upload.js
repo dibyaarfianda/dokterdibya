@@ -571,7 +571,8 @@ function renderPreview(data) {
 
     // Summary
     document.getElementById('preview-summary').innerHTML = `
-        <span class="badge badge-success mr-1">${data.summary.matched} cocok</span>
+        <span class="badge badge-success mr-1">${data.summary.uniqueMatches} cocok</span>
+        <span class="badge badge-warning mr-1">${data.summary.matched - data.summary.uniqueMatches} perlu dipilih</span>
         <span class="badge badge-warning mr-1">${data.summary.noMatch} tidak cocok</span>
         <span class="badge badge-info">${data.summary.totalFiles} foto</span>
     `;
@@ -588,13 +589,19 @@ function renderPreview(data) {
 
         let patientSelect = '';
         if (hasMultiple) {
+            const suggested = new Set(folder.matchedPatients.map(p => String(p.patient_id)));
+            const others = (data.allPatients || []).filter(p => !suggested.has(String(p.patient_id)));
             patientSelect = `
                 <select class="form-control form-control-sm patient-select" data-folder="${folder.folderName}">
                     <option value="">-- Pilih Pasien --</option>
-                    ${folder.matchedPatients.map(p => `
+                    <optgroup label="Nama mirip">${folder.matchedPatients.map(p => `
                         <option value="${p.patient_id}" data-mr="${p.mr_id || ''}" data-scr="${p.scr_id || ''}">${p.full_name} (${p.mr_id || 'No MR'})</option>
-                    `).join('')}
+                    `).join('')}</optgroup>
+                    ${others.length ? `<optgroup label="Pasien lain hari itu">${others.map(p => `
+                        <option value="${p.patient_id}" data-mr="${p.mr_id || ''}" data-scr="${p.scr_id || ''}">${p.full_name} (${p.mr_id || 'No MR'})</option>
+                    `).join('')}</optgroup>` : ''}
                 </select>
+                <small class="d-block mt-1" style="color:#8a5300;">${folder.reason || ''}</small>
             `;
         } else if (isMatched && folder.matchedPatients[0]) {
             const p = folder.matchedPatients[0];
@@ -647,8 +654,24 @@ function renderPreview(data) {
             <td>${patientSelect}</td>
             <td>${statusBadge}</td>
         `;
+        // A chosen patient ticks the folder; otherwise the folder would be left out without notice.
+        row.querySelector('.patient-select')?.addEventListener('change', (event) => {
+            row.querySelector('.folder-checkbox').checked = Boolean(event.target.value);
+        });
         tbody.appendChild(row);
     }
+}
+
+/**
+ * Folders that staff are about to save into one visit: [{ patientName, folders }]
+ */
+function foldersSharingVisit(mappings) {
+    const byVisit = new Map();
+    for (const { scr_id, folderName, patientName } of mappings) {
+        if (!byVisit.has(scr_id)) byVisit.set(scr_id, { patientName, folders: [] });
+        byVisit.get(scr_id).folders.push(folderName);
+    }
+    return [...byVisit.values()].filter(group => group.folders.length > 1);
 }
 
 /**
@@ -699,6 +722,21 @@ async function executeUpload() {
         return;
     }
 
+    const shared = foldersSharingVisit(mappings.map(mapping => ({
+        ...mapping,
+        patientName: currentPreviewData.allPatients?.find(p => String(p.patient_id) === String(mapping.patient_id))?.full_name || mapping.mr_id
+    })));
+    if (shared.length) {
+        // showConfirm renders its message as HTML.
+        const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+        const list = shared.map(group => `<strong>${escapeHtml(group.patientName)}</strong>: ${group.folders.map(escapeHtml).join(', ')}`).join('<br>');
+        const agreed = await window.showConfirm(
+            `Beberapa folder akan masuk ke pasien yang sama. Pastikan nama di foto memang pasien ini.<br><br>${list}`,
+            'Folder untuk pasien yang sama'
+        );
+        if (!agreed) return;
+    }
+
     // Show progress
     document.getElementById('preview-results').classList.add('d-none');
     document.getElementById('upload-progress').classList.remove('d-none');
@@ -716,6 +754,7 @@ async function executeUpload() {
         formData.append('zipFile', currentZipFile);
         formData.append('mappings', JSON.stringify(mappings));
         formData.append('date', currentPreviewData.date);
+        if (shared.length) formData.append('allowSharedPatient', 'true');
         formData.append('hospital', currentPreviewData.hospital || selectedHospital);
 
         progressBar.style.width = '30%';
@@ -753,7 +792,7 @@ async function executeUpload() {
             let detailsHtml = '<table class="table table-sm"><thead><tr><th>Folder</th><th>Status</th><th>Keterangan</th></tr></thead><tbody>';
             for (const result of data.results) {
                 const statusClass = result.status === 'success' ? 'success' : (result.status === 'skipped' ? 'warning' : 'danger');
-                const statusText = result.status === 'success' ? `${result.photosUploaded} foto` : (result.reason || result.status);
+                const statusText = result.status === 'success' ? `${result.photosUploaded} foto${result.duplicatesSkipped ? `, ${result.duplicatesSkipped} sudah ada dilewati` : ''}` : (result.reason || result.status);
                 detailsHtml += `
                     <tr>
                         <td><code>${result.folder}</code></td>

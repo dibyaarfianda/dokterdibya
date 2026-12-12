@@ -3,7 +3,7 @@
 const dns = require('dns').promises;
 const net = require('net');
 const path = require('path');
-const { randomUUID } = require('crypto');
+const { createHash, randomUUID } = require('crypto');
 const AdmZip = require('adm-zip');
 const db = require('../db');
 const logger = require('../utils/logger');
@@ -13,7 +13,7 @@ const {
     extractPatientName,
     extractDateFromFolder,
     isValidIsoDate,
-    findBestNameMatches,
+    matchFolderName,
     getPatientsForDate,
     resolveVisitRecord
 } = require('./UsgBulkUploadMatchingService');
@@ -151,6 +151,24 @@ function buildUniqueMappings(folders) {
         });
 }
 
+// Two folders for one visit usually means one of them belongs to a patient with a similar name.
+function flagSharedPatients(folders) {
+    const byPatient = new Map();
+    for (const folder of folders) {
+        if (folder.status !== 'matched') continue;
+        const key = String(folder.selectedPatient);
+        byPatient.set(key, [...(byPatient.get(key) || []), folder]);
+    }
+    for (const group of byPatient.values()) {
+        if (group.length < 2) continue;
+        for (const folder of group) {
+            folder.status = 'multiple_matches';
+            folder.selectedPatient = null;
+            folder.reason = `${group.length} folder cocok ke pasien yang sama. Periksa nama di foto, lalu pilih pasien.`;
+        }
+    }
+}
+
 function reviewFolders(folders) {
     return folders
         .filter((folder) => folder.status !== 'matched')
@@ -226,7 +244,7 @@ async function buildPreview({ folderMap, detectedDate, date, hospital }) {
             continue;
         }
 
-        const matchedPatients = findBestNameMatches(extractedName, patients);
+        const { patients: matchedPatients, certain } = matchFolderName(extractedName, patients);
         if (matchedPatients.length > 0) {
             folders.push({
                 ...folderData,
@@ -237,8 +255,9 @@ async function buildPreview({ folderMap, detectedDate, date, hospital }) {
                     mr_category: patient.mr_category,
                     scr_id: patient.scr_id
                 })),
-                selectedPatient: matchedPatients.length === 1 ? matchedPatients[0].patient_id : null,
-                status: matchedPatients.length === 1 ? 'matched' : 'multiple_matches'
+                selectedPatient: certain ? matchedPatients[0].patient_id : null,
+                status: certain ? 'matched' : 'multiple_matches',
+                ...(certain ? {} : { reason: 'Nama folder tidak pasti. Periksa nama di foto, lalu pilih pasien.' })
             });
             matchedCount += 1;
         } else {
@@ -252,6 +271,7 @@ async function buildPreview({ folderMap, detectedDate, date, hospital }) {
         }
     }
 
+    flagSharedPatients(folders);
     folders.sort((left, right) => left.folderName.localeCompare(right.folderName));
     const totalFiles = folders.reduce((sum, folder) => sum + folder.files.length, 0);
 
@@ -279,13 +299,53 @@ async function buildPreview({ folderMap, detectedDate, date, hospital }) {
     };
 }
 
+const sha256 = (buffer) => createHash('sha256').update(buffer).digest('hex');
+
+/** Content hashes of the photos this visit already has, read only for files of the same size. */
+async function existingPhotoHashes({ patientId, mrId, sizes }) {
+    if (!sizes.length) return new Set();
+    const [rows] = await db.query(
+        `SELECT file_path, file_size FROM patient_documents
+         WHERE patient_id = ? AND mr_id = ? AND file_size IN (?) AND document_type = 'usg_photo'`,
+        [patientId, mrId, sizes]
+    );
+    const hashes = new Set();
+    for (const row of Array.isArray(rows) ? rows : []) {
+        try {
+            hashes.add(sha256(await r2Storage.getFileBuffer(row.file_path)));
+        } catch (_error) {
+            // An unreadable old photo must not block the upload; the new photo is then kept.
+            logger.warn('[BulkUSG] Existing photo could not be compared', { count: 1 });
+        }
+    }
+    return hashes;
+}
+
+function assertNoSharedVisit(mappingsData) {
+    const byVisit = new Map();
+    for (const mapping of mappingsData) {
+        if (!mapping.patient_id) continue;
+        const key = String(mapping.scr_id || mapping.mr_id || mapping.patient_id);
+        byVisit.set(key, [...(byVisit.get(key) || []), mapping.folderName]);
+    }
+    const shared = [...byVisit.values()].filter((folders) => folders.length > 1);
+    if (!shared.length) return;
+    const error = new Error(
+        `Beberapa folder dipilih untuk pasien yang sama: ${shared.map((folders) => folders.join(' dan ')).join('; ')}. `
+        + 'Periksa pasiennya, atau muat ulang halaman untuk mengonfirmasi.'
+    );
+    error.statusCode = 409;
+    throw error;
+}
+
 async function executeFromZipBuffer({
     buffer,
     mappingsData,
     date,
     hospital,
     originalFilename,
-    user
+    user,
+    allowSharedPatient = false
 }) {
     if (!mappingsData || mappingsData.length === 0) {
         const error = new Error('No mappings provided');
@@ -302,6 +362,8 @@ async function executeFromZipBuffer({
         error.statusCode = 400;
         throw error;
     }
+
+    if (!allowSharedPatient) assertNoSharedVisit(mappingsData);
 
     const zip = new AdmZip(buffer);
     const results = [];
@@ -359,11 +421,24 @@ async function executeFromZipBuffer({
                 continue;
             }
 
-            for (const file of files) {
-                const entry = zip.getEntry(file.path);
-                if (!entry) continue;
+            const incoming = files
+                .map((file) => ({ file, entry: zip.getEntry(file.path) }))
+                .filter(({ entry }) => entry)
+                .map(({ file, entry }) => ({ file, fileBuffer: entry.getData() }));
+            const knownHashes = await existingPhotoHashes({
+                patientId: patient_id,
+                mrId: effectiveMrId,
+                sizes: [...new Set(incoming.map(({ fileBuffer }) => fileBuffer.length))]
+            });
+            let duplicatesSkipped = 0;
 
-                const fileBuffer = entry.getData();
+            for (const { file, fileBuffer } of incoming) {
+                const hash = sha256(fileBuffer);
+                if (knownHashes.has(hash)) {
+                    duplicatesSkipped += 1;
+                    continue;
+                }
+                knownHashes.add(hash);
                 const ext = path.extname(file.name).toLowerCase();
                 const r2Result = await r2Storage.uploadFile(
                     fileBuffer,
@@ -385,6 +460,19 @@ async function executeFromZipBuffer({
                 });
             }
 
+            if (uploadedPhotos.length === 0 && duplicatesSkipped > 0) {
+                results.push({
+                    folder: folderName,
+                    status: 'skipped',
+                    reason: `Semua foto sudah ada (${duplicatesSkipped} foto)`,
+                    duplicatesSkipped,
+                    patient_id,
+                    mr_id: effectiveMrId
+                });
+                skipCount += 1;
+                continue;
+            }
+
             if (uploadedPhotos.length === 0) {
                 results.push({
                     folder: folderName,
@@ -403,6 +491,7 @@ async function executeFromZipBuffer({
                 folder: folderName,
                 status: 'success',
                 photosUploaded: uploadedPhotos.length,
+                duplicatesSkipped,
                 patient_id,
                 mr_id: effectiveMrId
             });

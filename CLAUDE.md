@@ -1890,3 +1890,12 @@ Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. P
 - **Bug:** `siklus_teratur` is saved as "Ya"/"Tidak"; `generateMedicalResume` compared with "ya", so every regular cycle was printed "Tidak Teratur". Resumes generated before this fix keep the wrong line until they are generated again.
 - **Trimester 2 measurements in a screening resume:** BPD, AC, FL, HC, DJJ and EFW are taken from the trimester 2 tab unless its date differs from the screening date. Sizes are printed in **minggu** (the form's unit: gestational age); before 12 Dec 2026 every resume printed them as "cm".
 - Test: `ResumeMedisScreening.test.js`. **Versions:** staff `v561`.
+
+### 69. Bulk Upload USG: Certain Names Only, No Duplicate Photos (12 December 2026)
+
+- **Why:** 12 photos had gone to a patient with a similar name (a one-word folder name matched a last name, while a patient with nearly that first name came the same day), and a repeated upload had stored 104 copies. Both were repaired by hand; backups are in `/root/backups/usg-move-20261212-205409.sql` and `usg-dedupe-20261212-205609.sql`.
+- **Matching** (`matchFolderName` in `UsgBulkUploadMatchingService.js`): automatic only when certain. Two or more exact words: the only best match. One word: exact first name AND no other patient of that day with a similar name. Everything else is `multiple_matches` with a `reason`, and staff choose (similar names first, then all patients of that day). The bot never uploads such a folder.
+- **Two folders, one patient:** both folders wait for staff. The page asks for confirmation; `/execute` answers 409 unless `allowSharedPatient=true`.
+- **Same photo:** SHA-256 against the visit's existing photos of the same `file_size`, and inside the upload. Copies are not stored; a folder with only copies is `skipped` ("Semua foto sudah ada"), without a notification. An old photo that cannot be read never blocks the upload.
+- **Limit:** only Bulk Upload checks content. The USG inbox and manual uploads do not.
+- Test: `UsgBulkUploadSafety.test.js`. **Versions:** staff `v562`.
