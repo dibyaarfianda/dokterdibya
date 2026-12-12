@@ -1899,3 +1899,11 @@ Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. P
 - **Same photo:** SHA-256 against the visit's existing photos of the same `file_size`, and inside the upload. Copies are not stored; a folder with only copies is `skipped` ("Semua foto sudah ada"), without a notification. An old photo that cannot be read never blocks the upload.
 - **Limit:** only Bulk Upload checks content. The USG inbox and manual uploads do not.
 - Test: `UsgBulkUploadSafety.test.js`. **Versions:** staff `v562`.
+
+### 70. R2 File Routes Need a Login (13 December 2026)
+
+- **Why:** `/api/usg-photos/file/*`, `/api/lab-results/file/*` and `/api/r2/*` served ANY key of the private R2 bucket without a login (USG photos, and invoices with guessable names).
+- **Rule:** a route that reads R2 by a key from the request must check the caller AND the folder (`isKeyInFolders` in `utils/r2-file-scope.js`). USG route: staff, `usg-photos/` and `usg/`. Lab route: staff, `lab-results/`. `/api/r2/` has no login (image tags), so only `profile-photos`, `home-photos`, `birth-photos`; never add a medical or billing folder to `PUBLIC_FOLDERS`.
+- **Staff pages:** an `<img>`/`<a>` cannot send the token. Use `imageAttributes(url)`, `linkAttributes(url)` or `showImage(img, url)` from `staff/public/scripts/protected-media.js`; never put these addresses straight into `src`/`href`.
+- **Patient portal:** unchanged, it gets signed URLs from `/api/patient-documents/my-documents`.
+- Test: `R2FileRouteAccess.test.js`. **Versions:** staff `v563`.

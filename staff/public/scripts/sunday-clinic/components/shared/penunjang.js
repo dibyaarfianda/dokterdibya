@@ -12,6 +12,7 @@ import stateManager from '../../utils/state-manager.js';
 import apiClient from '../../utils/api-client.js';
 import { getIdToken } from '../../../vps-auth-v2.js';
 import { escapeHtml } from '../../../safe-render.js';
+import { linkAttributes } from '../../../protected-media.js';
 
 export default {
     /**
@@ -147,7 +148,7 @@ export default {
                     <div class="list-group-item d-flex justify-content-between align-items-center">
                         <div>
                             <i class="fas fa-file-${this.getFileIcon(file.type)}"></i>
-                            <a href="${file.url}" target="_blank" class="ml-2">
+                            <a ${linkAttributes(file.url)} class="ml-2">
                                 ${file.name}
                             </a>
                             <small class="text-muted ml-2">(${this.formatFileSize(file.size)})</small>

@@ -5,6 +5,7 @@
 
 import { createPageRequestScope } from './staff-api.js';
 import { escapeAttribute, escapeHtml, sanitizeUrl } from './safe-render.js';
+import { imageAttributes, linkAttributes, showImage } from './protected-media.js';
 
 let currentBatchId = null;
 let refreshInterval = null;
@@ -906,7 +907,7 @@ function renderPatientPreview(preview) {
                     ${preview.usgPhotos.map(p => `
                         <div class="m-1" style="cursor: pointer;"
                              onclick="window.previewImage('${escapeAttribute(sanitizeUrl(p.thumbnailUrl))}', '${escapeAttribute(p.title || p.fileName)}')">
-                            <img src="${escapeAttribute(sanitizeUrl(p.thumbnailUrl))}"
+                            <img ${imageAttributes(sanitizeUrl(p.thumbnailUrl))}
                                  alt="${escapeHtml(p.title || p.fileName)}"
                                  class="usg-thumbnail">
                         </div>
@@ -924,7 +925,7 @@ function renderPatientPreview(preview) {
                 <ul class="list-unstyled mb-0">
                     ${preview.labFiles.map(f => `
                         <li>
-                            <a href="${escapeAttribute(sanitizeUrl(f.url))}" target="_blank" rel="noopener noreferrer">
+                            <a ${linkAttributes(sanitizeUrl(f.url))}>
                                 <i class="fas fa-file-pdf text-danger"></i> ${escapeHtml(f.name)}
                             </a>
                         </li>
@@ -1105,7 +1106,7 @@ function previewImage(url, title) {
         document.body.appendChild(modal);
     }
 
-    document.getElementById('preview-image-src').src = url;
+    showImage(document.getElementById('preview-image-src'), url);
     document.getElementById('preview-image-title').textContent = title;
     $(modal).modal('show');
 }

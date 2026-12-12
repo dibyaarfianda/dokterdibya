@@ -10,7 +10,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs').promises;
 const logger = require('../utils/logger');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, verifyStaffToken } = require('../middleware/auth');
 
 // Helper: resolve key to a safe path inside uploads/lab-results; returns null on traversal attempt
 function safeLocalPath(key) {
@@ -21,6 +21,7 @@ function safeLocalPath(key) {
 }
 const { OPENAI_API_KEY, OPENAI_API_URL } = require('../services/openaiService');
 const r2Storage = require('../services/r2Storage');
+const { isKeyInFolders } = require('../utils/r2-file-scope');
 
 // Configure multer for memory storage (for R2 upload)
 const memoryStorage = multer.memoryStorage();
@@ -350,7 +351,7 @@ router.get('/status', (req, res) => {
  * GET /api/lab-results/file/:key(*)
  * Proxy to serve R2 files through the backend (avoids regional network issues)
  */
-router.get('/file/*', async (req, res) => {
+router.get('/file/*', verifyStaffToken, async (req, res) => {
     try {
         const key = req.params[0];
 
@@ -359,6 +360,10 @@ router.get('/file/*', async (req, res) => {
         }
 
         if (r2Storage.isR2Configured()) {
+            if (!isKeyInFolders(key, ['lab-results'])) {
+                return res.status(404).json({ error: 'File not found' });
+            }
+
             // Get file from R2
             const fileBuffer = await r2Storage.getFileBuffer(key);
 
@@ -374,7 +379,7 @@ router.get('/file/*', async (req, res) => {
             const contentType = contentTypes[ext] || 'application/octet-stream';
 
             res.setHeader('Content-Type', contentType);
-            res.setHeader('Cache-Control', 'public, max-age=31536000');
+            res.setHeader('Cache-Control', 'private, max-age=3600');
             res.send(fileBuffer);
         } else {
             // Serve from local storage — validate path to prevent traversal
