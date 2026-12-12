@@ -1883,3 +1883,10 @@ Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. P
 - **Payload:** `GET /api/sunday-clinic/queue/public` and the staff preview add `estimated_call_time` per row and `estimate_basis {cycle_minutes, samples}`. Computed per request (depends on now), never stored in `queueTodayCache`; exam times of other patients are never sent.
 - **Known limit:** accuracy depends on when the examination start is recorded ("Periksa"); 21% of calls skip the slot order, so the next patient by slot is called about 21 min after the estimate on average.
 - **Versions:** patient `20261212antre1`; no staff bump (the staff preview picks up the row label at the next staff release).
+
+### 68. Resume Medis: Screening Display and Cycle Regularity (12 December 2026)
+
+- **Bug:** the staff resume view (`formatResumeWithColumns` in `components/shared/resume-medis.js`) hid everything after the congenital screening (diagnosis, therapy, plan) when no conclusion was ticked, because it waited for a "Kesimpulan:" line. The first line that is not a bullet now ends the screening. The saved resume and the patient portal were always complete.
+- **Bug:** `siklus_teratur` is saved as "Ya"/"Tidak"; `generateMedicalResume` compared with "ya", so every regular cycle was printed "Tidak Teratur". Resumes generated before this fix keep the wrong line until they are generated again.
+- **Open:** with the screening tab active, the trimester 2 measurements (BPD, AC, FL, DJJ, TBJ) are not in the resume.
+- Test: `ResumeMedisScreening.test.js`. **Versions:** staff `v561`.

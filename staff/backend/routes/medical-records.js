@@ -561,7 +561,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 if (anamnesa.usia_kehamilan) resume += `- Usia Kehamilan Saat Ini: ${anamnesa.usia_kehamilan}\n`;
                 if (anamnesa.usia_menarche) resume += `- Usia Menarche: ${anamnesa.usia_menarche} tahun\n`;
                 if (anamnesa.lama_siklus) resume += `- Lama Siklus Menstruasi: ${anamnesa.lama_siklus} hari\n`;
-                if (anamnesa.siklus_teratur) resume += `- Keteraturan Siklus: ${anamnesa.siklus_teratur === 'ya' ? 'Teratur' : 'Tidak Teratur'}\n`;
+                if (anamnesa.siklus_teratur) resume += `- Keteraturan Siklus: ${String(anamnesa.siklus_teratur).trim().toLowerCase() === 'ya' ? 'Teratur' : 'Tidak Teratur'}\n`;
                 resume += '\n';
             }
             

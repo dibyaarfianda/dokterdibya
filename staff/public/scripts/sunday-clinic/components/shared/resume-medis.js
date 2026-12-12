@@ -151,82 +151,48 @@ export default {
         for (let section of sections) {
             if (section.includes('Hasil Skrining Kelainan Kongenital:')) {
                 // Format USG screening section with 2 columns
-                const lines = section.split('\n');
-                let result = '';
+                const categoryTitle = /^(Kepala dan Otak|Muka dan Leher|Jantung dan Rongga Dada|Tulang Belakang|Anggota Gerak|Rongga Perut):/;
+                let result = '<div style="white-space: pre-wrap;">';
                 let inScreening = false;
                 let categories = [];
-                let currentCategory = null;
-                
-                for (let line of lines) {
-                    if (line.includes('Hasil Skrining Kelainan Kongenital:')) {
-                        inScreening = true;
-                        result += '<div style="white-space: pre-wrap;">' + this.escapeHtml(line) + '\n\n';
-                        continue;
-                    }
-                    
-                    if (inScreening && (line.match(/^(Kepala dan Otak|Muka dan Leher|Jantung dan Rongga Dada|Tulang Belakang|Anggota Gerak|Rongga Perut):/))) {
-                        if (currentCategory) {
-                            categories.push(currentCategory);
-                        }
-                        currentCategory = {
-                            title: line,
-                            items: []
-                        };
-                        continue;
-                    }
-                    
-                    if (inScreening && currentCategory && line.trim().startsWith('•')) {
-                        currentCategory.items.push(line);
-                        continue;
-                    }
-                    
-                    if (inScreening && line.includes('Kesimpulan:')) {
-                        if (currentCategory) {
-                            categories.push(currentCategory);
-                            currentCategory = null;
-                        }
-                        inScreening = false;
-                        
-                        // Render categories in 2 columns
-                        if (categories.length > 0) {
-                            result += '<div style="column-count: 2; column-gap: 15px; margin: 5px 0; color: #000;">';
-                            for (let cat of categories) {
-                                result += '<div style="break-inside: avoid; margin-bottom: 10px;">';
-                                result += this.escapeHtml(cat.title) + '<br>';
-                                for (let item of cat.items) {
-                                    result += '<span style="color: #000; text-decoration: none;">' + this.escapeHtml(item) + '</span><br>';
-                                }
-                                result += '</div>';
-                            }
-                            result += '</div>\n\n';
-                            categories = [];
-                        }
-                        
-                        result += this.escapeHtml(line) + '\n';
-                        continue;
-                    }
-                    
-                    if (!inScreening || !currentCategory) {
-                        result += this.escapeHtml(line) + '\n';
-                    }
-                }
-                
-                if (currentCategory) {
-                    categories.push(currentCategory);
-                }
-                if (categories.length > 0) {
+
+                const flushCategories = () => {
+                    if (categories.length === 0) return;
                     result += '<div style="column-count: 2; column-gap: 15px; margin: 5px 0; color: #000;">';
-                    for (let cat of categories) {
+                    for (const cat of categories) {
                         result += '<div style="break-inside: avoid; margin-bottom: 10px;">';
                         result += this.escapeHtml(cat.title) + '<br>';
-                        for (let item of cat.items) {
+                        for (const item of cat.items) {
                             result += '<span style="color: #000; text-decoration: none;">' + this.escapeHtml(item) + '</span><br>';
                         }
                         result += '</div>';
                     }
-                    result += '</div></div>';
+                    result += '</div>\n';
+                    categories = [];
+                };
+
+                for (const line of section.split('\n')) {
+                    if (line.includes('Hasil Skrining Kelainan Kongenital:')) {
+                        inScreening = true;
+                    } else if (inScreening && categoryTitle.test(line)) {
+                        categories.push({ title: line, items: [] });
+                        continue;
+                    } else if (inScreening && categories.length > 0) {
+                        if (line.trim().startsWith('•')) {
+                            categories[categories.length - 1].items.push(line);
+                            continue;
+                        }
+                        if (!line.trim()) continue;
+                        // The first other line ends the screening. "Kesimpulan:" is only
+                        // written when the doctor ticked one, so never wait for it.
+                        flushCategories();
+                        inScreening = false;
+                    }
+                    result += this.escapeHtml(line) + '\n';
                 }
-                
+                flushCategories();
+                result += '</div>';
+
                 formatted += result;
             } else {
                 // Regular section - escape and preserve whitespace
