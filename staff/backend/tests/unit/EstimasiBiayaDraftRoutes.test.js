@@ -10,11 +10,13 @@ jest.mock('../../middleware/auth', () => ({
     },
     requirePermission: permission => (req, res, next) => {
         if (permission === 'cost_estimates.write' && req.testRole === 'viewer') return res.status(403).end();
+        if (permission === 'cost_estimates.publish' && req.testRole !== 'doctor') return res.status(403).end();
         next();
     }
 }));
+jest.mock('../../services/activityLogger', () => ({ log: jest.fn() }));
 const db = require('../../db');
-const { DRAFT_KEY } = require('../../services/EstimasiBiayaDraft');
+const { DRAFT_KEY, PUBLISHED_KEY, normalizeDraft } = require('../../services/EstimasiBiayaDraft');
 const app = express();
 app.use(express.json());
 app.use('/api/estimasi-biaya', require('../../routes/estimasi-biaya-draft'));
@@ -53,5 +55,69 @@ describe('staff estimate draft routes', () => {
         expect(db.query.mock.calls).toHaveLength(1);
         expect(db.query.mock.calls[0][0]).toMatch(/^SELECT .* FROM tindakan WHERE id IN/);
         expect(db.query.mock.calls[0][1]).toEqual([1, 3, 59]);
+    });
+});
+
+describe('publishing the staff draft to the patient portal', () => {
+    const complete = () => normalizeDraft({ updated_at: '2026-12-12T01:00:00.000Z', aliases: { 7: 'Suplemen' },
+        trimesters: Object.fromEntries(['t1', 't2', 't3'].map(key => [key, { template_id: 8, repeats: 1,
+            medications: [{ obat_id: 7, name: 'SECRET', quantity: 30, unit: 'pcs' }], services: [{ tindakan_id: 9, quantity: 1, repeats: 1 }] }])) });
+    let settings, changedDuringPublish;
+    const publish = (body, role = 'doctor') => request(app).post('/api/estimasi-biaya/publish').set('Authorization', role).send(body);
+    beforeEach(() => {
+        settings = { [DRAFT_KEY]: JSON.stringify(complete()) }; changedDuringPublish = false;
+        db.query.mockReset();
+        db.query.mockImplementation(async (sql, params) => {
+            if (sql.startsWith('INSERT INTO settings')) {
+                if (changedDuringPublish) return [{ affectedRows: 0 }];
+                settings[params[0]] = params[1]; return [{ affectedRows: 1 }];
+            }
+            if (sql.includes('FROM settings')) return [params.filter(key => settings[key]).map(key => ({ setting_key: key, setting_value: settings[key] }))];
+            if (sql.includes('FROM obat')) return [[{ id: 7, price: 1500, unit: 'pcs', is_active: 1 }]];
+            if (sql.includes('FROM tindakan')) return [[{ id: 9, name: 'USG', price: 100000, category: 'LAYANAN', is_active: 1 }, ...[1, 3, 59].map(id => ({ id, price: 15000, is_active: 1 }))]];
+            if (sql.includes('FROM sunday_clinic_prescription_templates')) return [[{ id: 8, is_active: 1 }]];
+            throw new Error('Unexpected query');
+        });
+    });
+    test('requires the publish permission, not only write', async () => {
+        expect((await publish({ updated_at: complete().updated_at }, 'editor')).status).toBe(403);
+        expect((await publish({ updated_at: complete().updated_at }, 'patient')).status).toBe(403);
+        expect(db.query).not.toHaveBeenCalled();
+    });
+    test('publishes exactly the saved draft and the status follows later edits', async () => {
+        const load = async () => (await request(app).get('/api/estimasi-biaya/draft').set('Authorization', 'viewer')).body.publication;
+        expect(await load()).toEqual({ published_at: null, up_to_date: false });
+        const result = await publish({ updated_at: complete().updated_at, aliases: { 7: 'IGNORED' } });
+        expect(result.status).toBe(200);
+        const published = JSON.parse(settings[PUBLISHED_KEY]);
+        expect(published.aliases).toEqual({ 7: 'Suplemen' });
+        expect(result.body.publication).toEqual({ published_at: published.published_at, up_to_date: true });
+        expect(settings[DRAFT_KEY]).toBe(JSON.stringify(complete()));
+        expect((await load()).up_to_date).toBe(true);
+        const edited = complete(); edited.trimesters.t1.repeats = 2; settings[DRAFT_KEY] = JSON.stringify(edited);
+        expect(await load()).toEqual({ published_at: published.published_at, up_to_date: false });
+    });
+    test('refuses a draft that differs from the one on screen, or that changes meanwhile', async () => {
+        expect((await publish({ updated_at: '2026-12-11T01:00:00.000Z' })).status).toBe(409);
+        expect((await publish({})).status).toBe(409);
+        changedDuringPublish = true;
+        expect((await publish({ updated_at: complete().updated_at })).status).toBe(409);
+        expect(settings[PUBLISHED_KEY]).toBeUndefined();
+    });
+    test('refuses an incomplete or missing draft and keeps the live version', async () => {
+        settings[PUBLISHED_KEY] = 'LIVE';
+        const bad = complete(); bad.aliases = {}; settings[DRAFT_KEY] = JSON.stringify(bad);
+        const result = await publish({ updated_at: bad.updated_at });
+        expect(result.status).toBe(400);
+        expect(result.body.message).toContain('Trimester 1');
+        delete settings[DRAFT_KEY];
+        expect((await publish({ updated_at: bad.updated_at })).status).toBe(400);
+        expect(settings[PUBLISHED_KEY]).toBe('LIVE');
+    });
+    test('a damaged published row never blocks loading the draft', async () => {
+        settings[PUBLISHED_KEY] = 'bad JSON';
+        const result = await request(app).get('/api/estimasi-biaya/draft').set('Authorization', 'viewer');
+        expect(result.status).toBe(200);
+        expect(result.body.publication).toEqual({ published_at: null, up_to_date: false });
     });
 });

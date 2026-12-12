@@ -281,6 +281,7 @@ const ROUTE_PERMISSION_OVERRIDES = new Map([
     ['staff-payroll:PATCH:/driver-payrolls/:month/name', 'staff_payroll.write'],
     ['staff-payroll:DELETE:/driver-payrolls/:month', 'staff_payroll.delete'],
     ['estimasi-biaya-draft:POST:/preview', 'cost_estimates.view'],
+    ['estimasi-biaya-draft:POST:/publish', 'cost_estimates.publish'],
     ['staff-prepay:GET:/packages', 'checkup_prepay.manage_estimate'],
     ['staff-prepay:GET:/packages/catalog', 'checkup_prepay.manage_estimate'],
     ['staff-prepay:POST:/packages', 'checkup_prepay.manage_estimate'],

@@ -1854,3 +1854,11 @@ Spec: `docs/superpowers/specs/2026-12-12-patient-pre-anamnesa-design.md`. Plan: 
 - **Gates:** only while the live queue is open (`is_queue_visible`) and from 60 minutes before the patient's own session starts. It runs on queue status changes. Walk-ins get none.
 - **Known limit:** an absent patient who stays `menunggu` still counts as ahead (same as `antrian.html`).
 - **Booking copy:** "Mohon datang berdasarkan antrian online: datanglah saat tersisa 2 antrian sebelum giliran Anda."
+
+### 65. Estimasi Biaya: Terbitkan ke Portal (12 December 2026)
+
+- **Button "Terbitkan ke Portal"** on the staff page Estimasi Biaya → `POST /api/estimasi-biaya/publish` `{updated_at}` (`cost_estimates.publish`, doctor only by default). Logic in `services/EstimasiBiayaPublish.js`, shared with the CLI `scripts/publish-cost-estimate.js`.
+- It publishes the SAVED draft, never the request body. 409 when the saved draft is not the version on screen; 400 naming the incomplete trimesters. The published row in `settings` is overwritten (no history); the publish is in the activity log.
+- `GET|PUT /api/estimasi-biaya/draft` also return `publication {published_at, up_to_date}`. Prices always come from the master lists, so a price change reaches patients without publishing; items, quantities and repeats need a publish.
+- Browser test: `tests/browser/estimasi-biaya-publish.cjs` (local Edge/Chrome). `estimasi-biaya-smoke.cjs` is outdated (patient summary selector).
+- **Versions:** staff `v558`.

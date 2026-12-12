@@ -1,15 +1,17 @@
 <div class="card card-outline card-primary">
  <div class="card-header"><h3 class="card-title"><i class="fas fa-calculator mr-2"></i>Estimasi Biaya Kontrol Kehamilan</h3></div>
  <div class="card-body">
-  <p class="text-muted">Ruang percobaan staff. Draft ini belum diterbitkan ke portal pasien.</p>
+  <p class="text-muted">Perubahan di sini baru terlihat pasien setelah diterbitkan ke portal.</p>
   <div class="btn-group mb-3" role="tablist" aria-label="Estimasi biaya">
    <button class="btn btn-primary" type="button" role="tab" aria-selected="true" data-action="estimate-settings">Pengaturan</button>
    <button class="btn btn-outline-primary" type="button" role="tab" aria-selected="false" data-action="estimate-preview">Pratinjau Pasien</button>
   </div>
+  <div id="estimate-publication-status" class="small mb-1 text-muted"></div>
   <div id="estimasi-config-status" role="status" aria-live="polite" class="small text-muted mb-3">Memuat draft...</div>
   <section id="estimate-settings-panel" role="tabpanel">
    <div class="mb-3"><button type="button" class="btn btn-outline-secondary btn-sm" data-action="reload-estimasi-biaya">Muat Ulang</button>
-    <button type="button" class="btn btn-primary btn-sm" data-action="save-estimasi-biaya" disabled>Simpan Draft</button></div>
+    <button type="button" class="btn btn-primary btn-sm" data-action="save-estimasi-biaya" disabled>Simpan Draft</button>
+    <button type="button" class="btn btn-success btn-sm" data-action="publish-estimasi-biaya" style="display:none" disabled>Terbitkan ke Portal</button></div>
    <div class="alert alert-light border">Pilih template per trimester, beri nama tampilan setiap obat, lalu periksa jumlah dan satuannya. Pengulangan awal 1 adalah nilai simulasi. Angka 0 mengeluarkan item dari skenario.</div>
    <p class="small text-muted">Biaya admin per kunjungan dan satu buku kontrol saat pertama datang ditambahkan otomatis dari harga master terkini pada pratinjau. Jangan tambahkan keduanya sebagai layanan berulang.</p>
    <div id="estimate-draft-editor"></div>

@@ -2,7 +2,8 @@ import { createPageRequestScope } from '../staff-api.js';
 import { escapeHtml } from '../safe-render.js';
 const KEYS = ['t1', 't2', 't3'];
 let draft, templates = [], medications = [], services = [];
-let loadScope, previewScope, saveScope;
+let loadScope, previewScope, saveScope, publishing = false;
+let publication = null;
 let dirty = false, ready = false, previewData = null, revision = 0;
 const el = id => document.getElementById(id);
 const esc = value => escapeHtml(String(value ?? ''));
@@ -16,9 +17,24 @@ function status(message, tone = 'muted') {
     const node = el('estimasi-config-status');
     if (node) { node.textContent = message; node.className = 'small mb-3 text-' + tone; }
 }
+function renderPublication() {
+    const node = el('estimate-publication-status');
+    if (node) {
+        const upToDate = publication?.up_to_date && !dirty;
+        node.textContent = !publication?.published_at ? 'Belum diterbitkan ke portal pasien.'
+            : 'Terakhir diterbitkan: ' + DibyaDateTime.dateTime(new Date(publication.published_at), { timeZone: 'Asia/Jakarta' }) + ' WIB. '
+                + (upToDate ? 'Portal pasien sudah memakai versi ini.' : 'Ada perubahan yang belum diterbitkan.');
+        node.className = 'small mb-1 text-' + (upToDate ? 'success' : 'muted');
+    }
+    const button = document.querySelector('#estimasi-biaya-page [data-action="publish-estimasi-biaya"]');
+    if (!button) return;
+    button.style.display = hasAccountPermission('cost_estimates.publish') ? '' : 'none';
+    button.disabled = !ready || publishing || dirty || !draft?.updated_at || !!publication?.up_to_date;
+    button.title = dirty ? 'Simpan draft dulu sebelum menerbitkan.' : '';
+}
 function send(data) { el('estimate-patient-frame')?.contentWindow?.postMessage(data, window.location.origin); }
 function markDirty() {
-    dirty = true; revision++; previewData = null;
+    dirty = true; revision++; previewData = null; renderPublication();
     status('Perubahan draft belum disimpan.', 'warning');
     send({ type: 'estimate-unavailable', message: 'Pengaturan berubah. Perbarui pratinjau untuk melihat hasil terbaru.' });
 }
@@ -71,7 +87,7 @@ function render() {
 }
 async function load() {
     loadScope?.abort(); const scope = createPageRequestScope(); loadScope = scope;
-    ready = false; el('estimasi-biaya-page')?.querySelector('[data-action="save-estimasi-biaya"]')?.setAttribute('disabled', '');
+    ready = false; el('estimasi-biaya-page')?.querySelector('[data-action="save-estimasi-biaya"]')?.setAttribute('disabled', ''); renderPublication();
     status('Memuat draft, template, dan harga...');
     try {
         const [saved, meds, acts, rx] = await Promise.all([
@@ -80,9 +96,9 @@ async function load() {
         ]);
         if (scope.signal.aborted) return;
         if (![saved, meds, acts, rx].every(result => result?.success)) throw new Error('Data belum dimuat');
-        draft = saved.draft; medications = meds.data; templates = rx.data;
+        draft = saved.draft; publication = saved.publication || null; medications = meds.data; templates = rx.data;
         services = acts.data.filter(s => ['LAYANAN', 'TINDAKAN MEDIS'].includes(s.category));
-        dirty = false; ready = true; revision++; previewData = null; render();
+        dirty = false; ready = true; revision++; previewData = null; render(); renderPublication();
         const saveButton = el('estimasi-biaya-page').querySelector('[data-action="save-estimasi-biaya"]');
         saveButton.disabled = !hasAccountPermission('cost_estimates.write');
         saveButton.style.display = hasAccountPermission('cost_estimates.write') ? '' : 'none';
@@ -96,18 +112,34 @@ export async function showEstimasiBiayaPage() {
 }
 export async function saveEstimasiBiayaPortalConfig() {
     if (!hasAccountPermission('cost_estimates.write')) return;
-    if (!ready || saveScope) return;
+    if (!ready || saveScope || publishing) return;
     const scope = createPageRequestScope(); saveScope = scope; const currentRevision = revision;
     status('Menyimpan draft...');
     try {
         const result = await scope.request('/api/estimasi-biaya/draft', { method: 'PUT', body: JSON.stringify(draft) });
         if (!result.success) throw new Error();
-        if (currentRevision === revision) { draft = result.draft; dirty = false; }
+        if (currentRevision === revision) { draft = result.draft; publication = result.publication || publication; dirty = false; renderPublication(); }
         status(dirty ? 'Versi sebelumnya tersimpan; perubahan terbaru belum disimpan.' : result.message, dirty ? 'warning' : 'success');
     } catch (error) { if (error.name !== 'AbortError') status('Draft gagal disimpan. Perubahan tetap ada; coba Simpan Draft lagi.', 'danger'); }
     finally { if (saveScope === scope) saveScope = null; }
 }
+export async function publishEstimasiBiaya() {
+    if (!ready || publishing || saveScope || !hasAccountPermission('cost_estimates.publish')) return;
+    if (dirty) { status('Simpan draft dulu sebelum menerbitkan.', 'warning'); return; }
+    if (!window.confirm('Terbitkan estimasi biaya ini ke portal pasien? Versi yang sekarang dilihat pasien akan diganti.')) return;
+    const scope = createPageRequestScope();
+    publishing = true; renderPublication(); status('Menerbitkan ke portal pasien...');
+    try {
+        const result = await scope.request('/api/estimasi-biaya/publish', { method: 'POST', body: JSON.stringify({ updated_at: draft.updated_at }) });
+        if (!result.success) throw new Error(result.message);
+        publication = result.publication;
+        status(result.message, 'success');
+    } catch (error) {
+        status(error.status === 400 || error.status === 409 ? error.message : 'Belum dipastikan terbit. Muat ulang halaman untuk memeriksa, lalu coba lagi.', 'danger');
+    } finally { publishing = false; renderPublication(); }
+}
 export async function reloadEstimasiBiayaConfig() {
+    if (publishing) return;
     if (saveScope) { status('Penyimpanan sedang berlangsung. Tunggu hingga selesai sebelum memuat ulang.', 'warning'); return; }
     if (dirty && !window.confirm('Buang perubahan draft yang belum disimpan dan muat ulang?')) return;
     await load();
@@ -147,6 +179,7 @@ document.addEventListener('click', event => {
     if (action === 'estimate-preview' || action === 'estimate-refresh') void updateEstimasiBiaya();
     if (action === 'reload-estimasi-biaya') void reloadEstimasiBiayaConfig();
     if (action === 'save-estimasi-biaya') void saveEstimasiBiayaPortalConfig();
+    if (action === 'publish-estimasi-biaya') void publishEstimasiBiaya();
     if (action === 'estimate-phone') el('estimate-patient-frame').style.width = '390px';
     if (action === 'estimate-desktop') el('estimate-patient-frame').style.width = '100%';
     if (action === 'estimate-dummy') { previewScope?.abort(); previewData = null; send({ type: 'estimate-dummy' }); status('Data Dummy — bukan tarif klinik. Draft tetap terpisah.'); }
