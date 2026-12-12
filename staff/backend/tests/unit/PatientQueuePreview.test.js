@@ -30,7 +30,8 @@ test.each([false, true])('staff preview matches patient data on cache hit=%s and
     const patient = await request(app).get('/api/sunday-clinic/queue/public').expect(200);
     expect(staff.body.data).toEqual(patient.body.data);
     expect(staff.body.data[0]).toEqual({ queue_position: 1, session: 1, session_label: 'Pagi', slot_number: 3,
-        slot_time: '09:30', masked_name: 'A***', queue_status: 'anamnesa', appointment_date: '2026-10-19' });
+        slot_time: '09:30', masked_name: 'A***', queue_status: 'anamnesa', appointment_date: '2026-10-19',
+        estimated_call_time: expect.stringMatching(/^\d{2}\.\d{2}$/) });
     expect(staff.body.my_booking).toBeNull();
     expect(staff.headers['cache-control']).toContain('no-store');
     expect(JSON.stringify(staff.body)).not.toMatch(/Rahasia|SECRET|DRD9999/);
