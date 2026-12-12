@@ -1888,5 +1888,5 @@ Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. P
 
 - **Bug:** the staff resume view (`formatResumeWithColumns` in `components/shared/resume-medis.js`) hid everything after the congenital screening (diagnosis, therapy, plan) when no conclusion was ticked, because it waited for a "Kesimpulan:" line. The first line that is not a bullet now ends the screening. The saved resume and the patient portal were always complete.
 - **Bug:** `siklus_teratur` is saved as "Ya"/"Tidak"; `generateMedicalResume` compared with "ya", so every regular cycle was printed "Tidak Teratur". Resumes generated before this fix keep the wrong line until they are generated again.
-- **Open:** with the screening tab active, the trimester 2 measurements (BPD, AC, FL, DJJ, TBJ) are not in the resume.
+- **Trimester 2 measurements in a screening resume:** BPD, AC, FL, HC, DJJ and EFW are taken from the trimester 2 tab unless its date differs from the screening date. Sizes are printed in **minggu** (the form's unit: gestational age); before 12 Dec 2026 every resume printed them as "cm".
 - Test: `ResumeMedisScreening.test.js`. **Versions:** staff `v561`.

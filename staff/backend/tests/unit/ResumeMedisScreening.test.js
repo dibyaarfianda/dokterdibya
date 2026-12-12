@@ -53,3 +53,41 @@ describe('cycle regularity in the resume', () => {
         expect(resume).toContain(`- Keteraturan Siklus: ${label}\n`);
     });
 });
+
+describe('fetal measurements of trimester 2 in a screening resume', () => {
+    const trimester2 = { date: '2026-12-12', fetus_count: 'single', gender: 'female', bpd: '22', ac: '21', fl: '23', heart_rate: '150', efw: '490' };
+    const withTrimester2 = (changes = {}) => build({ ...screening(), trimester_2: { ...trimester2, ...changes } });
+
+    test('prints them after the screening, sizes in weeks as on the form', () => {
+        const resume = withTrimester2();
+        expect(resume).toContain('Biometri Janin:\n'
+            + '- Biparietal Diameter (BPD): 22 minggu\n'
+            + '- Abdominal Circumference (AC): 21 minggu\n'
+            + '- Femur Length (FL): 23 minggu\n');
+        expect(resume).toContain('Denyut Jantung Janin (DJJ): 150 bpm\n');
+        expect(resume).toContain('Estimasi Berat Janin (EFW): 490 gram\n');
+        expect(count(resume, 'Jenis Kelamin')).toBe(0);
+        expect(resume.indexOf('Insersi tali pusat baik')).toBeLessThan(resume.indexOf('Biometri Janin:'));
+        expect(resume.indexOf('Biometri Janin:')).toBeLessThan(resume.indexOf('VII. DIAGNOSIS'));
+
+        const html = component.formatResumeWithColumns(resume);
+        for (const part of ['(BPD): 22 minggu', '490 gram', 'VII. DIAGNOSIS']) expect(html).toContain(part);
+    });
+
+    test('accepts an empty trimester 2 date, skips measurements of another date', () => {
+        expect(withTrimester2({ date: '' })).toContain('(BPD): 22 minggu');
+        expect(withTrimester2({ date: '2026-11-01' })).not.toContain('Biometri Janin');
+        expect(withTrimester2({ fetus_count: 'multiple' })).not.toContain('Biometri Janin');
+    });
+
+    test('adds nothing when trimester 2 has no measurements', () => {
+        const empty = { bpd: '', ac: '', fl: '', heart_rate: '', efw: '' };
+        expect(withTrimester2(empty)).toBe(build(screening()));
+    });
+
+    test('an ordinary trimester 2 resume also prints weeks', () => {
+        const resume = build({ current_trimester: 'second', trimester_2: trimester2 });
+        expect(resume).toContain('(BPD): 22 minggu');
+        expect(resume).not.toContain('22 cm');
+    });
+});

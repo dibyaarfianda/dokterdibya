@@ -870,7 +870,17 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             if (currentTrimester === 'first' && usg.trimester_1) trimesterData = usg.trimester_1;
             if (currentTrimester === 'second' && usg.trimester_2) trimesterData = usg.trimester_2;
             if (currentTrimester === 'third' && usg.trimester_3) trimesterData = usg.trimester_3;
-            if (currentTrimester === 'screening' && usg.screening) trimesterData = usg.screening;
+            if (currentTrimester === 'screening' && usg.screening) {
+                trimesterData = { ...usg.screening };
+                // The screening tab has no measurements; staff enter them on the trimester 2 tab of the same scan.
+                const t2 = usg.trimester_2 || {};
+                const sameScan = !t2.date || !usg.screening.date || t2.date === usg.screening.date;
+                if (sameScan && t2.fetus_count !== 'multiple') {
+                    for (const field of ['bpd', 'ac', 'fl', 'hc', 'heart_rate', 'efw']) {
+                        if (!trimesterData[field] && t2[field]) trimesterData[field] = t2[field];
+                    }
+                }
+            }
 
             // Trimester 1 specific fields: Jumlah Embrio, Implantasi
             if (trimesterData.embryo_count) {
@@ -909,10 +919,11 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             // Check both crl and crl_cm (different field names in different components)
             const crlValue = trimesterData.crl || trimesterData.crl_cm;
             if (crlValue) biometri.push(`Crown-Rump Length (CRL): ${crlValue} cm`);
-            if (trimesterData.bpd) biometri.push(`Biparietal Diameter (BPD): ${trimesterData.bpd} cm`);
-            if (trimesterData.ac) biometri.push(`Abdominal Circumference (AC): ${trimesterData.ac} cm`);
-            if (trimesterData.fl) biometri.push(`Femur Length (FL): ${trimesterData.fl} cm`);
-            if (trimesterData.hc) biometri.push(`Head Circumference (HC): ${trimesterData.hc} cm`);
+            // The form records these as the gestational age in weeks, not centimetres.
+            if (trimesterData.bpd) biometri.push(`Biparietal Diameter (BPD): ${trimesterData.bpd} minggu`);
+            if (trimesterData.ac) biometri.push(`Abdominal Circumference (AC): ${trimesterData.ac} minggu`);
+            if (trimesterData.fl) biometri.push(`Femur Length (FL): ${trimesterData.fl} minggu`);
+            if (trimesterData.hc) biometri.push(`Head Circumference (HC): ${trimesterData.hc} minggu`);
             
             if (biometri.length > 0) {
                 resume += 'Biometri Janin:\n';
