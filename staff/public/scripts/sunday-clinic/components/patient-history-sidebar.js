@@ -6,6 +6,9 @@
 
 import apiClient from '../utils/api-client.js';
 import stateManager from '../utils/state-manager.js';
+import { patientToExamine } from '../utils/next-patient.js';
+import { isSuperadminUser } from '../../role-constants.js';
+import { importWithVersion } from '../../shell/module-helpers.js';
 
 class PatientHistorySidebar {
     constructor() {
@@ -886,6 +889,8 @@ class PatientHistorySidebar {
             stateManager.set('isDirty', false);
         }
 
+        if (appointmentId && await this.startNextPatient(appointmentId)) return;
+
         if (mrId) {
             this.openMedicalRecord(mrId);
         } else if (appointmentId) {
@@ -894,6 +899,45 @@ class PatientHistorySidebar {
         } else {
             // Open directory for this patient
             this.openDirectory(patientId);
+        }
+    }
+
+    /**
+     * Doctor finished the patient on screen and clicks the next one: open the record and start the
+     * examination in one click. Returns false when the click should only open the patient.
+     */
+    async startNextPatient(appointmentId) {
+        const isDoctor = isSuperadminUser(window.currentStaffIdentity);
+        if (!isDoctor) return false;
+        if (this.startingNextPatient) return true;
+        this.startingNextPatient = true;
+        try {
+            // Statuses change on other devices too: decide on a fresh queue.
+            await this.loadTodayQueue();
+            const next = patientToExamine({
+                isDoctor,
+                queue: this.todayQueue,
+                currentMrId: this.currentMrId,
+                appointmentId
+            });
+            if (!next) return false;
+
+            if (next.mr_id) {
+                await apiClient.put(`/api/sunday-clinic/records/${encodeURIComponent(next.mr_id)}/queue-status`, { status: 'diperiksa' });
+                this.openMedicalRecord(next.mr_id);
+                return true;
+            }
+
+            // No DRD yet: same path as "Periksa" in the Klinik Privat list (booking category, or ask for it).
+            await importWithVersion('./klinik-private.js');
+            await window.klinikPrivate.startVisit(next);
+            return true;
+        } catch (error) {
+            console.error('[PatientSidebar] Failed to start the next patient:', error);
+            window.showToast?.('error', 'Pemeriksaan belum dimulai. Tekan Periksa Pasien.');
+            return false;
+        } finally {
+            this.startingNextPatient = false;
         }
     }
 

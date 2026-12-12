@@ -1864,7 +1864,15 @@ Spec: `docs/superpowers/specs/2026-12-12-patient-pre-anamnesa-design.md`. Plan: 
 - **"Pakai satuan master"** (v559) appears on a medicine whose unit differs from the master (templates carry the recipe unit, e.g. tablet, while the master says pcs). It changes the unit only, never the quantity.
 - **Versions:** staff `v558`, then `v559`.
 
-### 66. Live Queue: Estimated Call Time (12 December 2026)
+### 66. Periksa by the Doctor Starts the Examination (12 December 2026)
+
+- **User request:** one click. "Periksa" in the Klinik Privat list by a dokter/superadmin account sets the visit to `diperiksa` and starts the stopwatch (`services/DoctorExamStart.js`, called by `start-clinic-record`). Other staff only open the record, as before.
+- Only for a booking dated today (WIB) and only from `menunggu` / `anamnesa`; a later status is never changed. Otherwise the "Periksa Pasien" button inside the DRD stays available.
+- The queue status cannot go back, so a wrong "Periksa" by the doctor marks that patient as being examined.
+- **Next patient from inside a DRD (staff v560):** in "Antrian Hari Ini" a doctor's click starts the next patient too (`utils/next-patient.js`, `patient-history-sidebar.js` `startNextPatient`), but only when the patient on screen is `selesai_periksa` / `lunas`. With a DRD: status, then open; without one: `window.klinikPrivate.startVisit` (booking category, modal only when it is empty). Otherwise the click only opens the patient, as before.
+- `selesai_periksa` is set only by a successful "Generate Resume AI" (user confirmed the resume is made before moving on).
+
+### 67. Live Queue: Estimated Call Time (12 December 2026)
 
 Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. Plan: `docs/superpowers/plans/2026-12-12-queue-estimated-call-time.md`.
 

@@ -16,6 +16,7 @@ const { isConsultationCategory } = require('../constants/consultationCategories'
 const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
 const { createPreAnamnesaService } = require('../services/PreAnamnesaService');
 const { getPreAnamnesaRecorder } = require('../services/PreAnamnesaRecorder');
+const { startExamForDoctor } = require('../services/DoctorExamStart');
 const logger = require('../utils/logger');
 
 let preAnamnesaService = null;
@@ -1467,6 +1468,9 @@ router.post('/:id/start-clinic-record', verifyStaffToken, requireOpenSundayClini
             patientId: record.patient_id,
             visitCategory: record.mr_category
         });
+
+        // Pressed by the doctor on the day of the visit: the examination starts here, without a second click.
+        await startExamForDoctor({ user: req.user, appointment, record });
 
         res.json({
             success: true,

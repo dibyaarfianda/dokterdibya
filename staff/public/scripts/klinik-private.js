@@ -1053,5 +1053,9 @@ export function initKlinikPrivatePage() {
 }
 
 window.klinikPrivate = {
-    reload: () => loadUpcomingAppointments({ force: true })
+    reload: () => loadUpcomingAppointments({ force: true }),
+    // Next patient from inside a DRD: the booking category is used as is; without one staff choose it.
+    startVisit: (appointment) => (appointment.consultation_category
+        ? startClinicRecord(appointment, appointment.consultation_category)
+        : showCategoryModal(appointment))
 };
