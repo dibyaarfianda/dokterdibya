@@ -7,6 +7,8 @@ const mockQuery = jest.fn();
 const mockCreateNotification = jest.fn();
 const mockListReminderSettings = jest.fn();
 const mockMarkTriggered = jest.fn();
+let mockSettings = [];
+let queueVisible = 1;
 
 jest.mock('../../services/sunday-clinic/shared', () => {
     const settingsModule = jest.requireActual('../../services/booking-session-settings');
@@ -33,7 +35,7 @@ jest.mock('../../services/sunday-clinic/shared', () => {
 });
 jest.mock('../../services/booking-session-settings', () => {
     const actual = jest.requireActual('../../services/booking-session-settings');
-    return { ...actual, getSessionSettingsVersion: () => 1, getCachedSessionSettings: () => [] };
+    return { ...actual, getSessionSettingsVersion: () => 1, getCachedSessionSettings: () => mockSettings };
 });
 
 const queue = require('../../services/sunday-clinic/queue');
@@ -79,7 +81,10 @@ function sortLikeSql(rows, sql) {
 beforeEach(() => {
     mockCache.expiresAt = 0;
     mockCache.payload = null;
+    mockSettings = [];
+    queueVisible = 1;
     mockQuery.mockReset().mockImplementation(async sql => {
+        if (sql.includes('SELECT is_queue_visible FROM clinic_queue_settings')) return [[{ is_queue_visible: queueVisible }]];
         if (sql.includes('sunday_clinic_medify_sync_jobs')) return [[]];
         if (sql.includes('WHERE patient_id = ?')) return [[{ id: 99, session: null, slot_number: null }]];
         return [sortLikeSql(dataset, sql)];
@@ -197,6 +202,35 @@ describe('walk-in queue', () => {
 });
 
 describe('queue-near reminder', () => {
+    afterEach(() => jest.useRealTimers());
+
+    test('nothing is sent while the live queue is closed', async () => {
+        queueVisible = 0;
+        dataset = [appt({ id: 10, patient_id: 10 })];
+        mockListReminderSettings.mockResolvedValue([{ patient_id: 10, threshold_ahead: 2 }]);
+        await queue.processQueueReminderNotifications();
+        expect(mockCreateNotification).not.toHaveBeenCalled();
+    });
+
+    test('a later session waits until 60 minutes before its start (WIB)', async () => {
+        mockSettings = [{ session: 1, startTime: '09:00' }, { session: 2, startTime: '17:00' }];
+        dataset = [
+            appt({ id: 10, patient_id: 10, session: 1 }),
+            appt({ id: 20, patient_id: 20, session: 2 })
+        ];
+        mockListReminderSettings.mockResolvedValue([
+            { patient_id: 10, threshold_ahead: 2 }, { patient_id: 20, threshold_ahead: 2 }
+        ]);
+        const sentTo = () => mockCreateNotification.mock.calls.map(([n]) => n.patient_id);
+        jest.useFakeTimers({ now: new Date('2026-12-07T15:59:00+07:00') });
+        await queue.processQueueReminderNotifications();
+        expect(sentTo()).toEqual([10]);
+        mockCreateNotification.mockClear();
+        jest.setSystemTime(new Date('2026-12-07T16:00:00+07:00'));
+        await queue.processQueueReminderNotifications();
+        expect(sentTo()).toEqual([10, 20]);
+    });
+
     test('walk-ins get no reminder and do not form a session 0 group', async () => {
         dataset = [
             appt({ id: 10, patient_id: 10, session: 1, slot_number: 1 }),

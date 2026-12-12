@@ -86,6 +86,10 @@ async function saveQueueReminderSettings(patientId, settings) {
     return getQueueReminderSettings(patientId);
 }
 
+/**
+ * Reminder settings for the given patients. A patient without a saved row gets
+ * the defaults (on, 2 patients ahead); only an explicit "off" excludes her.
+ */
 async function listActiveQueueReminderSettings(patientIds) {
     await ensureQueueReminderSchema();
 
@@ -103,13 +107,18 @@ async function listActiveQueueReminderSettings(patientIds) {
         `SELECT patient_id, enabled, threshold_ahead, background_push_enabled,
                 last_notified_signature, last_notified_at
          FROM patient_queue_reminder_settings
-         WHERE patient_id IN (${placeholders})
-           AND enabled = 1
-           AND background_push_enabled = 1`,
+         WHERE patient_id IN (${placeholders})`,
         uniquePatientIds
     );
 
-    return rows.map((row) => ({
+    const saved = new Set(rows.map((row) => String(row.patient_id)));
+    const withoutRow = uniquePatientIds
+        .filter((patientId) => !saved.has(String(patientId)))
+        .map((patientId) => ({ patient_id: patientId, ...getDefaultQueueReminderSettings() }));
+
+    const active = rows.filter((row) => Number(row.enabled) && Number(row.background_push_enabled));
+
+    return active.concat(withoutRow).map((row) => ({
         patient_id: row.patient_id,
         enabled: Boolean(row.enabled),
         threshold_ahead: Number(row.threshold_ahead) || 2,
@@ -123,12 +132,14 @@ async function markQueueReminderTriggered(patientId, signature) {
     await ensureQueueReminderSchema();
 
     await db.query(
-        `UPDATE patient_queue_reminder_settings
-         SET last_notified_signature = ?,
-             last_notified_at = NOW(),
-             updated_at = CURRENT_TIMESTAMP
-         WHERE patient_id = ?`,
-        [signature, patientId]
+        `INSERT INTO patient_queue_reminder_settings
+            (patient_id, last_notified_signature, last_notified_at)
+         VALUES (?, ?, NOW())
+         ON DUPLICATE KEY UPDATE
+            last_notified_signature = VALUES(last_notified_signature),
+            last_notified_at = VALUES(last_notified_at),
+            updated_at = CURRENT_TIMESTAMP`,
+        [patientId, signature]
     );
 }
 

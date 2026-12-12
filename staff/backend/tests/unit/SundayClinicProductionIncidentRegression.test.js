@@ -14,6 +14,7 @@ const mockShared = {
     realtimeSync: {
         broadcast: jest.fn()
     },
+    getSessionSettings: jest.fn(async () => []),
     getSessionLabel: jest.fn(),
     getSlotTime: jest.fn(),
     getGmt7DayWindow: jest.fn(() => ({
@@ -58,6 +59,7 @@ describe('Sunday Clinic production incident regressions', () => {
     test('stores queue reminders with a notification type accepted by the patient database', async () => {
         mockShared.db.query
             .mockResolvedValueOnce([{ affectedRows: 1 }])
+            .mockResolvedValueOnce([[{ is_queue_visible: 1 }]])
             .mockResolvedValueOnce([[
                 {
                     patient_id: 'patient-test',
@@ -100,6 +102,7 @@ describe('Sunday Clinic production incident regressions', () => {
     test('keeps a failed queue reminder eligible for retry', async () => {
         mockShared.db.query.mockImplementation(async (query) => query.includes('UPDATE sunday_clinic_records')
             ? [{ affectedRows: 1 }]
+            : query.includes('clinic_queue_settings') ? [[{ is_queue_visible: 1 }]]
             : [[{
                 patient_id: 'patient-test',
                 appointment_date: '2026-08-09',
@@ -136,6 +139,7 @@ describe('Sunday Clinic production incident regressions', () => {
         let lastNotifiedSignature = null;
         mockShared.db.query.mockImplementation(async (query) => query.includes('UPDATE sunday_clinic_records')
             ? [{ affectedRows: 1 }]
+            : query.includes('clinic_queue_settings') ? [[{ is_queue_visible: 1 }]]
             : [[{
                 patient_id: 'patient-test',
                 appointment_date: '2026-08-09',

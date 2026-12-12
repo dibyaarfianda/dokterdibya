@@ -140,9 +140,34 @@ async function loadTodayQueueForReminderChecks() {
     };
 }
 
+const REMINDER_LEAD_MINUTES = 60;
+
+/**
+ * Sessions whose patients may be reminded now: from 60 minutes before the
+ * session starts (WIB). A session without a configured start time is allowed.
+ */
+async function loadRemindableSessions(sessions) {
+    const active = await getSessionSettings();
+    const settings = getCachedSessionSettings() || active || [];
+    const wib = new Date(Date.now() + 7 * 60 * 60 * 1000);
+    const nowMinute = wib.getUTCHours() * 60 + wib.getUTCMinutes();
+    return new Set(sessions.filter((session) => {
+        const setting = settings.find((item) => Number(item.session) === session);
+        const [hour, minute] = String(setting?.startTime || '').split(':').map(Number);
+        if (!Number.isFinite(hour) || !Number.isFinite(minute)) return true;
+        return nowMinute >= hour * 60 + minute - REMINDER_LEAD_MINUTES;
+    }));
+}
+
 async function processQueueReminderNotifications() {
     try {
         if (!createPatientNotification || !listActiveQueueReminderSettings || !markQueueReminderTriggered) {
+            return;
+        }
+
+        // The reminder sends patients to the live queue, so it stays silent while that is closed.
+        const [[flags]] = await db.query('SELECT is_queue_visible FROM clinic_queue_settings WHERE id = 1');
+        if (!queueFlags(flags).is_queue_visible) {
             return;
         }
 
@@ -150,6 +175,7 @@ async function processQueueReminderNotifications() {
         if (!Array.isArray(queue) || queue.length === 0) {
             return;
         }
+        const remindable = await loadRemindableSessions([...new Set(queue.map((item) => item.session))]);
 
         const patientIds = queue.map((item) => item.patient_id).filter(Boolean);
         const settingsRows = await listActiveQueueReminderSettings(patientIds);
@@ -160,7 +186,7 @@ async function processQueueReminderNotifications() {
 
         for (const settings of settingsRows) {
             const patientQueueItem = queue.find((item) => item.patient_id === settings.patient_id);
-            if (!patientQueueItem) {
+            if (!patientQueueItem || !remindable.has(patientQueueItem.session)) {
                 continue;
             }
 

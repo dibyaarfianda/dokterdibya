@@ -1835,3 +1835,11 @@ Spec: `docs/superpowers/specs/2026-12-12-patient-pre-anamnesa-design.md`. Plan: 
 - **Before turning on:** dr. Dibya approves the complaint lists, danger answers + advisory text, the clarifying questions and the "Belum tahu → Kehamilan" rule; check that the privacy notice covers sending complaints to Anthropic; one live Haiku smoke test (structured output) before `BOOKING_CATEGORY_AI_LIVE=true`.
 - **Deploy order:** stage staff release `v553` → run migration `20261212_patient_pre_anamnesa.sql` (table `patient_pre_anamnesa`, one row per booking) BEFORE the ff-merge → ff-merge → `pm2 reload` backend → post verifier.
 - **Versions:** patient `20261212anamn1` (replaced both `20261212lab1` and `20261212antrian1`), staff `v553`.
+
+### 64. Queue Reminder Is the Only Visit Reminder (12 December 2026)
+
+- **User decision:** the clinic has no WhatsApp number. The old WhatsApp booking reminders (H-1 and 2-hour: service, cron script, endpoints, root cron line) were deleted. Do not bring them back.
+- **"Antrian Anda Sudah Dekat"** (`processQueueReminderNotifications` in `services/sunday-clinic/queue.js`) goes to every patient with a portal booking today, default 2 patients ahead. A patient without a `patient_queue_reminder_settings` row gets the defaults; only an explicit off excludes her. Once per day + session + slot.
+- **Gates:** only while the live queue is open (`is_queue_visible`) and from 60 minutes before the patient's own session starts. It runs on queue status changes. Walk-ins get none.
+- **Known limit:** an absent patient who stays `menunggu` still counts as ahead (same as `antrian.html`).
+- **Booking copy:** "Mohon datang berdasarkan antrian online: datanglah saat tersisa 2 antrian sebelum giliran Anda."
