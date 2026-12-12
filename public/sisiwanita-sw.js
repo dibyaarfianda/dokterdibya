@@ -1,1 +1,1 @@
-importScripts('/sw.js?v=20261212anamn3');
+importScripts('/sw.js?v=20261212anamn4');

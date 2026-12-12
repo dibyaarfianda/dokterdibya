@@ -716,7 +716,7 @@
         }
     </style>
     <link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260920">
-    <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261212anamn3">
+    <link rel="stylesheet" href="/styles/patient-tool-shell.css?v=20261212anamn4">
     <link rel="stylesheet" href="/styles/patient-tool-retrofit.css?v=20260924realtime2">
     <style>
         /* Final booking polish: keep the old booking logic, upgrade the patient-facing wizard surface. */
@@ -1066,7 +1066,7 @@
             </div>
             <div class="step" data-step="3">
                 <div class="step-circle">3</div>
-                <div class="step-label" id="step-label-3">Keluhan</div>
+                <div class="step-label" id="step-label-3">Jenis</div>
             </div>
             <div class="step" data-step="4">
                 <div class="step-circle">4</div>
@@ -1100,7 +1100,7 @@
         <!-- Step 3: Category & Complaint -->
         <div class="booking-step" id="step-3">
             <h2 class="step-title">Jenis Konsultasi</h2>
-            <p class="step-desc">Pilih jenis konsultasi dan ceritakan keluhan Anda</p>
+            <p class="step-desc">Pilih jenis konsultasi</p>
 
             <div class="category-grid" id="category-grid">
                 <div class="category-card selected" data-value="obstetri">
@@ -1126,7 +1126,7 @@
                 </div>
             </div>
 
-            <div class="form-group" id="complaint-group">
+            <div class="form-group" id="complaint-group" style="display:none;">
                 <label>Keluhan / Tujuan Konsultasi <span style="color: #999;">*</span></label>
                 <textarea id="chief-complaint" placeholder="Contoh: Kontrol kehamilan rutin, konsultasi masalah haid, dll..." required></textarea>
                 <small>Minimal 10 karakter - membantu dokter mempersiapkan konsultasi</small>
@@ -1165,7 +1165,7 @@
                     <span class="summary-label">Jenis Konsultasi</span>
                     <span class="summary-value" id="summary-category">-</span>
                 </div>
-                <div class="summary-row" id="summary-complaint-row">
+                <div class="summary-row" id="summary-complaint-row" style="display:none;">
                     <span class="summary-label">Keluhan</span>
                     <span class="summary-value" id="summary-complaint">-</span>
                 </div>
@@ -1505,28 +1505,9 @@
             }
         }
 
-        // The patient gets the pre-visit form: the complaint is asked there (pop up after booking), not here.
-        // Unknown, closed or failed -> the complaint field stays, so the clinic never loses the complaint.
-        let complaintInForm = false;
-
-        async function loadPreAnamnesaAvailability() {
-            if (prepayDemoMode()) return;
-            try {
-                const body = await prepayFetchJson('/api/patient/pre-anamnesa/pending');
-                if (!body || body.available !== true || currentStep === 4) return;
-                complaintInForm = true;
-                bookingData.chiefComplaint = null;
-                document.getElementById('complaint-group').style.display = 'none';
-                document.getElementById('summary-complaint-row').style.display = 'none';
-                document.getElementById('step-label-3').textContent = 'Jenis';
-                clearAiDecision();
-                aiCategory.mode = 'cards'; // the AI reads the complaint, which does not exist yet
-                showCategoryCards();
-                validateStep(currentStep);
-            } catch (_error) {
-                // keep the complaint field
-            }
-        }
+        // User decision 12 Dec 2026: no complaint at booking, for any patient. The pre-visit form asks it
+        // (pop up after booking). The hidden field and the AI category, which reads it, stay off.
+        const COMPLAINT_AT_BOOKING = false;
 
         // The form itself, in a pop up over the success message. Closing hides it, so a pending autosave finishes.
         let preAnamnesaPopup = null;
@@ -1822,9 +1803,7 @@
         function showCategoryCards() {
             aiCategory.cardsHidden = false;
             document.getElementById('category-grid').style.display = '';
-            document.querySelector('#step-3 .step-desc').textContent = complaintInForm
-                ? 'Pilih jenis konsultasi. Keluhan Anda diisi setelah booking.'
-                : 'Pilih jenis konsultasi dan ceritakan keluhan Anda';
+            document.querySelector('#step-3 .step-desc').textContent = 'Pilih jenis konsultasi dan ceritakan keluhan Anda';
             const selectedCard = document.querySelector('.category-card.selected');
             if (selectedCard) {
                 bookingData.consultationCategory = selectedCard.dataset.value;
@@ -1940,7 +1919,6 @@
                 });
                 if (!response.ok) return;
                 const json = await response.json();
-                if (complaintInForm) return;
                 if (json && json.success && json.ai === true && aiCategory.mode === 'unknown') hideCategoryCards();
                 // AI off: "Lanjut" uses the cards directly, no /classify call and no "Menentukan kategori..." flicker.
                 if (json && json.success && json.ai === false && aiCategory.mode === 'unknown') aiCategory.mode = 'cards';
@@ -1950,8 +1928,8 @@
                 clearTimeout(timer);
             }
         }
-        loadAiCategoryStatus();
-        loadPreAnamnesaAvailability();
+        if (COMPLAINT_AT_BOOKING) loadAiCategoryStatus();
+        else aiCategory.mode = 'cards';
 
         function validateStep(step) {
             let isValid = false;
@@ -1964,7 +1942,7 @@
                     isValid = bookingData.session !== null && bookingData.slot !== null;
                     break;
                 case 3:
-                    isValid = complaintInForm || (bookingData.chiefComplaint && bookingData.chiefComplaint.length >= 10);
+                    isValid = !COMPLAINT_AT_BOOKING || (bookingData.chiefComplaint && bookingData.chiefComplaint.length >= 10);
                     break;
                 case 4:
                     isValid = policyCheckbox.checked;
@@ -2138,7 +2116,7 @@
     </script>
 <script src="/js/patient-tracker.js?v=20260209"></script>
 <script src="/js/push-subscribe.js?v=20260209"></script>
-    <script src="/scripts/patient-tool-shell.js?v=20261212anamn3"></script>
+    <script src="/scripts/patient-tool-shell.js?v=20261212anamn4"></script>
     <script src="/scripts/patient-tool-retrofit.js?v=20260924realtime2"></script>
 </body>
 </html>

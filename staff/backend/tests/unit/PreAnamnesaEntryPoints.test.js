@@ -265,16 +265,17 @@ describe('page wiring', () => {
         expect(booking).toMatch(/event\.origin !== window\.location\.origin/);
     });
 
-    test('complaint field: hidden only when the server says the form is available', () => {
-        expect(booking).toMatch(/body\.available !== true \|\| currentStep === 4\) return;\s+complaintInForm = true;/);
-        expect(booking).toContain("isValid = complaintInForm || (bookingData.chiefComplaint && bookingData.chiefComplaint.length >= 10);");
-        expect(booking).toContain('<textarea id="chief-complaint"');
+    test('no complaint at booking, for any patient; the AI that reads it stays off', () => {
+        expect(booking).toContain('const COMPLAINT_AT_BOOKING = false;');
+        expect(booking).toContain('if (COMPLAINT_AT_BOOKING) loadAiCategoryStatus();');
+        expect(booking).toMatch(/id="complaint-group" style="display:none;"/);
+        expect(booking).toMatch(/id="summary-complaint-row" style="display:none;"/);
     });
 
-    test('POST /book accepts an empty complaint only for a patient who gets the form', () => {
+    test('POST /book stores "-" when no complaint is sent', () => {
         const route = read('staff/backend/routes/sunday-appointments.js');
-        expect(route).toContain("if (!chief_complaint && (await getPreAnamnesaService().availability(req.user.id)).available) chief_complaint = '-';");
-        expect(route).toContain('!slot_number || !chief_complaint');
+        expect(route).toContain("if (!chief_complaint) chief_complaint = '-';");
+        expect(route).toContain('if (!appointment_date || !session || !slot_number) {');
     });
 
     test('Beranda: line host inside the booking panel, static module tag', () => {
