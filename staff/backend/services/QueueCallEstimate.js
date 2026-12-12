@@ -3,11 +3,11 @@
 /**
  * Estimated call time for the patients still waiting in today's live queue.
  *
- * The estimate follows the day's trend: the average examination duration
- * (start to finish) plus the average gap between two patients, both taken from
- * the latest examinations of the day. Until the first examination of the day
- * has finished, the first patient is assumed to take 7 minutes (user decision);
- * from the first finished examination on, only real durations count.
+ * One patient takes one "cycle": the time from one examination start to the
+ * next (examination + every gap). The cycle is a base of 14 minutes (history
+ * of 38 practice days, May to Dec 2026) blended with today's start-to-start
+ * cycles; the base weighs as much as 10 patients. Today's data alone carry
+ * almost no trend, so a short window of the latest exams is not used.
  *
  * Pure: rows + session settings + now in, estimates out.
  * Spec: docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md
@@ -17,12 +17,9 @@ const MINUTE_MS = 60 * 1000;
 const WIB_OFFSET_MS = 7 * 60 * MINUTE_MS;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
-const MIN_DURATION_MIN = 2;
-const MAX_DURATION_MIN = 60;
-const MAX_GAP_MIN = 15;
-const TREND_WINDOW = 5;
-const MIN_TREND_SAMPLES = 1;
-const ASSUMED_FIRST_EXAM_MIN = 7;
+const BASE_CYCLE_MIN = 14;
+const BASE_WEIGHT = 10;
+const MAX_CYCLE_MIN = 45;
 
 const WAITING_STATUSES = new Set(['menunggu', 'anamnesa']);
 
@@ -39,10 +36,6 @@ function toMs(value) {
     return Number.isFinite(ms) ? ms : null;
 }
 
-function average(values) {
-    return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-
 // 'HH:MM' of the WIB day that contains nowMs, as an instant.
 function wibTimeToMs(nowMs, hhmm) {
     const match = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
@@ -56,27 +49,16 @@ function formatWibTime(ms) {
     return `${String(Math.floor(minutes / 60)).padStart(2, '0')}.${String(minutes % 60).padStart(2, '0')}`;
 }
 
-function collectTrend(rows) {
-    const exams = rows
-        .map(row => ({ start: toMs(row.exam_started_at), finish: toMs(row.exam_finished_at) }))
-        .filter(exam => exam.finish !== null)
-        .sort((a, b) => a.finish - b.finish);
-    const starts = rows.map(row => toMs(row.exam_started_at)).filter(ms => ms !== null).sort((a, b) => a - b);
-
-    const durations = [];
-    const gaps = [];
-    for (const exam of exams) {
-        if (exam.start !== null) {
-            const duration = (exam.finish - exam.start) / MINUTE_MS;
-            if (duration >= MIN_DURATION_MIN && duration <= MAX_DURATION_MIN) durations.push(duration);
-        }
-        const nextStart = starts.find(start => start >= exam.finish);
-        if (nextStart !== undefined) {
-            const gap = (nextStart - exam.finish) / MINUTE_MS;
-            if (gap <= MAX_GAP_MIN) gaps.push(gap);
-        }
+// Start-to-start minutes between consecutive examinations of today.
+function collectCycles(rows, nowMs) {
+    const starts = rows.map(row => toMs(row.exam_started_at))
+        .filter(ms => ms !== null && ms <= nowMs)
+        .sort((a, b) => a - b);
+    const cycles = [];
+    for (let i = 1; i < starts.length; i += 1) {
+        cycles.push(Math.min((starts[i] - starts[i - 1]) / MINUTE_MS, MAX_CYCLE_MIN));
     }
-    return { durations: durations.slice(-TREND_WINDOW), gaps: gaps.slice(-TREND_WINDOW) };
+    return cycles;
 }
 
 function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() } = {}) {
@@ -89,11 +71,10 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         return settings.find(item => Number(item.session) === Number(row.session)) || null;
     };
 
-    const { durations, gaps } = collectTrend(queue);
-    const seeded = durations.length >= MIN_TREND_SAMPLES ? durations : [ASSUMED_FIRST_EXAM_MIN];
-    const avgDuration = average(seeded);
-    const avgGap = gaps.length ? average(gaps) : 0;
-    const cycle = Math.max(1, Math.round(avgDuration + avgGap));
+    const cycles = collectCycles(queue, nowMs);
+    const blended = (BASE_WEIGHT * BASE_CYCLE_MIN + cycles.reduce((sum, value) => sum + value, 0))
+        / (BASE_WEIGHT + cycles.length);
+    const cycle = Math.max(1, Math.round(blended));
 
     let cursor = nowMs;
     const examining = queue.filter(row => row.queue_status === 'diperiksa');
@@ -101,8 +82,7 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         const current = examining.reduce((latest, row) =>
             ((toMs(row.exam_started_at) ?? -Infinity) > (toMs(latest.exam_started_at) ?? -Infinity) ? row : latest));
         const startedMs = toMs(current.exam_started_at);
-        const expectedEnd = startedMs === null ? nowMs : Math.max(nowMs, startedMs + avgDuration * MINUTE_MS);
-        cursor = expectedEnd + avgGap * MINUTE_MS;
+        cursor = startedMs === null ? nowMs : Math.max(nowMs, startedMs + cycle * MINUTE_MS);
     }
 
     const estimates = new Map();
@@ -123,7 +103,7 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         cursor = at + cycle * MINUTE_MS;
     }
 
-    return { estimates, basis: { cycle_minutes: cycle, samples: durations.length } };
+    return { estimates, basis: { cycle_minutes: cycle, samples: cycles.length } };
 }
 
 module.exports = { estimateCallTimes };

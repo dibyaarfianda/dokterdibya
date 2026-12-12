@@ -60,28 +60,33 @@ when the new status is `selesai_periksa`, only for rows that have
 `exam_started_at` (not at `lunas`: that would count the cashier wait as exam
 time; found in review). Run the migration before the code.
 
-**Samples (today only, Private Clinic queue rows).**
-- Duration = `exam_finished_at - exam_started_at`; kept when 2 to 60 minutes.
-- Gap = from a patient's `exam_finished_at` to the next `exam_started_at` after
-  it; kept when 0 to 15 minutes (longer = idle or break, ignored).
-- Trend = the latest 5 valid durations and the latest 5 valid gaps (my call:
-  a short moving window, so the estimate follows the recent pace).
+**Cycle per patient (user decision 12 Dec 2026, after the duration study;
+replaces "latest 5 durations + gaps up to 15 minutes" and the 7-minute first
+patient).**
+- Sample = minutes from one `exam_started_at` to the next of today (start to
+  start, so every gap is inside it); each sample counts as 45 minutes at most.
+  Starts after "now" and unreadable times are ignored.
+- cycle = (10 x 14 + sum of today's samples) / (10 + number of samples),
+  rounded to whole minutes, at least 1. Base 14 minutes, weight 10 patients.
+- The same cycle applies to every row, walk-ins too.
+- `exam_finished_at` is still stamped but the estimate no longer reads it.
 
-**Cycle per patient.**
-- No valid duration yet (user decision 12 Dec 2026, replaces the slot duration
-  fallback): the first patient is assumed to take 7 minutes, so the second
-  patient's estimate uses 7 minutes.
-- 1 or more valid durations: real durations only (the third patient already
-  follows the real data).
-- cycle = average duration + average gap (gap = 0 when no valid gap yet).
-  Rounded to whole minutes. The same cycle applies to every row, walk-ins too.
+**Why (933 visits, 38 practice days, 16 May to 12 Dec 2026).**
+- Exam duration: mean 10.4 min, median 8.8. Start to start: mean 16, median 13.
+  14% of gaps are longer than 15 minutes, which the old rule dropped.
+- Day means differ by only 1.6 min (ICC 0.05) and consecutive exams are not
+  correlated (-0.02): today's latest exams carry almost no trend.
+- Replay, 5 patients ahead: old rule called 14 min later than shown on average
+  (mean miss 31 min); this rule 8 min later (mean miss 24 min); 31% are called
+  more than 10 minutes before the shown time (old rule 26%).
+- Base 14 instead of the historical 16: an unbiased estimate has 4 in 10
+  patients called before the shown time, which is worse than waiting.
 
 **Estimate, walked in queue order** (scheduled patients by session and slot,
 then walk-ins by id; the same order the queue already uses).
 - Cursor starts at the current time.
-- Patient being examined (`diperiksa`): expected end = max(now,
-  `exam_started_at` + average duration). Cursor = expected end + average gap.
-  No estimate on this row.
+- Patient being examined (`diperiksa`): cursor = max(now, `exam_started_at`
+  + cycle). No estimate on this row.
 - Each row with status `menunggu` or `anamnesa`: estimate = max(cursor, start
   time of its session); if the estimate falls inside that session's break
   window it moves to the break end. Then cursor = estimate + cycle.

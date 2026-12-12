@@ -69,8 +69,8 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 function expectEstimates(body) {
-    expect(body.data.map(row => row.estimated_call_time)).toEqual([null, null, null, '19.00', '19.17']);
-    expect(body.estimate_basis).toEqual({ cycle_minutes: 17, samples: 3 });
+    expect(body.data.map(row => row.estimated_call_time)).toEqual([null, null, null, '19.00', '19.14']);
+    expect(body.estimate_basis).toEqual({ cycle_minutes: 14, samples: 2 });
     for (const row of body.data) {
         expect(row).not.toHaveProperty('exam_started_at');
         expect(row).not.toHaveProperty('exam_finished_at');
