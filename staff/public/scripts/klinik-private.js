@@ -453,7 +453,7 @@ window.handleKlinikConfirmationPopup = async function(id) {
 const CATEGORY_CHOICES = [
     { value: 'obstetri', icon: 'fa-baby text-info', label: 'Obstetri', desc: 'Kehamilan & Persalinan' },
     { value: 'gyn_repro', icon: 'fa-venus text-success', label: 'Ginekologi Reproduksi', desc: 'Program Hamil, KB' },
-    { value: 'gyn_special', icon: 'fa-microscope text-warning', label: 'Ginekologi Khusus', desc: 'Kista, Miom, dll' }
+    { value: 'gyn_special', icon: 'fa-microscope text-warning', label: 'Ginekologi Khusus', desc: 'Kista, Miom, Pasca Operasi, dll' }
 ];
 
 window.handleKlinikChangeCategory = function(id) {
@@ -573,7 +573,7 @@ function showCategoryModal(appointment) {
                             </label>
                             <label class="category-option d-block mb-2">
                                 <input type="radio" name="mr_category" value="gyn_special" ${defaultCategory === 'gyn_special' ? 'checked' : ''}>
-                                <span class="ml-2"><i class="fas fa-microscope text-warning mr-1"></i> <strong>Ginekologi Khusus</strong> - Kista, Miom, dll</span>
+                                <span class="ml-2"><i class="fas fa-microscope text-warning mr-1"></i> <strong>Ginekologi Khusus</strong> - Kista, Miom, Pasca Operasi, dll</span>
                             </label>
                         </div>
                     </div>

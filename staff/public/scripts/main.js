@@ -1618,7 +1618,7 @@ async function startHospitalExam(appointmentId, patientId, patientName) {
                             </label>
                             <label class="category-option d-block mb-2">
                                 <input type="radio" name="hospital_mr_category" value="gyn_special">
-                                <span class="ml-2"><i class="fas fa-microscope text-warning mr-1"></i> <strong>Ginekologi Khusus</strong> - Kista, Miom, dll</span>
+                                <span class="ml-2"><i class="fas fa-microscope text-warning mr-1"></i> <strong>Ginekologi Khusus</strong> - Kista, Miom, Pasca Operasi, dll</span>
                             </label>
                         </div>
                     </div>
@@ -4048,7 +4048,7 @@ function showNewVisitForm(patientId, patientName) {
                                 </label>
                                 <label class="d-block mb-2">
                                     <input type="radio" name="new_visit_category" value="gyn_special">
-                                    <span class="ml-2"><i class="fas fa-microscope text-warning mr-1"></i> <strong>Ginekologi</strong> - Kista, Miom</span>
+                                    <span class="ml-2"><i class="fas fa-microscope text-warning mr-1"></i> <strong>Ginekologi</strong> - Kista, Miom, Pasca Operasi</span>
                                 </label>
                             </div>
                         </div>
