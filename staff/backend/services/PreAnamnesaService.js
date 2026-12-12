@@ -14,7 +14,7 @@ const { formatDateLocal } = require('../utils/date');
 
 const ACTIVE_STATUSES = ['confirmed', 'pending', 'pending_confirmation'];
 const EMPTY_COMPLAINT = '-'; // what a booking without a typed complaint stores (chief_complaint is NOT NULL)
-const COMPLAINT_TEXT_MAX = 300;
+const COMPLAINT_TEXT_MAX = 2000;
 const ACTIVE_SQL = ACTIVE_STATUSES.map(s => `'${s}'`).join(', ');
 
 class PreAnamnesaError extends Error {

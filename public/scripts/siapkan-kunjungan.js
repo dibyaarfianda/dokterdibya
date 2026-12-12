@@ -652,7 +652,7 @@
     function renderText(q, box) {
         var area = el('textarea', 'sk-textarea');
         area.rows = 2;
-        area.setAttribute('maxlength', String(TEXT_MAX));
+        area.setAttribute('maxlength', String(q.key === 'lainnya_detail' ? STORY_MAX : TEXT_MAX));
         area.setAttribute('aria-label', q.label);
         area.placeholder = 'Tulis di sini';
         var cur = state.answers[q.key];

@@ -26,6 +26,26 @@ describe('PreAnamnesaRules', () => {
             expect(out.story).toBe('halo');
         });
 
+        test('own words in "Lainnya" may be as long as the story', () => {
+            const out = sanitize({ category: 'obstetri', input: { complaints: ['lainnya'], answers: { lainnya_detail: 'a'.repeat(12000) } } });
+            expect(out.answers.lainnya_detail).toHaveLength(STORY_MAX);
+        });
+
+        test.each(['obstetri', 'gyn_repro', 'gyn_special'])('own words become keluhan_utama (%s)', category => {
+            const own = (complaints, story) => buildProposal({
+                visitCategory: category, bookingCategory: category, complaints,
+                answers: { lainnya_detail: 'Perut sebah' }, story, known: {}
+            });
+            const main = p => p.groups.find(g => g.code === 'keluhan').fields.find(f => f.erm_key === 'keluhan_utama').value;
+            const cerita = own(['cerita'], 'Sudah dua minggu pusing');
+            expect(main(cerita)).toBe('Sudah dua minggu pusing');
+            expect(cerita.story).toBe('');
+            expect(main(own(['lainnya', 'cerita'], 'Sudah dua minggu pusing'))).toBe('Perut sebah\nSudah dua minggu pusing');
+            const extra = own(['lainnya'], 'Tambahan saja');
+            expect(main(extra)).toBe('Perut sebah');
+            expect(extra.story).toBe('Tambahan saja');
+        });
+
         test('cuts story to STORY_MAX and text to 500, clamps numbers', () => {
             const out = sanitize({
                 category: 'obstetri',

@@ -8,7 +8,7 @@
  *   choice / yesno      option value ('ya' | 'tidak' for yesno)
  *   multi               array of option values (a way-out value 'tidak_ada' / 'tidak_tahu' stands alone)
  *   number              integer, or 'tidak_tahu'
- *   text                string up to 500 chars ('-' = "Tidak ada")
+ *   text                string up to 500 chars, 'lainnya_detail' up to STORY_MAX ('-' = "Tidak ada")
  *   date_or_unknown     'YYYY-MM-DD' or 'lupa'
  *   pregnancy_list      up to 15 rows, see sanitizeRow
  *
@@ -158,7 +158,7 @@ function normalizeValue(q, v) {
     }
     case 'text': {
         if (typeof v !== 'string') return undefined;
-        const t = v.trim().slice(0, TEXT_MAX);
+        const t = v.trim().slice(0, q.key === 'lainnya_detail' ? STORY_MAX : TEXT_MAX);
         return t === '' ? undefined : t;
     }
     case 'date_or_unknown':
@@ -598,7 +598,13 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
         }
     });
     const shortLine = shortParts.join(', ');
-    const keluhanUtama = [shortLine, ...sentences.keluhan_utama].filter(Boolean).join('. ');
+    // "Ceritakan dengan kata-kata sendiri" is the complaint itself (it replaces the booking complaint field).
+    const fullStory = (typeof story === 'string' ? story : '').slice(0, STORY_MAX);
+    const storyIsComplaint = p.complaints.includes('cerita') && fullStory.trim() !== '';
+    const keluhanUtama = [
+        [shortLine, ...sentences.keluhan_utama].filter(Boolean).join('. '),
+        storyIsComplaint ? fullStory.trim() : ''
+    ].filter(Boolean).join('\n');
     const keluhanFields = [
         ['keluhan_utama', 'Keluhan utama', keluhanUtama],
         ['riwayat_kehamilan_saat_ini', 'Riwayat kehamilan saat ini', sentences.riwayat_kehamilan_saat_ini.join('. ')],
@@ -633,7 +639,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
         groups,
         history,
         extra_text: extraText,
-        story: (typeof story === 'string' ? story : '').slice(0, STORY_MAX),
+        story: storyIsComplaint ? '' : fullStory, // already in keluhan_utama: not offered twice
         danger: dangerDetails(p, dangerFlags({ category: booking, complaints: p.complaints, answers: eff }))
     };
 }
