@@ -25,38 +25,6 @@ beforeEach(() => {
     mockQuery.mockReset();
 });
 
-describe('appointmentReminder (behaviour, fake db)', () => {
-    const reminder = require('../../services/appointmentReminder');
-
-    afterEach(() => jest.useRealTimers());
-
-    test('H-1 candidates are portal bookings only', async () => {
-        mockQuery.mockResolvedValue([[]]);
-        await reminder.sendH1Reminders();
-        const [sql] = mockQuery.mock.calls[0];
-        expect(sql).toContain("booking_source = 'portal'");
-        expect(sql).toContain("status = 'confirmed'");
-    });
-
-    test('2-hour candidates are portal bookings only', async () => {
-        jest.useFakeTimers({ now: new Date(2026, 10, 7, 6, 0, 0) });
-        mockQuery.mockResolvedValue([[]]);
-        await reminder.send2HourReminders();
-        const [sql] = mockQuery.mock.calls[0];
-        expect(sql).toContain("booking_source = 'portal'");
-    });
-});
-
-describe('reminder status counts (source contract)', () => {
-    test('pending H-1 and 2-hour counts exclude walk-ins, like the jobs that send them', () => {
-        const src = read('routes/notifications.js');
-        const [h1Query] = src.match(/SELECT COUNT\(\*\) as count FROM sunday_appointments\s+WHERE appointment_date = \?[\s\S]{0,80}?AND status = 'confirmed'\s+AND reminder_h1_sent_at IS NULL[^`]*/);
-        const [twoHQuery] = src.match(/SELECT COUNT\(\*\) as count FROM sunday_appointments\s+WHERE appointment_date = \?[\s\S]{0,80}?AND status = 'confirmed'\s+AND reminder_2h_sent_at IS NULL[^`]*/);
-        expect(h1Query).toContain("booking_source = 'portal'");
-        expect(twoHQuery).toContain("booking_source = 'portal'");
-    });
-});
-
 describe('patient activity log (source contract)', () => {
     test('booking details never become NULL for a walk-in and say Walk-in', () => {
         const src = read('routes/patient-activity.js');

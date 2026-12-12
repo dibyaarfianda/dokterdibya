@@ -122,14 +122,12 @@ test('cancel-date rejects a bad date or a short reason', async () => {
     expect(db.getConnection).not.toHaveBeenCalled();
 });
 
-test('confirmation popup, expiry and H-1 reminder skip closed klinik privat dates', () => {
+test('confirmation popup and expiry skip closed klinik privat dates', () => {
     const scheduler = fs.readFileSync(path.join(__dirname, '../../services/appointmentScheduler.js'), 'utf8');
-    const reminder = fs.readFileSync(path.join(__dirname, '../../services/appointmentReminder.js'), 'utf8');
 
     expect(scheduler).toContain('FROM disabled_practice_dates dpd');
     // popup sender + expiry job
     expect(scheduler.match(/AND \$\{NOT_DISABLED_PRACTICE_DATE_SQL\}/g)).toHaveLength(2);
-    expect(reminder).toContain('FROM disabled_practice_dates dpd');
 });
 
 describe('walk-in bookings', () => {
