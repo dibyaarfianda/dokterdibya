@@ -622,7 +622,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
             fields.filter(f => f.erm_key !== 'hpht').forEach(f => parts.push(`${shortKey(f)}: ${f.display}`));
             summary = parts.join(' · ');
         } else if (code === 'keluhan') {
-            summary = fields.map(f => f.display).join(' · ');
+            summary = [...new Set(fields.map(f => f.display))].join(' · ');
         } else {
             summary = fields.map(f => `${shortKey(f)}: ${f.display}`).join(' · ');
         }

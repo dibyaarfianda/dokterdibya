@@ -286,6 +286,13 @@ describe('PreAnamnesaRules', () => {
         });
     });
 
+    test('the keluhan summary says the same text once', () => {
+        const p = buildProposal({ visitCategory: 'obstetri', bookingCategory: 'obstetri', complaints: ['kontrol_rutin'], answers: {}, story: '', known: {} });
+        const keluhan = p.groups.find(g => g.code === 'keluhan');
+        expect(keluhan.fields.length).toBe(2);
+        expect(keluhan.summary).toBe('Kontrol rutin, tidak ada keluhan');
+    });
+
     describe('buildProposal danger shape', () => {
         test('danger option: label is the question, answer is the patient danger option', () => {
             const p = buildProposal({

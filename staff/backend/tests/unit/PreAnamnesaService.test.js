@@ -59,7 +59,7 @@ function fakeDb(seed = {}) {
                 const [pid, today] = params;
                 const rows = state.bookings
                     .filter(b => b.patient_id === pid && b.booking_source === 'portal'
-                        && ['confirmed', 'pending', 'pending_confirmation'].includes(b.status) && String(b.appointment_date) >= today)
+                        && (!/a\.status = 'confirmed'/.test(sql) || b.status === 'confirmed') && String(b.appointment_date) >= today)
                     .filter(b => !state.pre.some(p => p.appointment_id === b.id && p.status === 'submitted'))
                     .filter(b => !state.records.some(r => r.appointment_id === b.id))
                     .sort((a, b) => String(a.appointment_date).localeCompare(String(b.appointment_date)) || a.id - b.id)
@@ -218,6 +218,12 @@ describe('pendingFor', () => {
     test('portal booking tomorrow, nothing sent', async () => {
         const s = service(fakeDb({ bookings: [booking()] }));
         expect(await s.pendingFor(P1)).toEqual({ appointment_id: 10 });
+    });
+    test('not mandatory before the patient confirms attendance', async () => {
+        for (const status of ['pending', 'pending_confirmation']) {
+            expect(await service(fakeDb({ bookings: [booking({ status })] })).pendingFor(P1)).toBeNull();
+        }
+        expect(await service(fakeDb({ bookings: [booking({ status: 'confirmed' })] })).pendingFor(P1)).toEqual({ appointment_id: 10 });
     });
     test('submitted, clinic record, walk-in only: null', async () => {
         expect(await service(fakeDb({ bookings: [booking()], pre: [{ id: 1, appointment_id: 10, status: 'submitted' }] })).pendingFor(P1)).toBeNull();

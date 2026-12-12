@@ -86,6 +86,12 @@ describe('mount', () => {
         expect(node('patient-answers-panel').innerHTML).toBe('');
     });
 
+    test("a '-' booking complaint counts as empty", () => {
+        const { node, Panel } = context();
+        Panel.mount(obstetriState(null, '-'), { category: 'obstetri' });
+        expect(node('patient-answers-panel').innerHTML).toBe('');
+    });
+
     test('only a booking complaint renders the single line and no Pakai', () => {
         const { node, Panel } = context();
         Panel.mount(obstetriState(null, 'kontrol hamil'), { category: 'obstetri' });

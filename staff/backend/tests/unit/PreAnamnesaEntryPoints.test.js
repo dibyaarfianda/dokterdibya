@@ -234,6 +234,18 @@ describe('sendPreAnamnesaReminders', () => {
 });
 
 describe('page wiring', () => {
+    test('"Datang" opens the form at once, "Batal" does not', () => {
+        const fs2 = require('fs'); const path2 = require('path');
+        const root = path2.resolve(__dirname, '../../../../public');
+        const shell = fs2.readFileSync(path2.join(root, 'scripts/patient-menu-shell.js'), 'utf8');
+        const body = shell.slice(shell.indexOf('async function submitAttendanceConfirmation'), shell.indexOf('function cancelActiveBooking'));
+        const guard = body.indexOf("throw new Error(data.message || 'Konfirmasi gagal')");
+        const event = body.indexOf("if (action === 'confirm') window.dispatchEvent(new Event('attendance-confirmed'))");
+        expect(guard).toBeGreaterThan(-1);
+        expect(event).toBeGreaterThan(guard);
+        expect(fs2.readFileSync(path2.join(root, 'patient-menu.html'), 'utf8'))
+            .toMatch(/addEventListener\('attendance-confirmed', function \(\) \{ runPreAnamnesaLock\(\); \}\)/);
+    });
     const booking = read('public/booking-klinik.html');
     const menu = read('public/patient-menu.html');
     const tool = read('public/scripts/patient-tool-shell.js');

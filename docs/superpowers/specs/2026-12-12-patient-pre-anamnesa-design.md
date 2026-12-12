@@ -259,9 +259,9 @@ Kategori kunjungan: Kehamilan            (no "Ganti")
 While a patient has a pending form, the portal opens the form instead of the
 page she asked for.
 
-- **Pending** = the gate (section 10) is on for her, and her earliest booking
-  that is active (status `confirmed`, `pending` or `pending_confirmation`,
-  dated today or later), `booking_source = 'portal'`, has no submitted
+- **Pending** (changed 12 Dec 2026, user decision: mandatory once the patient
+  confirms attendance) = the gate (section 10) is on for her, and her earliest
+  booking with status `confirmed`, dated today or later, `booking_source = 'portal'`, has no submitted
   pre-anamnesa and no clinic record yet ("Periksa" not pressed).
 - **Locked pages:** Beranda (`patient-menu.html`) and every page on the tool
   shell. **Never locked:** `siapkan-kunjungan.html` itself,
@@ -273,6 +273,8 @@ page she asked for.
   wants to cancel. After cancelling there is nothing pending.
 - The check is one small request per page load. If it fails or times out the
   page opens normally (fail open).
+- Pressing "Datang" in the Beranda confirmation popup opens the form at once.
+  Before that the form is optional (booking card, Beranda line).
 - A draft does not lift the lock; only "Kirim" does. Editing after sending
   never locks again.
 

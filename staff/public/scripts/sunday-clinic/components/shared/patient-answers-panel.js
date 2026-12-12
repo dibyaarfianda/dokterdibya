@@ -103,7 +103,8 @@ function str(value) {
 
 function bookingComplaint(state) {
     const a = (state && state.appointmentData) || {};
-    return str(a.chiefComplaint || a.chief_complaint).trim();
+    const text = str(a.chiefComplaint || a.chief_complaint).trim();
+    return text === '-' ? '' : text;
 }
 
 function dangerText(item) {

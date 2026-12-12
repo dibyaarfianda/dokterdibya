@@ -278,12 +278,14 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         return true;
     }
 
+    // The form becomes mandatory once attendance is confirmed. Locking earlier would hide the Beranda
+    // confirmation popup, and an unconfirmed booking expires at 14:00.
     async function pendingFor(patientId) {
         if (!gateOpen(patientId).available) return null;
         const [rows] = await db.query(
             `SELECT a.id AS appointment_id FROM sunday_appointments a
               WHERE a.patient_id = ? AND a.booking_source = 'portal'
-                AND a.status IN (${ACTIVE_SQL}) AND a.appointment_date >= ?
+                AND a.status = 'confirmed' AND a.appointment_date >= ?
                 AND NOT EXISTS (SELECT 1 FROM patient_pre_anamnesa p WHERE p.appointment_id = a.id AND p.status = 'submitted')
                 AND NOT EXISTS (SELECT 1 FROM sunday_clinic_records r WHERE r.appointment_id = a.id)
               ORDER BY a.appointment_date ASC, a.id ASC LIMIT 1`,
