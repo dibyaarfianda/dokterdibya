@@ -36,12 +36,14 @@ function sessionRank(item) {
     return item.is_walk_in ? Infinity : Number(item.session);
 }
 
+// A waiting row carries estimated_call_time ("HH.MM"), recalculated by the server from the
+// day's exam durations; other rows show their slot time.
 function renderQueueRow(item, mine) {
     const status = Object.hasOwn(STATUS_LABELS, item.queue_status) ? item.queue_status : 'menunggu';
     return `<div class="queue-row status-${status}${mine ? ' is-mine' : ''}">
                 <div class="slot-num">${escapeHtml(item.is_walk_in ? (item.queue_position ?? '') : item.slot_number)}</div>
                 <div class="queue-info"><div class="queue-name">${escapeHtml(item.masked_name || 'Pasien')}</div>
-                <div class="queue-time"><i class="fa fa-clock-o" style="font-size:10px;margin-right:3px;"></i>${escapeHtml(item.is_walk_in ? 'Walk-in' : (item.slot_time || '-'))}</div></div>
+                <div class="queue-time"><i class="fa fa-clock-o" style="font-size:10px;margin-right:3px;"></i>${escapeHtml(item.estimated_call_time ? 'Perkiraan dipanggil ' + item.estimated_call_time : (item.is_walk_in ? 'Walk-in' : (item.slot_time || '-')))}</div></div>
                 <span class="queue-status-badge badge-${status}">${STATUS_LABELS[status]}</span></div>`;
 }
 
