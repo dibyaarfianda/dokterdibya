@@ -68,10 +68,13 @@ time; found in review). Run the migration before the code.
   a short moving window, so the estimate follows the recent pace).
 
 **Cycle per patient.**
-- Fewer than 3 valid durations: cycle = the session's slot duration from the
-  booking settings (per row's session; walk-ins use the last session's).
-- Otherwise: cycle = average duration + average gap (gap = 0 when no valid gap
-  yet). Rounded to whole minutes.
+- No valid duration yet (user decision 12 Dec 2026, replaces the slot duration
+  fallback): the first patient is assumed to take 7 minutes, so the second
+  patient's estimate uses 7 minutes.
+- 1 or more valid durations: real durations only (the third patient already
+  follows the real data).
+- cycle = average duration + average gap (gap = 0 when no valid gap yet).
+  Rounded to whole minutes. The same cycle applies to every row, walk-ins too.
 
 **Estimate, walked in queue order** (scheduled patients by session and slot,
 then walk-ins by id; the same order the queue already uses).

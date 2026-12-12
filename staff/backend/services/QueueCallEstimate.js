@@ -5,8 +5,9 @@
  *
  * The estimate follows the day's trend: the average examination duration
  * (start to finish) plus the average gap between two patients, both taken from
- * the latest examinations of the day. Until three examinations have finished,
- * the slot duration of the session is used instead.
+ * the latest examinations of the day. Until the first examination of the day
+ * has finished, the first patient is assumed to take 7 minutes (user decision);
+ * from the first finished examination on, only real durations count.
  *
  * Pure: rows + session settings + now in, estimates out.
  * Spec: docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md
@@ -20,8 +21,8 @@ const MIN_DURATION_MIN = 2;
 const MAX_DURATION_MIN = 60;
 const MAX_GAP_MIN = 15;
 const TREND_WINDOW = 5;
-const MIN_TREND_SAMPLES = 3;
-const DEFAULT_SLOT_MIN = 15;
+const MIN_TREND_SAMPLES = 1;
+const ASSUMED_FIRST_EXAM_MIN = 7;
 
 const WAITING_STATUSES = new Set(['menunggu', 'anamnesa']);
 
@@ -87,20 +88,12 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         if (row.is_walk_in || row.session === null || row.session === undefined) return null;
         return settings.find(item => Number(item.session) === Number(row.session)) || null;
     };
-    const lastSession = settings.reduce(
-        (last, item) => (!last || Number(item.session) > Number(last.session) ? item : last), null);
-    const slotMinutes = (row) => {
-        const source = (row.is_walk_in || row.session === null || row.session === undefined) ? lastSession : settingOf(row);
-        const minutes = Number(source?.slotDuration);
-        return Number.isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_SLOT_MIN;
-    };
 
     const { durations, gaps } = collectTrend(queue);
-    const hasTrend = durations.length >= MIN_TREND_SAMPLES;
-    const avgDuration = hasTrend ? average(durations) : null;
-    const avgGap = hasTrend && gaps.length ? average(gaps) : 0;
-    const trendCycle = hasTrend ? Math.max(1, Math.round(avgDuration + avgGap)) : null;
-    const cycleMinutes = (row) => (hasTrend ? trendCycle : slotMinutes(row));
+    const seeded = durations.length >= MIN_TREND_SAMPLES ? durations : [ASSUMED_FIRST_EXAM_MIN];
+    const avgDuration = average(seeded);
+    const avgGap = gaps.length ? average(gaps) : 0;
+    const cycle = Math.max(1, Math.round(avgDuration + avgGap));
 
     let cursor = nowMs;
     const examining = queue.filter(row => row.queue_status === 'diperiksa');
@@ -108,8 +101,7 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         const current = examining.reduce((latest, row) =>
             ((toMs(row.exam_started_at) ?? -Infinity) > (toMs(latest.exam_started_at) ?? -Infinity) ? row : latest));
         const startedMs = toMs(current.exam_started_at);
-        const examMinutes = hasTrend ? avgDuration : slotMinutes(current);
-        const expectedEnd = startedMs === null ? nowMs : Math.max(nowMs, startedMs + examMinutes * MINUTE_MS);
+        const expectedEnd = startedMs === null ? nowMs : Math.max(nowMs, startedMs + avgDuration * MINUTE_MS);
         cursor = expectedEnd + avgGap * MINUTE_MS;
     }
 
@@ -128,10 +120,10 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         }
         at = Math.ceil(at / MINUTE_MS) * MINUTE_MS;
         estimates.set(row.id, formatWibTime(at));
-        cursor = at + cycleMinutes(row) * MINUTE_MS;
+        cursor = at + cycle * MINUTE_MS;
     }
 
-    return { estimates, basis: { cycle_minutes: trendCycle, samples: durations.length } };
+    return { estimates, basis: { cycle_minutes: cycle, samples: durations.length } };
 }
 
 module.exports = { estimateCallTimes };

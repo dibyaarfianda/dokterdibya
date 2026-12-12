@@ -19,11 +19,32 @@ const times = (result, rows) => rows.map(r => result.estimates.get(r.id) ?? null
 
 beforeEach(() => { nextId = 1; });
 
-test('no samples: waiting rows follow the session slot duration from now', () => {
+test('no samples: the first patient is assumed to take 7 minutes', () => {
     const rows = [row(), row(), row()];
     const result = estimateCallTimes({ rows, sessionSettings: [SESSION], now: NOW });
-    expect(times(result, rows)).toEqual(['19.00', '19.10', '19.20']);
-    expect(result.basis).toEqual({ cycle_minutes: null, samples: 0 });
+    expect(times(result, rows)).toEqual(['19.00', '19.07', '19.14']);
+    expect(result.basis).toEqual({ cycle_minutes: 7, samples: 0 });
+});
+
+test('one finished exam replaces the assumption: real duration only', () => {
+    const waiting = [row(), row()];
+    const result = estimateCallTimes({ rows: [done('18:00', '18:15'), ...waiting], sessionSettings: [SESSION], now: NOW });
+    expect(result.basis).toEqual({ cycle_minutes: 15, samples: 1 });
+    expect(times(result, waiting)).toEqual(['19.00', '19.15']);
+});
+
+test('two finished exams: average of 12 and 14 minutes plus the gap of 2', () => {
+    const waiting = [row(), row()];
+    const result = estimateCallTimes({ rows: [done('18:00', '18:12'), done('18:14', '18:28'), ...waiting], sessionSettings: [SESSION], now: NOW });
+    expect(result.basis).toEqual({ cycle_minutes: 15, samples: 2 });
+    expect(times(result, waiting)).toEqual(['19.00', '19.15']);
+});
+
+test('before any exam finished, the patient being examined is expected to take 7 minutes', () => {
+    const exam = row({ queue_status: 'diperiksa', exam_started_at: wib('18:58') });
+    const waiting = [row()];
+    const result = estimateCallTimes({ rows: [exam, ...waiting], sessionSettings: [SESSION], now: NOW });
+    expect(times(result, waiting)).toEqual(['19.05']);
 });
 
 test('three samples: cycle is the average duration plus the average gap', () => {
@@ -53,13 +74,13 @@ test('an overdue exam is expected to end now', () => {
 test('never earlier than the session start', () => {
     const rows = [row(), row()];
     const result = estimateCallTimes({ rows, sessionSettings: [{ ...SESSION, startTime: '19:30' }], now: NOW });
-    expect(times(result, rows)).toEqual(['19.30', '19.40']);
+    expect(times(result, rows)).toEqual(['19.30', '19.37']);
 });
 
 test('an estimate inside the session break moves to the break end', () => {
     const rows = [row(), row(), row()];
     const settings = [{ ...SESSION, breakStartTime: '19:05', breakDurationMinutes: 20 }];
-    expect(times(estimateCallTimes({ rows, sessionSettings: settings, now: NOW }), rows)).toEqual(['19.00', '19.25', '19.35']);
+    expect(times(estimateCallTimes({ rows, sessionSettings: settings, now: NOW }), rows)).toEqual(['19.00', '19.25', '19.32']);
 });
 
 test('finished rows get no estimate; anamnesa rows do', () => {
@@ -69,10 +90,10 @@ test('finished rows get no estimate; anamnesa rows do', () => {
     expect(times(result, [paid, present])).toEqual([null, '19.00']);
 });
 
-test('a walk-in uses the slot duration of the highest session', () => {
+test('a walk-in follows the same cycle as scheduled patients', () => {
     const settings = [SESSION, { ...SESSION, session: 2, slotDuration: 20 }];
     const rows = [row({ session: null, is_walk_in: true }), row({ session: null, is_walk_in: true })];
-    expect(times(estimateCallTimes({ rows, sessionSettings: settings, now: NOW }), rows)).toEqual(['19.00', '19.20']);
+    expect(times(estimateCallTimes({ rows, sessionSettings: settings, now: NOW }), rows)).toEqual(['19.00', '19.07']);
 });
 
 test('only the latest five durations count', () => {
@@ -119,12 +140,12 @@ describe('review focus', () => {
         const bad = [done('18:30', '18:10'), done('15:00', '18:00'), done('18:40', '18:41')];
         const waiting = [row(), row()];
         const result = estimateCallTimes({ rows: [...bad, ...waiting], sessionSettings: [SESSION], now: NOW });
-        expect(result.basis).toEqual({ cycle_minutes: null, samples: 0 });
-        expect(times(result, waiting)).toEqual(['19.00', '19.10']);
+        expect(result.basis).toEqual({ cycle_minutes: 7, samples: 0 });
+        expect(times(result, waiting)).toEqual(['19.00', '19.07']);
     });
 
-    test('a session without settings uses 15 minutes and no start floor', () => {
+    test('a session without settings has no start floor', () => {
         const rows = [row({ session: 9 }), row({ session: 9 })];
-        expect(times(estimateCallTimes({ rows, sessionSettings: [], now: NOW }), rows)).toEqual(['19.00', '19.15']);
+        expect(times(estimateCallTimes({ rows, sessionSettings: [], now: NOW }), rows)).toEqual(['19.00', '19.07']);
     });
 });
