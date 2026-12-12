@@ -258,6 +258,16 @@ async function updateQueueStatus(mrId, newStatus) {
                 [mrId]
             );
         }
+        // The finish time feeds the estimated call time of the patients still waiting
+        if (newStatus === 'selesai_periksa' || newStatus === 'lunas') {
+            await db.query(
+                `UPDATE sunday_clinic_records
+                 SET exam_finished_at = COALESCE(exam_finished_at, NOW())
+                 WHERE mr_id = ?
+                   AND exam_started_at IS NOT NULL`,
+                [mrId]
+            );
+        }
         // Invalidate queue cache
         queueTodayCache.expiresAt = 0;
         // Broadcast via socket.io
