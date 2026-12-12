@@ -26,9 +26,16 @@ async function publicationStatus(draft) {
     } catch (_) { /* The patient route reports a damaged row; the draft stays editable. */ }
     return { published_at: null, up_to_date: false };
 }
-function incompleteMessage(preview) {
-    const missing = ['t1', 't2', 't3'].map((key, index) => preview.trimesters[key].ready ? null
-        : 'Trimester ' + (index + 1) + ': ' + preview.trimesters[key].issues.join(' ')).filter(Boolean);
+// Goes by `issues`: the calculator clears `ready` on every trimester until visits are filled in.
+function incompleteMessage(preview, draft, catalog) {
+    const named = (key, issue) => issue.replace(/^Obat (\d+):/, (text, number) => {
+        const row = draft.trimesters[key].medications[number - 1];
+        const master = catalog.medications.find(item => Number(item.id) === row?.obat_id);
+        const name = master?.name || row?.name;
+        return name ? 'Obat ' + number + ' (' + name + (master?.unit ? ', satuan master: ' + master.unit : '') + '):' : text;
+    });
+    const missing = ['t1', 't2', 't3'].map((key, index) => !preview.trimesters[key].issues.length ? null
+        : 'Trimester ' + (index + 1) + ': ' + preview.trimesters[key].issues.map(issue => named(key, issue)).join(' ')).filter(Boolean);
     return 'Belum bisa diterbitkan. ' + (missing.join(' ') || 'Harga biaya admin atau buku kontrol belum tersedia.');
 }
 // expectedUpdatedAt: the saved version the staff member has on screen. The CLI leaves it undefined.
@@ -37,8 +44,9 @@ async function publishDraft({ expectedUpdatedAt } = {}) {
     if (!raw) throw new PublishError(400, 'Belum ada draft tersimpan.');
     const draft = normalizeDraft(JSON.parse(raw));
     if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== draft.updated_at) throw new PublishError(409, CONFLICT_MESSAGE);
-    const preview = buildPreview(draft, await catalogFor(draft));
-    if (!preview.configuration_ready) throw new PublishError(400, incompleteMessage(preview));
+    const catalog = await catalogFor(draft);
+    const preview = buildPreview(draft, catalog);
+    if (!preview.configuration_ready) throw new PublishError(400, incompleteMessage(preview, draft, catalog));
     const published = { ...draft, published_at: new Date().toISOString() };
     // Publish only the exact version just validated, without writing to the draft.
     const [result] = await db.query('INSERT INTO settings (setting_key, setting_value, description) SELECT ?, ?, ? FROM settings WHERE setting_key = ? AND setting_value = ? ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)',
