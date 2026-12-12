@@ -18,6 +18,7 @@ const {
 } = require('./shared');
 const { getSessionSettingsVersion, getSessionBreak, getCachedSessionSettings } = require('../booking-session-settings');
 const { isWalkIn } = require('../WalkInBooking');
+const { estimateCallTimes } = require('../QueueCallEstimate');
 
 /**
  * The cached payload stores slot_time already computed from booking_settings,
@@ -330,7 +331,8 @@ async function getQueueToday(req, res, next) {
                      COALESCE(scr1.visit_location, scr2.visit_location) as visit_location,
                 COALESCE(scr1.status, scr2.status) as record_status,
                 COALESCE(scr1.queue_status, scr2.queue_status) as queue_status,
-                COALESCE(scr1.exam_started_at, scr2.exam_started_at) as exam_started_at
+                COALESCE(scr1.exam_started_at, scr2.exam_started_at) as exam_started_at,
+                COALESCE(scr1.exam_finished_at, scr2.exam_finished_at) as exam_finished_at
              FROM sunday_appointments sa
              LEFT JOIN sunday_clinic_records scr1
                                 ON scr1.id = (
@@ -420,6 +422,7 @@ async function getQueueToday(req, res, next) {
             record_status: apt.record_status || null,
             queue_status: apt.queue_status || 'menunggu',
             exam_started_at: apt.exam_started_at || null,
+            exam_finished_at: apt.exam_finished_at || null,
             has_record: !!apt.mr_id,
             medify_sync: apt.visit_location === 'rsia_melinda' && apt.mr_id
                 ? summarizeMedifySyncStatus(medifySyncByMrId.get(normalizeMrId(apt.mr_id)) || [])
@@ -524,6 +527,30 @@ async function putRecordsByMrIdQueueStatus(req, res, next) {
     }
 }
 
+/**
+ * Add estimated_call_time ("HH.MM" WIB or null) to each public row. The estimate
+ * depends on the current time, so it is computed per request and never cached.
+ * sourceRows and publicData are the same queue in the same order.
+ */
+function addCallEstimates(sourceRows, publicData, sessionSettings) {
+    const { estimates, basis } = estimateCallTimes({
+        rows: sourceRows.map((row) => ({
+            id: row.id,
+            session: row.session,
+            is_walk_in: isWalkIn(row),
+            queue_status: computeQueueStatus(row),
+            exam_started_at: row.exam_started_at || null,
+            exam_finished_at: row.exam_finished_at || null
+        })),
+        sessionSettings,
+        now: new Date()
+    });
+    publicData.forEach((row, index) => {
+        row.estimated_call_time = estimates.get(sourceRows[index].id) ?? null;
+    });
+    return basis;
+}
+
 async function getQueuePublic(req, res, next) {
     return getPatientQueue(req, res, next, false);
 }
@@ -581,7 +608,8 @@ async function getPatientQueue(req, res, next, staffPreview) {
                 appointment_date: todayStr,
                 ...(apt.is_walk_in ? { is_walk_in: true, patients_ahead: apt.patients_ahead } : {})
             }));
-            return res.json({ success: true, date: todayStr, count: publicData.length, my_booking: activeBooking, data: publicData });
+            const cachedBasis = addCallEstimates(queueTodayCache.payload.data, publicData, await getSessionSettings());
+            return res.json({ success: true, date: todayStr, count: publicData.length, my_booking: activeBooking, estimate_basis: cachedBasis, data: publicData });
         }
 
         // Fetch fresh data when cache is empty
@@ -596,7 +624,9 @@ async function getPatientQueue(req, res, next, staffPreview) {
                 sa.status,
                 COALESCE(scr1.mr_id, scr2.mr_id) as mr_id,
                 COALESCE(scr1.status, scr2.status) as record_status,
-                COALESCE(scr1.queue_status, scr2.queue_status) as queue_status
+                COALESCE(scr1.queue_status, scr2.queue_status) as queue_status,
+                COALESCE(scr1.exam_started_at, scr2.exam_started_at) as exam_started_at,
+                COALESCE(scr1.exam_finished_at, scr2.exam_finished_at) as exam_finished_at
              FROM sunday_appointments sa
              LEFT JOIN sunday_clinic_records scr1
                 ON scr1.id = (
@@ -632,7 +662,8 @@ async function getPatientQueue(req, res, next, staffPreview) {
             ...(isWalkIn(apt) ? { is_walk_in: true, patients_ahead: (aheadByWalkIn.get(apt.id) ?? 0) } : {})
         }));
 
-        res.json({ success: true, date: todayStr, count: publicData.length, my_booking: activeBooking, data: publicData });
+        const estimateBasis = addCallEstimates(rows, publicData, sessionSettings);
+        res.json({ success: true, date: todayStr, count: publicData.length, my_booking: activeBooking, estimate_basis: estimateBasis, data: publicData });
 
     } catch (error) {
         logger.error('Error fetching public queue:', error);

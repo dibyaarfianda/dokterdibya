@@ -161,12 +161,13 @@ describe('walk-in queue', () => {
         expect(data.map(item => item.queue_position)).toEqual([1, 2, 3, 4]);
         expect(data[0]).toEqual({
             queue_position: 1, session: 1, session_label: '09:00 - 11:30 (Pagi)', slot_number: 2, slot_time: '09:15',
-            masked_name: 'A***', queue_status: 'menunggu', appointment_date: '2026-12-07'
+            masked_name: 'A***', queue_status: 'menunggu', appointment_date: '2026-12-07',
+            estimated_call_time: expect.any(String)
         });
         expect(data[2]).toEqual({
             queue_position: 3, session: null, session_label: 'Walk-in', slot_number: null, slot_time: null,
             masked_name: 'W***', queue_status: 'menunggu', appointment_date: '2026-12-07',
-            is_walk_in: true, patients_ahead: 2
+            is_walk_in: true, patients_ahead: 2, estimated_call_time: expect.any(String)
         });
         expect(data[3].patients_ahead).toBe(3);
         expect(mockQuery.mock.calls.filter(([sql]) => /FROM sunday_appointments sa/.test(sql))
