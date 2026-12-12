@@ -51,6 +51,11 @@ function options(list, selected, placeholder) {
         (selected && !list.some(t => Number(t.id) === selected) ? '<option selected value="' + selected + '">Item tidak tersedia — pilih ulang</option>' : '') +
         list.map(t => '<option value="' + Number(t.id) + '"' + (Number(t.id) === selected ? ' selected' : '') + '>' + esc(t.name) + '</option>').join('');
 }
+// Same comparison as the server: a medicine whose unit differs from the master cannot be published.
+function unitDiffers(row) {
+    const unit = String(medications.find(m => Number(m.id) === row.obat_id)?.unit || '').trim();
+    return !!unit && String(row.unit || '').trim().toLowerCase() !== unit.toLowerCase();
+}
 function field(label, control, width = 4) { return '<label class="col-md-' + width + ' small">' + label + control + '</label>'; }
 function attrs(type, key, index) { return ' class="form-control form-control-sm" data-field="' + type + '" data-key="' + key + '" data-index="' + index + '"'; }
 function input(type, key, index, value, extra = '') { return '<input' + attrs(type, key, index) + ' value="' + esc(value) + '" ' + extra + '>'; }
@@ -65,7 +70,9 @@ function render() {
                 field('Jumlah / resep', input('med-qty', key, i, row.quantity, 'type="number" min="0.01" step="any"'), 2) +
                 field('Satuan resep', input('med-unit', key, i, row.unit, 'maxlength="160"'), 2) + '</div>' +
                 '<div class="small text-muted">Master: ' + (master ? money(master.price) + ' / ' + esc(master.unit || 'belum ada satuan') : 'Belum cocok — periksa pasangan master') +
-                '. Jika berbeda satuan, periksa lalu sesuaikan jumlah dan satuan resep.</div></div>';
+                '.</div><div class="mt-2" data-unit-mismatch="' + key + '-' + i + '"' + (unitDiffers(row) ? '' : ' hidden') + '>' +
+                '<span class="small text-danger mr-2">Satuan resep berbeda dari master. Periksa juga jumlahnya.</span>' +
+                '<button type="button" class="btn btn-outline-primary btn-sm" data-action="estimate-use-master-unit" data-key="' + key + '" data-index="' + i + '">Pakai satuan master (' + esc(master?.unit) + ')</button></div></div>';
         }).join('');
         const acts = phase.services.map((row, i) => '<div class="row align-items-end mb-2">' +
             field('Layanan', '<select' + attrs('service-id', key, i) + '>' + options(services.map(s => ({ ...s, name: s.name + ' — ' + money(s.price) })), row.tindakan_id, 'Pilih layanan') + '</select>', 6) +
@@ -180,12 +187,21 @@ document.addEventListener('click', event => {
     if (action === 'reload-estimasi-biaya') void reloadEstimasiBiayaConfig();
     if (action === 'save-estimasi-biaya') void saveEstimasiBiayaPortalConfig();
     if (action === 'publish-estimasi-biaya') void publishEstimasiBiaya();
+    if (ready && hasAccountPermission('cost_estimates.write') && action === 'estimate-use-master-unit') useMasterUnit(key, Number(button.dataset.index));
     if (action === 'estimate-phone') el('estimate-patient-frame').style.width = '390px';
     if (action === 'estimate-desktop') el('estimate-patient-frame').style.width = '100%';
     if (action === 'estimate-dummy') { previewScope?.abort(); previewData = null; send({ type: 'estimate-dummy' }); status('Data Dummy — bukan tarif klinik. Draft tetap terpisah.'); }
     if (ready && hasAccountPermission('cost_estimates.write') && action === 'estimate-add-service') { draft.trimesters[key].services.push({ tindakan_id: null, quantity: 1, repeats: 1 }); markDirty(); render(); }
     if (ready && hasAccountPermission('cost_estimates.write') && action === 'estimate-remove-service') { draft.trimesters[key].services.splice(Number(button.dataset.index), 1); markDirty(); render(); }
 });
+function useMasterUnit(key, index) {
+    const row = draft.trimesters[key].medications[index];
+    const master = medications.find(m => Number(m.id) === row?.obat_id);
+    if (!master?.unit) return;
+    row.unit = master.unit; markDirty(); render();
+    // The button is gone now; continue at the quantity, which still needs a check.
+    document.querySelector('#estimasi-biaya-page [data-field="med-qty"][data-key="' + key + '"][data-index="' + index + '"]')?.focus();
+}
 function edit(target) {
     if (!ready || !hasAccountPermission('cost_estimates.write') || !target.closest?.('#estimasi-biaya-page') || !target.dataset.field) return;
     const { field: type, key, index } = target.dataset; const phase = draft.trimesters[key];
@@ -203,7 +219,10 @@ function edit(target) {
     }
     if (type === 'repeat') phase.repeats = num(target.value);
     if (type === 'med-qty') row.quantity = num(target.value);
-    if (type === 'med-unit') row.unit = target.value;
+    if (type === 'med-unit') {
+        row.unit = target.value;
+        document.querySelector('#estimasi-biaya-page [data-unit-mismatch="' + key + '-' + index + '"]').hidden = !unitDiffers(row);
+    }
     if (type === 'med-id') { row.obat_id = num(target.value); markDirty(); render(); return; }
     if (type === 'service-id') service.tindakan_id = num(target.value);
     if (type === 'service-qty') service.quantity = num(target.value);

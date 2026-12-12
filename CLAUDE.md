@@ -1861,4 +1861,5 @@ Spec: `docs/superpowers/specs/2026-12-12-patient-pre-anamnesa-design.md`. Plan: 
 - It publishes the SAVED draft, never the request body. 409 when the saved draft is not the version on screen; 400 naming the incomplete trimesters. The published row in `settings` is overwritten (no history); the publish is in the activity log.
 - `GET|PUT /api/estimasi-biaya/draft` also return `publication {published_at, up_to_date}`. Prices always come from the master lists, so a price change reaches patients without publishing; items, quantities and repeats need a publish.
 - Browser test: `tests/browser/estimasi-biaya-publish.cjs` (local Edge/Chrome). `estimasi-biaya-smoke.cjs` is outdated (patient summary selector).
-- **Versions:** staff `v558`.
+- **"Pakai satuan master"** (v559) appears on a medicine whose unit differs from the master (templates carry the recipe unit, e.g. tablet, while the master says pcs). It changes the unit only, never the quantity.
+- **Versions:** staff `v558`, then `v559`.
