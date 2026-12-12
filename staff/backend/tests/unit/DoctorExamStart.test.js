@@ -1,7 +1,22 @@
-const fs = require('fs');
-const path = require('path');
-
 jest.mock('../../services/sunday-clinic/queue', () => ({ updateQueueStatus: jest.fn().mockResolvedValue() }));
+jest.mock('../../db', () => ({
+    query: jest.fn(async (sql) => (/FROM sunday_appointments a/.test(sql)
+        ? [[{ id: 7, patient_db_id: 'P1', appointment_date: new Date(), consultation_category: 'obstetri' }]]
+        : [[]]))
+}));
+jest.mock('../../middleware/auth', () => new Proxy({}, {
+    get: (_t, name) => (name === '__esModule' ? undefined : (req, res, next) => { req.user = req.testUser; next(); })
+}));
+jest.mock('../../services/sundayClinicService', () => ({
+    createSundayClinicRecord: jest.fn(async () => ({ created: true, record: { mr_id: 'DRD0001', queue_status: 'menunggu' } }))
+}));
+jest.mock('../../services/SundayClinicClosingService', () => ({
+    acquireSundayClinicAccountingDateGuard: jest.fn(async () => ({ release: async () => {} }))
+}));
+jest.mock('../../services/PreAnamnesaRecorder', () => ({
+    getPreAnamnesaRecorder: () => ({ recordVisit: async () => null })
+}));
+jest.mock('../../routes/patient-notifications', () => ({ createPatientNotification: jest.fn() }));
 const { updateQueueStatus } = require('../../services/sunday-clinic/queue');
 const { startExamForDoctor } = require('../../services/DoctorExamStart');
 const { ROLE_IDS, ROLE_NAMES } = require('../../constants/roles');
@@ -36,12 +51,32 @@ describe('Periksa by the doctor starts the examination', () => {
         expect(await run({ appointment: { appointment_date: new Date(`${day}T00:00:00+07:00`) } })).toBe(false);
         expect(updateQueueStatus).not.toHaveBeenCalled();
     });
+});
 
-    test('the Periksa route starts the exam before it answers', () => {
-        const source = fs.readFileSync(path.join(__dirname, '../../routes/sunday-appointments.js'), 'utf8');
-        const route = source.slice(source.indexOf("router.post('/:id/start-clinic-record'"));
-        const start = route.indexOf('await startExamForDoctor({ user: req.user, appointment, record })');
-        expect(start).toBeGreaterThan(-1);
-        expect(start).toBeLessThan(route.indexOf('res.json({'));
+describe('POST /:id/start-clinic-record', () => {
+    const request = require('supertest');
+    const express = require('express');
+    let user;
+
+    function app() {
+        const instance = express();
+        instance.use(express.json());
+        instance.use((req, res, next) => { req.testUser = user; next(); });
+        instance.use('/api/sunday-appointments', require('../../routes/sunday-appointments'));
+        return instance;
+    }
+
+    beforeEach(() => updateQueueStatus.mockClear());
+
+    test.each([
+        ['doctor', { id: 1, role_id: ROLE_IDS.DOKTER }, 1],
+        ['front office', { id: 2, role_id: ROLE_IDS.FRONT_OFFICE }, 0]
+    ])('%s pressing Periksa opens the record', async (_label, who, starts) => {
+        user = who;
+        const res = await request(app()).post('/api/sunday-appointments/7/start-clinic-record').send({ category: 'obstetri' });
+        expect(res.status).toBe(200);
+        expect(res.body.record.mrId).toBe('DRD0001');
+        expect(updateQueueStatus).toHaveBeenCalledTimes(starts);
+        if (starts) expect(updateQueueStatus).toHaveBeenCalledWith('DRD0001', 'diperiksa');
     });
 });
