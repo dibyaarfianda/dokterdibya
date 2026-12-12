@@ -534,8 +534,8 @@ const COMPLAINTS = {
                         opt('3_6_minggu', '3 sampai 6 minggu lalu'), opt('lebih_6_minggu', 'Lebih dari 6 minggu lalu'), UNKNOWN] },
                 { key: 'keluhan_operasi', label: 'Apakah ada keluhan setelah operasi?', type: 'multi',
                     options: [opt('nyeri_ringan', 'Nyeri ringan di bekas operasi'), opt('luka_merah', 'Luka merah atau bengkak'),
-                        opt('luka_nanah', 'Luka bernanah atau terbuka', true), opt('demam', 'Demam', true),
-                        opt('nyeri_hebat', 'Nyeri hebat', true), opt('perdarahan_banyak', 'Perdarahan banyak', true), NONE] }
+                        opt('luka_nanah', 'Luka bernanah atau terbuka'), opt('demam', 'Demam'),
+                        opt('nyeri_hebat', 'Nyeri hebat'), opt('perdarahan_banyak', 'Perdarahan banyak'), NONE] }
             ],
             sentence: 'Kontrol pasca operasi {jenis_operasi}, operasi {waktu_operasi}, keluhan {keluhan_operasi}',
             erm_target: 'keluhan_utama'

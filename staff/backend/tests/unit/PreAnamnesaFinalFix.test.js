@@ -134,7 +134,7 @@ describe('gyn cycle near-duplicates', () => {
         expect(field(p, 'haid', 'hpht')).toMatchObject({ value: '2026-01-10' });
         expect(field(p, 'keluhan', 'keluhan_utama').value).toBe('Keluhan menopause, keluhan rasa panas mendadak');
     });
-    test('proposal: pasca operasi becomes one sentence and flags wound infection signs', () => {
+    test('proposal: pasca operasi becomes one sentence and never shows the IGD advice (user decision)', () => {
         const at = answers => buildProposal({
             ...base, visitCategory: 'gyn_special', bookingCategory: 'gyn_special', complaints: ['pasca_operasi'], answers
         });
@@ -145,8 +145,7 @@ describe('gyn cycle near-duplicates', () => {
             'keluhan', 'keluhan_utama').value).toBe('Kontrol pasca operasi, operasi kurang dari 1 minggu lalu');
         const { dangerFlags } = require('../../services/PreAnamnesaRules');
         const danger = keluhan => dangerFlags({ category: 'gyn_special', complaints: ['pasca_operasi'], answers: { keluhan_operasi: [keluhan] } });
-        ['demam', 'luka_nanah', 'nyeri_hebat', 'perdarahan_banyak'].forEach(k => expect(danger(k)).toEqual(['keluhan_operasi']));
-        ['nyeri_ringan', 'luka_merah', 'tidak_ada'].forEach(k => expect(danger(k)).toEqual([]));
+        ['nyeri_ringan', 'luka_merah', 'luka_nanah', 'demam', 'nyeri_hebat', 'perdarahan_banyak', 'tidak_ada'].forEach(k => expect(danger(k)).toEqual([]));
     });
 });
 
