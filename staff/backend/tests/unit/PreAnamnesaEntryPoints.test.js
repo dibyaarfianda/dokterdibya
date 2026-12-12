@@ -258,6 +258,25 @@ describe('page wiring', () => {
         expect(booking).toContain('data.appointmentId');
     });
 
+    test('the form opens as a pop up after booking; no automatic redirect to it', () => {
+        expect(booking).toContain('if (preAnamnesaHref) openPreAnamnesaPopup(preAnamnesaHref);');
+        expect(booking).not.toContain('window.location.href = preAnamnesaHref');
+        expect(booking).toContain('&popup=1');
+        expect(booking).toMatch(/event\.origin !== window\.location\.origin/);
+    });
+
+    test('complaint field: hidden only when the server says the form is available', () => {
+        expect(booking).toMatch(/body\.available !== true \|\| currentStep === 4\) return;\s+complaintInForm = true;/);
+        expect(booking).toContain("isValid = complaintInForm || (bookingData.chiefComplaint && bookingData.chiefComplaint.length >= 10);");
+        expect(booking).toContain('<textarea id="chief-complaint"');
+    });
+
+    test('POST /book accepts an empty complaint only for a patient who gets the form', () => {
+        const route = read('staff/backend/routes/sunday-appointments.js');
+        expect(route).toContain("if (!chief_complaint && (await getPreAnamnesaService().availability(req.user.id)).available) chief_complaint = '-';");
+        expect(route).toContain('!slot_number || !chief_complaint');
+    });
+
     test('Beranda: line host inside the booking panel, static module tag', () => {
         expect(menu).toMatch(/<p id="booking-status-desc">-<\/p>\s*<div id="home-pre-anamnesa"><\/div>/);
         expect(menu).toContain("from '/scripts/patient-shell/pre-anamnesa-lock.js?v=");

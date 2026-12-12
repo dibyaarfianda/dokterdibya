@@ -143,6 +143,17 @@ Walk-in bookings made by staff appear in the portal too. They are **not
 locked** (the patient is already at the clinic) and get no reminder; she may
 fill the form through the Beranda line.
 
+**Changed 12 Dec 2026 (user decision): the complaint is not asked before
+booking.** For a patient whose gate is open, booking step 3 shows only the
+category cards. After a successful booking the form opens as a pop up on the
+same page (`siapkan-kunjungan.html?booking=<id>&popup=1` in a same-origin
+frame); complaint and questions are asked there. It can be closed; it becomes
+mandatory at attendance confirmation (5.5). A patient without the form keeps the
+complaint field. The booking stores `-`; "Kirim" copies the form's complaint to
+`sunday_appointments.chief_complaint`, and later edits update it. A complaint
+that was typed is never replaced. Section 5.6 (AI category) is skipped for these
+patients, because it reads the booking complaint.
+
 ### 5.2 Page
 
 New page `public/siapkan-kunjungan.html?booking=<id>` on the native shell

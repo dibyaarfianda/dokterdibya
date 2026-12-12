@@ -107,19 +107,19 @@ describe('patient pre-anamnesa routes', () => {
     });
 
     test('/pending reaches pendingFor, not the :appointmentId handler', async () => {
-        const service = { pendingFor: jest.fn().mockResolvedValue({ appointment_id: 7 }), getForPatient: jest.fn() };
+        const service = { pendingFor: jest.fn().mockResolvedValue({ appointment_id: 7 }), availability: jest.fn().mockResolvedValue({ available: true }), getForPatient: jest.fn() };
         const res = await request(buildApp(service)).get('/api/patient/pre-anamnesa/pending').set('x-test-patient', 'P0001');
         expect(res.status).toBe(200);
-        expect(res.body).toEqual({ success: true, pending: { appointment_id: 7 } });
+        expect(res.body).toEqual({ success: true, pending: { appointment_id: 7 }, available: true });
         expect(service.pendingFor).toHaveBeenCalledWith('P0001');
         expect(service.getForPatient).not.toHaveBeenCalled();
     });
 
     test('/pending fails open when the service throws', async () => {
-        const service = { pendingFor: jest.fn().mockRejectedValue(new Error('db down')) };
+        const service = { pendingFor: jest.fn().mockRejectedValue(new Error('db down')), availability: jest.fn().mockResolvedValue({ available: true }) };
         const res = await request(buildApp(service)).get('/api/patient/pre-anamnesa/pending').set('x-test-patient', 'P0001');
         expect(res.status).toBe(200);
-        expect(res.body).toEqual({ success: true, pending: null });
+        expect(res.body).toEqual({ success: true, pending: null, available: false });
         expect(logger.error).toHaveBeenCalled();
     });
 });

@@ -6,12 +6,15 @@
  * The module never writes medical_records or pregnancies.
  */
 
+const logger = require('../utils/logger');
 const rules = require('./PreAnamnesaRules');
 const { loadKnown } = require('./PreAnamnesaKnown');
 const { CATALOG_VERSION, CATEGORIES, DANGER_ADVISORY } = require('../constants/preAnamnesaCatalog');
 const { formatDateLocal } = require('../utils/date');
 
 const ACTIVE_STATUSES = ['confirmed', 'pending', 'pending_confirmation'];
+const EMPTY_COMPLAINT = '-'; // what a booking without a typed complaint stores (chief_complaint is NOT NULL)
+const COMPLAINT_TEXT_MAX = 300;
 const ACTIVE_SQL = ACTIVE_STATUSES.map(s => `'${s}'`).join(', ');
 
 class PreAnamnesaError extends Error {
@@ -79,12 +82,48 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
     const categoryOf = booking => (CATEGORIES.includes(booking.consultation_category) ? booking.consultation_category : 'obstetri');
     const isActive = booking => ACTIVE_STATUSES.includes(booking.status) && (dayOf(booking.appointment_date) || '') >= today();
 
-    function bookingBlock(booking) {
+    /** The complaint of a form as one line for the staff booking list: what was picked, else the story. */
+    function complaintTextOf(row) {
+        if (!row) return '';
+        const category = CATEGORIES.includes(row.category) ? row.category : 'obstetri';
+        const clean = rules.sanitize({
+            category,
+            input: { complaints: parseJson(row.complaints, []), answers: parseJson(row.answers, {}), story: row.story || '' }
+        });
+        const proposal = rules.buildProposal({ visitCategory: category, bookingCategory: category, ...clean, known: {} });
+        const fields = (proposal.groups.find(g => g.code === 'keluhan') || { fields: [] }).fields;
+        const main = fields.find(f => f.erm_key === 'keluhan_utama') || fields[0];
+        return String((main && main.value) || clean.story || '').replace(/\s+/g, ' ').trim().slice(0, COMPLAINT_TEXT_MAX);
+    }
+
+    const isEmptyComplaint = text => ['', EMPTY_COMPLAINT].includes(String(text || '').trim());
+
+    /**
+     * Bookings made without a typed complaint take it from the sent form. A complaint the patient (or
+     * staff) typed is never replaced; one that came from an earlier version of this form is.
+     */
+    async function syncBookingComplaint(booking, previousText, row) {
+        const current = booking.chief_complaint || '';
+        if (!isEmptyComplaint(current) && current !== previousText) return;
+        const next = complaintTextOf(row) || EMPTY_COMPLAINT;
+        if (next === current) return;
+        try {
+            await db.query(
+                'UPDATE sunday_appointments SET chief_complaint = ? WHERE id = ? AND chief_complaint = ?',
+                [next, booking.id, current]
+            );
+        } catch (error) {
+            logger.warn('[PreAnamnesa] booking complaint not updated', { appointmentId: booking.id, message: error.message });
+        }
+    }
+
+    function bookingBlock(booking, row) {
+        const typed = !isEmptyComplaint(booking.chief_complaint) && booking.chief_complaint !== complaintTextOf(row);
         return {
             id: booking.id,
             date: dayOf(booking.appointment_date),
             category: categoryOf(booking),
-            chief_complaint: booking.chief_complaint || null,
+            chief_complaint: typed ? booking.chief_complaint : null,
             is_walk_in: booking.booking_source === 'walk_in'
         };
     }
@@ -102,7 +141,7 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
             available: gate.available,
             active: isActive(booking),
             locked,
-            booking: bookingBlock(booking),
+            booking: bookingBlock(booking, row),
             status: row ? row.status : 'draft',
             complaints: clean.complaints,
             answers: clean.answers,
@@ -170,6 +209,7 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         if (typeof clean.answers.hpht === 'string' && clean.answers.hpht !== 'lupa' && clean.answers.hpht > today()) delete clean.answers.hpht;
         const calc = { category, complaints: clean.complaints, answers: clean.answers, story: clean.story, known: ctx.known };
         const done = rules.progress(calc);
+        const previousText = complaintTextOf(ctx.row);
         await db.query(
             `INSERT INTO patient_pre_anamnesa (patient_id, appointment_id, category, complaints, answers, story, danger_flags, progress_done, progress_total, catalog_version)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -179,6 +219,9 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
             [patientId, appointmentId, category, JSON.stringify(clean.complaints), JSON.stringify(clean.answers), clean.story,
                 JSON.stringify(rules.dangerFlags(calc)), done.done, done.total, CATALOG_VERSION]
         );
+        if (ctx.row && ctx.row.status === 'submitted') {
+            await syncBookingComplaint(ctx.booking, previousText, { category, ...clean });
+        }
         return getForPatient(patientId, appointmentId);
     }
 
@@ -195,6 +238,7 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
             `UPDATE patient_pre_anamnesa SET status = 'submitted', submitted_at = COALESCE(submitted_at, NOW()) WHERE appointment_id = ?`,
             [appointmentId]
         );
+        await syncBookingComplaint(ctx.booking, complaintTextOf(ctx.row), ctx.row);
         return getForPatient(patientId, appointmentId);
     }
 
@@ -217,7 +261,7 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         // Measured against the booking category the patient answered for, with earlier visits only.
         const clean = rules.sanitize({ category: bookingCategory, input: { complaints, answers, story } });
         const complete = rules.missing({ category: bookingCategory, ...clean, known }).length === 0;
-        return { ...proposal, complete, id: row.id, submitted_at: row.submitted_at, reviewed_at: row.reviewed_at || null };
+        return { ...proposal, complete, complaint_text: complaintTextOf(row), id: row.id, submitted_at: row.submitted_at, reviewed_at: row.reviewed_at || null };
     }
 
     async function markReviewed(id, staffName) {

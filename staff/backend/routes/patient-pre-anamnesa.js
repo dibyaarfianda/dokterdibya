@@ -3,7 +3,7 @@
 /**
  * Patient pre-visit anamnesa.
  *
- * GET  /api/patient/pre-anamnesa/pending            { success, pending: { appointment_id } | null } (fails open)
+ * GET  /api/patient/pre-anamnesa/pending            { success, pending: { appointment_id } | null, available } (fails open)
  * GET  /api/patient/pre-anamnesa/:appointmentId     { success, data }
  * PUT  /api/patient/pre-anamnesa/:appointmentId     body { complaints, answers, story }; full-state replace
  * POST /api/patient/pre-anamnesa/:appointmentId/submit
@@ -59,11 +59,11 @@ function createPatientPreAnamnesaRouter({
     // Must stay before '/:appointmentId'.
     router.get('/pending', verifyPatientToken, noStore, async (req, res) => {
         try {
-            const pending = await svc().pendingFor(req.patient.id);
-            res.json({ success: true, pending: pending || null });
+            const [pending, gate] = await Promise.all([svc().pendingFor(req.patient.id), svc().availability(req.patient.id)]);
+            res.json({ success: true, pending: pending || null, available: Boolean(gate && gate.available) });
         } catch (error) {
             logger.error('[PatientPreAnamnesa] pending failed', { message: error.message });
-            res.json({ success: true, pending: null });
+            res.json({ success: true, pending: null, available: false });
         }
     });
 

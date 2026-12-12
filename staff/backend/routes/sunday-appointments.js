@@ -393,8 +393,13 @@ router.get('/sundays', verifyPatientToken, async (req, res) => {
  */
 router.post('/book', verifyPatientToken, async (req, res) => {
     try {
-        const { appointment_date, session, slot_number, chief_complaint, consultation_category } = req.body;
-        
+        const { appointment_date, session, slot_number, consultation_category } = req.body;
+        let { chief_complaint } = req.body;
+
+        // The complaint is asked in the pre-visit form after booking, so it may be empty here,
+        // but only for a patient who will get that form.
+        if (!chief_complaint && (await getPreAnamnesaService().availability(req.user.id)).available) chief_complaint = '-';
+
         // Validation
         if (!appointment_date || !session || !slot_number || !chief_complaint) {
             return res.status(400).json({ message: 'Semua field harus diisi' });

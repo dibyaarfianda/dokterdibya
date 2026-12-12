@@ -408,3 +408,14 @@
     text-transform: uppercase;
     color: var(--muted);
 }
+
+/* ---------------------------------------------------------------- Inside the booking pop up */
+
+html.sk-popup .topbar-blur-fade,
+html.sk-popup #home-topbar,
+html.sk-popup .hero-card,
+html.sk-popup #home-bottom-nav,
+html.sk-popup .sheet-overlay,
+html.sk-popup .bottom-sheet { display: none !important; }
+
+html.sk-popup .app { padding: 12px 14px 24px !important; }

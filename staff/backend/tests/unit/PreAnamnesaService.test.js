@@ -21,6 +21,11 @@ function fakeDb(seed = {}) {
             if (/^SELECT id, patient_id, appointment_date, consultation_category, chief_complaint, status, booking_source FROM sunday_appointments WHERE id = \?/.test(sql)) {
                 return [state.bookings.filter(b => b.id === params[0])];
             }
+            if (/^UPDATE sunday_appointments SET chief_complaint = \? WHERE id = \? AND chief_complaint = \?/.test(sql)) {
+                const row = state.bookings.find(b => b.id === params[1] && b.chief_complaint === params[2]);
+                if (row) row.chief_complaint = params[0];
+                return [{ affectedRows: row ? 1 : 0 }];
+            }
             if (/^SELECT \* FROM patient_pre_anamnesa WHERE appointment_id = \? LIMIT 1/.test(sql)) {
                 return [state.pre.filter(r => r.appointment_id === params[0]).slice(0, 1)];
             }
@@ -211,6 +216,35 @@ describe('save and submit', () => {
         expect(out.answers.hpht).toBeUndefined();
         const ok = await s.save(P1, 10, { complaints: ['lainnya'], answers: { hpht: '2026-12-01' } });
         expect(ok.answers.hpht).toBe('2026-12-01');
+    });
+});
+
+describe('booking complaint comes from the form when none was typed', () => {
+    const known = { medical: [{ patient_id: P1, mr_id: 'DRD1', record_data: '{}', created_at: 'x' }] };
+    const form = story => ({ complaints: ['cerita'], answers: { hpht: '2026-11-01' }, story });
+
+    test("'-' is filled at submit, follows later edits, and is not shown back as typed", async () => {
+        const db = fakeDb({ bookings: [booking({ chief_complaint: '-' })], ...known });
+        const s = service(db);
+        const draft = await s.save(P1, 10, form('Perut terasa kencang sejak pagi'));
+        expect(draft.booking.chief_complaint).toBeNull();
+        expect(db.state.bookings[0].chief_complaint).toBe('-');
+        expect(draft.missing).toEqual([]);
+        const sent = await s.submit(P1, 10);
+        expect(db.state.bookings[0].chief_complaint).toBe('Perut terasa kencang sejak pagi');
+        expect(sent.booking.chief_complaint).toBeNull();
+        const edited = await s.save(P1, 10, form('Perut kencang dan pusing'));
+        expect(db.state.bookings[0].chief_complaint).toBe('Perut kencang dan pusing');
+        expect(edited.booking.chief_complaint).toBeNull();
+    });
+
+    test('a typed complaint is never replaced', async () => {
+        const db = fakeDb({ bookings: [booking({ chief_complaint: 'Kontrol rutin' })], ...known });
+        const s = service(db);
+        await s.save(P1, 10, form('Perut terasa kencang sejak pagi'));
+        const sent = await s.submit(P1, 10);
+        expect(db.state.bookings[0].chief_complaint).toBe('Kontrol rutin');
+        expect(sent.booking.chief_complaint).toBe('Kontrol rutin');
     });
 });
 

@@ -92,6 +92,15 @@ describe('mount', () => {
         expect(node('patient-answers-panel').innerHTML).toBe('');
     });
 
+    test('a booking complaint copied from the form is not shown twice', () => {
+        const proposal = { id: 1, groups: [], story: '', danger: [], extra_text: [], history: [], complaint_text: 'Mual sejak 3 hari' };
+        for (const [typed, shown] of [['Mual sejak 3 hari', false], ['Mau kontrol', true]]) {
+            const { node, Panel } = context();
+            Panel.mount(obstetriState(proposal, typed), { category: 'obstetri' });
+            expect(node('patient-answers-panel').innerHTML.includes('Keluhan saat booking')).toBe(shown);
+        }
+    });
+
     test('only a booking complaint renders the single line and no Pakai', () => {
         const { node, Panel } = context();
         Panel.mount(obstetriState(null, 'kontrol hamil'), { category: 'obstetri' });

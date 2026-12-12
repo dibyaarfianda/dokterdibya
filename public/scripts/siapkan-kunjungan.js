@@ -232,9 +232,14 @@
 
     var session = window.PatientSession;
 
+    // Shown inside the booking page's pop up (?popup=1): no portal chrome, links leave the pop up.
+    var isPopup = window.top !== window.self && new URLSearchParams(window.location.search).get('popup') === '1';
+    var page = isPopup ? window.top : window;
+    if (isPopup) document.documentElement.classList.add('sk-popup');
+
     function loginRedirect() {
         try { session.clearAuth(); } catch (error) { /* ignore */ }
-        window.location.replace('/patient-login.html?next=' + encodeURIComponent(window.location.pathname + window.location.search));
+        page.location.replace('/patient-login.html?next=' + encodeURIComponent(window.location.pathname + window.location.search.replace('&popup=1', '')));
     }
 
     if (!session.getToken()) {
@@ -498,6 +503,7 @@
             state.data = res.data;
             state.editing = false;
             state.view = 'done';
+            if (isPopup) window.parent.postMessage({ type: 'pre-anamnesa-sent' }, window.location.origin);
         } catch (error) {
             if (error.status === 401) return;
             if (error.code === 'INCOMPLETE') {
@@ -554,6 +560,7 @@
     function homeLink(text) {
         var a = el('a', 'sk-btn sk-btn-primary', text || 'Kembali ke Beranda');
         a.href = '/patient-menu.html';
+        if (isPopup) a.target = '_top';
         return a;
     }
 
@@ -1100,7 +1107,7 @@
                 if (state.timer) window.clearTimeout(state.timer);
                 state.timer = null;
                 toast(data.message || 'Janji temu berhasil dibatalkan');
-                window.setTimeout(function () { window.location.href = '/patient-menu.html'; }, 700);
+                window.setTimeout(function () { page.location.href = '/patient-menu.html'; }, 700);
             } catch (error) {
                 err.textContent = error.message || 'Gagal membatalkan janji temu';
                 confirm.disabled = false;

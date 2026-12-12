@@ -104,7 +104,9 @@ function str(value) {
 function bookingComplaint(state) {
     const a = (state && state.appointmentData) || {};
     const text = str(a.chiefComplaint || a.chief_complaint).trim();
-    return text === '-' ? '' : text;
+    // '-' = booked without a complaint; the form's own complaint is already shown in the panel.
+    const fromForm = str(state && state.preAnamnesaData && state.preAnamnesaData.complaint_text).trim();
+    return text === '-' || (fromForm && text === fromForm) ? '' : text;
 }
 
 function dangerText(item) {
