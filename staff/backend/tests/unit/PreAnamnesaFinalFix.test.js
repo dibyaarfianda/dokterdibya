@@ -134,6 +134,20 @@ describe('gyn cycle near-duplicates', () => {
         expect(field(p, 'haid', 'hpht')).toMatchObject({ value: '2026-01-10' });
         expect(field(p, 'keluhan', 'keluhan_utama').value).toBe('Keluhan menopause, keluhan rasa panas mendadak');
     });
+    test('proposal: pasca operasi becomes one sentence and flags wound infection signs', () => {
+        const at = answers => buildProposal({
+            ...base, visitCategory: 'gyn_special', bookingCategory: 'gyn_special', complaints: ['pasca_operasi'], answers
+        });
+        expect(field(at({ jenis_operasi: 'miom_kista', waktu_operasi: '1_2_minggu', keluhan_operasi: ['demam', 'luka_nanah'] }),
+            'keluhan', 'keluhan_utama').value)
+            .toBe('Kontrol pasca operasi miom atau kista, operasi 1 sampai 2 minggu lalu, keluhan demam, luka bernanah atau terbuka');
+        expect(field(at({ jenis_operasi: 'tidak_tahu', waktu_operasi: 'kurang_1_minggu', keluhan_operasi: ['tidak_ada'] }),
+            'keluhan', 'keluhan_utama').value).toBe('Kontrol pasca operasi, operasi kurang dari 1 minggu lalu');
+        const { dangerFlags } = require('../../services/PreAnamnesaRules');
+        const danger = keluhan => dangerFlags({ category: 'gyn_special', complaints: ['pasca_operasi'], answers: { keluhan_operasi: [keluhan] } });
+        ['demam', 'luka_nanah', 'nyeri_hebat', 'perdarahan_banyak'].forEach(k => expect(danger(k)).toEqual(['keluhan_operasi']));
+        ['nyeri_ringan', 'luka_merah', 'tidak_ada'].forEach(k => expect(danger(k)).toEqual([]));
+    });
 });
 
 describe('patient page (siapkan-kunjungan.js)', () => {

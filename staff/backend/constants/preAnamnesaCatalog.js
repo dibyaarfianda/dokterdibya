@@ -523,6 +523,24 @@ const COMPLAINTS = {
             erm_target: 'keluhan_utama'
         },
         {
+            code: 'pasca_operasi', label: 'Kontrol pasca operasi',
+            questions: [
+                { key: 'jenis_operasi', label: 'Operasi apa yang dijalani?', type: 'choice',
+                    options: [opt('sesar', 'Caesar (SC)'), opt('miom_kista', 'Miom atau kista'),
+                        opt('angkat_rahim', 'Angkat rahim'), opt('kuret', 'Kuret'), opt('steril', 'Steril'),
+                        opt('lainnya', 'Lainnya'), UNKNOWN] },
+                { key: 'waktu_operasi', label: 'Kapan operasinya?', type: 'choice',
+                    options: [opt('kurang_1_minggu', 'Kurang dari 1 minggu lalu'), opt('1_2_minggu', '1 sampai 2 minggu lalu'),
+                        opt('3_6_minggu', '3 sampai 6 minggu lalu'), opt('lebih_6_minggu', 'Lebih dari 6 minggu lalu'), UNKNOWN] },
+                { key: 'keluhan_operasi', label: 'Apakah ada keluhan setelah operasi?', type: 'multi',
+                    options: [opt('nyeri_ringan', 'Nyeri ringan di bekas operasi'), opt('luka_merah', 'Luka merah atau bengkak'),
+                        opt('luka_nanah', 'Luka bernanah atau terbuka', true), opt('demam', 'Demam', true),
+                        opt('nyeri_hebat', 'Nyeri hebat', true), opt('perdarahan_banyak', 'Perdarahan banyak', true), NONE] }
+            ],
+            sentence: 'Kontrol pasca operasi {jenis_operasi}, operasi {waktu_operasi}, keluhan {keluhan_operasi}',
+            erm_target: 'keluhan_utama'
+        },
+        {
             code: 'konsultasi_kb', label: 'Konsultasi KB',
             questions: [
                 { key: 'kb_sekarang', label: 'KB apa yang dipakai sekarang?', type: 'choice', options: KB_OPTIONS },

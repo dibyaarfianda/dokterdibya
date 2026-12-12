@@ -149,7 +149,7 @@ describe('PreAnamnesaCatalog', () => {
                 'pusing_bengkak', 'keputihan', 'lainnya', 'cerita'],
             gyn_repro: ['belum_pernah_hamil', 'ingin_hamil_lagi', 'haid_tidak_teratur', 'riwayat_keguguran',
                 'konsultasi_hasil', 'lainnya', 'cerita'],
-            gyn_special: ['perdarahan', 'haid_tidak_teratur', 'nyeri', 'keputihan', 'benjolan', 'konsultasi_kb',
+            gyn_special: ['perdarahan', 'haid_tidak_teratur', 'nyeri', 'keputihan', 'benjolan', 'pasca_operasi', 'konsultasi_kb',
                 'skrining', 'menopause', 'lainnya', 'cerita']
         };
 
