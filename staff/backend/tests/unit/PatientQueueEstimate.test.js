@@ -30,6 +30,11 @@ test('the estimate is escaped', () => {
     expect(html).not.toContain('<b>1</b>');
 });
 
+test('the Beranda queue panel shows the estimate before the slot time', () => {
+    const shell = fs.readFileSync(path.join(__dirname, '../../../../public/scripts/patient-menu-shell.js'), 'utf8');
+    expect(shell).toContain("item.estimated_call_time ? '\u00b1 ' + item.estimated_call_time : item.slot_time");
+});
+
 test('the queue page explains that the estimate can change', () => {
     const page = fs.readFileSync(path.join(__dirname, '../../../../public/antrian.html'), 'utf8');
     expect(page).toContain('Perkiraan mengikuti lama pemeriksaan hari ini dan dapat berubah.');

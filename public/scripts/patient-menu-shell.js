@@ -1835,7 +1835,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261212antre
                 return '<div class="live-queue-item">' +
                     '<div class="live-queue-number">' + escapeHtml(position) + '</div>' +
                     '<div class="live-queue-name">' + escapeHtml(item.masked_name || 'Pasien') + '</div>' +
-                    '<div class="live-queue-time">' + escapeHtml(item.slot_time || getQueueStatusLabel(item.queue_status)) + '</div>' +
+                    '<div class="live-queue-time">' + escapeHtml((item.estimated_call_time ? '± ' + item.estimated_call_time : item.slot_time) || getQueueStatusLabel(item.queue_status)) + '</div>' +
                 '</div>';
             }).join('');
         }

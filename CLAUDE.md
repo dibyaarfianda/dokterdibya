@@ -1863,3 +1863,14 @@ Spec: `docs/superpowers/specs/2026-12-12-patient-pre-anamnesa-design.md`. Plan: 
 - Browser test: `tests/browser/estimasi-biaya-publish.cjs` (local Edge/Chrome). `estimasi-biaya-smoke.cjs` is outdated (patient summary selector).
 - **"Pakai satuan master"** (v559) appears on a medicine whose unit differs from the master (templates carry the recipe unit, e.g. tablet, while the master says pcs). It changes the unit only, never the quantity.
 - **Versions:** staff `v558`, then `v559`.
+
+### 66. Live Queue: Estimated Call Time (12 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. Plan: `docs/superpowers/plans/2026-12-12-queue-estimated-call-time.md`.
+
+- **What:** a waiting row (`menunggu` / `anamnesa`) of the patient live queue shows "Perkiraan dipanggil HH.MM" instead of its fixed slot time. Rows being examined or finished keep the slot time. `antrian.html` and the staff preview use `public/scripts/patient-queue-view.js`; the Beranda panel has its own renderer in `patient-menu-shell.js` and shows `± HH.MM`.
+- **Rules** (pure, `services/QueueCallEstimate.js`): cycle = average exam duration + average gap between patients (user decision: the gap counts), from the latest 5 of today. Duration kept when 2–60 min, gap when 0–15 min. Fewer than 3 finished exams → the session's slot duration. Never earlier than now or the session start; an estimate inside the session break moves to the break end. Absent patients still take their place.
+- **Data:** `sunday_clinic_records.exam_finished_at` (migration `20261212_queue_exam_finished_at.sql`, run BEFORE the code: the queue queries select the column). `updateQueueStatus` stamps it on `selesai_periksa` only (never at `lunas`: the cashier wait would count as exam time), and only when `exam_started_at` exists. No resume generated = no sample.
+- **Payload:** `GET /api/sunday-clinic/queue/public` and the staff preview add `estimated_call_time` per row and `estimate_basis {cycle_minutes, samples}`. Computed per request (depends on now), never stored in `queueTodayCache`; exam times of other patients are never sent.
+- **Known limit:** accuracy depends on staff pressing "Periksa Pasien" and on when the resume is generated (that sets `selesai_periksa`).
+- **Versions:** patient `20261212antre1`; no staff bump (the staff preview picks up the row label at the next staff release).

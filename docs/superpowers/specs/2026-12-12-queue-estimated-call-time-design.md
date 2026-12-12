@@ -56,8 +56,9 @@ actually take that day.
 
 **Data.** Migration adds `sunday_clinic_records.exam_finished_at DATETIME NULL`.
 `updateQueueStatus` stamps `exam_finished_at = COALESCE(exam_finished_at, NOW())`
-when the new status is `selesai_periksa` or `lunas`, only for rows that have
-`exam_started_at`. Run the migration before the code.
+when the new status is `selesai_periksa`, only for rows that have
+`exam_started_at` (not at `lunas`: that would count the cashier wait as exam
+time; found in review). Run the migration before the code.
 
 **Samples (today only, Private Clinic queue rows).**
 - Duration = `exam_finished_at - exam_started_at`; kept when 2 to 60 minutes.
@@ -92,7 +93,8 @@ the row data, never stored in the 30 s cache as a finished string (the cache
 keeps the raw timestamps; the estimate depends on "now").
 
 **Display.** In `patient-queue-view.js`, a row that has `estimated_call_time`
-shows `Perkiraan dipanggil 19.40` on its time line; other rows keep the slot
+shows `Perkiraan dipanggil 19.40` on its time line (the narrow Beranda panel,
+which has its own renderer in `patient-menu-shell.js`, shows `± 19.40`); other rows keep the slot
 time (or "Walk-in"). One small note under the list on `antrian.html`:
 "Perkiraan mengikuti lama pemeriksaan hari ini dan dapat berubah."
 

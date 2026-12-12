@@ -1,7 +1,8 @@
 'use strict';
 
 // The finish time of an examination is stamped when the queue status becomes
-// selesai_periksa or lunas, only for a visit whose exam was started.
+// selesai_periksa, only for a visit whose exam was started. Payment (lunas) never
+// stamps it: that would count the cashier wait as examination time.
 
 const mockCache = { key: '2026-12-12', expiresAt: 0, settingsVersion: 1, payload: null };
 const mockQuery = jest.fn();
@@ -34,15 +35,15 @@ beforeEach(() => {
     mockQuery.mockResolvedValue([[]]);
 });
 
-test.each(['selesai_periksa', 'lunas'])('%s stamps the finish time of a started exam', async (status) => {
-    await queue.updateQueueStatus('DRD1', status);
+test('selesai_periksa stamps the finish time of a started exam', async () => {
+    await queue.updateQueueStatus('DRD1', 'selesai_periksa');
     const stamps = finishStamps();
     expect(stamps).toHaveLength(1);
     expect(stamps[0][0]).toMatch(/exam_started_at IS NOT NULL/);
     expect(stamps[0][1]).toEqual(['DRD1']);
 });
 
-test.each(['anamnesa', 'diperiksa'])('%s does not stamp a finish time', async (status) => {
+test.each(['anamnesa', 'diperiksa', 'lunas'])('%s does not stamp a finish time', async (status) => {
     await queue.updateQueueStatus('DRD1', status);
     expect(finishStamps()).toHaveLength(0);
 });

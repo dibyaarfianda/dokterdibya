@@ -259,8 +259,9 @@ async function updateQueueStatus(mrId, newStatus) {
                 [mrId]
             );
         }
-        // The finish time feeds the estimated call time of the patients still waiting
-        if (newStatus === 'selesai_periksa' || newStatus === 'lunas') {
+        // The finish time feeds the estimated call time of the patients still waiting.
+        // Not stamped at payment: that would count the cashier wait as examination time.
+        if (newStatus === 'selesai_periksa') {
             await db.query(
                 `UPDATE sunday_clinic_records
                  SET exam_finished_at = COALESCE(exam_finished_at, NOW())
