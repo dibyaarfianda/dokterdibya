@@ -1863,3 +1863,9 @@ Spec: `docs/superpowers/specs/2026-12-12-patient-pre-anamnesa-design.md`. Plan: 
 - Browser test: `tests/browser/estimasi-biaya-publish.cjs` (local Edge/Chrome). `estimasi-biaya-smoke.cjs` is outdated (patient summary selector).
 - **"Pakai satuan master"** (v559) appears on a medicine whose unit differs from the master (templates carry the recipe unit, e.g. tablet, while the master says pcs). It changes the unit only, never the quantity.
 - **Versions:** staff `v558`, then `v559`.
+
+### 66. Periksa by the Doctor Starts the Examination (12 December 2026)
+
+- **User request:** one click. "Periksa" in the Klinik Privat list by a dokter/superadmin account sets the visit to `diperiksa` and starts the stopwatch (`services/DoctorExamStart.js`, called by `start-clinic-record`). Other staff only open the record, as before.
+- Only for a booking dated today (WIB) and only from `menunggu` / `anamnesa`; a later status is never changed. Otherwise the "Periksa Pasien" button inside the DRD stays available.
+- The queue status cannot go back, so a wrong "Periksa" by the doctor marks that patient as being examined.
