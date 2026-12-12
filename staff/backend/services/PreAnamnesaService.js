@@ -3,7 +3,7 @@
 /**
  * Patient pre-visit anamnesa: storage, rules around a booking, rollout gate (spec sections 5.3, 5.5,
  * 9.1, 9.3, 9.5, 10). Pure question logic lives in PreAnamnesaRules; known values in PreAnamnesaKnown.
- * The module never writes medical_records or pregnancies.
+ * PreAnamnesaRecorder saves a sent form into the visit's anamnesa.
  */
 
 const logger = require('../utils/logger');
@@ -264,14 +264,6 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         return { ...proposal, complete, complaint_text: complaintTextOf(row), id: row.id, submitted_at: row.submitted_at, reviewed_at: row.reviewed_at || null };
     }
 
-    async function markReviewed(id, staffName) {
-        const [result] = await db.query(
-            'UPDATE patient_pre_anamnesa SET reviewed_by = ?, reviewed_at = NOW() WHERE id = ? AND reviewed_at IS NULL',
-            [String(staffName || '').slice(0, 64), id]
-        );
-        return Boolean(result && result.affectedRows === 1);
-    }
-
     async function flagsForAppointments(appointmentIds) {
         const map = new Map();
         const ids = [...new Set((appointmentIds || []).filter(id => id !== null && id !== undefined))];
@@ -339,7 +331,7 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
     }
 
     return {
-        availability, getForPatient, save, submit, proposalForRecord, markReviewed,
+        availability, getForPatient, save, submit, proposalForRecord,
         flagsForAppointments, reminderTargets, markReminded, pendingFor
     };
 }

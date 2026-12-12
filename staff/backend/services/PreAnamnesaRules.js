@@ -638,6 +638,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
     return {
         groups,
         history,
+        hpht_forgotten: hphtForgotten,
         extra_text: extraText,
         story: storyIsComplaint ? '' : fullStory, // already in keluhan_utama: not offered twice
         danger: dangerDetails(p, dangerFlags({ category: booking, complaints: p.complaints, answers: eff }))

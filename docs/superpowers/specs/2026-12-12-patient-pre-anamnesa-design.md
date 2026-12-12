@@ -583,3 +583,7 @@ walk-in bookings dated today or later.
 - How "known" values are read (one service; newest anamnesa per patient).
 - Version bumps: patient `CACHE_VERSION`, staff version and release staging.
 - CLAUDE.md section for the feature after it is live.
+
+## Amendment 12 December 2026: automatic anamnesa
+
+User decision: the "Jawaban pasien" panel is removed. A sent form is saved as the anamnesa when staff press "Periksa", without confirmation, marked "Dicatat oleh sistem berdasarkan pilihan pasien" with the sent date and time. See CLAUDE.md section 63 and `staff/backend/services/PreAnamnesaRecorder.js`. This replaces the rule that the module never writes medical records or pregnancies.

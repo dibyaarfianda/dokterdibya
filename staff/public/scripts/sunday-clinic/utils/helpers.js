@@ -156,6 +156,12 @@ export function renderRecordMeta(context, primaryType) {
         return '';
     }
 
+    // Saved by the server from the patient's own pre-visit form (PreAnamnesaRecorder.js), until staff save it.
+    if (context.record.doctorName === 'sistem berdasarkan pilihan pasien') {
+        const sent = formatDateTime(context.data?.patient_submitted_at || context.record.createdAt);
+        return `<div class="sc-note">Dicatat oleh ${escapeHtml(context.record.doctorName)}${sent ? ` ${escapeHtml(sent)}` : ''}</div>`;
+    }
+
     const meta = [];
     if (context.record.doctorName) {
         meta.push(`Dicatat oleh ${escapeHtml(context.record.doctorName)}`);

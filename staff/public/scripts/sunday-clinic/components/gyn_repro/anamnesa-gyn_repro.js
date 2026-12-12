@@ -7,11 +7,6 @@
 import stateManager from '../../utils/state-manager.js';
 import apiClient from '../../utils/api-client.js';
 
-// Panel module is loaded lazily (see afterRender); the placeholder markup is static.
-const PatientAnswersPanel = {
-    placeholder: () => '<div id="patient-answers-panel"></div>'
-};
-
 export default {
     /**
      * Render the Anamnesa form
@@ -46,7 +41,6 @@ export default {
                     </button>
                 </div>
                 ${metaHtml}
-                ${PatientAnswersPanel.placeholder()}
                 <div id="pregnancy-history-card"></div>
                 <div class="form-group mb-3 sc-form-limit-md">
                     <label class="font-weight-bold text-primary">
@@ -359,9 +353,6 @@ export default {
         import('../shared/pregnancy-history-card.js?v=' + encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev'))
             .then(mod => mod.default.mount(state, { category: 'gyn', readOnly: true }))
             .catch(error => console.error('[Anamnesa] Pregnancy history card failed:', error));
-        import('../shared/patient-answers-panel.js?v=' + encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev'))
-            .then(mod => mod.default.mount(state, { category: 'gyn' }))
-            .catch(error => console.error('[Anamnesa] Patient answers panel failed:', error));
         const saveBtn = document.getElementById('anamnesa-save');
 
         if (saveBtn) {

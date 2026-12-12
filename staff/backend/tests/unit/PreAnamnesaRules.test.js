@@ -588,7 +588,7 @@ describe('PreAnamnesaRules', () => {
 
         test('empty proposal for a patient who answered nothing', () => {
             const p = buildProposal({ ...base, known: { is_returning: true } });
-            expect(p).toEqual({ groups: [], history: [], extra_text: [], story: '', danger: [] });
+            expect(p).toEqual({ groups: [], history: [], hpht_forgotten: false, extra_text: [], story: '', danger: [] });
         });
 
         test('group codes are the contract', () => {

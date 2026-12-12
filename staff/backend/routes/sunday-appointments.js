@@ -15,6 +15,7 @@ const activityLogger = require('../services/activityLogger');
 const { isConsultationCategory } = require('../constants/consultationCategories');
 const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
 const { createPreAnamnesaService } = require('../services/PreAnamnesaService');
+const { getPreAnamnesaRecorder } = require('../services/PreAnamnesaRecorder');
 const logger = require('../utils/logger');
 
 let preAnamnesaService = null;
@@ -1459,9 +1460,18 @@ router.post('/:id/start-clinic-record', verifyStaffToken, requireOpenSundayClini
             createdBy: userId
         });
 
+        // A sent "Siapkan Kunjungan" form becomes the anamnesa right away; never blocks the visit.
+        const anamnesaFromPatient = await getPreAnamnesaRecorder().recordVisit({
+            appointmentId: appointment.id,
+            mrId: record.mr_id,
+            patientId: record.patient_id,
+            visitCategory: record.mr_category
+        });
+
         res.json({
             success: true,
             created,
+            anamnesaFromPatient,
             record: {
                 id: record.id,
                 mrId: record.mr_id,
@@ -1704,7 +1714,7 @@ router.patch('/:id/category', verifyStaffToken, async (req, res) => {
         const appointment = appointments[0];
 
         const [records] = await conn.query(
-            'SELECT id, mr_id, mr_category FROM sunday_clinic_records WHERE appointment_id = ? FOR UPDATE',
+            'SELECT id, mr_id, mr_category, patient_id FROM sunday_clinic_records WHERE appointment_id = ? FOR UPDATE',
             [appointment.id]
         );
 
@@ -1721,6 +1731,13 @@ router.patch('/:id/category', verifyStaffToken, async (req, res) => {
         }
 
         await conn.commit();
+
+        for (const record of changedRecords) {
+            await getPreAnamnesaRecorder().recordVisit({
+                appointmentId: appointment.id, mrId: record.mr_id, patientId: record.patient_id,
+                visitCategory: category, rebuild: true
+            });
+        }
 
         try {
             await activityLogger.log({

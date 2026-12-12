@@ -355,11 +355,6 @@ describe('proposalForRecord', () => {
 });
 
 describe('staff helpers and reminders', () => {
-    test('markReviewed only once', async () => {
-        const s = service(fakeDb({ pre: [{ id: 5, appointment_id: 10, status: 'submitted' }] }));
-        expect(await s.markReviewed(5, 'Dr A')).toBe(true);
-        expect(await s.markReviewed(5, 'Dr B')).toBe(false);
-    });
     test('flagsForAppointments: one query, submitted only', async () => {
         const db = fakeDb({ pre: [
             { id: 1, appointment_id: 10, status: 'submitted', danger_flags: '["perdarahan_banyak"]' },

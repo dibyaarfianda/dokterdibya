@@ -29,7 +29,6 @@ const EXPECTED_ROUTES = Object.freeze({
         'get /check-existing',
         'get /directory',
         'get /records/:mrId',
-        'post /pre-anamnesa/:id/reviewed',
         'get /records/:mrId/planned-sc',
         'post /records/:mrId/planned-sc/:surgeryId/cancel',
         'post /records/:mrId/:section',
