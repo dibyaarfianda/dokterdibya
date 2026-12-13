@@ -270,7 +270,7 @@ const birth = { ended_on: '2026-11-18', delivery_method: 'SC (Caesar)', delivery
 // closer: buttons 'Isi data kelahiran' and 'Masih hamil'; other staff: 'Beri tahu dokter atau bidan.' and no button.
 // 'Isi data kelahiran' passes hpht and prefill; a saved birth re-mounts PregnancyHistoryCard when present and empties the line.
 // isCurrent() false when the answer arrives (staff opened another DRD) -> nothing is rendered.
-// main.js calls it without await in render(), and again after a successful anamnesa or diagnosis save.
+// main.js calls it without await in render(), and again after every successful section save and after closing.
 ```
 
 - [ ] **Step 2:** Run. Expected: FAIL.
