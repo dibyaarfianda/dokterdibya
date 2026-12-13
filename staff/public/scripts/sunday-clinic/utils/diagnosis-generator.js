@@ -31,6 +31,13 @@ export function generateObstetricDiagnosis(state) {
     const t2 = usg.trimester_2 || {};
     const t1 = usg.trimester_1 || {};
 
+    // Only the open tab tells the number of fetuses: the form pre-selects "Tunggal" on the others.
+    // The screening tab has no count; its scan is entered on the trimester 2 tab.
+    const activeTab = { first: t1, second: t2, screening: t2, third: t3 }[usg.current_trimester];
+    const fetusCount = activeTab
+        ? (activeTab.fetus_count || activeTab.embryo_count)
+        : (t3.fetus_count || t2.fetus_count || t1.embryo_count);
+
     // --- GPAPAL ---
     const rp = anamnesa.riwayat_persalinan;
     let gravida, aterm, preterm, abortusCount, living;
@@ -70,7 +77,6 @@ export function generateObstetricDiagnosis(state) {
     if (gaMatch) {
         const weeks = parseInt(gaMatch[1]);
         const days = parseInt(gaMatch[2]);
-        const fetusCount = t3.fetus_count || t2.fetus_count || t1.embryo_count;
         const fetusStr = fetusCount === 'multiple' ? 'G/H/H' : 'T/H';
         gaStr = ` ${weeks}+${days} ${fetusStr}`;
     }
@@ -79,12 +85,19 @@ export function generateObstetricDiagnosis(state) {
     const lines = [parityStr + gaStr];
 
     // --- Line 2: Presentation (if USG has data) ---
-    const presentation = t3.presentation || t2.presentation;
-    const fetusLie = t3.fetus_lie || t2.fetus_lie;
+    const presentationLabels = { cephalic: 'Letak Kepala', breech: 'Letak Sungsang', shoulder: 'Letak Lintang' };
     let presentationStr = '';
-    if (presentation === 'cephalic') presentationStr = 'Letak Kepala';
-    else if (presentation === 'breech') presentationStr = 'Letak Sungsang';
-    else if (presentation === 'shoulder' || fetusLie === 'transverse') presentationStr = 'Letak Lintang';
+    if (fetusCount === 'multiple') {
+        const fetuses = (activeTab || t3.fetuses && t3 || t2).fetuses || {};
+        presentationStr = ['a', 'b']
+            .filter(key => presentationLabels[fetuses[key]?.presentation])
+            .map(key => `Janin ${key.toUpperCase()} ${presentationLabels[fetuses[key].presentation]}`)
+            .join(', ');
+    } else {
+        const fetusLie = t3.fetus_lie || t2.fetus_lie;
+        presentationStr = presentationLabels[t3.presentation || t2.presentation]
+            || (fetusLie === 'transverse' ? 'Letak Lintang' : '');
+    }
 
     if (presentationStr) lines.push(presentationStr);
 

@@ -1984,6 +1984,10 @@ class SundayClinicApp {
                 }
             } catch (e) { photos = []; }
 
+            // Twins have their own fields (Embrio/Janin A and B), read by the form component.
+            const usgForm = this.components[SECTIONS.USG];
+            const isMultiple = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value === 'multiple';
+
             const data = {
                 record_datetime: recordDatetime,
                 record_date: recordDatetime.split('T')[0] || '',
@@ -1992,6 +1996,7 @@ class SundayClinicApp {
                 trimester_1: {
                     date: document.querySelector('[name="t1_date"]')?.value || '',
                     embryo_count: document.querySelector('input[name="t1_embryo_count"]:checked')?.value || '',
+                    embryos: isMultiple('t1_embryo_count') ? usgForm.collectTwinFirstTrimesterData('t1') : undefined,
                     gs: document.querySelector('[name="t1_gs"]')?.value || '',
                     crl: document.querySelector('[name="t1_crl"]')?.value || '',
                     ga_weeks: document.querySelector('[name="t1_ga_weeks"]')?.value || '',
@@ -2006,6 +2011,7 @@ class SundayClinicApp {
                 trimester_2: {
                     date: document.querySelector('[name="t2_date"]')?.value || '',
                     fetus_count: document.querySelector('input[name="t2_fetus_count"]:checked')?.value || '',
+                    fetuses: isMultiple('t2_fetus_count') ? usgForm.collectTwinFetusData('t2') : undefined,
                     gender: document.querySelector('input[name="t2_gender"]:checked')?.value || '',
                     fetus_lie: document.querySelector('input[name="t2_fetus_lie"]:checked')?.value || '',
                     presentation: document.querySelector('input[name="t2_presentation"]:checked')?.value || '',
@@ -2026,6 +2032,7 @@ class SundayClinicApp {
                 trimester_3: {
                     date: document.querySelector('[name="t3_date"]')?.value || '',
                     fetus_count: document.querySelector('input[name="t3_fetus_count"]:checked')?.value || '',
+                    fetuses: isMultiple('t3_fetus_count') ? usgForm.collectTwinFetusData('t3') : undefined,
                     gender: document.querySelector('input[name="t3_gender"]:checked')?.value || '',
                     fetus_lie: document.querySelector('input[name="t3_fetus_lie"]:checked')?.value || '',
                     presentation: document.querySelector('input[name="t3_presentation"]:checked')?.value || '',

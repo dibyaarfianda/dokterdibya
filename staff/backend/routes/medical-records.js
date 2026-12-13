@@ -467,6 +467,37 @@ router.post('/api/medical-records/generate-resume', verifyToken, requirePermissi
  * @param {Object} records - Medical records by type
  * @param {Object} billingItems - Billing items { obat: [], tindakan: [] }
  */
+const FETAL_PRESENTATION = { 'cephalic': 'Kepala', 'breech': 'Sungsang', 'shoulder': 'Bahu' };
+const FETAL_GENDER = { 'male': 'Laki-laki', 'female': 'Perempuan', 'not_visible': 'Tidak tampak' };
+
+/** Resume lines of each twin (`embryos` in trimester 1, `fetuses` later); [] when nothing was measured. */
+function twinLines(data) {
+    const isFirst = data.embryo_count === 'multiple';
+    if (!isFirst && data.fetus_count !== 'multiple') return [];
+    const twins = (isFirst ? data.embryos : data.fetuses) || {};
+    const lines = [];
+    for (const key of ['a', 'b']) {
+        const twin = twins[key] || {};
+        const items = [
+            twin.gs && `Kantung Kehamilan (GS): ${twin.gs} minggu`,
+            twin.crl && `Crown-Rump Length (CRL): ${twin.crl} cm`,
+            twin.ga_weeks && `Usia Kehamilan: ${twin.ga_weeks} minggu`,
+            twin.bpd && `Biparietal Diameter (BPD): ${twin.bpd} minggu`,
+            twin.ac && `Abdominal Circumference (AC): ${twin.ac} minggu`,
+            twin.fl && `Femur Length (FL): ${twin.fl} minggu`,
+            twin.heart_rate && `Denyut Jantung Janin (DJJ): ${twin.heart_rate} bpm`,
+            twin.efw && `Estimasi Berat Janin (EFW): ${twin.efw} gram`,
+            twin.presentation && `Presentasi: ${FETAL_PRESENTATION[twin.presentation] || twin.presentation}`,
+            twin.gender && `Jenis Kelamin: ${FETAL_GENDER[twin.gender] || twin.gender}`,
+            twin.notes && `Catatan: ${twin.notes}`
+        ].filter(Boolean);
+        if (items.length > 0) {
+            lines.push(`${isFirst ? 'Embrio' : 'Janin'} ${key.toUpperCase()}:`, ...items.map(item => `- ${item}`), '');
+        }
+    }
+    return lines;
+}
+
 function generateMedicalResume(identitas, records, billingItems = { obat: [], tindakan: [] }) {
     // Handle legacy format (array) for backward compatibility
     if (Array.isArray(billingItems)) {
@@ -875,10 +906,22 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 // The screening tab has no measurements; staff enter them on the trimester 2 tab of the same scan.
                 const t2 = usg.trimester_2 || {};
                 const sameScan = !t2.date || !usg.screening.date || t2.date === usg.screening.date;
-                if (sameScan && t2.fetus_count !== 'multiple') {
+                if (sameScan && t2.fetus_count === 'multiple') {
+                    trimesterData.fetus_count = 'multiple';
+                    trimesterData.fetuses = t2.fetuses;
+                } else if (sameScan) {
                     for (const field of ['bpd', 'ac', 'fl', 'hc', 'heart_rate', 'efw']) {
                         if (!trimesterData[field] && t2[field]) trimesterData[field] = t2[field];
                     }
+                }
+            }
+
+            const twins = twinLines(trimesterData);
+            if (twins.length > 0) {
+                // The form hides these single-fetus fields for twins; they can hold old values.
+                trimesterData = { ...trimesterData };
+                for (const field of ['gs', 'crl', 'crl_cm', 'ga_weeks', 'bpd', 'ac', 'fl', 'hc', 'heart_rate', 'fetus_lie', 'presentation', 'gender']) {
+                    delete trimesterData[field];
                 }
             }
 
@@ -887,7 +930,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 const embryoMap = {
                     'not_visible': 'Belum Tampak',
                     'single': 'Tunggal',
-                    'multiple': 'Multipel'
+                    'multiple': 'Kembar'
                 };
                 resume += `Jumlah Embrio: ${embryoMap[trimesterData.embryo_count] || trimesterData.embryo_count}\n`;
             }
@@ -896,7 +939,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             if (trimesterData.fetus_count) {
                 const fetusMap = {
                     'single': 'Tunggal',
-                    'multiple': 'Multipel'
+                    'multiple': 'Kembar'
                 };
                 resume += `Jumlah Janin: ${fetusMap[trimesterData.fetus_count] || trimesterData.fetus_count}\n`;
             }
@@ -908,6 +951,8 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 };
                 resume += `Implantasi: ${implantMap[trimesterData.implantation] || trimesterData.implantation}\n`;
             }
+
+            if (twins.length > 0) resume += twins.join('\n') + '\n';
 
             // Gestational Sac (GS) for Trimester 1
             if (trimesterData.gs) {
@@ -947,14 +992,12 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 resume += `Letak Janin: ${lieMap[trimesterData.fetus_lie] || trimesterData.fetus_lie}\n`;
             }
             if (trimesterData.presentation) {
-                const presentMap = { 'cephalic': 'Kepala', 'breech': 'Sungsang', 'shoulder': 'Bahu' };
-                resume += `Presentasi: ${presentMap[trimesterData.presentation] || trimesterData.presentation}\n`;
+                resume += `Presentasi: ${FETAL_PRESENTATION[trimesterData.presentation] || trimesterData.presentation}\n`;
             }
 
             // Gender
             if (trimesterData.gender && currentTrimester !== 'screening') {
-                const genderMap = { 'male': 'Laki-laki', 'female': 'Perempuan', 'not_visible': 'Tidak tampak' };
-                resume += `Jenis Kelamin: ${genderMap[trimesterData.gender] || trimesterData.gender}\n`;
+                resume += `Jenis Kelamin: ${FETAL_GENDER[trimesterData.gender] || trimesterData.gender}\n`;
             }
 
             // Placenta

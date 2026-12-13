@@ -1640,6 +1640,9 @@ export default {
                         }
                     }
 
+                    // Setting a radio from code fires no change event
+                    ['t1', 't2', 't3'].forEach(prefix => window.toggleUSGMultipleFormat?.(prefix));
+
                     // Close modal
                     $('#usgReaderModal').modal('hide');
 

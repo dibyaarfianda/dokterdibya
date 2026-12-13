@@ -1934,3 +1934,12 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 - **Queue notes:** "Tunggu dengan nyaman, tidak perlu datang terlalu awal" above the list in `antrian.html`, one line in the Beranda panel. Never promise "no waiting".
 - Test: `StaffQueuePortalPreview.test.js`. **Versions:** staff `v567`.
 - **Beranda queue panel (patient `20261213antre2`):** logic in `patient-queue-view.js` (`homeProgress`, `renderHomeQueueHtml`), not in the shell (byte budget). Four boxes from the patient being examined, her own box ("Anda") always included, and the line "N pasien lagi sebelum Anda · perkiraan dipanggil HH.MM". N counts every unfinished patient of the day before her, earlier sessions included; since 13 Dec 2026 the "Antrian Anda Sudah Dekat" reminder (`queue.js`) and `antrian.html` (`countAhead`) use the same count. An absent patient left on `menunggu` in an earlier session therefore also delays the reminder of later sessions. The "Datang saat tersisa 2 antrian" line hides once she is present.
+
+### 73. Twins in the USG Form, Resume and Diagnosis (13 December 2026)
+
+- **Bug:** "Simpan USG" (`saveUSGExam` in `sunday-clinic/main.js`) never sent the fields of Janin A / Janin B, so twin measurements were lost, and `generateMedicalResume` did not read them. Twin records saved before v568 have only the count; the measurements must be entered again.
+- **Data:** `trimester_1.embryos` and `trimester_2|3.fetuses` = `{a, b}`, only when the count is `multiple`. `saveUSGExam` builds its own data object: a new field in `usg-obstetri.js` must be added there too.
+- **Resume:** "Jumlah Janin: Kembar", then a block per fetus (`twinLines`). With twin measurements, the hidden single-fetus fields are not printed. A screening resume takes the twins from trimester 2 of the same scan.
+- **Diagnosis:** the number of fetuses comes from the open tab (screening = trimester 2), because the form pre-selects "Tunggal" on the other tabs. Twins: `G/H/H` and "Janin A Letak Kepala, Janin B Letak Sungsang".
+- **Known limit:** two fetuses only. The portal tracker and the Medify summary do not read the separate measurements.
+- Test: `TwinPregnancyResume.test.js`. **Versions:** staff `v568`.
