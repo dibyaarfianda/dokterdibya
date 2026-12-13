@@ -1911,3 +1911,17 @@ Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. P
 - **Staff pages:** an `<img>`/`<a>` cannot send the token. Use `imageAttributes(url)`, `linkAttributes(url)` or `showImage(img, url)` from `staff/public/scripts/protected-media.js`; never put these addresses straight into `src`/`href`.
 - **Patient portal:** unchanged, it gets signed URLs from `/api/patient-documents/my-documents`.
 - Test: `R2FileRouteAccess.test.js`. **Versions:** staff `v563`.
+
+### 71. Birth Signals: Ask, Never Close (13 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/superpowers/plans/2026-12-13-birth-signals.md`.
+
+- **User decision (approach B):** signs that a patient has delivered while her pregnancy is still `ongoing` raise a question; a person confirms. **No sign may ever close a pregnancy.** "Masih hamil" (dokter/bidan) sets `report_snoozed_until` = today + 7 days and hides every sign, portal included.
+- **Signs** (`services/BirthSignals.js`, pure; only from 140 days after HPHT): planned SC date passed, HPL passed (portal from day 1, watch list from day 15), postnatal words in the newest visit, complaint `pasca_salin`. An operation counts as SC only by `constants/caesareanOperation.js`. `services/BirthSignalService.js` reads the data; `services/SurgeryScheduleLink.js` matches a schedule to a patient.
+- **Where it asks:** a line on the newest visit of any category (`components/shared/birth-signal-line.js`, re-checked after every section save through `apiClient.onSectionSaved`), the top rows of "Riwayat perlu dicek" (`GET /api/pregnancies/needs-review`, rows with `can_close`), and the portal report prompt (also for a passed SC).
+- **"Sudah Lahir" records the facts:** form `staff/public/scripts/shared/birth-form.js` (`window.BirthForm`): date (never prefilled with today), method, indication, place, babies. `POST /api/patients/:id/mark-delivered` needs `ended_on` and `delivery_method`, 20-45 weeks; an old page without them gets 400 with a reload hint. Optional `pregnancy_id`: 409 when it is not the ongoing row, so an outdated page cannot record a second birth. The main Kelola Pasien list still sends none.
+- **After a save without an answer** the form keeps Simpan disabled (`unknownResult`): a second send could add a card or a pregnancy.
+- **G/P/A after closing from the line:** the card's `afterHistoryChange()` when it is on screen; otherwise staff are told to open Anamnesa, and that visit's card refreshes once (lost on a page reload). Staff must still press Simpan.
+- **Portal complaint "Kontrol setelah melahirkan" (`pasca_salin`, obstetri):** HPHT is not asked, the recorder leaves HPHT/HPL/usia kehamilan empty and keeps `pasca_salin: true` in the anamnesa (it must survive staff saves, or the USG prefill puts them back). With an ongoing pregnancy the form opens the birth report (`PregnancyReportPrompt.openFor`).
+- **Known limits:** a second twin's facts are dropped when her birth is attached to an existing row (use "Ubah"); G/P/A filled by the card does not mark the form as edited.
+- **Versions:** staff `v565`, patient `20261213lahir1`. No migration.
