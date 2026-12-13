@@ -228,6 +228,24 @@ describe('markPatientDelivered takes the facts', () => {
         }
     });
 
+    test('HPL-only row: a date before the derived HPHT -> 400 rolled back; a valid date and an undated row are accepted', async () => {
+        const hplOnly = { id: 3, status: 'ongoing', hpl: '2026-12-06' };
+        const db = makeDb({ pregnancies: [hplOnly] });
+        const episodes = { endOngoing: jest.fn() };
+        const out = await markPatientDelivered({ db, episodes, patientId: 'P1', actor, today: '2026-11-21', birth: { ...birth, ended_on: '2026-02-20' } });
+        expect(out).toEqual({ status: 400, body: { success: false, message: 'Tanggal lahir tidak sesuai dengan usia kehamilan ini. Periksa kembali tanggalnya.' } });
+        expect(db.conn.rollback).toHaveBeenCalled();
+        expect(db.conn.commit).not.toHaveBeenCalled();
+        expect(episodes.endOngoing).not.toHaveBeenCalled();
+        for (const row of [hplOnly, { id: 3, status: 'ongoing' }]) {
+            const ok = makeDb({ pregnancies: [row] });
+            const eps = { endOngoing: jest.fn(async () => ({})) };
+            const res = await markPatientDelivered({ db: ok, episodes: eps, patientId: 'P1', actor, today: '2026-11-21', birth });
+            expect(res.status).toBe(200);
+            expect(eps.endOngoing).toHaveBeenCalledTimes(1);
+        }
+    });
+
     test('no ongoing row: the week check is skipped and endOngoing is still called', async () => {
         const db = makeDb({ pregnancies: [{ id: 2, status: 'ended', hpht: '2020-01-01' }] });
         const episodes = { endOngoing: jest.fn(async () => ({ attached: true })) };

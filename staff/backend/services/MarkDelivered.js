@@ -75,7 +75,8 @@ async function markPatientDelivered({ db, episodes, patientId, actor, today, bir
         const dating = ongoing ? datingOf(ongoing) : null;
         if (dating) {
             const weeks = gaWeeksAt(dating.hpht, facts.ended_on);
-            if (weeks !== null && (weeks < MIN_BIRTH_GA_WEEKS || weeks > MAX_BIRTH_GA_WEEKS)) {
+            // weeks === null: the date is before the (derived) HPHT, which is also out of range.
+            if (weeks === null || weeks < MIN_BIRTH_GA_WEEKS || weeks > MAX_BIRTH_GA_WEEKS) {
                 await conn.rollback();
                 return bad('Tanggal lahir tidak sesuai dengan usia kehamilan ini. Periksa kembali tanggalnya.');
             }
