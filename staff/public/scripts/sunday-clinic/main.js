@@ -1950,15 +1950,6 @@ class SundayClinicApp {
             const activeTrimesterInput = document.querySelector('.trimester-selector .btn.active input');
             const trimester = activeTrimesterInput ? activeTrimesterInput.value : 'first';
 
-            // Collect USG data directly from DOM
-            // Collect contraception for trimester 3
-            const contraception = [];
-            ['steril', 'iud', 'iud_mirena', 'implant', 'injection', 'pill', 'condom', 'vasectomy', 'none'].forEach(method => {
-                if (document.querySelector(`[name="t3_contra_${method}"]`)?.checked) {
-                    contraception.push(method);
-                }
-            });
-
             // Get existing photos data
             let photos = [];
             try {
@@ -1968,72 +1959,18 @@ class SundayClinicApp {
                 }
             } catch (e) { photos = []; }
 
-            // Twins have their own fields (Embrio/Janin A and B), read by the form component.
+            // The form component reads its own fields.
             const usgForm = this.components[SECTIONS.USG];
-            const isMultiple = (name) => document.querySelector(`input[name="${name}"]:checked`)?.value === 'multiple';
 
             const data = {
                 record_datetime: recordDatetime,
                 record_date: recordDatetime.split('T')[0] || '',
                 record_time: recordDatetime.split('T')[1] || '',
                 current_trimester: trimester,
-                trimester_1: {
-                    date: document.querySelector('[name="t1_date"]')?.value || '',
-                    embryo_count: document.querySelector('input[name="t1_embryo_count"]:checked')?.value || '',
-                    embryos: isMultiple('t1_embryo_count') ? usgForm.collectTwinFirstTrimesterData('t1') : undefined,
-                    gs: document.querySelector('[name="t1_gs"]')?.value || '',
-                    crl: document.querySelector('[name="t1_crl"]')?.value || '',
-                    ga_weeks: document.querySelector('[name="t1_ga_weeks"]')?.value || '',
-                    heart_rate: document.querySelector('[name="t1_heart_rate"]')?.value || '',
-                    implantation: document.querySelector('input[name="t1_implantation"]:checked')?.value || '',
-                    edd: document.querySelector('[name="t1_edd"]')?.value || '',
-                    lmp: document.querySelector('[name="t1_lmp"]')?.value || '',
-                    ga_from_edd: document.getElementById('t1-ga-calculated')?.value || '',
-                    nt: document.querySelector('[name="t1_nt"]')?.value || '',
-                    notes: document.querySelector('[name="t1_notes"]')?.value || ''
-                },
-                trimester_2: {
-                    date: document.querySelector('[name="t2_date"]')?.value || '',
-                    fetus_count: document.querySelector('input[name="t2_fetus_count"]:checked')?.value || '',
-                    fetuses: isMultiple('t2_fetus_count') ? usgForm.collectTwinFetusData('t2') : undefined,
-                    gender: document.querySelector('input[name="t2_gender"]:checked')?.value || '',
-                    fetus_lie: document.querySelector('input[name="t2_fetus_lie"]:checked')?.value || '',
-                    presentation: document.querySelector('input[name="t2_presentation"]:checked')?.value || '',
-                    bpd: document.querySelector('[name="t2_bpd"]')?.value || '',
-                    ac: document.querySelector('[name="t2_ac"]')?.value || '',
-                    fl: document.querySelector('[name="t2_fl"]')?.value || '',
-                    heart_rate: document.querySelector('[name="t2_heart_rate"]')?.value || '',
-                    placenta: document.querySelector('input[name="t2_placenta"]:checked')?.value || '',
-                    placenta_previa: document.querySelector('[name="t2_placenta_previa"]')?.value || '',
-                    afi: document.querySelector('[name="t2_afi"]')?.value || '',
-                    efw: document.querySelector('[name="t2_efw"]')?.value || '',
-                    edd: document.querySelector('[name="t2_edd"]')?.value || '',
-                    lmp: document.querySelector('[name="t2_lmp"]')?.value || '',
-                    ga_from_edd: document.getElementById('t2-ga-calculated')?.value || '',
-                    notes: document.querySelector('[name="t2_notes"]')?.value || ''
-                },
+                trimester_1: usgForm.collectTrimester1Data(),
+                trimester_2: usgForm.collectTrimester2Data(),
                 screening: usgForm.collectScreeningData(),
-                trimester_3: {
-                    date: document.querySelector('[name="t3_date"]')?.value || '',
-                    fetus_count: document.querySelector('input[name="t3_fetus_count"]:checked')?.value || '',
-                    fetuses: isMultiple('t3_fetus_count') ? usgForm.collectTwinFetusData('t3') : undefined,
-                    gender: document.querySelector('input[name="t3_gender"]:checked')?.value || '',
-                    fetus_lie: document.querySelector('input[name="t3_fetus_lie"]:checked')?.value || '',
-                    presentation: document.querySelector('input[name="t3_presentation"]:checked')?.value || '',
-                    bpd: document.querySelector('[name="t3_bpd"]')?.value || '',
-                    ac: document.querySelector('[name="t3_ac"]')?.value || '',
-                    fl: document.querySelector('[name="t3_fl"]')?.value || '',
-                    heart_rate: document.querySelector('[name="t3_heart_rate"]')?.value || '',
-                    placenta: document.querySelector('input[name="t3_placenta"]:checked')?.value || '',
-                    placenta_previa: document.querySelector('[name="t3_placenta_previa"]')?.value || '',
-                    afi: document.querySelector('[name="t3_afi"]')?.value || '',
-                    efw: document.querySelector('[name="t3_efw"]')?.value || '',
-                    edd: document.querySelector('[name="t3_edd"]')?.value || '',
-                    lmp: document.querySelector('[name="t3_lmp"]')?.value || '',
-                    ga_from_edd: document.getElementById('t3-ga-calculated')?.value || '',
-                    membrane_sweep: document.querySelector('input[name="t3_membrane_sweep"]:checked')?.value || '',
-                    contraception: contraception
-                },
+                trimester_3: usgForm.collectTrimester3Data(),
                 photos: photos,
                 saved_at: new Date().toISOString()
             };

@@ -1938,10 +1938,12 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 ### 73. Twins in the USG Form, Resume and Diagnosis (13 December 2026)
 
 - **Bug:** "Simpan USG" (`saveUSGExam` in `sunday-clinic/main.js`) never sent the fields of Janin A / Janin B, so twin measurements were lost, and `generateMedicalResume` did not read them. Twin records saved before v568 have only the count; the measurements must be entered again.
-- **Data:** `trimester_1.embryos` and `trimester_2|3.fetuses` = `{a, b}`, only when the count is `multiple`. `saveUSGExam` builds its own data object: a new field in `usg-obstetri.js` must be added there too.
+- **Data:** `trimester_1.embryos` and `trimester_2|3.fetuses` = `{a, b}`, only when the count is `multiple`. Since v570 `saveUSGExam` uses the form's `collectTrimester1Data/2/3`, so a new field is added only in `usg-obstetri.js`.
 - **Resume:** "Jumlah Janin: Kembar", then a block per fetus (`twinLines`). With twin measurements, the hidden single-fetus fields are not printed. A screening resume takes the twins from trimester 2 of the same scan.
 - **Diagnosis:** the number of fetuses comes from the open tab (screening = trimester 2), because the form pre-selects "Tunggal" on the other tabs. Twins: `G/H/H` and "Janin A Letak Kepala, Janin B Letak Sungsang".
 - **Known limit:** two fetuses only. The portal tracker and the Medify summary do not read the separate measurements.
 - **Congenital screening of twins (14 December 2026):** the screening tab has "Jumlah Janin"; "Multipel" shows one checklist per fetus (`screening.fetus_count`, `screening.fetuses.{a,b}`, fields `scr_a_*` / `scr_b_*`), each with its own sex and conclusion. The items are listed once in `SCREENING_GROUPS` (`usg-obstetri.js`); `saveUSGExam` uses `collectScreeningData()`. A new screening opens as twins when trimester 2 says "Multipel".
 - **Screening resume:** "Skrining Janin A:" / "Skrining Janin B:" (`screeningChecklist` in `medical-records.js`), "Belum dinilai" for an empty one, then the trimester 2 measurements per fetus. The staff resume view restarts its two columns on those headings.
-- Test: `TwinPregnancyResume.test.js`. **Versions:** staff `v568` (measurements), `v569` (screening).
+- Test: `TwinPregnancyResume.test.js`. **Versions:** staff `v568` (measurements), `v569` (screening), `v570` (below).
+- **Pilih semua (v570):** ticks the 20 findings of its own checklist, never the conclusion; it is not saved.
+- **Plasenta & ketuban (v570):** twins have `chorionicity` (`dichorion|monochorion`) and `amnionicity` (`diamnion|monoamnion`) on trimester 1-3, printed as "Jenis Kembar". `amniotic_fluid` = `adequate` (Cukup) | `low` (Kurang) | `afi`; the number in `afi` is saved only for `afi`. A screening resume prints placenta and fluid of the same trimester 2 scan. The portal tile "Air ketuban" reads only the AFI number.

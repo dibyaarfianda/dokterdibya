@@ -144,6 +144,22 @@ export default {
             });
         };
 
+        // The AFI number is only asked when "AFI" is the chosen answer.
+        window.toggleUSGFluid = function(prefix) {
+            const group = document.querySelector(`.${prefix}-afi-value`);
+            const choice = document.querySelector(`input[name="${prefix}_amniotic_fluid"]:checked`)?.value;
+            if (group) group.style.display = choice === 'afi' ? '' : 'none';
+        };
+
+        // "Pilih semua" ticks the findings of its own checklist, never the conclusion.
+        window.toggleScreeningAll = function(box) {
+            box.closest('.scr-checklist').querySelectorAll('.scr-item').forEach(item => { item.checked = box.checked; });
+        };
+        window.syncScreeningAll = function(item) {
+            const list = item.closest('.scr-checklist');
+            list.querySelector('.scr-select-all').checked = !list.querySelector('.scr-item:not(:checked)');
+        };
+
         setTimeout(() => {
             ['t1', 't2', 'scr', 't3'].forEach(prefix => window.toggleUSGMultipleFormat(prefix));
         }, 0);
@@ -233,6 +249,41 @@ export default {
 
             <!-- Event handlers are set up in usg.js afterRender() -->
         `;
+    },
+
+    renderRadioGroup(prefix, field, label, options, value, onchange = '') {
+        return `
+                    <label class="font-weight-bold">${label}</label>
+                    <div class="d-flex gap-2 flex-wrap">
+                        ${options.map(([option, text]) => `
+                        <div class="custom-control custom-radio mr-4">
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_${field}" id="${prefix}-${field.replace(/_/g, '-')}-${option}" value="${option}"${value === option ? ' checked' : ''}${onchange ? ` onchange="${onchange}"` : ''}>
+                            <label class="custom-control-label" for="${prefix}-${field.replace(/_/g, '-')}-${option}">${text}</label>
+                        </div>`).join('')}
+                    </div>`;
+    },
+
+    renderTwinTypeFields(prefix, data) {
+        return `
+            <div class="form-row ${prefix}-multiple-format" style="display:none;">
+                <div class="form-group col-md-6">${this.renderRadioGroup(prefix, 'chorionicity', 'Plasenta', [['dichorion', 'Dichorion'], ['monochorion', 'Monochorion']], data.chorionicity)}
+                </div>
+                <div class="form-group col-md-6">${this.renderRadioGroup(prefix, 'amnionicity', 'Ketuban', [['diamnion', 'Diamnion'], ['monoamnion', 'Monoamnion']], data.amnionicity)}
+                </div>
+            </div>`;
+    },
+
+    renderFluidField(prefix, data) {
+        // Records saved before this choice existed only have the AFI number.
+        const choice = data.amniotic_fluid || (data.afi ? 'afi' : '');
+        return `
+                <div class="form-group col-md-4">${this.renderRadioGroup(prefix, 'amniotic_fluid', 'Jumlah Ketuban',
+                    [['adequate', 'Cukup'], ['low', 'Kurang'], ['afi', 'AFI']], choice, `window.toggleUSGFluid('${prefix}')`)}
+                    <div class="input-group mt-2 ${prefix}-afi-value"${choice === 'afi' ? '' : ' style="display:none;"'}>
+                        <input type="number" step="0.1" class="form-control usg-field" name="${prefix}_afi" aria-label="AFI" value="${String(data.afi || '').replace(/"/g, '&quot;')}">
+                        <div class="input-group-append"><span class="input-group-text">cm (5-25)</span></div>
+                    </div>
+                </div>`;
     },
 
     renderTwinFirstTrimesterFields(prefix, data) {
@@ -482,6 +533,7 @@ export default {
             </div>
 
             ${this.renderTwinFirstTrimesterFields('t1', t1)}
+            ${this.renderTwinTypeFields('t1', t1)}
 
             <div class="form-row">
                 <div class="form-group col-md-4">
@@ -647,6 +699,7 @@ export default {
             ${this.renderTwinFetusFields('t2', t2)}
 
             <h5 class="mt-3 mb-2">Plasenta & Ketuban</h5>
+            ${this.renderTwinTypeFields('t2', t2)}
             <div class="form-row">
                 <div class="form-group col-md-6">
                     <label class="font-weight-bold">Lokasi Plasenta</label>
@@ -676,13 +729,7 @@ export default {
             </div>
 
             <div class="form-row">
-                <div class="form-group col-md-4">
-                    <label>AFI (Amniotic Fluid Index)</label>
-                    <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t2_afi" value="${escapeHtml(t2.afi || '')}">
-                        <div class="input-group-append"><span class="input-group-text">cm (5-25)</span></div>
-                    </div>
-                </div>
+                ${this.renderFluidField('t2', t2)}
                 <div class="form-group col-md-4">
                     <label>Taksiran Berat Janin (EFW)</label>
                     <div class="input-group">
@@ -773,11 +820,12 @@ export default {
     renderScreeningChecklist(prefix, scr) {
         const escapeHtml = (str) => str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;') : '';
         const idOf = (name) => `${prefix}_${name}`.replace(/_/g, '-');
-        const checkbox = (name, label, extraClass = '') => `
+        const checkbox = (name, label, extraClass = '', isItem = false) => `
                 <div class="custom-control custom-checkbox${extraClass}">
-                    <input type="checkbox" class="custom-control-input usg-field" id="${idOf(name)}" name="${prefix}_${name}" ${scr[name] ? 'checked' : ''}>
+                    <input type="checkbox" class="custom-control-input usg-field${isItem ? ' scr-item' : ''}" id="${idOf(name)}" name="${prefix}_${name}" ${scr[name] ? 'checked' : ''}${isItem ? ' onchange="window.syncScreeningAll(this)"' : ''}>
                     <label class="custom-control-label" for="${idOf(name)}">${label}</label>
                 </div>`;
+        const allTicked = SCREENING_GROUPS.every(([, items]) => items.every(([name]) => scr[name]));
         const genders = [['male', 'male', 'Laki-laki'], ['female', 'female', 'Perempuan'], ['not_visible', 'gender_not_visible', 'Tidak tampak']];
 
         return `
@@ -792,10 +840,16 @@ export default {
                     `).join('')}
                 </div>
             </div>
+            <div class="scr-checklist">
+                <div class="custom-control custom-checkbox">
+                    <input type="checkbox" class="custom-control-input usg-field scr-select-all" id="${idOf('select_all')}" onchange="window.toggleScreeningAll(this)"${allTicked ? ' checked' : ''}>
+                    <label class="custom-control-label text-primary" for="${idOf('select_all')}">Pilih semua</label>
+                </div>
             ${SCREENING_GROUPS.map(([title, items]) => `
             <h5 class="mt-3 mb-2">${title}</h5>
-            <div class="form-group">${items.map(([name, label]) => checkbox(name, label)).join('')}
+            <div class="form-group">${items.map(([name, label]) => checkbox(name, label, '', true)).join('')}
             </div>`).join('')}
+            </div>
 
             <h5 class="mt-3 mb-2">KESIMPULAN</h5>
             <div class="form-group">
@@ -926,6 +980,7 @@ export default {
             ${this.renderTwinFetusFields('t3', t3)}
 
             <h5 class="mt-3 mb-2">Plasenta & Ketuban</h5>
+            ${this.renderTwinTypeFields('t3', t3)}
             <div class="form-row">
                 <div class="form-group col-md-6">
                     <label class="font-weight-bold">Lokasi Plasenta</label>
@@ -955,13 +1010,7 @@ export default {
             </div>
 
             <div class="form-row">
-                <div class="form-group col-md-4">
-                    <label>AFI</label>
-                    <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t3_afi" value="${escapeHtml(t3.afi || '')}">
-                        <div class="input-group-append"><span class="input-group-text">cm (5-25)</span></div>
-                    </div>
-                </div>
+                ${this.renderFluidField('t3', t3)}
                 <div class="form-group col-md-4">
                     <label>EFW</label>
                     <div class="input-group">
@@ -1107,6 +1156,22 @@ export default {
         }
     },
 
+    collectTwinType(prefix, count) {
+        if (count !== 'multiple') return {};
+        return {
+            chorionicity: document.querySelector(`input[name="${prefix}_chorionicity"]:checked`)?.value || '',
+            amnionicity: document.querySelector(`input[name="${prefix}_amnionicity"]:checked`)?.value || ''
+        };
+    },
+
+    collectFluid(prefix) {
+        const fluid = document.querySelector(`input[name="${prefix}_amniotic_fluid"]:checked`)?.value || '';
+        return {
+            amniotic_fluid: fluid,
+            afi: fluid === 'afi' ? (document.querySelector(`[name="${prefix}_afi"]`)?.value || '') : ''
+        };
+    },
+
     collectTrimester1Data() {
         const embryoCount = document.querySelector('input[name="t1_embryo_count"]:checked')?.value;
 
@@ -1117,6 +1182,7 @@ export default {
             crl: document.querySelector('[name="t1_crl"]')?.value,
             ga_weeks: document.querySelector('[name="t1_ga_weeks"]')?.value,
             heart_rate: document.querySelector('[name="t1_heart_rate"]')?.value,
+            ...this.collectTwinType('t1', embryoCount),
             embryos: embryoCount === 'multiple' ? this.collectTwinFirstTrimesterData('t1') : undefined,
             implantation: document.querySelector('input[name="t1_implantation"]:checked')?.value,
             edd: document.querySelector('[name="t1_edd"]')?.value,
@@ -1143,7 +1209,8 @@ export default {
             fetuses: fetusCount === 'multiple' ? this.collectTwinFetusData('t2') : undefined,
             placenta: document.querySelector('input[name="t2_placenta"]:checked')?.value,
             placenta_previa: document.querySelector('[name="t2_placenta_previa"]')?.value,
-            afi: document.querySelector('[name="t2_afi"]')?.value,
+            ...this.collectTwinType('t2', fetusCount),
+            ...this.collectFluid('t2'),
             efw: document.querySelector('[name="t2_efw"]')?.value,
             edd: document.querySelector('[name="t2_edd"]')?.value,
             lmp: document.querySelector('[name="t2_lmp"]')?.value,
@@ -1197,7 +1264,8 @@ export default {
             fetuses: fetusCount === 'multiple' ? this.collectTwinFetusData('t3') : undefined,
             placenta: document.querySelector('input[name="t3_placenta"]:checked')?.value,
             placenta_previa: document.querySelector('[name="t3_placenta_previa"]')?.value,
-            afi: document.querySelector('[name="t3_afi"]')?.value,
+            ...this.collectTwinType('t3', fetusCount),
+            ...this.collectFluid('t3'),
             efw: document.querySelector('[name="t3_efw"]')?.value,
             edd: document.querySelector('[name="t3_edd"]')?.value,
             lmp: document.querySelector('[name="t3_lmp"]')?.value,
@@ -1620,6 +1688,10 @@ export default {
 
                     // Setting a radio from code fires no change event
                     ['t1', 't2', 't3'].forEach(prefix => window.toggleUSGMultipleFormat?.(prefix));
+                    ['t2', 't3'].filter(prefix => formData[`${prefix}_afi`]).forEach(prefix => {
+                        document.querySelector(`input[name="${prefix}_amniotic_fluid"][value="afi"]`).checked = true;
+                        window.toggleUSGFluid(prefix);
+                    });
 
                     // Close modal
                     $('#usgReaderModal').modal('hide');

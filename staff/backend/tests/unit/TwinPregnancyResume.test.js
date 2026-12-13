@@ -25,36 +25,36 @@ const fetuses = {
 const twinsThird = { current_trimester: 'third', trimester_3: { fetus_count: 'multiple', fetuses, placenta: 'anterior', afi: '12', edd: '2027-02-10' } };
 const resumeOf = (usg) => generateMedicalResume({}, { usg });
 
-describe('Simpan USG with twins', () => {
-    async function savedData(values) {
-        const from = mainSource.indexOf('    async saveUSGExam() {');
-        const to = mainSource.indexOf('    /**', from);
-        const saveSection = jest.fn(async () => ({ success: true }));
-        const document = {
-            getElementById: (id) => (id === 'usg-datetime' ? { value: '2026-12-13T09:00' } : null),
-            querySelector: (selector) => {
-                if (selector.startsWith('.trimester-selector')) return { value: 'third' };
-                const name = /name="([^"]+)"/.exec(selector)[1];
-                return name in values ? { value: values[name], checked: values[name] === true } : null;
-            }
-        };
-        const app = new Function('window', 'document', 'stateManager', 'apiClient', 'SECTIONS', 'console',
-            `return ({ ${mainSource.slice(from, to)} });`)(
-            { getToken: () => 'tok', showToast() {} }, document,
-            { getState: () => ({ currentMrId: 'DRD1' }) }, { saveSection }, { USG: 'usg' }, { log() {}, warn() {}, error() {} }
-        );
-        // The form component reads the same document.
-        global.document = document;
-        Object.assign(app, { components: { usg: usgForm }, requireAccountPermission: async () => true, showLoading() {}, hideLoading() {},
-            showSuccess() {}, showError(m) { throw new Error(m); }, scheduleMetadataRefresh() {}, autoGenerateAndPersistDiagnosis: async () => {} });
-        try {
-            await app.saveUSGExam();
-        } finally {
-            delete global.document;
+async function savedData(values) {
+    const from = mainSource.indexOf('    async saveUSGExam() {');
+    const to = mainSource.indexOf('    /**', from);
+    const saveSection = jest.fn(async () => ({ success: true }));
+    const document = {
+        getElementById: (id) => (id === 'usg-datetime' ? { value: '2026-12-13T09:00' } : null),
+        querySelector: (selector) => {
+            if (selector.startsWith('.trimester-selector')) return { value: 'third' };
+            const name = /name="([^"]+)"/.exec(selector)[1];
+            return name in values ? { value: values[name], checked: values[name] === true } : null;
         }
-        return saveSection.mock.calls[0][2];
+    };
+    const app = new Function('window', 'document', 'stateManager', 'apiClient', 'SECTIONS', 'console',
+        `return ({ ${mainSource.slice(from, to)} });`)(
+        { getToken: () => 'tok', showToast() {} }, document,
+        { getState: () => ({ currentMrId: 'DRD1' }) }, { saveSection }, { USG: 'usg' }, { log() {}, warn() {}, error() {} }
+    );
+    // The form component reads the same document.
+    global.document = document;
+    Object.assign(app, { components: { usg: usgForm }, requireAccountPermission: async () => true, showLoading() {}, hideLoading() {},
+        showSuccess() {}, showError(m) { throw new Error(m); }, scheduleMetadataRefresh() {}, autoGenerateAndPersistDiagnosis: async () => {} });
+    try {
+        await app.saveUSGExam();
+    } finally {
+        delete global.document;
     }
+    return saveSection.mock.calls[0][2];
+}
 
+describe('Simpan USG with twins', () => {
     test('sends both fetuses and both embryos', async () => {
         const data = await savedData({
             t1_embryo_count: 'multiple', t1_a_crl: '2.1', t1_b_crl: '2.0',
@@ -71,6 +71,60 @@ describe('Simpan USG with twins', () => {
         expect(sent.trimester_1).not.toHaveProperty('embryos');
         expect(sent.trimester_2).not.toHaveProperty('fetuses');
         expect(sent.trimester_3).not.toHaveProperty('fetuses');
+    });
+});
+
+describe('placenta, membranes and amniotic fluid', () => {
+    const radio = (html, name) => [...html.matchAll(new RegExp(`name="${name}" id="[^"]+" value="([^"]+)"( checked)?`, 'g'))].map((m) => m[1] + (m[2] ? '*' : ''));
+
+    test.each([['renderTrimester1', 'trimester_1', 't1'], ['renderTrimester2', 'trimester_2', 't2'], ['renderTrimester3', 'trimester_3', 't3']])(
+        '%s offers the twin type only in the twin format', (method, key, prefix) => {
+            const html = usgForm[method]({ [key]: { chorionicity: 'monochorion', amnionicity: 'diamnion' } });
+            expect(radio(html, `${prefix}_chorionicity`)).toEqual(['dichorion', 'monochorion*']);
+            expect(radio(html, `${prefix}_amnionicity`)).toEqual(['diamnion*', 'monoamnion']);
+            const block = html.slice(0, html.indexOf(`${prefix}_chorionicity`));
+            expect(block.slice(block.lastIndexOf('-format"'))).not.toContain('</div>\n            </div>');
+            expect(block.slice(block.lastIndexOf('-format"') - 12)).toContain('multiple-format');
+        });
+
+    test.each([['renderTrimester2', 'trimester_2', 't2'], ['renderTrimester3', 'trimester_3', 't3']])('%s offers cukup, kurang or AFI', (method, key, prefix) => {
+        const fluid = (data) => radio(usgForm[method]({ [key]: data }), `${prefix}_amniotic_fluid`);
+        expect(fluid({})).toEqual(['adequate', 'low', 'afi']);
+        expect(fluid({ amniotic_fluid: 'low' })).toEqual(['adequate', 'low*', 'afi']);
+        expect(fluid({ afi: '12' })).toEqual(['adequate', 'low', 'afi*']); // saved before this choice existed
+    });
+
+    test('are saved; the AFI number only when AFI is chosen', async () => {
+        const data = await savedData({
+            t1_embryo_count: 'multiple', t1_chorionicity: 'dichorion', t1_amnionicity: 'diamnion',
+            t2_fetus_count: 'single', t2_chorionicity: 'dichorion', t2_amniotic_fluid: 'adequate', t2_afi: '9',
+            t3_fetus_count: 'multiple', t3_chorionicity: 'monochorion', t3_amnionicity: 'monoamnion', t3_amniotic_fluid: 'afi', t3_afi: '12'
+        });
+        expect(data.trimester_1).toMatchObject({ chorionicity: 'dichorion', amnionicity: 'diamnion' });
+        expect(data.trimester_2).toMatchObject({ amniotic_fluid: 'adequate', afi: '' });
+        expect(data.trimester_2.chorionicity).toBeUndefined();
+        expect(data.trimester_3).toMatchObject({ chorionicity: 'monochorion', amnionicity: 'monoamnion', amniotic_fluid: 'afi', afi: '12' });
+    });
+
+    test('are printed in the resume', () => {
+        const third = (data) => resumeOf({ current_trimester: 'third', trimester_3: { fetus_count: 'multiple', ...data } });
+        expect(third({ chorionicity: 'monochorion', amnionicity: 'diamnion', amniotic_fluid: 'low' })).toContain('Jenis Kembar: Monochorion Diamnion\n');
+        expect(third({ amniotic_fluid: 'low' })).toContain('Air Ketuban: Kurang\n');
+        expect(third({ amniotic_fluid: 'adequate' })).toContain('Air Ketuban: Cukup\n');
+        const afi = third({ amniotic_fluid: 'afi', afi: '12' });
+        expect(afi).toContain('Amniotic Fluid Index (AFI): 12 cm\n');
+        expect(afi).not.toContain('Air Ketuban');
+        expect(third({ fetus_count: 'single', chorionicity: 'monochorion' })).not.toContain('Jenis Kembar');
+        expect(resumeOf({ current_trimester: 'first', trimester_1: { embryo_count: 'multiple', chorionicity: 'dichorion' } })).toContain('Jenis Kembar: Dichorion\n');
+    });
+
+    test('of trimester 2 are printed in the screening resume of the same scan', () => {
+        const usg = (date) => ({ current_trimester: 'screening', screening: { date: '2026-12-14', fetus_count: 'multiple', fetuses: { a: { cavum: true }, b: { cavum: true } } },
+            trimester_2: { date, fetus_count: 'multiple', chorionicity: 'dichorion', amnionicity: 'diamnion', placenta: 'fundus', amniotic_fluid: 'adequate' } });
+        for (const line of ['Jenis Kembar: Dichorion Diamnion\n', 'Lokasi Plasenta: Fundus\n', 'Air Ketuban: Cukup\n']) {
+            expect(resumeOf(usg('2026-12-14'))).toContain(line);
+            expect(resumeOf(usg('2026-11-01'))).not.toContain(line);
+        }
     });
 });
 
@@ -158,6 +212,18 @@ describe('congenital screening of twins', () => {
         expect(html).toContain('bibir atas, cek ulang</textarea>');
         expect(html).toMatch(/id="scr-multiple" value="multiple" checked/);
         expect(shown(html, 'scr').length).toBeGreaterThan(1);
+    });
+
+    test('every checklist has "Pilih semua" for the findings, never for the conclusion', () => {
+        const html = usgForm.renderScreening({});
+        expect([...html.matchAll(/id="(scr[-ab]*-select-all)"/g)].map((m) => m[1])).toEqual(['scr-select-all', 'scr-a-select-all', 'scr-b-select-all']);
+        expect(html).not.toMatch(/select-all"[^>]* checked/);
+        const all = Object.fromEntries([...html.matchAll(/name="scr_([a-z0-9_]+)"[^>]*class="[^"]*"|class="[^"]*scr-item[^"]*"[^>]*name="scr_([a-z0-9_]+)"/g)]
+            .map((m) => m[1] || m[2]).filter((n) => !/^[ab]_/.test(n)).map((n) => [n, true]));
+        expect(Object.keys(all)).toHaveLength(20);
+        expect(all).not.toHaveProperty('no_anomaly');
+        expect(all).not.toHaveProperty('suspect');
+        expect(usgForm.renderScreening({ screening: all })).toMatch(/id="scr-select-all"[^>]* checked/);
     });
 
     test('a new screening opens as twins when trimester 2 says so, an old one keeps its single checklist', () => {

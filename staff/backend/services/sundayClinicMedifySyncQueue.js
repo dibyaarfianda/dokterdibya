@@ -222,6 +222,8 @@ function buildUsgSummary(usg) {
     }
     if (afi) {
         summaryParts.push(`AFI ${afi}`);
+    } else if (['adequate', 'low'].includes(activeTrimester.amniotic_fluid)) {
+        summaryParts.push(`Ketuban ${activeTrimester.amniotic_fluid === 'low' ? 'kurang' : 'cukup'}`);
     }
     if (efw) {
         summaryParts.push(`EFW ${efw}`);

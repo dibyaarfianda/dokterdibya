@@ -928,6 +928,11 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 // The form pre-selects "Tunggal"; only twins are worth printing.
                 if (!checklists) delete trimesterData.fetus_count;
                 delete trimesterData.fetuses;
+                if (sameScan) {
+                    for (const field of ['chorionicity', 'amnionicity', 'placenta', 'placenta_previa', 'amniotic_fluid', 'afi']) {
+                        if (t2[field]) trimesterData[field] = t2[field];
+                    }
+                }
                 if (sameScan && t2.fetus_count === 'multiple') {
                     trimesterData.fetus_count = 'multiple';
                     trimesterData.fetuses = {};
@@ -943,6 +948,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             }
 
             const twins = twinLines(trimesterData);
+            const isMultiple = twinsPrinted || [trimesterData.embryo_count, trimesterData.fetus_count].includes('multiple');
             if (twinsPrinted) delete trimesterData.fetus_count;
             if (twins.length > 0) {
                 // The form hides these single-fetus fields for twins; they can hold old values.
@@ -1027,12 +1033,19 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 resume += `Jenis Kelamin: ${FETAL_GENDER[trimesterData.gender] || trimesterData.gender}\n`;
             }
 
+            // Chorionicity and amnionicity of twins
+            const twinType = [trimesterData.chorionicity, trimesterData.amnionicity].filter(Boolean)
+                .map(value => value.charAt(0).toUpperCase() + value.slice(1)).join(' ');
+            if (isMultiple && twinType) resume += `Jenis Kembar: ${twinType}\n`;
+
             // Placenta
             if (trimesterData.placenta) {
                 const placentaMap = { 'anterior': 'Anterior', 'posterior': 'Posterior', 'fundus': 'Fundus', 'lateral': 'Lateral' };
                 resume += `Lokasi Plasenta: ${placentaMap[trimesterData.placenta] || trimesterData.placenta}\n`;
             }
             if (trimesterData.placenta_previa) resume += `Plasenta Previa: ${trimesterData.placenta_previa}\n`;
+            const fluidMap = { 'adequate': 'Cukup', 'low': 'Kurang' };
+            if (fluidMap[trimesterData.amniotic_fluid]) resume += `Air Ketuban: ${fluidMap[trimesterData.amniotic_fluid]}\n`;
             if (trimesterData.afi) resume += `Amniotic Fluid Index (AFI): ${trimesterData.afi} cm\n`;
 
             // Trimester 3 specific: Membrane Sweep
