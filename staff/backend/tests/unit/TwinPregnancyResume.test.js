@@ -147,23 +147,23 @@ describe('resume medis with twins', () => {
     test('prints each fetus with its own measurements', () => {
         const resume = resumeOf(twinsThird);
         expect(resume).toContain('Jumlah Janin: Kembar\n');
-        expect(resume).toContain('Janin A:\n- Biparietal Diameter (BPD): 30 minggu\n- Abdominal Circumference (AC): 31 minggu\n'
-            + '- Femur Length (FL): 30.5 minggu\n- Denyut Jantung Janin (DJJ): 145 bpm\n- Estimasi Berat Janin (EFW): 1600 gram\n'
+        expect(resume).toContain('Janin A:\n- BPD (Diameter Parietal): 30 minggu\n- AC (Lingkar Perut): 31 minggu\n'
+            + '- FL (Panjang Femur): 30.5 minggu\n- Detak Jantung Janin (DJJ): 145 x/menit\n- Taksiran Berat Janin (EFW): 1600 gram\n'
             + '- Presentasi: Kepala\n- Jenis Kelamin: Laki-laki\n- Catatan: plasenta anterior\n');
-        expect(resume).toContain('Janin B:\n- Biparietal Diameter (BPD): 29 minggu\n');
-        expect(resume).toContain('- Presentasi: Sungsang\n- Jenis Kelamin: Tidak tampak\n');
+        expect(resume).toContain('Janin B:\n- BPD (Diameter Parietal): 29 minggu\n');
+        expect(resume).toContain('- Presentasi: Bokong\n- Jenis Kelamin: Tidak tampak\n');
         expect(resume).toContain('Lokasi Plasenta: Anterior\n');
     });
 
     test('leaves out the hidden single-fetus fields', () => {
         const resume = resumeOf({ ...twinsThird, trimester_3: { ...twinsThird.trimester_3, bpd: '11', heart_rate: '99', gender: 'female', presentation: 'shoulder', fetus_lie: 'oblique' } });
-        for (const part of ['11 minggu', '99 bpm', 'Perempuan', 'Bahu', 'Letak Janin']) expect(resume).not.toContain(part);
+        for (const part of ['11 minggu', '99 x/menit', 'Perempuan', 'Bahu', 'Letak Janin']) expect(resume).not.toContain(part);
     });
 
     test('an older twin record without separate measurements keeps what it has', () => {
         const resume = resumeOf({ current_trimester: 'third', trimester_3: { fetus_count: 'multiple', bpd: '30', fetuses: { a: { bpd: '' }, b: {} } } });
         expect(resume).toContain('Jumlah Janin: Kembar\n');
-        expect(resume).toContain('(BPD): 30 minggu');
+        expect(resume).toContain('(Diameter Parietal): 30 minggu');
         expect(resume).not.toContain('Janin A');
     });
 
@@ -171,8 +171,8 @@ describe('resume medis with twins', () => {
         const resume = resumeOf({ current_trimester: 'first', trimester_1: { embryo_count: 'multiple', implantation: 'intrauterine',
             embryos: { a: { gs: '8', crl: '2.1', ga_weeks: '8.5', heart_rate: '160' }, b: { crl: '2' } } } });
         expect(resume).toContain('Jumlah Embrio: Kembar\n');
-        expect(resume).toContain('Embrio A:\n- Kantung Kehamilan (GS): 8 minggu\n- Crown-Rump Length (CRL): 2.1 cm\n- Usia Kehamilan: 8.5 minggu\n- Denyut Jantung Janin (DJJ): 160 bpm\n');
-        expect(resume).toContain('Embrio B:\n- Crown-Rump Length (CRL): 2 cm\n');
+        expect(resume).toContain('Embrio A:\n- Kantung Kehamilan (GS): 8 minggu\n- Crown Rump Length (CRL): 2.1 cm\n- Usia Kehamilan (by CRL): 8.5 minggu\n- Detak Jantung Janin (DJJ): 160 x/menit\n');
+        expect(resume).toContain('Embrio B:\n- Crown Rump Length (CRL): 2 cm\n');
     });
 
     test('a screening resume takes the twins of the same scan from trimester 2', () => {
@@ -252,13 +252,13 @@ describe('congenital screening of twins', () => {
     test('the resume prints each checklist with its own conclusion', () => {
         const resume = resumeOf(twins({ cord: true }));
         expect(count(resume, 'Jumlah Janin: Kembar')).toBe(1);
-        expect(resume).toContain('Skrining Janin A:\nJenis Kelamin: Laki-laki\n\nKepala dan Otak:\n• Simetris hemisfer\n• Cavum septum pellucidum\n');
+        expect(resume).toContain('Skrining Janin A:\nJenis Kelamin: Laki-laki\n\nKepala dan Otak:\n• Simetris hemisfer, Falx cerebri jelas\n• Cavum septum pellucidum\n');
         const [partA, partB] = resume.split('Skrining Janin B:\n');
-        expect(partA).toContain('Kesimpulan: Tidak tampak kelainan kongenital mayor');
-        expect(partB).toContain('Kesimpulan: Dicurigai ada kelainan\nCatatan: bibir atas, cek ulang');
+        expect(partA).toContain('Kesimpulan: Tidak ditemukan kelainan');
+        expect(partB).toContain('Kesimpulan: Kecurigaan: bibir atas, cek ulang');
         expect(partB).not.toContain('Cavum septum');
         expect(resume).not.toContain('Insersi tali pusat');
-        expect(partB).toContain('Janin A:\n- Biparietal Diameter (BPD): 30 minggu');
+        expect(partB).toContain('Janin A:\n- BPD (Diameter Parietal): 30 minggu');
         expect(count(resume, 'Jenis Kelamin')).toBe(2);
     });
 

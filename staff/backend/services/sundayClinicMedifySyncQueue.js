@@ -1,5 +1,6 @@
 'use strict';
 
+const { FETAL_COUNT, FETAL_GENDER, FETAL_LIE, FETAL_PRESENTATION, PLACENTA } = require('../constants/usgLabels');
 const crypto = require('crypto');
 const db = require('../db');
 const logger = require('../utils/logger');
@@ -191,10 +192,13 @@ function buildUsgSummary(usg) {
     const trimesterLabel = normalizeText(usg.current_trimester);
     const trimesterDate = normalizeText(activeTrimester.date);
     const gaFromEdd = normalizeText(activeTrimester.ga_from_edd || activeTrimester.ga_weeks);
-    const fetusCount = normalizeText(activeTrimester.fetus_count || activeTrimester.embryo_count);
-    const gender = normalizeText(activeTrimester.gender);
-    const presentationSummary = normalizeText(activeTrimester.presentation || activeTrimester.fetus_lie);
-    const placentaSummary = normalizeText(activeTrimester.placenta || activeTrimester.placenta_previa);
+    // The words of the form, not the stored codes ("cephalic", "longitudinal").
+    const worded = (labels, value) => labels[normalizeText(value)] || normalizeText(value);
+    const fetusCount = worded(FETAL_COUNT, activeTrimester.fetus_count || activeTrimester.embryo_count);
+    const gender = worded(FETAL_GENDER, activeTrimester.gender);
+    const lieSummary = worded(FETAL_LIE, activeTrimester.fetus_lie);
+    const presentationSummary = worded(FETAL_PRESENTATION, activeTrimester.presentation);
+    const placentaSummary = worded(PLACENTA, activeTrimester.placenta || activeTrimester.placenta_previa);
     const afi = normalizeText(activeTrimester.afi);
     const efw = normalizeText(activeTrimester.efw);
     const notes = normalizeText(activeTrimester.notes);
@@ -212,7 +216,10 @@ function buildUsgSummary(usg) {
         summaryParts.push(`Janin ${fetusCount}`);
     }
     if (gender) {
-        summaryParts.push(`Gender ${gender}`);
+        summaryParts.push(`Jenis kelamin ${gender}`);
+    }
+    if (lieSummary) {
+        summaryParts.push(`Letak ${lieSummary}`);
     }
     if (presentationSummary) {
         summaryParts.push(`Presentasi ${presentationSummary}`);

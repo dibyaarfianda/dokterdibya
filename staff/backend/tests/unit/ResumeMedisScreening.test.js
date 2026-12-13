@@ -27,8 +27,8 @@ const count = (text, part) => text.split(part).length - 1;
 describe('resume medis with a congenital screening on the staff screen', () => {
     test.each([
         ['without a conclusion', {}, null],
-        ['no anomaly', { no_anomaly: true }, 'Kesimpulan: Tidak tampak kelainan kongenital mayor'],
-        ['suspected', { suspect: true, suspect_notes: 'cek ulang' }, 'Catatan: cek ulang']
+        ['no anomaly', { no_anomaly: true }, 'Kesimpulan: Tidak ditemukan kelainan'],
+        ['suspected', { suspect: true, suspect_notes: 'cek ulang' }, 'Kesimpulan: Kecurigaan: cek ulang']
     ])('%s: shows every line of the resume once', (_name, extra, conclusion) => {
         const resume = build(screening(extra));
         const html = component.formatResumeWithColumns(resume);
@@ -69,21 +69,21 @@ describe('fetal measurements of trimester 2 in a screening resume', () => {
     test('prints them after the screening, sizes in weeks as on the form', () => {
         const resume = withTrimester2();
         expect(resume).toContain('Biometri Janin:\n'
-            + '- Biparietal Diameter (BPD): 22 minggu\n'
-            + '- Abdominal Circumference (AC): 21 minggu\n'
-            + '- Femur Length (FL): 23 minggu\n');
-        expect(resume).toContain('Denyut Jantung Janin (DJJ): 150 bpm\n');
-        expect(resume).toContain('Estimasi Berat Janin (EFW): 490 gram\n');
+            + '- BPD (Diameter Parietal): 22 minggu\n'
+            + '- AC (Lingkar Perut): 21 minggu\n'
+            + '- FL (Panjang Femur): 23 minggu\n');
+        expect(resume).toContain('Detak Jantung Janin (DJJ): 150 x/menit\n');
+        expect(resume).toContain('Taksiran Berat Janin (EFW): 490 gram\n');
         expect(count(resume, 'Jenis Kelamin')).toBe(0);
         expect(resume.indexOf('Insersi tali pusat baik')).toBeLessThan(resume.indexOf('Biometri Janin:'));
         expect(resume.indexOf('Biometri Janin:')).toBeLessThan(resume.indexOf('VII. DIAGNOSIS'));
 
         const html = component.formatResumeWithColumns(resume);
-        for (const part of ['(BPD): 22 minggu', '490 gram', 'VII. DIAGNOSIS']) expect(html).toContain(part);
+        for (const part of ['(Diameter Parietal): 22 minggu', '490 gram', 'VII. DIAGNOSIS']) expect(html).toContain(part);
     });
 
     test('accepts an empty trimester 2 date, skips measurements of another date', () => {
-        expect(withTrimester2({ date: '' })).toContain('(BPD): 22 minggu');
+        expect(withTrimester2({ date: '' })).toContain('(Diameter Parietal): 22 minggu');
         expect(withTrimester2({ date: '2026-11-01' })).not.toContain('Biometri Janin');
         expect(withTrimester2({ fetus_count: 'multiple' })).not.toContain('Biometri Janin');
     });
@@ -95,7 +95,7 @@ describe('fetal measurements of trimester 2 in a screening resume', () => {
 
     test('an ordinary trimester 2 resume also prints weeks', () => {
         const resume = build({ current_trimester: 'second', trimester_2: trimester2 });
-        expect(resume).toContain('(BPD): 22 minggu');
+        expect(resume).toContain('(Diameter Parietal): 22 minggu');
         expect(resume).not.toContain('22 cm');
     });
 });

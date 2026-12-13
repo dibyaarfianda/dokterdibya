@@ -1947,3 +1947,12 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 - Test: `TwinPregnancyResume.test.js`. **Versions:** staff `v568` (measurements), `v569` (screening), `v570` (below).
 - **Pilih semua (v570):** ticks the 20 findings of its own checklist, never the conclusion; it is not saved.
 - **Plasenta & ketuban (v570):** twins have `chorionicity` (`dichorion|monochorion`) and `amnionicity` (`diamnion|monoamnion`) on trimester 1-3, printed as "Jenis Kembar". `amniotic_fluid` = `adequate` (Cukup) | `low` (Kurang) | `afi`; the number in `afi` is saved only for `afi`. A screening resume prints placenta and fluid of the same trimester 2 scan. The portal tile "Air ketuban" shows "Cukup", "Kurang" or the AFI number in cm (patient `20261214ketuban1`).
+
+### 74. Resume Medis Uses the Data and Words of the Forms (14 December 2026)
+
+- **User rule:** every resume takes its data and its terms from the source form (example: the lie is "Membujur / Melintang / Oblique", never "Longitudinal").
+- `generateMedicalResume` (`routes/medical-records.js`) takes obstetric words from `constants/usgLabels.js` (also used by the Medify USG summary) and gynaecology words from `GYN_LABELS`. `tests/unit/ResumeMatchesForms.test.js` reads the labels from the form sources: a new or renamed option fails there until the resume prints it.
+- **Was missing before:** Pemeriksaan Ginekologi, most of the gyn anamnesa (cycle, dysmenorrhoea, diseases, cervical screening, KB, notes), gyn USG details (follicles, mass type, echo, septa, wall, endometrium Tebal/Tidak teratur/Cairan), KB history, USG date, next visit.
+- A `-` counts as empty. A BMI category is never invented. The age comes from the birth date. A screening suspicion is printed even when "Tidak ditemukan kelainan" is ticked too.
+- **Kept on purpose:** "Kembar" for the form's "Multipel" (the user's word); spelling corrected for "kearah" and "echogenocity". The automatic diagnosis still says "Letak Sungsang".
+- A saved resume keeps its old text until it is generated again. Backend only, no staff version bump.

@@ -1,4 +1,7 @@
 const DibyaDateTime = require('../../../public/scripts/date-time-format.js');
+const {
+    FETAL_LIE, FETAL_PRESENTATION, FETAL_GENDER, FETAL_COUNT, PLACENTA, IMPLANTATION, MEMBRANE_SWEEP, CONTRACEPTION
+} = require('../constants/usgLabels');
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
@@ -467,8 +470,135 @@ router.post('/api/medical-records/generate-resume', verifyToken, requirePermissi
  * @param {Object} records - Medical records by type
  * @param {Object} billingItems - Billing items { obat: [], tindakan: [] }
  */
-const FETAL_PRESENTATION = { 'cephalic': 'Kepala', 'breech': 'Sungsang', 'shoulder': 'Bahu' };
-const FETAL_GENDER = { 'male': 'Laki-laki', 'female': 'Perempuan', 'not_visible': 'Tidak tampak' };
+/** The answer as text; '' for an empty one ("-" is how staff leave a field empty). */
+function answer(value) {
+    const text = String(value ?? '').trim();
+    return /^-*$/.test(text) ? '' : text;
+}
+
+const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+/** [year, month, day] of a DATE column (a Date at local midnight) or a 'YYYY-MM-DD' text; null otherwise. */
+function calendarParts(value) {
+    if (value instanceof Date) {
+        return Number.isNaN(value.getTime()) ? null : [value.getFullYear(), value.getMonth() + 1, value.getDate()];
+    }
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? '').trim());
+    return match ? match.slice(1).map(Number) : null;
+}
+
+function calendarLabel(value) {
+    const parts = calendarParts(value);
+    return parts ? `${parts[2]} ${MONTHS[parts[1] - 1]} ${parts[0]}` : String(value ?? '');
+}
+
+function ageOn(birthDate, today = new Date()) {
+    const parts = calendarParts(birthDate);
+    if (!parts) return null;
+    const [year, month, day] = parts;
+    const hadBirthday = today.getMonth() + 1 > month || (today.getMonth() + 1 === month && today.getDate() >= day);
+    return today.getFullYear() - year - (hadBirthday ? 0 : 1);
+}
+
+const GYN_LABELS = {
+    jumlah_perdarahan: { sedikit: 'Sedikit', normal: 'Normal', banyak: 'Banyak' },
+    dismenore: { tidak_ada: 'Tidak Ada', ringan: 'Ringan', berat: 'Berat' },
+    cara_persalinan: { belum_pernah: 'Belum Pernah', normal: 'Normal', sesar: 'Sesar', vakum: 'Vakum/Forceps' },
+    metode_kb: {
+        tidak_pernah: 'Tidak Pernah', pil: 'Pil', suntik_1bln: 'Suntik 1 Bulan', suntik_3bln: 'Suntik 3 Bulan',
+        implant: 'Implant', iud: 'IUD', kondom: 'Kondom', steril: 'Sterilisasi'
+    },
+    uterus_posisi: { anteverted: 'Anteverted', retroverted: 'Retroverted', anteflexed: 'Anteflexed', retroflexed: 'Retroflexed' },
+    septa: { tidak_ada: 'Tidak ada', tipis: 'Tipis', tebal: 'Tebal' },
+    dinding: { halus: 'Halus', tidak_teratur: 'Tidak teratur' }
+};
+
+function gynLabel(field, value) {
+    const text = answer(value);
+    return GYN_LABELS[field][text] || text;
+}
+
+/** Labels of the ticked boxes among [field, label] pairs. */
+function ticked(data, pairs) {
+    return pairs.filter(([field]) => data[field]).map(([, label]) => label).join(', ');
+}
+
+/** "3 x 2 x 1" of the filled-in sizes; '' without a first one. */
+function sizeOf(...values) {
+    const sizes = values.map(answer);
+    return sizes[0] ? sizes.filter(Boolean).join(' x ') : '';
+}
+
+/** The gynaecology USG form; '' when nothing was filled in. */
+function gynUsgText(usg) {
+    const blocks = [];
+    const block = (title, lines) => {
+        const filled = lines.filter(Boolean);
+        if (filled.length > 0) blocks.push(`${title}:\n${filled.map(line => `- ${line}\n`).join('')}`);
+    };
+
+    const methods = [];
+    if (usg.transabdominal || usg.keduanya) methods.push('Transabdominal');
+    if (usg.transvaginal || usg.keduanya) methods.push('Transvaginal');
+    if (methods.length > 0) blocks.push(`Metode: ${methods.join(' + ')}\n`);
+
+    const uterusSize = sizeOf(usg.uterus_length, usg.uterus_width, usg.uterus_depth);
+    const miomaTypes = ticked(usg, [['mioma_submukosa', 'Submukosa'], ['mioma_intramural', 'Intramural'], ['mioma_subserosa', 'Subserosa']]);
+    const miomaSize = sizeOf(usg.mioma_size_1, usg.mioma_size_2, usg.mioma_size_3);
+    const presence = { ada: 'Ada', tidak_ada: 'Tidak' };
+    block('Uterus', [
+        answer(usg.uterus_posisi) && `Posisi: ${gynLabel('uterus_posisi', usg.uterus_posisi)}`,
+        uterusSize && `Ukuran: ${uterusSize} cm`,
+        answer(usg.uterus_volume) && `Volume: ${usg.uterus_volume} ml`,
+        presence[usg.mioma] && `Mioma: ${[
+            presence[usg.mioma] + (usg.mioma === 'ada' && miomaTypes ? ` (${miomaTypes})` : ''),
+            usg.mioma === 'ada' && miomaSize && `ukuran ${miomaSize} cm`,
+            usg.mioma === 'ada' && usg.mioma_multiple === 'ya' && 'multiple'
+        ].filter(Boolean).join(', ')}`,
+        presence[usg.adenomyosis] && `Adenomyosis: ${presence[usg.adenomyosis]}`
+    ]);
+
+    const morphology = ticked(usg, [
+        ['endo_trilaminar', 'Trilaminar'], ['endo_echogenic', 'Echogenic'], ['endo_irregular', 'Tidak teratur'], ['endo_normal', 'Normal'],
+        ['endo_thick', 'Tebal'], ['endo_polyp', 'Polip'], ['endo_fluid', 'Cairan']
+    ]);
+    block('Endometrium', [
+        answer(usg.endometrium_thickness) && `Ketebalan: ${usg.endometrium_thickness} mm`,
+        morphology && `Morfologi: ${morphology}`
+    ]);
+
+    const ovary = (side) => {
+        const size = sizeOf(usg[`ovarium_${side}_1`], usg[`ovarium_${side}_2`], usg[`ovarium_${side}_3`]);
+        const follicles = [usg[`folikel_${side}_min`], usg[`folikel_${side}_max`]].map(answer).filter(Boolean).join(' - ');
+        return [
+            size ? `${size} cm` : usg[`ovarium_${side}_visible`] && 'Teridentifikasi',
+            follicles && `folikel ${follicles} mm`
+        ].filter(Boolean).join(', ');
+    };
+    const massSize = sizeOf(usg.massa_size_1, usg.massa_size_2);
+    const massTypes = ticked(usg, [
+        ['massa_kista_sederhana', 'Kista sederhana'], ['massa_kista_kompleks', 'Kista kompleks'], ['massa_padat', 'Padat'], ['massa_campuran', 'Campuran']
+    ]);
+    const echo = ticked(usg, [['echo_anekoik', 'Anekoik'], ['echo_rendah', 'Rendah'], ['echo_echogenik', 'Echogenik']]);
+    // The form shows the details of a mass only while "Ada Massa" is ticked.
+    const mass = usg.ovarium_massa;
+    block('Ovarium', [
+        ovary('kanan') && `Kanan: ${ovary('kanan')}`,
+        ovary('kiri') && `Kiri: ${ovary('kiri')}`,
+        usg.ovarium_pco && 'PCO (Polycystic): Ya',
+        mass && `Massa: Ada${massSize ? `, ukuran ${massSize} cm` : ''}`,
+        mass && massTypes && `Jenis Massa: ${massTypes}`,
+        mass && echo && `Internal Echo: ${echo}`,
+        mass && answer(usg.septa) && `Septa: ${gynLabel('septa', usg.septa)}`,
+        mass && answer(usg.dinding) && `Dinding: ${gynLabel('dinding', usg.dinding)}`
+    ]);
+
+    if (answer(usg.kesan)) blocks.push(`Kesan / Kesimpulan:\n${usg.kesan}\n`);
+    return blocks.join('\n');
+}
+
+// Fields only the gynaecology USG form writes.
+const GYN_USG_FIELD = /^(transabdominal|transvaginal|keduanya|uterus_|mioma|adenomyosis|endo|ovarium_|folikel_|massa_|echo_|septa$|dinding$|kesan$)/;
 
 /** Resume lines of each twin (`embryos` in trimester 1, `fetuses` later); [] when nothing was measured. */
 function twinLines(data) {
@@ -480,13 +610,13 @@ function twinLines(data) {
         const twin = twins[key] || {};
         const items = [
             twin.gs && `Kantung Kehamilan (GS): ${twin.gs} minggu`,
-            twin.crl && `Crown-Rump Length (CRL): ${twin.crl} cm`,
-            twin.ga_weeks && `Usia Kehamilan: ${twin.ga_weeks} minggu`,
-            twin.bpd && `Biparietal Diameter (BPD): ${twin.bpd} minggu`,
-            twin.ac && `Abdominal Circumference (AC): ${twin.ac} minggu`,
-            twin.fl && `Femur Length (FL): ${twin.fl} minggu`,
-            twin.heart_rate && `Denyut Jantung Janin (DJJ): ${twin.heart_rate} bpm`,
-            twin.efw && `Estimasi Berat Janin (EFW): ${twin.efw} gram`,
+            twin.crl && `Crown Rump Length (CRL): ${twin.crl} cm`,
+            twin.ga_weeks && `Usia Kehamilan (by CRL): ${twin.ga_weeks} minggu`,
+            twin.bpd && `BPD (Diameter Parietal): ${twin.bpd} minggu`,
+            twin.ac && `AC (Lingkar Perut): ${twin.ac} minggu`,
+            twin.fl && `FL (Panjang Femur): ${twin.fl} minggu`,
+            twin.heart_rate && `Detak Jantung Janin (DJJ): ${twin.heart_rate} x/menit`,
+            twin.efw && `Taksiran Berat Janin (EFW): ${twin.efw} gram`,
             twin.presentation && `Presentasi: ${FETAL_PRESENTATION[twin.presentation] || twin.presentation}`,
             twin.gender && `Jenis Kelamin: ${FETAL_GENDER[twin.gender] || twin.gender}`,
             twin.notes && `Catatan: ${twin.notes}`
@@ -505,7 +635,8 @@ function screeningChecklist(scr) {
 
     // Kepala dan Otak - support both old and new field names
     const headItems = [];
-    if (scr.hemisphere || scr.simetris_hemisfer) headItems.push('Simetris hemisfer');
+    if (scr.hemisphere) headItems.push('Simetris hemisfer, Falx cerebri jelas');
+    else if (scr.simetris_hemisfer) headItems.push('Simetris hemisfer');
     if (scr.falx_bpd) headItems.push('Falx cerebri jelas, BPD sesuai usia kehamilan');
     if (scr.lateral_vent || scr.ventrikel) headItems.push('Ventrikel lateral, Atrium < 10 mm');
     if (scr.cavum || scr.cavum_septum) headItems.push('Cavum septum pellucidum');
@@ -546,7 +677,7 @@ function screeningChecklist(scr) {
     // Tulang Belakang
     const spineItems = [];
     if (scr.vertebra) spineItems.push('Tidak tampak kelainan vertebra');
-    if (scr.skin || scr.kulit_dorsal) spineItems.push('Garis kulit dorsal tampak baik');
+    if (scr.skin || scr.kulit_dorsal) spineItems.push('Garis kulit tampak baik');
     if (spineItems.length > 0) {
         resume += 'Tulang Belakang:\n';
         spineItems.forEach(item => resume += `• ${item}\n`);
@@ -580,13 +711,11 @@ function screeningChecklist(scr) {
     }
 
     // Kesimpulan Skrining
-    if (scr.no_anomaly || scr.tidak_kelainan) {
-        resume += 'Kesimpulan: Tidak tampak kelainan kongenital mayor\n\n';
-    } else if (scr.suspect || scr.kecurigaan) {
-        resume += 'Kesimpulan: Dicurigai ada kelainan\n';
-        if (scr.suspect_notes || scr.kecurigaan_text) resume += `Catatan: ${scr.suspect_notes || scr.kecurigaan_text}\n`;
-        resume += '\n';
-    }
+    const suspicion = answer(scr.suspect_notes || scr.kecurigaan_text);
+    const conclusions = [];
+    if (scr.no_anomaly || scr.tidak_kelainan) conclusions.push('Tidak ditemukan kelainan');
+    if (scr.suspect || scr.kecurigaan || suspicion) conclusions.push(`Kecurigaan${suspicion ? `: ${suspicion}` : ''}`);
+    if (conclusions.length > 0) resume += `Kesimpulan: ${conclusions.join('\n')}\n\n`;
     return resume;
 }
 
@@ -616,8 +745,9 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
         resume += 'I. IDENTITAS PASIEN\n';
         resume += '──────────────────────────────\n';
         if (identitas.nama) resume += `Nama               : ${identitas.nama}\n`;
-        if (identitas.tanggal_lahir) resume += `Tanggal Lahir      : ${identitas.tanggal_lahir}\n`;
-        if (identitas.umur) resume += `Usia               : ${identitas.umur} tahun\n`;
+        if (identitas.tanggal_lahir) resume += `Tanggal Lahir      : ${calendarLabel(identitas.tanggal_lahir)}\n`;
+        const age = ageOn(identitas.tanggal_lahir) ?? identitas.umur;
+        if (age) resume += `Usia               : ${age} tahun\n`;
         if (identitas.alamat) resume += `Alamat             : ${identitas.alamat}\n`;
         if (identitas.no_telp) resume += `Nomor Telepon      : ${identitas.no_telp}\n`;
         resume += '\n';
@@ -653,6 +783,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                     if (entry.type === 'DELIVERY') {
                         deliveryNum++;
                         const parts = [`Tahun ${entry.tahun}`];
+                        if (entry.bulan) parts.push(`bulan ${entry.bulan}`);
                         if (entry.persalinan) parts.push(entry.persalinan);
                         if (entry.metode_persalinan) parts.push(entry.metode_persalinan);
                         if (entry.berat_lahir) parts.push(`BB ${entry.berat_lahir}g`);
@@ -676,43 +807,83 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 resume += '\n\n';
             }
 
-            // Riwayat Menstruasi dan Kehamilan
-            if (anamnesa.hpht || anamnesa.hpl || anamnesa.usia_kehamilan) {
-                resume += 'Riwayat Menstruasi dan Kehamilan:\n';
-                if (anamnesa.hpht) resume += `- Hari Pertama Haid Terakhir (HPHT): ${anamnesa.hpht}\n`;
-                if (anamnesa.hpl) resume += `- Hari Perkiraan Lahir (HPL): ${anamnesa.hpl}\n`;
-                if (anamnesa.usia_kehamilan) resume += `- Usia Kehamilan Saat Ini: ${anamnesa.usia_kehamilan}\n`;
-                if (anamnesa.usia_menarche) resume += `- Usia Menarche: ${anamnesa.usia_menarche} tahun\n`;
-                if (anamnesa.lama_siklus) resume += `- Lama Siklus Menstruasi: ${anamnesa.lama_siklus} hari\n`;
-                if (anamnesa.siklus_teratur) resume += `- Keteraturan Siklus: ${String(anamnesa.siklus_teratur).trim().toLowerCase() === 'ya' ? 'Teratur' : 'Tidak Teratur'}\n`;
+            if (answer(anamnesa.cara_persalinan)) {
+                resume += `Cara Persalinan Terakhir: ${gynLabel('cara_persalinan', anamnesa.cara_persalinan)}\n\n`;
+            }
+
+            // Riwayat Menstruasi (dan Kehamilan)
+            const regular = answer(anamnesa.siklus_teratur);
+            const menstrual = [
+                answer(anamnesa.hpht) && `Hari Pertama Haid Terakhir (HPHT): ${anamnesa.hpht}`,
+                answer(anamnesa.hpl) && `Hari Perkiraan Lahir (HPL): ${anamnesa.hpl}`,
+                answer(anamnesa.usia_kehamilan) && `Usia Kehamilan Saat Ini: ${anamnesa.usia_kehamilan}`,
+                answer(anamnesa.usia_menarche) && `Usia Menarche: ${anamnesa.usia_menarche} tahun`,
+                answer(anamnesa.lama_siklus) && `Lama Siklus Menstruasi: ${anamnesa.lama_siklus} hari`,
+                regular && `Keteraturan Siklus: ${regular.toLowerCase() === 'ya' ? 'Teratur' : 'Tidak Teratur'}`,
+                answer(anamnesa.siklus_mens) && `Siklus Menstruasi: ${anamnesa.siklus_mens} hari`,
+                answer(anamnesa.durasi_mens) && `Durasi Menstruasi: ${anamnesa.durasi_mens} hari`,
+                answer(anamnesa.jumlah_perdarahan) && `Jumlah Perdarahan: ${gynLabel('jumlah_perdarahan', anamnesa.jumlah_perdarahan)}`,
+                answer(anamnesa.dismenore) && `Dismenore: ${gynLabel('dismenore', anamnesa.dismenore)}`
+            ].filter(Boolean);
+            if (menstrual.length > 0) {
+                const pregnant = answer(anamnesa.hpl) || answer(anamnesa.usia_kehamilan);
+                resume += `Riwayat Menstruasi${pregnant ? ' dan Kehamilan' : ''}:\n`;
+                menstrual.forEach(line => resume += `- ${line}\n`);
                 resume += '\n';
             }
-            
+
+            // Riwayat Penyakit Kandungan dan Skrining (ginekologi)
+            const gynDiseases = [
+                ticked(anamnesa, [
+                    ['riwayat_kista', 'Kista'], ['riwayat_mioma', 'Mioma/Fibroid'], ['riwayat_endometriosis', 'Endometriosis'],
+                    ['riwayat_benjolan', 'Benjolan'], ['riwayat_perdarahan_hub', 'Perdarahan Hub'], ['riwayat_keputihan', 'Keputihan']
+                ]),
+                answer(anamnesa.penyakit_kandungan_lain)
+            ].filter(Boolean).join(', ');
+            if (gynDiseases) resume += `Riwayat Penyakit Kandungan: ${gynDiseases}\n\n`;
+            if (answer(anamnesa.riwayat_pengobatan_gyn)) {
+                resume += `Pengobatan/Operasi Ginekologi:\n${anamnesa.riwayat_pengobatan_gyn}\n\n`;
+            }
+            const cervical = ticked(anamnesa, [['skrining_iva', 'IVA'], ['skrining_papsmear', 'Pap Smear'], ['skrining_kolposkopi', 'Kolposkopi']]);
+            if (cervical) resume += `Skrining Mulut Rahim: ${cervical}\n`;
+            if (answer(anamnesa.hasil_skrining)) resume += `Hasil Skrining: ${anamnesa.hasil_skrining}\n`;
+            if (cervical || answer(anamnesa.hasil_skrining)) resume += '\n';
+
             // Riwayat Kehamilan Saat Ini
             if (anamnesa.riwayat_kehamilan_saat_ini) {
                 resume += `Riwayat Kehamilan Saat Ini:\n${anamnesa.riwayat_kehamilan_saat_ini}\n\n`;
             }
             
             // Riwayat Penyakit
-            if (anamnesa.detail_riwayat_penyakit) {
+            if (answer(anamnesa.detail_riwayat_penyakit)) {
                 resume += `Riwayat Penyakit Terdahulu:\n${anamnesa.detail_riwayat_penyakit}\n\n`;
             }
             
-            if (anamnesa.riwayat_keluarga) {
+            if (answer(anamnesa.riwayat_keluarga)) {
                 resume += `Riwayat Penyakit Keluarga:\n${anamnesa.riwayat_keluarga}\n\n`;
             }
             
             // Alergi
-            const alergiList = [];
-            if (anamnesa.alergi_obat && anamnesa.alergi_obat !== 'Tidak ada') alergiList.push(`Obat: ${anamnesa.alergi_obat}`);
-            if (anamnesa.alergi_makanan && anamnesa.alergi_makanan !== 'Tidak ada') alergiList.push(`Makanan: ${anamnesa.alergi_makanan}`);
-            if (anamnesa.alergi_lingkungan) alergiList.push(`Lingkungan: ${anamnesa.alergi_lingkungan}`);
-            
+            const alergiList = [['Obat', anamnesa.alergi_obat], ['Makanan', anamnesa.alergi_makanan], ['Lingkungan', anamnesa.alergi_lingkungan]]
+                .filter(([, value]) => answer(value) && answer(value).toLowerCase() !== 'tidak ada')
+                .map(([label, value]) => `${label}: ${value}`);
+
             if (alergiList.length > 0) {
                 resume += `Riwayat Alergi: ${alergiList.join(', ')}\n\n`;
             } else {
                 resume += 'Riwayat Alergi: Tidak ada alergi yang dilaporkan.\n\n';
             }
+
+            // Riwayat KB (obstetri: teks bebas; ginekologi: pilihan)
+            const kbFailed = { ya: 'Pernah', tidak: 'Tidak Pernah' }[answer(anamnesa.kegagalan_kb).toLowerCase()];
+            const kb = [
+                answer(anamnesa.metode_kb_terakhir) && `Metode KB Terakhir: ${anamnesa.metode_kb_terakhir}`,
+                answer(anamnesa.metode_kb) && `Metode KB: ${gynLabel('metode_kb', anamnesa.metode_kb)}`,
+                kbFailed && `Kegagalan KB: ${kbFailed}${kbFailed === 'Pernah' && answer(anamnesa.jenis_kb_gagal) ? ` (${anamnesa.jenis_kb_gagal})` : ''}`
+            ].filter(Boolean);
+            if (kb.length > 0) resume += `${kb.join('\n')}\n\n`;
+
+            if (answer(anamnesa.catatan)) resume += `Catatan Tambahan:\n${anamnesa.catatan}\n\n`;
         }
     }
 
@@ -747,7 +918,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 resume += 'Antropometri:\n';
                 if (pe.tinggi_badan) resume += `- Tinggi Badan     : ${pe.tinggi_badan} cm\n`;
                 if (pe.berat_badan) resume += `- Berat Badan      : ${pe.berat_badan} kg\n`;
-                if (pe.imt) resume += `- Indeks Massa Tubuh: ${pe.imt} kg/m² (${pe.kategori_imt || 'Normal'})\n`;
+                if (pe.imt) resume += `- Indeks Massa Tubuh: ${pe.imt} kg/m²${pe.kategori_imt ? ` (${pe.kategori_imt})` : ''}\n`;
                 resume += '\n';
             }
 
@@ -781,10 +952,22 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
         }
     }
 
+    // IV. PEMERIKSAAN GINEKOLOGI
+    const gynExam = answer(records.pemeriksaan_ginekologi?.content);
+    if (gynExam) {
+        resume += 'IV. PEMERIKSAAN GINEKOLOGI\n';
+        resume += '──────────────────────────────\n';
+        resume += `${gynExam}\n\n`;
+    }
+
     // V. PEMERIKSAAN ULTRASONOGRAFI (USG)
     if (records.usg && typeof records.usg === 'object') {
         const usg = records.usg;
-        const hasData = Object.values(usg).some(val => val && val !== '' && val !== 'first');
+        const isGynUsg = !usg.trimester && !usg.current_trimester && Object.keys(usg).some(key => GYN_USG_FIELD.test(key));
+        const gynText = isGynUsg ? gynUsgText(usg) : '';
+        const hasData = isGynUsg && !usg.hasil_usg && !usg.berat_janin
+            ? Boolean(gynText)
+            : Object.values(usg).some(val => val && val !== '' && val !== 'first');
 
         if (hasData) {
             resume += 'V. PEMERIKSAAN ULTRASONOGRAFI (USG)\n';
@@ -813,76 +996,8 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 resume += '\n';
             }
             // Check if this is gynecology USG (has uterus or ovarium data but no trimester)
-            else if ((usg.uterus_posisi || usg.uterus_length || usg.kesan ||
-                                     usg.ovarium_kanan_visible || usg.ovarium_kiri_visible) &&
-                                    !usg.trimester && !usg.current_trimester) {
-                // Gynecology USG format
-                if (usg.transabdominal || usg.transvaginal) {
-                    const methods = [];
-                    if (usg.transabdominal) methods.push('Transabdominal');
-                    if (usg.transvaginal) methods.push('Transvaginal');
-                    resume += `Metode: ${methods.join(' + ')}\n\n`;
-                }
-
-                // Uterus
-                if (usg.uterus_posisi || usg.uterus_length) {
-                    resume += 'Uterus:\n';
-                    if (usg.uterus_posisi) resume += `- Posisi: ${usg.uterus_posisi}\n`;
-                    if (usg.uterus_length && usg.uterus_width && usg.uterus_depth) {
-                        resume += `- Ukuran: ${usg.uterus_length} x ${usg.uterus_width} x ${usg.uterus_depth} cm\n`;
-                    }
-                    if (usg.uterus_volume) resume += `- Volume: ${usg.uterus_volume} ml\n`;
-                    if (usg.mioma === 'ada') {
-                        resume += '- Mioma: Ada';
-                        const miomaTypes = [];
-                        if (usg.mioma_submukosa) miomaTypes.push('Submukosa');
-                        if (usg.mioma_intramural) miomaTypes.push('Intramural');
-                        if (usg.mioma_subserosa) miomaTypes.push('Subserosa');
-                        if (miomaTypes.length > 0) resume += ` (${miomaTypes.join(', ')})`;
-                        if (usg.mioma_size_1) resume += ` ukuran ${usg.mioma_size_1}x${usg.mioma_size_2 || '?'}x${usg.mioma_size_3 || '?'} cm`;
-                        resume += '\n';
-                    } else if (usg.mioma === 'tidak_ada') {
-                        resume += '- Mioma: Tidak ada\n';
-                    }
-                    if (usg.adenomyosis === 'ada') resume += '- Adenomyosis: Ada\n';
-                    resume += '\n';
-                }
-
-                // Endometrium
-                if (usg.endometrium_thickness) {
-                    resume += 'Endometrium:\n';
-                    resume += `- Ketebalan: ${usg.endometrium_thickness} mm\n`;
-                    const morphology = [];
-                    if (usg.endo_trilaminar) morphology.push('Trilaminar');
-                    if (usg.endo_echogenic) morphology.push('Echogenic');
-                    if (usg.endo_normal) morphology.push('Normal');
-                    if (usg.endo_polyp) morphology.push('Polip');
-                    if (morphology.length > 0) resume += `- Morfologi: ${morphology.join(', ')}\n`;
-                    resume += '\n';
-                }
-
-                // Ovarium
-                if (usg.ovarium_kanan_visible || usg.ovarium_kiri_visible) {
-                    resume += 'Ovarium:\n';
-                    if (usg.ovarium_kanan_visible && usg.ovarium_kanan_1) {
-                        resume += `- Kanan: ${usg.ovarium_kanan_1} x ${usg.ovarium_kanan_2 || '?'} x ${usg.ovarium_kanan_3 || '?'} cm\n`;
-                    }
-                    if (usg.ovarium_kiri_visible && usg.ovarium_kiri_1) {
-                        resume += `- Kiri: ${usg.ovarium_kiri_1} x ${usg.ovarium_kiri_2 || '?'} x ${usg.ovarium_kiri_3 || '?'} cm\n`;
-                    }
-                    if (usg.ovarium_pco) resume += '- PCO (Polycystic Ovary): Ya\n';
-                    if (usg.ovarium_massa) {
-                        resume += '- Massa: Ada';
-                        if (usg.massa_size_1) resume += ` ukuran ${usg.massa_size_1}x${usg.massa_size_2 || '?'} cm`;
-                        resume += '\n';
-                    }
-                    resume += '\n';
-                }
-
-                // Kesan/Kesimpulan
-                if (usg.kesan) {
-                    resume += `Kesan/Kesimpulan:\n${usg.kesan}\n\n`;
-                }
+            else if (isGynUsg) {
+                resume += `${gynText}\n`;
             } else {
                 // Obstetri USG format (original)
 
@@ -958,31 +1073,20 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 }
             }
 
+            if (trimesterData.date && currentTrimester !== 'screening') resume += `Tanggal Pemeriksaan: ${trimesterData.date}\n`;
+
             // Trimester 1 specific fields: Jumlah Embrio, Implantasi
             if (trimesterData.embryo_count) {
-                const embryoMap = {
-                    'not_visible': 'Belum Tampak',
-                    'single': 'Tunggal',
-                    'multiple': 'Kembar'
-                };
-                resume += `Jumlah Embrio: ${embryoMap[trimesterData.embryo_count] || trimesterData.embryo_count}\n`;
+                resume += `Jumlah Embrio: ${FETAL_COUNT[trimesterData.embryo_count] || trimesterData.embryo_count}\n`;
             }
 
             // Trimester 2/3 field: Jumlah Janin (fetus_count)
             if (trimesterData.fetus_count) {
-                const fetusMap = {
-                    'single': 'Tunggal',
-                    'multiple': 'Kembar'
-                };
-                resume += `Jumlah Janin: ${fetusMap[trimesterData.fetus_count] || trimesterData.fetus_count}\n`;
+                resume += `Jumlah Janin: ${FETAL_COUNT[trimesterData.fetus_count] || trimesterData.fetus_count}\n`;
             }
 
             if (trimesterData.implantation) {
-                const implantMap = {
-                    'intrauterine': 'Intrauterine',
-                    'ectopic': 'Ektopik'
-                };
-                resume += `Implantasi: ${implantMap[trimesterData.implantation] || trimesterData.implantation}\n`;
+                resume += `Implantasi: ${IMPLANTATION[trimesterData.implantation] || trimesterData.implantation}\n`;
             }
 
             if (twins.length > 0) resume += twins.join('\n') + '\n';
@@ -996,12 +1100,12 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             const biometri = [];
             // Check both crl and crl_cm (different field names in different components)
             const crlValue = trimesterData.crl || trimesterData.crl_cm;
-            if (crlValue) biometri.push(`Crown-Rump Length (CRL): ${crlValue} cm`);
+            if (crlValue) biometri.push(`Crown Rump Length (CRL): ${crlValue} cm`);
             // The form records these as the gestational age in weeks, not centimetres.
-            if (trimesterData.bpd) biometri.push(`Biparietal Diameter (BPD): ${trimesterData.bpd} minggu`);
-            if (trimesterData.ac) biometri.push(`Abdominal Circumference (AC): ${trimesterData.ac} minggu`);
-            if (trimesterData.fl) biometri.push(`Femur Length (FL): ${trimesterData.fl} minggu`);
-            if (trimesterData.hc) biometri.push(`Head Circumference (HC): ${trimesterData.hc} minggu`);
+            if (trimesterData.bpd) biometri.push(`BPD (Diameter Parietal): ${trimesterData.bpd} minggu`);
+            if (trimesterData.ac) biometri.push(`AC (Lingkar Perut): ${trimesterData.ac} minggu`);
+            if (trimesterData.fl) biometri.push(`FL (Panjang Femur): ${trimesterData.fl} minggu`);
+            if (trimesterData.hc) biometri.push(`HC (Lingkar Kepala): ${trimesterData.hc} minggu`);
             
             if (biometri.length > 0) {
                 resume += 'Biometri Janin:\n';
@@ -1010,19 +1114,18 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             }
             
             // Parameter Lainnya
-            if (trimesterData.heart_rate) resume += `Denyut Jantung Janin (DJJ): ${trimesterData.heart_rate} bpm\n`;
-            if (trimesterData.efw) resume += `Estimasi Berat Janin (EFW): ${trimesterData.efw} gram\n`;
-            if (trimesterData.edd) resume += `Hari Perkiraan Lahir (EDD): ${trimesterData.edd}\n`;
+            if (trimesterData.heart_rate) resume += `Detak Jantung Janin (DJJ): ${trimesterData.heart_rate} x/menit\n`;
+            if (trimesterData.efw) resume += `Taksiran Berat Janin (EFW): ${trimesterData.efw} gram\n`;
+            if (trimesterData.edd) resume += `Hari Perkiraan Lahir (HPL): ${trimesterData.edd}\n`;
             if (trimesterData.lmp) resume += `HPHT/LMP: ${trimesterData.lmp}\n`;
-            if (trimesterData.ga_weeks) resume += `Usia Kehamilan: ${trimesterData.ga_weeks} minggu\n`;
+            if (trimesterData.ga_weeks) resume += `Usia Kehamilan (by CRL): ${trimesterData.ga_weeks} minggu\n`;
 
             // Nuchal Translucency for Trimester 1
             if (trimesterData.nt) resume += `Nuchal Translucency (NT): ${trimesterData.nt} mm\n`;
 
             // Fetus position for Trimester 2/3
             if (trimesterData.fetus_lie) {
-                const lieMap = { 'longitudinal': 'Longitudinal', 'transverse': 'Melintang', 'oblique': 'Oblique' };
-                resume += `Letak Janin: ${lieMap[trimesterData.fetus_lie] || trimesterData.fetus_lie}\n`;
+                resume += `Letak Janin: ${FETAL_LIE[trimesterData.fetus_lie] || trimesterData.fetus_lie}\n`;
             }
             if (trimesterData.presentation) {
                 resume += `Presentasi: ${FETAL_PRESENTATION[trimesterData.presentation] || trimesterData.presentation}\n`;
@@ -1040,8 +1143,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
 
             // Placenta
             if (trimesterData.placenta) {
-                const placentaMap = { 'anterior': 'Anterior', 'posterior': 'Posterior', 'fundus': 'Fundus', 'lateral': 'Lateral' };
-                resume += `Lokasi Plasenta: ${placentaMap[trimesterData.placenta] || trimesterData.placenta}\n`;
+                resume += `Lokasi Plasenta: ${PLACENTA[trimesterData.placenta] || trimesterData.placenta}\n`;
             }
             if (trimesterData.placenta_previa) resume += `Plasenta Previa: ${trimesterData.placenta_previa}\n`;
             const fluidMap = { 'adequate': 'Cukup', 'low': 'Kurang' };
@@ -1050,25 +1152,12 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
 
             // Trimester 3 specific: Membrane Sweep
             if (trimesterData.membrane_sweep && trimesterData.membrane_sweep !== 'no') {
-                const sweepMap = { 'successful': 'Berhasil', 'failed': 'Gagal' };
-                resume += `Membrane Sweep: ${sweepMap[trimesterData.membrane_sweep] || trimesterData.membrane_sweep}\n`;
+                resume += `Stripping of membrane: ${MEMBRANE_SWEEP[trimesterData.membrane_sweep] || trimesterData.membrane_sweep}\n`;
             }
 
             // Trimester 3 specific: Contraception plan
             if (trimesterData.contraception && Array.isArray(trimesterData.contraception) && trimesterData.contraception.length > 0) {
-                const contraMap = {
-                    'steril': 'MOW/Steril',
-                    'iud': 'IUD CU',
-                    'iud_mirena': 'IUD Mirena',
-                    'implant': 'Implan',
-                    'injection': 'Suntik',
-                    'pill': 'Pil KB',
-                    'condom': 'Kondom',
-                    'vasectomy': 'MOP/Vasektomi',
-                    'none': 'Tidak ada'
-                };
-                const contraNames = trimesterData.contraception.map(c => contraMap[c] || c).join(', ');
-                resume += `Rencana KB: ${contraNames}\n`;
+                resume += `Rencana Kontrasepsi: ${trimesterData.contraception.map(c => CONTRACEPTION[c] || c).join(', ')}\n`;
             }
 
             // Catatan per-trimester or general notes
@@ -1255,6 +1344,9 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
         if (planning.rencana) {
             resume += `D. Rencana Perawatan dan Follow-up:\n${planning.rencana}\n\n`;
         }
+
+        const nextVisit = planning.kontrol_interval === 'tidak_perlu' ? 'Tidak perlu' : calendarLabel(planning.kontrol_date);
+        if (nextVisit) resume += `Kontrol Berikutnya: ${nextVisit}\n\n`;
 
         if (planning.edukasi) {
             resume += `E. Edukasi Pasien:\n${planning.edukasi}\n\n`;
