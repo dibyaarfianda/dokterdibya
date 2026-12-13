@@ -1520,9 +1520,11 @@
             if (target.walkIn) {
                 return Number(targetApt.patients_ahead) || 0;
             }
+            // Earlier sessions count too, as in the Beranda panel and the server reminder.
             return _queueData.filter(function(apt) {
-                return Number(apt.session) === target.session
-                    && Number(apt.slot_number) < target.slot
+                return !apt.is_walk_in
+                    && (Number(apt.session) < target.session
+                        || (Number(apt.session) === target.session && Number(apt.slot_number) < target.slot))
                     && !isQueueFinished(apt.queue_status || 'menunggu');
             }).length;
         }

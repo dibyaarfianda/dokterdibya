@@ -232,6 +232,48 @@ describe('queue-near reminder', () => {
         expect(sentTo()).toEqual([10, 20]);
     });
 
+    test('unfinished patients of earlier sessions count as ahead, finished ones do not', async () => {
+        const sessionOne = statuses => statuses.map((queue_status, index) => appt({
+            id: 10 + index, patient_id: 10 + index, session: 1, slot_number: index + 1, queue_status
+        }));
+        const viewer = appt({ id: 20, patient_id: 20, session: 2, slot_number: 1 });
+        mockListReminderSettings.mockResolvedValue([{ patient_id: 20, threshold_ahead: 2 }]);
+
+        dataset = [...sessionOne(['selesai_periksa', 'diperiksa', null, null]), viewer];
+        await queue.processQueueReminderNotifications();
+        expect(mockCreateNotification).not.toHaveBeenCalled();
+
+        dataset = [...sessionOne(['selesai_periksa', 'lunas', 'diperiksa', null]), viewer];
+        await queue.processQueueReminderNotifications();
+        expect(mockCreateNotification).toHaveBeenCalledTimes(1);
+        expect(mockCreateNotification.mock.calls[0][0].message).toContain('Tinggal 2 pasien lagi');
+        expect(mockMarkTriggered).toHaveBeenCalledWith(20, '2026-12-07|2|1');
+    });
+
+    test('a later session never counts as ahead of an earlier one', async () => {
+        dataset = [
+            appt({ id: 10, patient_id: 10, session: 1, slot_number: 5 }),
+            ...[1, 2, 3].map(slot => appt({ id: 20 + slot, patient_id: 20 + slot, session: 2, slot_number: slot }))
+        ];
+        mockListReminderSettings.mockResolvedValue([{ patient_id: 10, threshold_ahead: 2 }]);
+        await queue.processQueueReminderNotifications();
+        expect(mockCreateNotification.mock.calls[0][0].message).toContain('sudah hampir diperiksa');
+    });
+
+    test('the queue page, the Beranda panel and the server agree on the count', () => {
+        const page = require('fs').readFileSync(require('path').join(__dirname, '../../../../public/antrian.html'), 'utf8').replace(/\r\n/g, '\n');
+        const source = page.match(/ {8}function isQueueFinished\([\s\S]*?\n {8}\}/)[0] + page.match(/ {8}function countAhead\([\s\S]*?\n {8}\}/)[0];
+        const { homeProgress } = require('../../../../public/scripts/patient-queue-view');
+        const row = (session, slot_number, queue_status, extra = {}) => ({ session, slot_number, queue_status, ...extra });
+        const data = [row(1, 1, 'lunas'), row(1, 2, 'diperiksa'), row(1, 3, 'menunggu'), row(2, 1, 'menunggu'), row(2, 2, 'menunggu'),
+            row(3, 1, 'menunggu'), row(null, null, 'menunggu', { is_walk_in: true, patients_ahead: 5 })];
+        const countAhead = new Function('_queueData', `${source}; return countAhead;`)(data);
+        expect(countAhead({ session: 2, slot: 2 }, data[4])).toBe(3);
+        expect(homeProgress(data, { session: 2, slot_number: 2 }).text).toBe('3 pasien lagi sebelum Anda');
+        expect(countAhead({ session: 1, slot: 2 }, data[1])).toBe(0);
+        expect(countAhead({ walkIn: true }, data[6])).toBe(5);
+    });
+
     test('walk-ins get no reminder and do not form a session 0 group', async () => {
         dataset = [
             appt({ id: 10, patient_id: 10, session: 1, slot_number: 1 }),

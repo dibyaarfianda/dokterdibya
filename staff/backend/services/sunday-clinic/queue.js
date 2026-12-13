@@ -195,9 +195,11 @@ async function processQueueReminderNotifications() {
                 continue;
             }
 
+            // Every unfinished patient of the day before her, earlier sessions included: the same
+            // count as the Beranda panel (patient-queue-view.js homeProgress) and antrian.html.
             const aheadCount = queue.filter((item) => (
-                Number(item.session) === Number(patientQueueItem.session)
-                && Number(item.slot_number) < Number(patientQueueItem.slot_number)
+                (item.session < patientQueueItem.session
+                    || (item.session === patientQueueItem.session && item.slot_number < patientQueueItem.slot_number))
                 && !isQueueClosedStatus(item.queue_status)
             )).length;
 
