@@ -11,7 +11,9 @@
 
 export default {
     sanitizeDiagnosisText(value) {
-        const text = String(value || '').replace(/\s+/g, ' ').trim();
+        // One item per line, as in the resume: only spaces within a line are collapsed.
+        const text = String(value || '').split(/\r\n|\r|\n/).map(line => line.replace(/\s+/g, ' ').trim())
+            .join('\n').replace(/\n{3,}/g, '\n\n').trim();
         if (!text) {
             return '';
         }

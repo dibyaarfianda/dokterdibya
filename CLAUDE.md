@@ -1954,5 +1954,6 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 - `generateMedicalResume` (`routes/medical-records.js`) takes obstetric words from `constants/usgLabels.js` (also used by the Medify USG summary) and gynaecology words from `GYN_LABELS`. `tests/unit/ResumeMatchesForms.test.js` reads the labels from the form sources: a new or renamed option fails there until the resume prints it.
 - **Was missing before:** Pemeriksaan Ginekologi, most of the gyn anamnesa (cycle, dysmenorrhoea, diseases, cervical screening, KB, notes), gyn USG details (follicles, mass type, echo, septa, wall, endometrium Tebal/Tidak teratur/Cairan), KB history, USG date, next visit.
 - A `-` counts as empty. A BMI category is never invented. The age comes from the birth date. A screening suspicion is printed even when "Tidak ditemukan kelainan" is ticked too.
-- **Kept on purpose:** "Kembar" for the form's "Multipel" (the user's word); spelling corrected for "kearah" and "echogenocity". The automatic diagnosis still says "Letak Sungsang".
+- **Kept on purpose:** "Kembar" for the form's "Multipel" (the user's word); spelling corrected for "kearah" and "echogenocity". The automatic diagnosis still says "Letak Sungsang" (user decision).
 - A saved resume keeps its old text until it is generated again. Backend only, no staff version bump.
+- **Diagnosis Utama keeps its lines (staff `v571`):** the form joined them on opening, and "Simpan Diagnosis" stored the joined text. Test: `DiagnosisFormLines.test.js`.
