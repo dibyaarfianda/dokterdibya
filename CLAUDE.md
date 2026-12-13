@@ -1942,4 +1942,6 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 - **Resume:** "Jumlah Janin: Kembar", then a block per fetus (`twinLines`). With twin measurements, the hidden single-fetus fields are not printed. A screening resume takes the twins from trimester 2 of the same scan.
 - **Diagnosis:** the number of fetuses comes from the open tab (screening = trimester 2), because the form pre-selects "Tunggal" on the other tabs. Twins: `G/H/H` and "Janin A Letak Kepala, Janin B Letak Sungsang".
 - **Known limit:** two fetuses only. The portal tracker and the Medify summary do not read the separate measurements.
-- Test: `TwinPregnancyResume.test.js`. **Versions:** staff `v568`.
+- **Congenital screening of twins (14 December 2026):** the screening tab has "Jumlah Janin"; "Multipel" shows one checklist per fetus (`screening.fetus_count`, `screening.fetuses.{a,b}`, fields `scr_a_*` / `scr_b_*`), each with its own sex and conclusion. The items are listed once in `SCREENING_GROUPS` (`usg-obstetri.js`); `saveUSGExam` uses `collectScreeningData()`. A new screening opens as twins when trimester 2 says "Multipel".
+- **Screening resume:** "Skrining Janin A:" / "Skrining Janin B:" (`screeningChecklist` in `medical-records.js`), "Belum dinilai" for an empty one, then the trimester 2 measurements per fetus. The staff resume view restarts its two columns on those headings.
+- Test: `TwinPregnancyResume.test.js`. **Versions:** staff `v568` (measurements), `v569` (screening).

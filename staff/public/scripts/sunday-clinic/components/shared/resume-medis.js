@@ -188,6 +188,8 @@ export default {
                         flushCategories();
                         inScreening = false;
                     }
+                    // Twins: a checklist per fetus
+                    if (/^Skrining Janin [AB]:/.test(line)) inScreening = true;
                     result += this.escapeHtml(line) + '\n';
                 }
                 flushCategories();

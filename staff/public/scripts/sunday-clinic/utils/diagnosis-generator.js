@@ -32,10 +32,11 @@ export function generateObstetricDiagnosis(state) {
     const t1 = usg.trimester_1 || {};
 
     // Only the open tab tells the number of fetuses: the form pre-selects "Tunggal" on the others.
-    // The screening tab has no count; its scan is entered on the trimester 2 tab.
+    // Measurements of a screening are entered on the trimester 2 tab, so twins on either tab count.
     const activeTab = { first: t1, second: t2, screening: t2, third: t3 }[usg.current_trimester];
+    const twinScreening = usg.current_trimester === 'screening' && usg.screening?.fetus_count === 'multiple';
     const fetusCount = activeTab
-        ? (activeTab.fetus_count || activeTab.embryo_count)
+        ? (twinScreening ? 'multiple' : activeTab.fetus_count || activeTab.embryo_count)
         : (t3.fetus_count || t2.fetus_count || t1.embryo_count);
 
     // --- GPAPAL ---

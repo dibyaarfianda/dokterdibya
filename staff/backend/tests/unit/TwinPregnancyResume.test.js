@@ -35,7 +35,7 @@ describe('Simpan USG with twins', () => {
             querySelector: (selector) => {
                 if (selector.startsWith('.trimester-selector')) return { value: 'third' };
                 const name = /name="([^"]+)"/.exec(selector)[1];
-                return name in values ? { value: values[name] } : null;
+                return name in values ? { value: values[name], checked: values[name] === true } : null;
             }
         };
         const app = new Function('window', 'document', 'stateManager', 'apiClient', 'SECTIONS', 'console',
@@ -129,5 +129,104 @@ describe('automatic diagnosis with twins', () => {
     test('names the presentation of each fetus', () => {
         expect(diagnose({ ...twinsThird, trimester_3: { ...twinsThird.trimester_3, presentation: 'shoulder' } }))
             .toBe('Primigravida 22+2 G/H/H\nJanin A Letak Kepala, Janin B Letak Sungsang');
+    });
+});
+
+describe('congenital screening of twins', () => {
+    const component = new Function(read('components/shared/resume-medis.js').replace('export default', 'return'))();
+    const a = { gender: 'male', hemisphere: true, cavum: true, stomach: true, no_anomaly: true };
+    const b = { gender: 'female', hemisphere: true, upper_lip: false, suspect: true, suspect_notes: 'bibir atas, cek ulang' };
+    const twins = (scr = {}, t2 = {}) => ({
+        current_trimester: 'screening',
+        screening: { date: '2026-12-12', fetus_count: 'multiple', fetuses: { a, b }, ...scr },
+        trimester_2: { date: '2026-12-12', fetus_count: 'multiple', fetuses, ...t2 }
+    });
+    const count = (text, part) => text.split(part).length - 1;
+    const shown = (html, prefix) => [...html.matchAll(new RegExp(`class="[^"]*${prefix}-(single|multiple)-format[^"]*"[^>]*`, 'g'))];
+
+    test('the form has a checklist for each fetus and shows the saved ticks', () => {
+        const html = usgForm.renderScreening({ screening: twins().screening });
+        const names = [...html.matchAll(/type="checkbox"[^>]*name="(scr_[^"]+)"/g)].map((m) => m[1]);
+        const single = names.filter((name) => !/^scr_[ab]_/.test(name));
+        expect(single).toHaveLength(22);
+        for (const key of ['a', 'b']) expect(names.filter((n) => n.startsWith(`scr_${key}_`))).toEqual(single.map((n) => n.replace('scr_', `scr_${key}_`)));
+        const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+        expect(new Set(ids).size).toBe(ids.length);
+        expect(html).toMatch(/name="scr_a_cavum" checked/);
+        expect(html).not.toMatch(/name="scr_b_cavum" checked/);
+        expect(html).toMatch(/name="scr_b_suspect" checked/);
+        expect(html).toContain('bibir atas, cek ulang</textarea>');
+        expect(html).toMatch(/id="scr-multiple" value="multiple" checked/);
+        expect(shown(html, 'scr').length).toBeGreaterThan(1);
+    });
+
+    test('a new screening opens as twins when trimester 2 says so, an old one keeps its single checklist', () => {
+        const multiple = /id="scr-multiple" value="multiple" checked/;
+        const trimester2 = { trimester_2: { fetus_count: 'multiple' } };
+        expect(usgForm.renderScreening(trimester2)).toMatch(multiple);
+        expect(usgForm.renderScreening({ ...trimester2, screening: { hemisphere: true } })).not.toMatch(multiple);
+        expect(usgForm.renderScreening({})).not.toMatch(multiple);
+    });
+
+    test('the resume prints each checklist with its own conclusion', () => {
+        const resume = resumeOf(twins({ cord: true }));
+        expect(count(resume, 'Jumlah Janin: Kembar')).toBe(1);
+        expect(resume).toContain('Skrining Janin A:\nJenis Kelamin: Laki-laki\n\nKepala dan Otak:\n• Simetris hemisfer\n• Cavum septum pellucidum\n');
+        const [partA, partB] = resume.split('Skrining Janin B:\n');
+        expect(partA).toContain('Kesimpulan: Tidak tampak kelainan kongenital mayor');
+        expect(partB).toContain('Kesimpulan: Dicurigai ada kelainan\nCatatan: bibir atas, cek ulang');
+        expect(partB).not.toContain('Cavum septum');
+        expect(resume).not.toContain('Insersi tali pusat');
+        expect(partB).toContain('Janin A:\n- Biparietal Diameter (BPD): 30 minggu');
+        expect(count(resume, 'Jenis Kelamin')).toBe(2);
+    });
+
+    test('without measurements it prints no empty or single-fetus lines', () => {
+        const resume = resumeOf(twins({}, { fetus_count: 'single', fetuses: undefined }));
+        expect(resume).toContain('Skrining Janin B:\n');
+        expect(count(resume, 'Janin A:')).toBe(1);
+        expect(resume).not.toContain('Tunggal');
+    });
+
+    test('a fetus without any answer is named as not assessed', () => {
+        expect(resumeOf(twins({ fetuses: { a, b: { gender: '', hemisphere: false } } }))).toContain('Skrining Janin B:\nBelum dinilai\n');
+    });
+
+    test('the staff screen shows every line once, both checklists in two columns', () => {
+        const resume = resumeOf(twins());
+        const html = component.formatResumeWithColumns(resume);
+        for (const line of resume.split('\n').map((l) => l.trim()).filter((l) => l && !/^[═─]+$/.test(l))) {
+            expect(count(html, component.escapeHtml(line))).toBe(count(resume, line));
+        }
+        expect(count(html, 'column-count: 2')).toBe(2);
+        expect(html.indexOf('Skrining Janin A:')).toBeLessThan(html.indexOf('Cavum septum'));
+        expect(html.indexOf('Cavum septum')).toBeLessThan(html.indexOf('Skrining Janin B:'));
+    });
+
+    test('Simpan USG sends both checklists', async () => {
+        const from = mainSource.indexOf('    async saveUSGExam() {');
+        expect(mainSource.slice(from, mainSource.indexOf('    /**', from))).toContain('screening: usgForm.collectScreeningData()');
+        global.document = { querySelector: (selector) => ({
+            scr_fetus_count: { value: 'multiple' }, scr_a_gender: { value: 'male' }, scr_a_cavum: { checked: true },
+            scr_b_suspect: { checked: true }, scr_b_suspect_notes: { value: 'cek' }
+        })[/name="([^"]+)"/.exec(selector)[1]] || null };
+        try {
+            const data = usgForm.collectScreeningData();
+            expect(data).toMatchObject({ fetus_count: 'multiple', cavum: false,
+                fetuses: { a: { gender: 'male', cavum: true, suspect: false }, b: { cavum: false, suspect: true, suspect_notes: 'cek' } } });
+        } finally {
+            delete global.document;
+        }
+    });
+
+    test('the diagnosis reads twins from the screening tab', () => {
+        const anamnesa = { gravida: '1', usia_kehamilan: '22 minggu 2 hari' };
+        expect(generateObstetricDiagnosis({ recordData: { anamnesa, usg: twins({}, { fetus_count: 'single', fetuses: undefined }) } })).toBe('Primigravida 22+2 G/H/H');
+    });
+
+    test('the portal counts a twin screening as done only when a checklist is filled', () => {
+        const { screeningFilled } = require('../../services/PregnancyTrackerDetailsRules');
+        expect(screeningFilled(twins({ date: '' }))).toBe(true);
+        expect(screeningFilled(twins({ date: '', fetuses: { a: { gender: '', cavum: false }, b: {} } }))).toBe(false);
     });
 });

@@ -5,6 +5,43 @@
 
 import { imageAttributes, linkAttributes } from '../../../protected-media.js';
 
+// Checklist of the congenital screening: one for a single fetus, one per fetus for twins.
+const SCREENING_GROUPS = [
+    ['Kepala dan Otak:', [
+        ['hemisphere', 'Simetris hemisfer, Falx cerebri jelas'],
+        ['lateral_vent', 'Ventrikel lateral, Atrium < 10 mm'],
+        ['cavum', 'Cavum septum pellucidum']
+    ]],
+    ['Muka dan Leher:', [
+        ['profile', 'Profil muka normal'],
+        ['nasal_bone', 'Tulang hidung tampak, ukuran normal'],
+        ['upper_lip', 'Garis bibir atas menyambung']
+    ]],
+    ['Jantung dan Rongga Dada:', [
+        ['4chamber', 'Gambaran jelas 4-chamber view'],
+        ['heart_left', 'Jantung di sebelah kiri'],
+        ['apex', 'Apex jantung kearah kiri (~45°)'],
+        ['heart_size', 'Besar jantung <1/3 area dada']
+    ]],
+    ['Tulang Belakang:', [
+        ['vertebra', 'Tidak tampak kelainan vertebra'],
+        ['skin', 'Garis kulit tampak baik']
+    ]],
+    ['Anggota Gerak:', [
+        ['upper_limbs', 'Alat gerak kiri kanan atas normal'],
+        ['lower_limbs', 'Alat gerak kiri kanan bawah normal']
+    ]],
+    ['Rongga Perut:', [
+        ['stomach', 'Lambung di sebelah kiri'],
+        ['liver', 'Posisi liver dan echogenocity normal'],
+        ['kidneys', 'Terlihat ginjal kiri & kanan'],
+        ['bladder', 'Kandung kemih terisi'],
+        ['cord', 'Insersi tali pusat baik'],
+        ['abdominal_wall', 'Dinding perut tidak tampak defek']
+    ]]
+];
+const SCREENING_FIELDS = [...SCREENING_GROUPS.flatMap(([, items]) => items.map(([name]) => name)), 'no_anomaly', 'suspect'];
+
 export default {
     /**
      * Render USG form for Obstetri with 4 trimester tabs
@@ -108,7 +145,7 @@ export default {
         };
 
         setTimeout(() => {
-            ['t1', 't2', 't3'].forEach(prefix => window.toggleUSGMultipleFormat(prefix));
+            ['t1', 't2', 'scr', 't3'].forEach(prefix => window.toggleUSGMultipleFormat(prefix));
         }, 0);
 
         return `
@@ -683,6 +720,11 @@ export default {
     renderScreening(data) {
         const scr = data.screening || {};
         const escapeHtml = (str) => str ? String(str).replace(/"/g, '&quot;') : '';
+        // A new screening follows the trimester 2 tab; a filled single checklist stays visible.
+        const isTwins = scr.fetus_count
+            ? scr.fetus_count === 'multiple'
+            : data.trimester_2?.fetus_count === 'multiple' && !SCREENING_FIELDS.some(name => scr[name]);
+        const twins = scr.fetuses || {};
 
         return `
             <h4 class="mb-3">SKRINING KELAINAN KONGENITAL (18-23 minggu)</h4>
@@ -692,140 +734,75 @@ export default {
                     <input type="date" class="form-control usg-field" name="scr_date" value="${escapeHtml(scr.date || '')}">
                 </div>
                 <div class="form-group col-md-4">
-                    <label class="font-weight-bold">Jenis Kelamin</label>
-                    <div class="d-flex flex-wrap gap-3">
+                    <label class="font-weight-bold">Jumlah Janin</label>
+                    <div class="d-flex gap-3">
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="scr_gender" id="scr-male" value="male" ${scr.gender === 'male' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="scr-male">Laki-laki</label>
+                            <input type="radio" class="custom-control-input usg-field" name="scr_fetus_count" id="scr-single" value="single" ${isTwins ? '' : 'checked'} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('scr')">
+                            <label class="custom-control-label" for="scr-single">Tunggal</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="scr_gender" id="scr-female" value="female" ${scr.gender === 'female' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="scr-female">Perempuan</label>
-                        </div>
-                        <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="scr_gender" id="scr-gender-not-visible" value="not_visible" ${scr.gender === 'not_visible' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="scr-gender-not-visible">Tidak tampak</label>
+                            <input type="radio" class="custom-control-input usg-field" name="scr_fetus_count" id="scr-multiple" value="multiple" ${isTwins ? 'checked' : ''} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('scr')">
+                            <label class="custom-control-label" for="scr-multiple">Multipel</label>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <h5 class="mt-3 mb-2">Kepala dan Otak:</h5>
-            <div class="form-group">
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-hemisphere" name="scr_hemisphere" ${scr.hemisphere ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-hemisphere">Simetris hemisfer, Falx cerebri jelas</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-lateral-vent" name="scr_lateral_vent" ${scr.lateral_vent ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-lateral-vent">Ventrikel lateral, Atrium < 10 mm</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-cavum" name="scr_cavum" ${scr.cavum ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-cavum">Cavum septum pellucidum</label>
-                </div>
+            <div class="scr-single-format">
+                ${this.renderScreeningChecklist('scr', scr)}
             </div>
 
-            <h5 class="mt-3 mb-2">Muka dan Leher:</h5>
-            <div class="form-group">
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-profile" name="scr_profile" ${scr.profile ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-profile">Profil muka normal</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-nasal-bone" name="scr_nasal_bone" ${scr.nasal_bone ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-nasal-bone">Tulang hidung tampak, ukuran normal</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-upper-lip" name="scr_upper_lip" ${scr.upper_lip ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-upper-lip">Garis bibir atas menyambung</label>
+            <div class="scr-multiple-format" style="display:none;">
+                <div class="form-row">
+                    ${['a', 'b'].map(key => `
+                        <div class="col-md-6 mb-3">
+                            <div class="border rounded p-3 h-100 bg-light">
+                                <h6 class="font-weight-bold text-primary mb-3">Janin ${key.toUpperCase()}</h6>
+                                ${this.renderScreeningChecklist(`scr_${key}`, twins[key] || {})}
+                            </div>
+                        </div>
+                    `).join('')}
                 </div>
             </div>
+        `;
+    },
 
-            <h5 class="mt-3 mb-2">Jantung dan Rongga Dada:</h5>
-            <div class="form-group">
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-4chamber" name="scr_4chamber" ${scr['4chamber'] ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-4chamber">Gambaran jelas 4-chamber view</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-heart-left" name="scr_heart_left" ${scr.heart_left ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-heart-left">Jantung di sebelah kiri</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-apex" name="scr_apex" ${scr.apex ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-apex">Apex jantung kearah kiri (~45°)</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-heart-size" name="scr_heart_size" ${scr.heart_size ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-heart-size">Besar jantung <1/3 area dada</label>
-                </div>
-            </div>
+    /**
+     * Sex, checklist and conclusion of one fetus. Field names: `${prefix}_gender`, `${prefix}_hemisphere`, ...
+     */
+    renderScreeningChecklist(prefix, scr) {
+        const escapeHtml = (str) => str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;') : '';
+        const idOf = (name) => `${prefix}_${name}`.replace(/_/g, '-');
+        const checkbox = (name, label, extraClass = '') => `
+                <div class="custom-control custom-checkbox${extraClass}">
+                    <input type="checkbox" class="custom-control-input usg-field" id="${idOf(name)}" name="${prefix}_${name}" ${scr[name] ? 'checked' : ''}>
+                    <label class="custom-control-label" for="${idOf(name)}">${label}</label>
+                </div>`;
+        const genders = [['male', 'male', 'Laki-laki'], ['female', 'female', 'Perempuan'], ['not_visible', 'gender_not_visible', 'Tidak tampak']];
 
-            <h5 class="mt-3 mb-2">Tulang Belakang:</h5>
+        return `
             <div class="form-group">
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-vertebra" name="scr_vertebra" ${scr.vertebra ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-vertebra">Tidak tampak kelainan vertebra</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-skin" name="scr_skin" ${scr.skin ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-skin">Garis kulit tampak baik</label>
+                <label class="font-weight-bold">Jenis Kelamin</label>
+                <div class="d-flex flex-wrap gap-3">
+                    ${genders.map(([value, id, label]) => `
+                        <div class="custom-control custom-radio mr-4">
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_gender" id="${idOf(id)}" value="${value}" ${scr.gender === value ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${idOf(id)}">${label}</label>
+                        </div>
+                    `).join('')}
                 </div>
             </div>
-
-            <h5 class="mt-3 mb-2">Anggota Gerak:</h5>
-            <div class="form-group">
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-upper-limbs" name="scr_upper_limbs" ${scr.upper_limbs ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-upper-limbs">Alat gerak kiri kanan atas normal</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-lower-limbs" name="scr_lower_limbs" ${scr.lower_limbs ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-lower-limbs">Alat gerak kiri kanan bawah normal</label>
-                </div>
-            </div>
-
-            <h5 class="mt-3 mb-2">Rongga Perut:</h5>
-            <div class="form-group">
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-stomach" name="scr_stomach" ${scr.stomach ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-stomach">Lambung di sebelah kiri</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-liver" name="scr_liver" ${scr.liver ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-liver">Posisi liver dan echogenocity normal</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-kidneys" name="scr_kidneys" ${scr.kidneys ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-kidneys">Terlihat ginjal kiri & kanan</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-bladder" name="scr_bladder" ${scr.bladder ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-bladder">Kandung kemih terisi</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-cord" name="scr_cord" ${scr.cord ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-cord">Insersi tali pusat baik</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-abdominal-wall" name="scr_abdominal_wall" ${scr.abdominal_wall ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-abdominal-wall">Dinding perut tidak tampak defek</label>
-                </div>
-            </div>
+            ${SCREENING_GROUPS.map(([title, items]) => `
+            <h5 class="mt-3 mb-2">${title}</h5>
+            <div class="form-group">${items.map(([name, label]) => checkbox(name, label)).join('')}
+            </div>`).join('')}
 
             <h5 class="mt-3 mb-2">KESIMPULAN</h5>
             <div class="form-group">
-                <div class="custom-control custom-checkbox mb-3">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-no-anomaly" name="scr_no_anomaly" ${scr.no_anomaly ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-no-anomaly">Tidak ditemukan kelainan</label>
-                </div>
-                <div class="custom-control custom-checkbox">
-                    <input type="checkbox" class="custom-control-input usg-field" id="scr-suspect" name="scr_suspect" ${scr.suspect ? 'checked' : ''}>
-                    <label class="custom-control-label" for="scr-suspect">Kecurigaan</label>
-                </div>
+                ${checkbox('no_anomaly', 'Tidak ditemukan kelainan', ' mb-3')}
+                ${checkbox('suspect', 'Kecurigaan')}
                 <div class="mt-2">
-                    <textarea class="form-control usg-field" name="scr_suspect_notes" rows="3" placeholder="Jelaskan kecurigaan jika ada...">${escapeHtml(scr.suspect_notes || '')}</textarea>
+                    <textarea class="form-control usg-field" name="${prefix}_suspect_notes" rows="3" placeholder="Jelaskan kecurigaan jika ada...">${escapeHtml(scr.suspect_notes)}</textarea>
                 </div>
             </div>
         `;
@@ -1176,24 +1153,25 @@ export default {
     },
 
     collectScreeningData() {
-        const checkboxes = [
-            'hemisphere', 'lateral_vent', 'cavum', 'profile', 'nasal_bone', 'upper_lip',
-            '4chamber', 'heart_left', 'apex', 'heart_size', 'vertebra', 'skin',
-            'upper_limbs', 'lower_limbs', 'stomach', 'liver', 'kidneys', 'bladder', 'cord', 'abdominal_wall',
-            'no_anomaly', 'suspect'
-        ];
-
-        const data = {
-            date: document.querySelector('[name="scr_date"]')?.value,
-            gender: document.querySelector('input[name="scr_gender"]:checked')?.value,
-            suspect_notes: document.querySelector('[name="scr_suspect_notes"]')?.value
+        const value = (selector) => document.querySelector(selector)?.value || '';
+        const checklist = (prefix) => {
+            const data = {
+                gender: value(`input[name="${prefix}_gender"]:checked`),
+                suspect_notes: value(`[name="${prefix}_suspect_notes"]`)
+            };
+            SCREENING_FIELDS.forEach(name => {
+                data[name] = document.querySelector(`[name="${prefix}_${name}"]`)?.checked || false;
+            });
+            return data;
         };
+        const fetusCount = value('input[name="scr_fetus_count"]:checked');
 
-        checkboxes.forEach(name => {
-            data[name] = document.querySelector(`[name="scr_${name}"]`)?.checked || false;
-        });
-
-        return data;
+        return {
+            date: value('[name="scr_date"]'),
+            fetus_count: fetusCount,
+            ...checklist('scr'),
+            fetuses: fetusCount === 'multiple' ? { a: checklist('scr_a'), b: checklist('scr_b') } : undefined
+        };
     },
 
     collectTrimester3Data() {

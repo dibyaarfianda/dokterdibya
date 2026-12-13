@@ -1959,22 +1959,6 @@ class SundayClinicApp {
                 }
             });
 
-            // Collect screening checkboxes
-            const screeningCheckboxes = [
-                'hemisphere', 'lateral_vent', 'cavum', 'profile', 'nasal_bone', 'upper_lip',
-                '4chamber', 'heart_left', 'apex', 'heart_size', 'vertebra', 'skin',
-                'upper_limbs', 'lower_limbs', 'stomach', 'liver', 'kidneys', 'bladder', 'cord', 'abdominal_wall',
-                'no_anomaly', 'suspect'
-            ];
-            const screeningData = {
-                date: document.querySelector('[name="scr_date"]')?.value || '',
-                gender: document.querySelector('input[name="scr_gender"]:checked')?.value || '',
-                suspect_notes: document.querySelector('[name="scr_suspect_notes"]')?.value || ''
-            };
-            screeningCheckboxes.forEach(name => {
-                screeningData[name] = document.querySelector(`[name="scr_${name}"]`)?.checked || false;
-            });
-
             // Get existing photos data
             let photos = [];
             try {
@@ -2028,7 +2012,7 @@ class SundayClinicApp {
                     ga_from_edd: document.getElementById('t2-ga-calculated')?.value || '',
                     notes: document.querySelector('[name="t2_notes"]')?.value || ''
                 },
-                screening: screeningData,
+                screening: usgForm.collectScreeningData(),
                 trimester_3: {
                     date: document.querySelector('[name="t3_date"]')?.value || '',
                     fetus_count: document.querySelector('input[name="t3_fetus_count"]:checked')?.value || '',

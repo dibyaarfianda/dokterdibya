@@ -498,6 +498,97 @@ function twinLines(data) {
     return lines;
 }
 
+/** Sex, checklist and conclusion of one fetus; '' when nothing was filled in. */
+function screeningChecklist(scr) {
+    let resume = '';
+    if (scr.gender) resume += `Jenis Kelamin: ${FETAL_GENDER[scr.gender] || scr.gender}\n\n`;
+
+    // Kepala dan Otak - support both old and new field names
+    const headItems = [];
+    if (scr.hemisphere || scr.simetris_hemisfer) headItems.push('Simetris hemisfer');
+    if (scr.falx_bpd) headItems.push('Falx cerebri jelas, BPD sesuai usia kehamilan');
+    if (scr.lateral_vent || scr.ventrikel) headItems.push('Ventrikel lateral, Atrium < 10 mm');
+    if (scr.cavum || scr.cavum_septum) headItems.push('Cavum septum pellucidum');
+    if (headItems.length > 0) {
+        resume += 'Kepala dan Otak:\n';
+        headItems.forEach(item => resume += `• ${item}\n`);
+        resume += '\n';
+    }
+
+    // Muka dan Leher
+    const faceItems = [];
+    if (scr.profile || scr.profil_muka) faceItems.push('Profil muka normal');
+    if (scr.nasal_bone || scr.tulang_hidung) faceItems.push('Tulang hidung tampak, ukuran normal');
+    if (scr.upper_lip || scr.garis_bibir) faceItems.push('Garis bibir atas menyambung');
+    if (faceItems.length > 0) {
+        resume += 'Muka dan Leher:\n';
+        faceItems.forEach(item => resume += `• ${item}\n`);
+        resume += '\n';
+    }
+
+    // Jantung dan Rongga Dada
+    const heartItems = [];
+    if (scr['4chamber'] || scr.four_chamber) heartItems.push('Gambaran jelas 4-chamber view');
+    if (scr.heart_left || scr.jantung_kiri) heartItems.push('Jantung di sebelah kiri');
+    if (scr.apex || scr.septum_interv) heartItems.push('Septum interventrikular intak');
+    if (scr.heart_size || scr.besar_jantung) heartItems.push('Besar jantung <1/3 area dada');
+    if (scr.dua_atrium) heartItems.push('Terlihat 2 atrium');
+    if (scr.katup_atrioventricular) heartItems.push('Katup atrioventricular terlihat');
+    if (scr.ritme_jantung) heartItems.push('Ritme jantung normal');
+    if (scr.echogenic_pads) heartItems.push('Tidak ada echogenic intracardiac focus');
+    if (heartItems.length > 0) {
+        resume += 'Jantung dan Rongga Dada:\n';
+        heartItems.forEach(item => resume += `• ${item}\n`);
+        resume += '\n';
+    }
+
+    // Tulang Belakang
+    const spineItems = [];
+    if (scr.vertebra) spineItems.push('Tidak tampak kelainan vertebra');
+    if (scr.skin || scr.kulit_dorsal) spineItems.push('Garis kulit dorsal tampak baik');
+    if (spineItems.length > 0) {
+        resume += 'Tulang Belakang:\n';
+        spineItems.forEach(item => resume += `• ${item}\n`);
+        resume += '\n';
+    }
+
+    // Anggota Gerak
+    const limbItems = [];
+    if (scr.upper_limbs || scr.alat_gerak_atas) limbItems.push('Alat gerak kiri kanan atas normal');
+    if (scr.lower_limbs || scr.alat_gerak_bawah) limbItems.push('Alat gerak kiri kanan bawah normal');
+    if (scr.visual_tangan) limbItems.push('Visualisasi tulang tangan dan kaki baik');
+    if (limbItems.length > 0) {
+        resume += 'Anggota Gerak:\n';
+        limbItems.forEach(item => resume += `• ${item}\n`);
+        resume += '\n';
+    }
+
+    // Rongga Perut
+    const abdomenItems = [];
+    if (scr.stomach || scr.lambung_kiri) abdomenItems.push('Lambung di sebelah kiri');
+    if (scr.liver || scr.posisi_liver) abdomenItems.push('Posisi liver dan echogenicity normal');
+    if (scr.kidneys || scr.ginjal_kiri_kanan) abdomenItems.push('Terlihat ginjal kiri & kanan');
+    if (scr.ginjal_echohypoic) abdomenItems.push('Ginjal tampak echohypoic normal');
+    if (scr.bladder || scr.kandung_kemih) abdomenItems.push('Kandung kemih terisi');
+    if (scr.cord || scr.insersi_tali_pusat) abdomenItems.push('Insersi tali pusat baik');
+    if (scr.abdominal_wall || scr.dinding_perut) abdomenItems.push('Dinding perut tidak tampak defek');
+    if (abdomenItems.length > 0) {
+        resume += 'Rongga Perut:\n';
+        abdomenItems.forEach(item => resume += `• ${item}\n`);
+        resume += '\n';
+    }
+
+    // Kesimpulan Skrining
+    if (scr.no_anomaly || scr.tidak_kelainan) {
+        resume += 'Kesimpulan: Tidak tampak kelainan kongenital mayor\n\n';
+    } else if (scr.suspect || scr.kecurigaan) {
+        resume += 'Kesimpulan: Dicurigai ada kelainan\n';
+        if (scr.suspect_notes || scr.kecurigaan_text) resume += `Catatan: ${scr.suspect_notes || scr.kecurigaan_text}\n`;
+        resume += '\n';
+    }
+    return resume;
+}
+
 function generateMedicalResume(identitas, records, billingItems = { obat: [], tindakan: [] }) {
     // Handle legacy format (array) for backward compatibility
     if (Array.isArray(billingItems)) {
@@ -798,6 +889,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             const currentTrimester = usg.current_trimester || usg.trimester;
             
             // Skrining Kongenital - Check for screening data (nested or flat structure)
+            let twinsPrinted = false; // the count and a checklist per fetus
             if (currentTrimester === 'screening' || usg.trimester === 'screening') {
                 // Get screening data from nested object or flat structure
                 const scr = usg.screening || usg;
@@ -806,93 +898,18 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
 
                 // Date and gender from screening object
                 if (scr.date) resume += `Tanggal Pemeriksaan: ${scr.date}\n`;
-                if (scr.gender) {
-                    const genderMap = { 'male': 'Laki-laki', 'female': 'Perempuan', 'not_visible': 'Tidak tampak' };
-                    resume += `Jenis Kelamin: ${genderMap[scr.gender] || scr.gender}\n`;
-                }
-                resume += '\n';
-
-                // Kepala dan Otak - support both old and new field names
-                const headItems = [];
-                if (scr.hemisphere || scr.simetris_hemisfer) headItems.push('Simetris hemisfer');
-                if (scr.falx_bpd) headItems.push('Falx cerebri jelas, BPD sesuai usia kehamilan');
-                if (scr.lateral_vent || scr.ventrikel) headItems.push('Ventrikel lateral, Atrium < 10 mm');
-                if (scr.cavum || scr.cavum_septum) headItems.push('Cavum septum pellucidum');
-                if (headItems.length > 0) {
-                    resume += 'Kepala dan Otak:\n';
-                    headItems.forEach(item => resume += `• ${item}\n`);
-                    resume += '\n';
-                }
-
-                // Muka dan Leher
-                const faceItems = [];
-                if (scr.profile || scr.profil_muka) faceItems.push('Profil muka normal');
-                if (scr.nasal_bone || scr.tulang_hidung) faceItems.push('Tulang hidung tampak, ukuran normal');
-                if (scr.upper_lip || scr.garis_bibir) faceItems.push('Garis bibir atas menyambung');
-                if (faceItems.length > 0) {
-                    resume += 'Muka dan Leher:\n';
-                    faceItems.forEach(item => resume += `• ${item}\n`);
-                    resume += '\n';
-                }
-
-                // Jantung dan Rongga Dada
-                const heartItems = [];
-                if (scr['4chamber'] || scr.four_chamber) heartItems.push('Gambaran jelas 4-chamber view');
-                if (scr.heart_left || scr.jantung_kiri) heartItems.push('Jantung di sebelah kiri');
-                if (scr.apex || scr.septum_interv) heartItems.push('Septum interventrikular intak');
-                if (scr.heart_size || scr.besar_jantung) heartItems.push('Besar jantung <1/3 area dada');
-                if (scr.dua_atrium) heartItems.push('Terlihat 2 atrium');
-                if (scr.katup_atrioventricular) heartItems.push('Katup atrioventricular terlihat');
-                if (scr.ritme_jantung) heartItems.push('Ritme jantung normal');
-                if (scr.echogenic_pads) heartItems.push('Tidak ada echogenic intracardiac focus');
-                if (heartItems.length > 0) {
-                    resume += 'Jantung dan Rongga Dada:\n';
-                    heartItems.forEach(item => resume += `• ${item}\n`);
-                    resume += '\n';
-                }
-
-                // Tulang Belakang
-                const spineItems = [];
-                if (scr.vertebra) spineItems.push('Tidak tampak kelainan vertebra');
-                if (scr.skin || scr.kulit_dorsal) spineItems.push('Garis kulit dorsal tampak baik');
-                if (spineItems.length > 0) {
-                    resume += 'Tulang Belakang:\n';
-                    spineItems.forEach(item => resume += `• ${item}\n`);
-                    resume += '\n';
-                }
-
-                // Anggota Gerak
-                const limbItems = [];
-                if (scr.upper_limbs || scr.alat_gerak_atas) limbItems.push('Alat gerak kiri kanan atas normal');
-                if (scr.lower_limbs || scr.alat_gerak_bawah) limbItems.push('Alat gerak kiri kanan bawah normal');
-                if (scr.visual_tangan) limbItems.push('Visualisasi tulang tangan dan kaki baik');
-                if (limbItems.length > 0) {
-                    resume += 'Anggota Gerak:\n';
-                    limbItems.forEach(item => resume += `• ${item}\n`);
-                    resume += '\n';
-                }
-
-                // Rongga Perut
-                const abdomenItems = [];
-                if (scr.stomach || scr.lambung_kiri) abdomenItems.push('Lambung di sebelah kiri');
-                if (scr.liver || scr.posisi_liver) abdomenItems.push('Posisi liver dan echogenicity normal');
-                if (scr.kidneys || scr.ginjal_kiri_kanan) abdomenItems.push('Terlihat ginjal kiri & kanan');
-                if (scr.ginjal_echohypoic) abdomenItems.push('Ginjal tampak echohypoic normal');
-                if (scr.bladder || scr.kandung_kemih) abdomenItems.push('Kandung kemih terisi');
-                if (scr.cord || scr.insersi_tali_pusat) abdomenItems.push('Insersi tali pusat baik');
-                if (scr.abdominal_wall || scr.dinding_perut) abdomenItems.push('Dinding perut tidak tampak defek');
-                if (abdomenItems.length > 0) {
-                    resume += 'Rongga Perut:\n';
-                    abdomenItems.forEach(item => resume += `• ${item}\n`);
-                    resume += '\n';
-                }
-
-                // Kesimpulan Skrining
-                if (scr.no_anomaly || scr.tidak_kelainan) {
-                    resume += 'Kesimpulan: Tidak tampak kelainan kongenital mayor\n\n';
-                } else if (scr.suspect || scr.kecurigaan) {
-                    resume += 'Kesimpulan: Dicurigai ada kelainan\n';
-                    if (scr.suspect_notes || scr.kecurigaan_text) resume += `Catatan: ${scr.suspect_notes || scr.kecurigaan_text}\n\n`;
+                const twinChecklists = scr.fetus_count === 'multiple' && scr.fetuses
+                    ? ['a', 'b'].map(key => screeningChecklist(scr.fetuses[key] || {}))
+                    : [];
+                twinsPrinted = twinChecklists.some(Boolean);
+                if (twinsPrinted) {
+                    resume += 'Jumlah Janin: Kembar\n\n';
+                    twinChecklists.forEach((text, index) => {
+                        resume += `Skrining Janin ${index === 0 ? 'A' : 'B'}:\n${text || 'Belum dinilai\n\n'}`;
+                    });
+                } else {
+                    if (!scr.gender) resume += '\n';
+                    resume += screeningChecklist(scr);
                 }
             }
             
@@ -906,9 +923,17 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 // The screening tab has no measurements; staff enter them on the trimester 2 tab of the same scan.
                 const t2 = usg.trimester_2 || {};
                 const sameScan = !t2.date || !usg.screening.date || t2.date === usg.screening.date;
+                const checklists = trimesterData.fetus_count === 'multiple' && trimesterData.fetuses;
+                // The form pre-selects "Tunggal"; only twins are worth printing.
+                if (!checklists) delete trimesterData.fetus_count;
+                delete trimesterData.fetuses;
                 if (sameScan && t2.fetus_count === 'multiple') {
                     trimesterData.fetus_count = 'multiple';
-                    trimesterData.fetuses = t2.fetuses;
+                    trimesterData.fetuses = {};
+                    for (const key of ['a', 'b']) {
+                        trimesterData.fetuses[key] = { ...t2.fetuses?.[key] };
+                        if (checklists?.[key]?.gender) delete trimesterData.fetuses[key].gender;
+                    }
                 } else if (sameScan) {
                     for (const field of ['bpd', 'ac', 'fl', 'hc', 'heart_rate', 'efw']) {
                         if (!trimesterData[field] && t2[field]) trimesterData[field] = t2[field];
@@ -917,6 +942,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             }
 
             const twins = twinLines(trimesterData);
+            if (twinsPrinted) delete trimesterData.fetus_count;
             if (twins.length > 0) {
                 // The form hides these single-fetus fields for twins; they can hold old values.
                 trimesterData = { ...trimesterData };

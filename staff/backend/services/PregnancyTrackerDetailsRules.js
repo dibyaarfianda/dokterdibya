@@ -105,14 +105,15 @@ function screeningFilled(recordData) {
     if (!recordData || typeof recordData !== 'object' || recordData.current_trimester !== 'screening') return false;
     const sc = recordData.screening;
     if (!sc || typeof sc !== 'object') return false;
-    return Object.keys(sc).some((k) => {
+    const twins = sc.fetuses && typeof sc.fetuses === 'object' ? [sc.fetuses.a, sc.fetuses.b] : [];
+    return [sc, ...twins].some((part) => part && Object.keys(part).some((k) => {
         if (k === 'fetus_count' || k === 'embryo_count') return false;
-        const v = sc[k];
+        const v = part[k];
         if (typeof v === 'string') return v.trim() !== '';
         if (v === true) return true;
         if (Array.isArray(v)) return v.length > 0;
         return false;
-    });
+    }));
 }
 
 function pickUsg(recordData, visitDateYmd) {
