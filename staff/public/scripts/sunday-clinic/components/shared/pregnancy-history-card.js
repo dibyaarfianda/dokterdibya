@@ -507,13 +507,41 @@ const PregnancyHistoryCard = {
         await this.afterHistoryChange(json);
     },
 
+    /** Is the card of this visit on screen? */
+    isShowing(mrId) {
+        return Boolean(document.getElementById(CARD_ID)) && this.mrIdOf(this._state) === mrId;
+    },
+
+    /** Returns true when the open form now follows the fresh history. */
     async afterHistoryChange(json) {
         if (json && json.warning) toast('info', json.warning);
+        const container = document.getElementById(CARD_ID);
         const data = await this.mount(this._state, this._opts);
-        if (data && this._opts && typeof this._opts.onHistoryChanged === 'function') {
-            await this._opts.onHistoryChanged(data);
-        }
+        // Another section or visit was opened meanwhile: never write into its fields.
+        if (document.getElementById(CARD_ID) !== container) return false;
+        await this.applyHistoryChange(data);
+        return Boolean(data);
+    },
+
+    /** Riwayat persalinan and G/P/A of the open form follow the history; read-only cards have no such form. */
+    async applyHistoryChange(data) {
+        if (!this._opts || typeof this._opts.onHistoryChanged !== 'function') return;
+        if (data) await this._opts.onHistoryChanged(data);
         toast('info', SAVE_HINT);
+    },
+
+    /**
+     * mount() for a form that was just opened. A birth recorded while this visit's anamnesa was closed
+     * (birth-signal-line.js) is applied once, like a change made in the card.
+     */
+    async mountOpenedForm(state, opts) {
+        const container = document.getElementById(CARD_ID);
+        const data = await this.mount(state, opts);
+        const missed = window.__pregnancyHistoryMissed;
+        const mrId = this.mrIdOf(state);
+        if (!data || !missed || !missed.has(mrId) || document.getElementById(CARD_ID) !== container) return;
+        missed.delete(mrId);
+        await this.applyHistoryChange(data);
     },
 
     /**

@@ -60,7 +60,7 @@ function load({ role = 'dokter', user = { id: 1 } } = {}) {
     const document = {
         getElementById: id => ({ 'birth-signal-line': dom.holder, 'pregnancy-history-card': dom.card }[id] || null)
     };
-    const context = vm.createContext({ window, document, fetch, console, Date, encodeURIComponent });
+    const context = vm.createContext({ window, document, fetch, console, Date, encodeURIComponent, AbortController, setTimeout, clearTimeout });
     const source = read('sunday-clinic/components/shared/birth-signal-line.js').replace(/^export /gm, '');
     vm.runInContext(`${source}\nglobalThis.refresh = refreshBirthSignalLine;`, context);
     const opts = { patientId: 'P1', mrId: 'DRD9001', patientName: 'Ibu Melati', isCurrent: () => true };
@@ -155,6 +155,217 @@ describe('the question line', () => {
     });
 });
 
+describe('a request that hangs', () => {
+    afterEach(() => jest.useRealTimers());
+
+    test('is aborted after 10 seconds: the line keeps its state and later refreshes work', async () => {
+        jest.useFakeTimers();
+        const ctx = load();
+        await ctx.refresh();
+        let signal;
+        ctx.fetch.mockImplementationOnce((url, options) => { signal = options.signal; return new Promise(() => {}); });
+        const hanging = ctx.refresh();
+        await jest.advanceTimersByTimeAsync(9999);
+        expect(signal.aborted).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+        await hanging;
+        expect(signal.aborted).toBe(true);
+        expect(ctx.dom.holder.innerHTML).toContain(QUESTION);
+
+        ctx.fetch.mockResolvedValue(ok(null));
+        await ctx.refresh();
+        expect(ctx.fetch).toHaveBeenCalledTimes(3);
+        expect(ctx.dom.holder.innerHTML).toBe('');
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
+    test('an answer whose body never ends counts as no answer too', async () => {
+        jest.useFakeTimers();
+        const ctx = load();
+        ctx.fetch.mockResolvedValueOnce({ ok: true, json: () => new Promise(() => {}) });
+        const hanging = ctx.refresh();
+        await jest.advanceTimersByTimeAsync(10000);
+        await hanging;
+        await ctx.refresh();
+        expect(ctx.dom.holder.innerHTML).toContain(QUESTION);
+    });
+});
+
+describe('the anamnesa follows a birth saved from the line', () => {
+    const SAVED = 'Data kelahiran tersimpan.';
+    const OPEN = 'Data kelahiran tersimpan. Buka Anamnesa, periksa G/P/A, lalu tekan Simpan.';
+    const HINT = 'Riwayat diperbarui \u2014 tekan Simpan Anamnesa untuk menyimpan ke kunjungan ini';
+    const HISTORY = {
+        pregnancies: [{ id: 7, sequence: 1, source: 'clinic', status: 'ended', outcome: 'lahir_hidup', ended_on: '2026-12-01' }],
+        totals: { gravida: 1, para: 1, abortus: 0, anak_hidup: 1, sc_count: 1 },
+        riwayat_persalinan: [{ type: 'DELIVERY', tahun: 2026, metode_persalinan: 'SC (Caesar)', jenis_kelamin: 'P' }]
+    };
+
+    /** The real line, history card and obstetri anamnesa; only the DOM, fetch and the birth form are fakes. */
+    function page({ typed = [], replace = true, category = 'obstetri' } = {}) {
+        const app = { mrId: 'DRD9001', down: false };
+        const fields = {};
+        const card = () => ({ innerHTML: '', dataset: {}, addEventListener() {} });
+        const fetch = jest.fn(async url => {
+            if (url.includes('/birth-signal')) return ok(DATA);
+            if (app.down) throw new Error('offline');
+            return ok(HISTORY);
+        });
+        const BirthForm = { open: async ({ onSave }) => { await onSave(BIRTH); return BIRTH; }, submit: jest.fn(async () => ({})) };
+        const window = { getAuthToken: () => 'tok', showToast: jest.fn(), BirthForm };
+        const document = { getElementById: id => fields[id] || null, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };
+        const Swal = { fire: jest.fn(async () => ({ isConfirmed: replace })) };
+        const context = vm.createContext({ window, document, Swal, fetch, console: { error: jest.fn(), warn: jest.fn() }, Date, encodeURIComponent, AbortController, setTimeout, clearTimeout });
+        const run = (file, tail) => vm.runInContext(`(() => {${read(file)
+            .replace(/^export (?=async|function)/gm, '').replace('export default PregnancyHistoryCard;', '')
+            .replace('export default {', 'const Comp = {')
+            .replace(/await import\('\.\.\/shared\/pregnancy-history-card\.js\?v=' \+ version\)/, '{ default: globalThis.CardModule }')}\n${tail}})()`, context);
+        run('sunday-clinic/components/shared/birth-signal-line.js', 'globalThis.refresh = refreshBirthSignalLine;');
+        run('sunday-clinic/components/shared/pregnancy-history-card.js', 'globalThis.CardModule = PregnancyHistoryCard;');
+        delete window.PregnancyHistoryCard; // like a visit whose anamnesa was never opened
+        run('sunday-clinic/components/obstetri/anamnesa-obstetri.js', 'globalThis.Comp = Comp;');
+        const Comp = context.Comp;
+        Comp.renderAllRPCards = jest.fn();
+
+        const values = () => Object.fromEntries(['gravida', 'para', 'abortus', 'anak-hidup', 'hpht', 'hpl', 'usia-kehamilan-display']
+            .map(name => [name, fields[`anamnesa-${name}`].value]));
+        const toasts = () => window.showToast.mock.calls.map(call => call[1]);
+        const leaveSection = () => {
+            Object.keys(fields).forEach(id => delete fields[id]);
+            fields['birth-signal-line'] = makeHolder();
+        };
+        const state = () => ({ currentMrId: app.mrId, recordData: { patientId: 'P1' } });
+        const openAnamnesa = async () => {
+            leaveSection();
+            window.PregnancyHistoryCard = context.CardModule;
+            fields['pregnancy-history-card'] = card();
+            Object.entries({ gravida: '1', para: '0', abortus: '0', 'anak-hidup': '0', hpht: '2026-03-08', hpl: '2026-12-13', 'usia-kehamilan-display': '38 minggu 2 hari' })
+                .forEach(([name, value]) => { fields[`anamnesa-${name}`] = { value }; });
+            Comp._rpEntries = typed.slice();
+            await Comp.mountPregnancyHistory(state());
+        };
+        const openGyn = async () => {
+            leaveSection();
+            window.PregnancyHistoryCard = context.CardModule;
+            fields['pregnancy-history-card'] = card();
+            await context.CardModule.mount(state(), { category: 'gyn', readOnly: true });
+        };
+        const close = async () => {
+            const mrId = app.mrId;
+            await context.refresh({ patientId: 'P1', mrId, category, patientName: 'Ibu Melati', isCurrent: () => app.mrId === mrId });
+            await fields['birth-signal-line'].button('fill').click();
+        };
+        leaveSection();
+        return { app, fields, window, Swal, Comp, values, toasts, openAnamnesa, openGyn, leaveSection, close };
+    }
+    const before = { gravida: '1', para: '0', abortus: '0', 'anak-hidup': '0', hpht: '2026-03-08', hpl: '2026-12-13', 'usia-kehamilan-display': '38 minggu 2 hari' };
+    const after = { ...before, para: '1', 'anak-hidup': '1' };
+
+    test('on screen: filled G/P/A and the riwayat follow at once, HPHT, HPL and usia kehamilan stay', async () => {
+        const p = page();
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(before);
+        await p.close();
+        expect(p.values()).toEqual(after);
+        expect(p.Comp._rpEntries).toHaveLength(1);
+        expect(p.Comp._rpEntries[0]).toMatchObject({ tahun: 2026, metode_persalinan: 'SC (Caesar)' });
+        expect(p.toasts()).toEqual([SAVED, HINT]);
+        expect(p.window.__pregnancyHistoryTotals.totals.para).toBe(1);
+
+        // Nothing is left over for the next opening.
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(before);
+    });
+
+    test('on screen with typed riwayat: asks first; Batal keeps the riwayat and G/P/A', async () => {
+        const typed = [{ type: 'ABORTUS', tahun: 2021, _id: 1 }];
+        const p = page({ typed, replace: false });
+        await p.openAnamnesa();
+        await p.close();
+        expect(p.Swal.fire).toHaveBeenCalledTimes(1);
+        expect(p.values()).toEqual(before);
+        expect(p.Comp._rpEntries).toEqual(typed);
+    });
+
+    test.each([['never opened', false], ['opened before', true]])('another section, anamnesa %s: a clear message, and the next opening follows once', async (_, opened) => {
+        const p = page();
+        if (opened) {
+            await p.openAnamnesa();
+            p.leaveSection();
+        }
+        await p.close();
+        expect(p.toasts()).toEqual([OPEN]);
+        if (opened) expect(p.window.__pregnancyHistoryTotals.totals.para).toBe(1);
+
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(after);
+        expect(p.Comp._rpEntries).toHaveLength(1);
+        expect(p.toasts()).toEqual([OPEN, HINT]);
+
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(before);
+        expect(p.toasts()).toHaveLength(2);
+    });
+
+    test('another visit keeps its own G/P/A, and the closed visit still follows later', async () => {
+        const p = page();
+        await p.close();
+        p.app.mrId = 'DRD8000';
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(before);
+        p.app.mrId = 'DRD9001';
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(after);
+    });
+
+    test('a history that cannot be read is tried again at the next opening', async () => {
+        const p = page();
+        await p.openAnamnesa();
+        p.app.down = true;
+        await p.close();
+        expect(p.values()).toEqual(before);
+        expect(p.toasts()).toContain(OPEN);
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(before);
+        p.app.down = false;
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(after);
+    });
+
+    test('a visit without the obstetri anamnesa only says it is saved', async () => {
+        const away = page({ category: 'gyn_repro' });
+        await away.close();
+        expect(away.toasts()).toEqual([SAVED]);
+        expect(away.window.__pregnancyHistoryMissed).toBeUndefined();
+
+        const shown = page({ category: 'gyn_repro' });
+        await shown.openGyn();
+        shown.fields['pregnancy-history-card'].innerHTML = 'old';
+        await shown.close();
+        expect(shown.toasts()).toEqual([SAVED]);
+        expect(shown.fields['pregnancy-history-card'].innerHTML).toContain('Lahir hidup');
+    });
+
+    test('leaving the section while the history loads never writes into the next form', async () => {
+        const p = page();
+        await p.openAnamnesa();
+        const Card = p.window.PregnancyHistoryCard;
+        const fetchData = Card.fetchData;
+        Card.fetchData = async id => {
+            const data = await fetchData.call(Card, id);
+            Card.fetchData = fetchData;
+            p.app.mrId = 'DRD8000';
+            await p.openAnamnesa();
+            return data;
+        };
+        await p.close();
+        expect(p.values()).toEqual(before);
+        p.app.mrId = 'DRD9001';
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(after);
+    });
+});
+
 describe('Isi data kelahiran', () => {
     test('loads the form on first use and passes hpht and prefill; a saved birth empties the line', async () => {
         const ctx = load();
@@ -164,34 +375,10 @@ describe('Isi data kelahiran', () => {
         expect(ctx.BirthForm.open.mock.calls[0][0]).toMatchObject({
             patientName: 'Ibu Melati', hpht: DATA.hpht, prefill: DATA.prefill
         });
-        expect(ctx.BirthForm.submit).toHaveBeenCalledWith('P1', BIRTH);
+        expect(ctx.BirthForm.submit).toHaveBeenCalledWith('P1', BIRTH, { pregnancyId: 7 });
         // The server may still answer from before the close: the line stays empty.
         expect(ctx.dom.holder.innerHTML).toBe('');
         expect(ctx.fetch).toHaveBeenCalledTimes(2);
-    });
-
-    test('re-mounts the history card when it is on screen', async () => {
-        const ctx = load();
-        const Card = ctx.window.PregnancyHistoryCard = {
-            _state: { currentMrId: 'DRD9001' }, _opts: { category: 'obstetri' },
-            mount: jest.fn(async () => ({})), clearTotals: jest.fn(), fetchData: jest.fn(), publishTotals: jest.fn()
-        };
-        ctx.dom.card = {};
-        await ctx.refresh();
-        await ctx.dom.holder.button('fill').click();
-        expect(Card.mount).toHaveBeenCalledWith(Card._state, Card._opts);
-    });
-
-    test('on another section the totals for the diagnosis are read again', async () => {
-        const ctx = load();
-        const Card = ctx.window.PregnancyHistoryCard = {
-            mount: jest.fn(), clearTotals: jest.fn(), fetchData: jest.fn(async () => ({ totals: { para: 1 } })), publishTotals: jest.fn()
-        };
-        await ctx.refresh();
-        await ctx.dom.holder.button('fill').click();
-        expect(Card.mount).not.toHaveBeenCalled();
-        expect(Card.clearTotals).toHaveBeenCalled();
-        expect(Card.publishTotals).toHaveBeenCalledWith('P1', { totals: { para: 1 } });
     });
 
     test('while the form is open both buttons wait, also after a section switch; leaving it gives them back', async () => {
@@ -287,10 +474,10 @@ describe('the visit page', () => {
         const state = { recordData: { patientId: 'P1' }, patientData: { fullName: 'Ibu Melati' } };
         const body = method('refreshBirthSignal').replace(/^\s*refreshBirthSignal/, 'function refreshBirthSignal');
         const run = vm.runInNewContext(`(${body}\n})`, { refreshBirthSignalLine, stateManager: { getState: () => state } });
-        const app = { currentMrId: 'DRD9001' };
+        const app = { currentMrId: 'DRD9001', currentCategory: 'obstetri' };
         run.call(app);
         const opts = refreshBirthSignalLine.mock.calls[0][0];
-        expect(opts).toMatchObject({ patientId: 'P1', mrId: 'DRD9001', patientName: 'Ibu Melati' });
+        expect(opts).toMatchObject({ patientId: 'P1', mrId: 'DRD9001', category: 'obstetri', patientName: 'Ibu Melati' });
         expect(opts.isCurrent()).toBe(true);
         app.currentMrId = 'DRD9002';
         expect(opts.isCurrent()).toBe(false);

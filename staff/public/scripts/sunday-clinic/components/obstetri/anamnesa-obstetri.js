@@ -380,7 +380,7 @@ export default {
         }
         if (!Card) return;
         try {
-            await Card.mount(state, {
+            await Card.mountOpenedForm(state, {
                 category: 'obstetri',
                 onLoaded: (data) => Card.prefillTotals(data.totals),
                 onHistoryChanged: async (data) => {

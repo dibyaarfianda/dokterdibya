@@ -5,7 +5,8 @@
  */
 
 const HOLDER_ID = 'birth-signal-line';
-const CARD_ID = 'pregnancy-history-card';
+const ANSWER_TIMEOUT_MS = 10000;
+const OPEN_ANAMNESA = 'Data kelahiran tersimpan. Buka Anamnesa, periksa G/P/A, lalu tekan Simpan.';
 
 const visits = new Map();   // mrId -> { opts, data, running, again }
 const painted = new WeakMap(); // holder -> the HTML it shows
@@ -59,19 +60,34 @@ function paint(visit) {
     });
 }
 
-async function load({ patientId, mrId }) {
+async function ask({ patientId, mrId }, signal) {
     const url = `/api/pregnancies/patient/${encodeURIComponent(patientId)}/birth-signal?mr_id=${encodeURIComponent(mrId)}&_t=${Date.now()}`;
     const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${window.getAuthToken ? window.getAuthToken() : ''}` }
+        headers: { Authorization: `Bearer ${window.getAuthToken ? window.getAuthToken() : ''}` },
+        signal
     });
     const result = await response.json();
     return response.ok && result.success ? result.data || null : null;
 }
 
+/** The signs, null when there are none or the request failed, undefined when no answer came in time. */
+async function load(opts) {
+    const controller = new AbortController();
+    let timer;
+    const timeout = new Promise(resolve => {
+        timer = setTimeout(() => { resolve(undefined); controller.abort(); }, ANSWER_TIMEOUT_MS);
+    });
+    try {
+        return await Promise.race([ask(opts, controller.signal).catch(() => null), timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 /**
  * Shows the last answer for this visit at once and asks the server again. Never throws.
  * One request at a time per visit: calls during a request become one more request after it.
- * isCurrent(): is this visit still the open one?
+ * isCurrent(): is this visit still the open one? category: the visit category (obstetri has G/P/A).
  */
 export async function refreshBirthSignalLine(opts) {
     if (!opts.patientId || !opts.mrId) return;
@@ -87,7 +103,8 @@ export async function refreshBirthSignalLine(opts) {
     visit.running = (async () => {
         do {
             visit.again = false;
-            visit.data = await load(visit.opts).catch(() => null);
+            const answer = await load(visit.opts);
+            if (answer !== undefined) visit.data = answer;
             paint(visit);
         } while (visit.again);
         visit.running = null;
@@ -129,7 +146,7 @@ async function fillBirth(visit, data, failed) {
         // A refused save keeps the form open with the server message.
         onSave: async facts => {
             try {
-                await window.BirthForm.submit(patientId, facts);
+                await window.BirthForm.submit(patientId, facts, { pregnancyId: data.pregnancy_id });
             } catch (error) {
                 failed(error);
                 throw error;
@@ -137,8 +154,7 @@ async function fillBirth(visit, data, failed) {
         }
     });
     if (!birth) return false;
-    toast('success', 'Data kelahiran tersimpan.');
-    await reloadHistory(visit).catch(error => console.error('[BirthSignalLine] History not reloaded:', error));
+    await refreshHistory(visit.opts).catch(error => console.error('[BirthSignalLine] History not reloaded:', error));
     return true;
 }
 
@@ -152,15 +168,25 @@ async function stillPregnant(visit, data, failed) {
     return true;
 }
 
-/** The history card, or only its totals (the automatic diagnosis reads them) when it is not on screen. */
-async function reloadHistory({ opts }) {
+/**
+ * The anamnesa follows the new history, exactly as after a change made in the history card. When the
+ * anamnesa of an obstetri visit is not on screen, its next opening does it (PregnancyHistoryCard.mountOpenedForm).
+ */
+async function refreshHistory({ patientId, mrId, category, isCurrent }) {
     const Card = window.PregnancyHistoryCard;
-    if (!Card || !opts.isCurrent()) return;
-    if (document.getElementById(CARD_ID)) {
-        await Card.mount(Card._state, Card._opts);
-        return;
+    const obstetri = category === 'obstetri';
+    if (Card && isCurrent() && Card.isShowing(mrId)) {
+        toast('success', 'Data kelahiran tersimpan.');
+        const applied = await Card.afterHistoryChange().catch(() => false);
+        if (applied || !obstetri) return;
     }
+    if (obstetri) {
+        (window.__pregnancyHistoryMissed = window.__pregnancyHistoryMissed || new Set()).add(mrId);
+    }
+    toast('success', obstetri ? OPEN_ANAMNESA : 'Data kelahiran tersimpan.');
+    // The automatic diagnosis reads these totals.
+    if (!Card || !isCurrent()) return;
     Card.clearTotals();
-    const data = await Card.fetchData(opts.patientId);
-    if (opts.isCurrent()) Card.publishTotals(opts.patientId, data);
+    const data = await Card.fetchData(patientId);
+    if (isCurrent()) Card.publishTotals(patientId, data);
 }

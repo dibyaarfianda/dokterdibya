@@ -526,6 +526,7 @@ class SundayClinicApp {
         refreshBirthSignalLine({
             patientId: recordData?.patientId || recordData?.patient_id || patientData?.id,
             mrId,
+            category: this.currentCategory,
             patientName: patientData?.fullName || patientData?.full_name || patientData?.name || '',
             isCurrent: () => this.currentMrId === mrId
         });
