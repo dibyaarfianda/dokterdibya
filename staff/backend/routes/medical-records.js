@@ -776,7 +776,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 // Date and gender from screening object
                 if (scr.date) resume += `Tanggal Pemeriksaan: ${scr.date}\n`;
                 if (scr.gender) {
-                    const genderMap = { 'male': 'Laki-laki', 'female': 'Perempuan' };
+                    const genderMap = { 'male': 'Laki-laki', 'female': 'Perempuan', 'not_visible': 'Tidak tampak' };
                     resume += `Jenis Kelamin: ${genderMap[scr.gender] || scr.gender}\n`;
                 }
                 resume += '\n';
@@ -953,7 +953,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
 
             // Gender
             if (trimesterData.gender && currentTrimester !== 'screening') {
-                const genderMap = { 'male': 'Laki-laki', 'female': 'Perempuan' };
+                const genderMap = { 'male': 'Laki-laki', 'female': 'Perempuan', 'not_visible': 'Tidak tampak' };
                 resume += `Jenis Kelamin: ${genderMap[trimesterData.gender] || trimesterData.gender}\n`;
             }
 

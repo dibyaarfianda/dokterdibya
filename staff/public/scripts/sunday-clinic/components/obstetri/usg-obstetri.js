@@ -271,6 +271,7 @@ export default {
                                     <option value="" ${!fetus.gender ? 'selected' : ''}>Belum dinilai</option>
                                     <option value="male" ${fetus.gender === 'male' ? 'selected' : ''}>Laki-laki</option>
                                     <option value="female" ${fetus.gender === 'female' ? 'selected' : ''}>Perempuan</option>
+                                    <option value="not_visible" ${fetus.gender === 'not_visible' ? 'selected' : ''}>Tidak tampak</option>
                                 </select>
                             </div>
                             <div class="form-group col-md-6">
@@ -520,7 +521,7 @@ export default {
                 </div>
                 <div class="form-group col-md-4 t2-single-format">
                     <label class="font-weight-bold">Jenis Kelamin</label>
-                    <div class="d-flex gap-3">
+                    <div class="d-flex flex-wrap gap-3">
                         <div class="custom-control custom-radio mr-4">
                             <input type="radio" class="custom-control-input usg-field" name="t2_gender" id="t2-male" value="male" ${t2.gender === 'male' ? 'checked' : ''}>
                             <label class="custom-control-label" for="t2-male">Laki-laki</label>
@@ -528,6 +529,10 @@ export default {
                         <div class="custom-control custom-radio mr-4">
                             <input type="radio" class="custom-control-input usg-field" name="t2_gender" id="t2-female" value="female" ${t2.gender === 'female' ? 'checked' : ''}>
                             <label class="custom-control-label" for="t2-female">Perempuan</label>
+                        </div>
+                        <div class="custom-control custom-radio mr-4">
+                            <input type="radio" class="custom-control-input usg-field" name="t2_gender" id="t2-gender-not-visible" value="not_visible" ${t2.gender === 'not_visible' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="t2-gender-not-visible">Tidak tampak</label>
                         </div>
                     </div>
                 </div>
@@ -688,7 +693,7 @@ export default {
                 </div>
                 <div class="form-group col-md-4">
                     <label class="font-weight-bold">Jenis Kelamin</label>
-                    <div class="d-flex gap-3">
+                    <div class="d-flex flex-wrap gap-3">
                         <div class="custom-control custom-radio mr-4">
                             <input type="radio" class="custom-control-input usg-field" name="scr_gender" id="scr-male" value="male" ${scr.gender === 'male' ? 'checked' : ''}>
                             <label class="custom-control-label" for="scr-male">Laki-laki</label>
@@ -696,6 +701,10 @@ export default {
                         <div class="custom-control custom-radio mr-4">
                             <input type="radio" class="custom-control-input usg-field" name="scr_gender" id="scr-female" value="female" ${scr.gender === 'female' ? 'checked' : ''}>
                             <label class="custom-control-label" for="scr-female">Perempuan</label>
+                        </div>
+                        <div class="custom-control custom-radio mr-4">
+                            <input type="radio" class="custom-control-input usg-field" name="scr_gender" id="scr-gender-not-visible" value="not_visible" ${scr.gender === 'not_visible' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="scr-gender-not-visible">Tidak tampak</label>
                         </div>
                     </div>
                 </div>
@@ -851,7 +860,7 @@ export default {
                 </div>
                 <div class="form-group col-md-4 t3-single-format">
                     <label class="font-weight-bold">Jenis Kelamin</label>
-                    <div class="d-flex gap-3">
+                    <div class="d-flex flex-wrap gap-3">
                         <div class="custom-control custom-radio mr-4">
                             <input type="radio" class="custom-control-input usg-field" name="t3_gender" id="t3-male" value="male" ${t3.gender === 'male' ? 'checked' : ''}>
                             <label class="custom-control-label" for="t3-male">Laki-laki</label>
@@ -859,6 +868,10 @@ export default {
                         <div class="custom-control custom-radio mr-4">
                             <input type="radio" class="custom-control-input usg-field" name="t3_gender" id="t3-female" value="female" ${t3.gender === 'female' ? 'checked' : ''}>
                             <label class="custom-control-label" for="t3-female">Perempuan</label>
+                        </div>
+                        <div class="custom-control custom-radio mr-4">
+                            <input type="radio" class="custom-control-input usg-field" name="t3_gender" id="t3-gender-not-visible" value="not_visible" ${t3.gender === 'not_visible' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="t3-gender-not-visible">Tidak tampak</label>
                         </div>
                     </div>
                 </div>
