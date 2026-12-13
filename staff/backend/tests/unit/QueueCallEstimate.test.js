@@ -1,6 +1,6 @@
 'use strict';
 
-const { estimateCallTimes } = require('../../services/QueueCallEstimate');
+const { estimateCallTimes, isScreeningLikely } = require('../../services/QueueCallEstimate');
 
 // 2026-12-12 19:00 WIB
 const NOW = new Date('2026-12-12T12:00:00Z');
@@ -172,5 +172,50 @@ describe('review focus', () => {
     test('a session without settings has no start floor', () => {
         const rows = [row({ session: 9 }), row({ session: 9 })];
         expect(times(run(rows, { sessionSettings: [] }), rows)).toEqual(['19.00', '19.14']);
+    });
+});
+
+describe('fetal anomaly scan: 5 minutes more', () => {
+    // HPHT that makes the pregnancy `days` days old on 2026-12-12
+    const hphtDaysAgo = (days) => new Date(Date.UTC(2026, 11, 12) - days * 86400000).toISOString().slice(0, 10);
+    const likely = (input) => isScreeningLikely({ now: NOW, ...input });
+
+    test('patients behind a likely scan are called 5 minutes later', () => {
+        const rows = [row({ screening_likely: true }), row(), row()];
+        expect(times(run(rows), rows)).toEqual(['19.00', '19.19', '19.33']);
+    });
+
+    test('a likely scan being examined ends 5 minutes later', () => {
+        const exam = row({ queue_status: 'diperiksa', exam_started_at: wib('18:58'), screening_likely: true });
+        const waiting = [row()];
+        expect(times(run([exam, ...waiting]), waiting)).toEqual(['19.17']);
+    });
+
+    test('18 to 23 weeks of pregnancy is likely, outside is not', () => {
+        expect(likely({ pregnancyHpht: hphtDaysAgo(125) })).toBe(false); // 17w6d
+        expect(likely({ pregnancyHpht: hphtDaysAgo(126) })).toBe(true);  // 18w0d
+        expect(likely({ pregnancyHpht: hphtDaysAgo(167) })).toBe(true);  // 23w6d
+        expect(likely({ pregnancyHpht: hphtDaysAgo(168) })).toBe(false); // 24w0d
+    });
+
+    test('a mysql DATE (WIB midnight) reads as the same calendar day', () => {
+        const asDate = (days) => new Date(`${hphtDaysAgo(days)}T00:00:00+07:00`);
+        expect(likely({ pregnancyHpht: asDate(126) })).toBe(true);
+        expect(likely({ pregnancyHpht: asDate(125) })).toBe(false);
+        expect(isScreeningLikely({ pregnancyHpht: asDate(126), now: new Date('2026-12-11T17:30:00Z') })).toBe(true); // 00:30 WIB
+    });
+
+    test('a complaint that asks for the scan is likely at any age', () => {
+        expect(likely({ chiefComplaint: 'Ingin USG skrining kelainan janin' })).toBe(true);
+        expect(likely({ chiefComplaint: 'usg SCREENING' })).toBe(true);
+        expect(likely({ chiefComplaint: 'cek anomali', pregnancyHpht: hphtDaysAgo(200) })).toBe(true);
+    });
+
+    test('pap smear / IVA screening, other complaints and no data are not', () => {
+        expect(likely({ chiefComplaint: 'Ingin skrining pap smear atau IVA, pemeriksaan sebelumnya belum pernah' })).toBe(false);
+        expect(likely({ chiefComplaint: 'Kontrol rutin, tidak ada keluhan' })).toBe(false);
+        expect(likely({ chiefComplaint: '-' })).toBe(false);
+        expect(likely({})).toBe(false);
+        expect(likely({ pregnancyHpht: 'abc' })).toBe(false);
     });
 });

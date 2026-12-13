@@ -20,6 +20,13 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 const BASE_CYCLE_MIN = 14;
 const BASE_WEIGHT = 10;
 const MAX_CYCLE_MIN = 45;
+// A fetal anomaly scan takes longer (16.2 vs about 9.5 minutes over 87 scans):
+// a patient who will probably get one takes 5 minutes more than one cycle.
+const SCREENING_EXTRA_MIN = 5;
+const SCREENING_MIN_WEEK = 18;
+const SCREENING_MAX_WEEK = 23;
+const SCREENING_COMPLAINT = /skrining|screening|kelainan|anomali/i;
+const NOT_FETAL_SCREENING = /pap\s*smear|\biva\b/i;
 
 const WAITING_STATUSES = new Set(['menunggu', 'anamnesa']);
 
@@ -47,6 +54,32 @@ function wibTimeToMs(nowMs, hhmm) {
 function formatWibTime(ms) {
     const minutes = Math.floor(((ms + WIB_OFFSET_MS) % DAY_MS) / MINUTE_MS);
     return `${String(Math.floor(minutes / 60)).padStart(2, '0')}.${String(minutes % 60).padStart(2, '0')}`;
+}
+
+// Calendar day number (WIB) of a DATE value: a Date from mysql2 or 'YYYY-MM-DD'.
+function wibDayNumber(value) {
+    if (value === null || value === undefined || value === '') return null;
+    if (value instanceof Date) {
+        const ms = value.getTime();
+        return Number.isFinite(ms) ? Math.floor((ms + WIB_OFFSET_MS) / DAY_MS) : null;
+    }
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value).trim());
+    return match ? Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / DAY_MS : null;
+}
+
+/**
+ * Will this patient probably get the fetal anomaly scan today? Yes when her
+ * ongoing pregnancy is 18 to 23 weeks, or when her complaint asks for it.
+ * pregnancyHpht = the dating HPHT (HPL - 280 days when an HPL exists).
+ */
+function isScreeningLikely({ pregnancyHpht = null, chiefComplaint = null, now = new Date() } = {}) {
+    const complaint = String(chiefComplaint || '');
+    if (SCREENING_COMPLAINT.test(complaint) && !NOT_FETAL_SCREENING.test(complaint)) return true;
+    const hphtDay = wibDayNumber(pregnancyHpht);
+    const today = wibDayNumber(new Date(toMs(now) ?? Date.now()));
+    if (hphtDay === null || today === null) return false;
+    const weeks = Math.floor((today - hphtDay) / 7);
+    return weeks >= SCREENING_MIN_WEEK && weeks <= SCREENING_MAX_WEEK;
 }
 
 // Start-to-start minutes between consecutive examinations of today.
@@ -82,7 +115,8 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         const current = examining.reduce((latest, row) =>
             ((toMs(row.exam_started_at) ?? -Infinity) > (toMs(latest.exam_started_at) ?? -Infinity) ? row : latest));
         const startedMs = toMs(current.exam_started_at);
-        cursor = startedMs === null ? nowMs : Math.max(nowMs, startedMs + cycle * MINUTE_MS);
+        const expected = cycle + (current.screening_likely ? SCREENING_EXTRA_MIN : 0);
+        cursor = startedMs === null ? nowMs : Math.max(nowMs, startedMs + expected * MINUTE_MS);
     }
 
     const estimates = new Map();
@@ -100,10 +134,10 @@ function estimateCallTimes({ rows = [], sessionSettings = [], now = new Date() }
         }
         at = Math.ceil(at / MINUTE_MS) * MINUTE_MS;
         estimates.set(row.id, formatWibTime(at));
-        cursor = at + cycle * MINUTE_MS;
+        cursor = at + (cycle + (row.screening_likely ? SCREENING_EXTRA_MIN : 0)) * MINUTE_MS;
     }
 
     return { estimates, basis: { cycle_minutes: cycle, samples: cycles.length } };
 }
 
-module.exports = { estimateCallTimes };
+module.exports = { estimateCallTimes, isScreeningLikely };

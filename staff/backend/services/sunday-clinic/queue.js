@@ -18,7 +18,7 @@ const {
 } = require('./shared');
 const { getSessionSettingsVersion, getSessionBreak, getCachedSessionSettings } = require('../booking-session-settings');
 const { isWalkIn } = require('../WalkInBooking');
-const { estimateCallTimes } = require('../QueueCallEstimate');
+const { estimateCallTimes, isScreeningLikely } = require('../QueueCallEstimate');
 
 /**
  * The cached payload stores slot_time already computed from booking_settings,
@@ -333,7 +333,10 @@ async function getQueueToday(req, res, next) {
                 COALESCE(scr1.status, scr2.status) as record_status,
                 COALESCE(scr1.queue_status, scr2.queue_status) as queue_status,
                 COALESCE(scr1.exam_started_at, scr2.exam_started_at) as exam_started_at,
-                COALESCE(scr1.exam_finished_at, scr2.exam_finished_at) as exam_finished_at
+                COALESCE(scr1.exam_finished_at, scr2.exam_finished_at) as exam_finished_at,
+                (SELECT IF(p.hpl IS NOT NULL, p.hpl - INTERVAL 280 DAY, p.hpht) FROM pregnancies p
+                  WHERE p.patient_id = sa.patient_id AND p.status = 'ongoing'
+                  ORDER BY p.sequence DESC, p.id DESC LIMIT 1) as pregnancy_hpht
              FROM sunday_appointments sa
              LEFT JOIN sunday_clinic_records scr1
                                 ON scr1.id = (
@@ -424,6 +427,7 @@ async function getQueueToday(req, res, next) {
             queue_status: apt.queue_status || 'menunggu',
             exam_started_at: apt.exam_started_at || null,
             exam_finished_at: apt.exam_finished_at || null,
+            pregnancy_hpht: apt.pregnancy_hpht || null,
             has_record: !!apt.mr_id,
             medify_sync: apt.visit_location === 'rsia_melinda' && apt.mr_id
                 ? summarizeMedifySyncStatus(medifySyncByMrId.get(normalizeMrId(apt.mr_id)) || [])
@@ -534,6 +538,7 @@ async function putRecordsByMrIdQueueStatus(req, res, next) {
  * sourceRows and publicData are the same queue in the same order.
  */
 function addCallEstimates(sourceRows, publicData, sessionSettings) {
+    const now = new Date();
     const { estimates, basis } = estimateCallTimes({
         rows: sourceRows.map((row) => ({
             id: row.id,
@@ -541,10 +546,13 @@ function addCallEstimates(sourceRows, publicData, sessionSettings) {
             is_walk_in: isWalkIn(row),
             queue_status: computeQueueStatus(row),
             exam_started_at: row.exam_started_at || null,
-            exam_finished_at: row.exam_finished_at || null
+            exam_finished_at: row.exam_finished_at || null,
+            screening_likely: isScreeningLikely({
+                pregnancyHpht: row.pregnancy_hpht, chiefComplaint: row.chief_complaint, now
+            })
         })),
         sessionSettings,
-        now: new Date()
+        now
     });
     publicData.forEach((row, index) => {
         row.estimated_call_time = estimates.get(sourceRows[index].id) ?? null;
@@ -622,12 +630,16 @@ async function getPatientQueue(req, res, next, staffPreview) {
                 sa.booking_source,
                 sa.patient_id,
                 sa.patient_name,
+                sa.chief_complaint,
                 sa.status,
                 COALESCE(scr1.mr_id, scr2.mr_id) as mr_id,
                 COALESCE(scr1.status, scr2.status) as record_status,
                 COALESCE(scr1.queue_status, scr2.queue_status) as queue_status,
                 COALESCE(scr1.exam_started_at, scr2.exam_started_at) as exam_started_at,
-                COALESCE(scr1.exam_finished_at, scr2.exam_finished_at) as exam_finished_at
+                COALESCE(scr1.exam_finished_at, scr2.exam_finished_at) as exam_finished_at,
+                (SELECT IF(p.hpl IS NOT NULL, p.hpl - INTERVAL 280 DAY, p.hpht) FROM pregnancies p
+                  WHERE p.patient_id = sa.patient_id AND p.status = 'ongoing'
+                  ORDER BY p.sequence DESC, p.id DESC LIMIT 1) as pregnancy_hpht
              FROM sunday_appointments sa
              LEFT JOIN sunday_clinic_records scr1
                 ON scr1.id = (

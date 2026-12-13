@@ -56,7 +56,7 @@ const rows = () => [
     appt({ id: 11, slot_number: 1, mr_id: 'DRD1', queue_status: 'lunas', exam_started_at: wib('18:00'), exam_finished_at: wib('18:12') }),
     appt({ id: 12, slot_number: 2, mr_id: 'DRD2', queue_status: 'lunas', exam_started_at: wib('18:14'), exam_finished_at: wib('18:28') }),
     appt({ id: 13, slot_number: 3, mr_id: 'DRD3', queue_status: 'selesai_periksa', exam_started_at: wib('18:32'), exam_finished_at: wib('18:48') }),
-    appt({ id: 14, slot_number: 4 }),
+    appt({ id: 14, slot_number: 4, chief_complaint: 'Ingin USG skrining kelainan janin' }),
     appt({ id: 15, slot_number: 5 })
 ];
 
@@ -69,11 +69,13 @@ beforeEach(() => {
 afterEach(() => jest.useRealTimers());
 
 function expectEstimates(body) {
-    expect(body.data.map(row => row.estimated_call_time)).toEqual([null, null, null, '19.00', '19.14']);
+    expect(body.data.map(row => row.estimated_call_time)).toEqual([null, null, null, '19.00', '19.19']);
     expect(body.estimate_basis).toEqual({ cycle_minutes: 14, samples: 2 });
     for (const row of body.data) {
         expect(row).not.toHaveProperty('exam_started_at');
         expect(row).not.toHaveProperty('exam_finished_at');
+        expect(row).not.toHaveProperty('chief_complaint');
+        expect(row).not.toHaveProperty('pregnancy_hpht');
         expect(row).not.toHaveProperty('id');
         expect(row.slot_time).toBeTruthy();
     }
@@ -84,6 +86,7 @@ test('fresh query: waiting rows carry the estimate, finished rows do not', async
     const res = makeRes();
     await queue.getQueuePreview({ user: { id: 99 }, query: {} }, res, jest.fn());
     expect(mockQuery.mock.calls[0][0]).toMatch(/exam_finished_at/);
+    expect(mockQuery.mock.calls[0][0]).toMatch(/pregnancy_hpht/);
     expectEstimates(res.body);
 });
 

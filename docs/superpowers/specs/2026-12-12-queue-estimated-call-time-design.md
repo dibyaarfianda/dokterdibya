@@ -71,6 +71,19 @@ patient).**
 - The same cycle applies to every row, walk-ins too.
 - `exam_finished_at` is still stamped but the estimate no longer reads it.
 
+**Fetal anomaly scan: 5 minutes more (user decision 13 Dec 2026).**
+- A patient who will probably get the scan takes cycle + 5 minutes: the rows
+  behind her move 5 minutes later (also when she is the one being examined).
+- Probable = her ongoing `pregnancies` row is 18 to 23 weeks today (dating
+  HPHT = HPL - 280 days when an HPL exists, else HPHT), OR her booking
+  complaint matches skrining / screening / kelainan / anomali and does not
+  mention pap smear / IVA.
+- Data: scan visits take 16.2 min against about 9.5 (87 scans); 61% of visits
+  at 18 to 23 weeks got the scan (0% before 18, 1% after 26); 80% of the 82
+  visits whose complaint asked for it got it.
+- Rows carry `pregnancy_hpht` (a subquery in both queue queries) and
+  `chief_complaint`; neither reaches the public payload.
+
 **Why (933 visits, 38 practice days, 16 May to 12 Dec 2026).**
 - Exam duration: mean 10.4 min, median 8.8. Start to start: mean 16, median 13.
   14% of gaps are longer than 15 minutes, which the old rule dropped.
