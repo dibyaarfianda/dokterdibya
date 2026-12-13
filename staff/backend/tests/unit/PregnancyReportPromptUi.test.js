@@ -319,6 +319,61 @@ test('open locks scrolling; a throw during render removes the overlay and restor
     expect(await broken.ctx.PregnancyReportPrompt.check()).toBe(true);
 });
 
+test('a 500 on submit keeps her answer, without a reload', async () => {
+    const env = await openPrompt(setup());
+    fillBirth(env);
+    env.q('next').click();
+    env.respondPost(500, { success: false, message: 'Gagal memproses data' });
+    env.q('confirm').click();
+    await env.flush();
+    expect(env.q('error').textContent).toBe('Gagal menyimpan. Coba lagi.');
+    expect(env.ctx.location.reload).not.toHaveBeenCalled();
+    env.q('edit').click();
+    expect(env.q('place').value).toBe('RSIA Melinda');
+});
+
+describe('focus', () => {
+    afterEach(() => { delete FakeElement.prototype.focus; });
+
+    function withOpener(isConnected) {
+        const env = setup();
+        FakeElement.prototype.focus = function focus() { env.ctx.document.activeElement = this; };
+        const opener = new FakeElement('button');
+        opener.isConnected = isConnected;
+        opener.focus();
+        return { env, opener };
+    }
+
+    test('moves into the card on open and back to the opener before the callback', () => {
+        const { env, opener } = withOpener(true);
+        let atCallback = null;
+        env.ctx.PregnancyReportPrompt.openFor({ answer: 'lahir_sehat', onLater: () => { atCallback = env.ctx.document.activeElement; } });
+        expect(env.ctx.document.activeElement).toBe(env.q('card'));
+        expect(env.q('card').getAttribute('tabindex')).toBe('-1');
+        env.q('later').click();
+        expect(atCallback).toBe(opener);
+    });
+
+    test('an opener that left the document is not focused', () => {
+        const { env, opener } = withOpener(false);
+        env.ctx.PregnancyReportPrompt.openFor({ answer: 'lahir_sehat' });
+        opener.focus = jest.fn();
+        env.q('later').click();
+        expect(opener.focus).not.toHaveBeenCalled();
+    });
+
+    test('works where elements have no focus()', async () => {
+        const env = setup();
+        env.ctx.document.activeElement = { isConnected: true };
+        await openPrompt(env);
+        env.respondPost(200, { success: true });
+        env.q('answer-masih_hamil').click();
+        await env.flush();
+        env.q('close').click();
+        expect(env.body.children).toHaveLength(0);
+    });
+});
+
 const HPL_TEXT = 'Perkiraan lahir (HPL) di catatan kami sudah lewat. Jawaban Ibu membantu dokter menjaga catatan Ibu tetap terbaru.';
 
 test.each([['hpl'], [undefined]])('reason %s keeps the HPL sentence', async reason => {

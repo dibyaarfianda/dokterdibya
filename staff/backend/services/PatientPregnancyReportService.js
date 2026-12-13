@@ -70,12 +70,12 @@ function createPatientPregnancyReportService({ db, now = () => new Date(), logge
     const today = () => localDateString(now());
     const signals = createBirthSignalService({ db, now });
 
-    /** A failing check counts as "no", so the HPL rule alone decides, as before these checks existed. */
-    async function safely(check, row, work) {
+    /** For status(): a failing SC check counts as "no", so the portal asks by the HPL rule alone. */
+    async function scPassedOrFalse(row) {
         try {
-            return await work();
+            return await signals.scPassed(db, row);
         } catch (error) {
-            logger.warn('[PatientPregnancyReport] check failed, using the HPL rule', { check, pregnancyId: row.id, code: error.code || error.name });
+            logger.warn('[PatientPregnancyReport] SC check failed, using the HPL rule', { pregnancyId: row.id, code: error.code || error.name });
             return false;
         }
     }
@@ -96,11 +96,15 @@ function createPatientPregnancyReportService({ db, now = () => new Date(), logge
             && complaintList(f.complaints).includes(POSTNATAL_COMPLAINT));
     }
 
-    /** May she report now? Decided from stored data only, never from the request. A snooze never blocks (R1). */
+    /**
+     * May she report now? Decided from stored data only, never from the request. A snooze only silences the
+     * question; it never blocks her answer, so it is ignored here. A failing check throws (500, not the
+     * "data changed" 409), so the page keeps what she typed.
+     */
     async function canReport(conn, patientId, row, todayStr) {
         if (isPastHpl(row, todayStr)) return true;
-        return await safely('sc_passed', row, () => signals.scPassed(conn, { ...row, report_snoozed_until: null }))
-            || safely('postnatal_form', row, () => hasPostnatalForm(conn, patientId, row, todayStr));
+        return await signals.scPassed(conn, { ...row, report_snoozed_until: null })
+            || hasPostnatalForm(conn, patientId, row, todayStr);
     }
 
     async function withTransaction(work) {
@@ -127,7 +131,7 @@ function createPatientPregnancyReportService({ db, now = () => new Date(), logge
         let reason = null;
         if (isPastHpl(row, todayStr)) {
             if (shouldAsk(row, todayStr)) reason = 'hpl';
-        } else if (await safely('sc_passed', row, () => signals.scPassed(db, row))) {
+        } else if (await scPassedOrFalse(row)) {
             reason = 'sc';
         }
         const dating = datingOf(row);

@@ -30,7 +30,7 @@
         '.ppr-card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:96;box-sizing:border-box;',
         'width:430px;max-width:calc(100% - 28px);max-height:600px;overflow:auto;background:#fff;color:#111;',
         'border:1px solid rgba(17,17,17,0.09);border-radius:24px;box-shadow:0 14px 38px rgba(17,17,17,0.12);',
-        'padding:18px;font-family:inherit;}',
+        'padding:18px;font-family:inherit;outline:none;}',
         '.ppr-title{margin:0 0 6px;font-size:20px;line-height:1.25;font-weight:900;letter-spacing:-0.02em;}',
         '.ppr-sub{margin:0 0 14px;font-size:13px;line-height:1.5;color:#3f3f3f;font-weight:600;}',
         '.ppr-stack{display:grid;gap:8px;}',
@@ -119,13 +119,19 @@
         (global.document.head || global.document.body).appendChild(style);
     }
 
+    function focusOn(node) {
+        if (node && typeof node.focus === 'function') node.focus();
+    }
+
     function close(reload) {
+        var opener = ui && ui.opener;
         if (ui) {
             if (ui.overlay.parentNode) ui.overlay.parentNode.removeChild(ui.overlay);
             if (ui.card.parentNode) ui.card.parentNode.removeChild(ui.card);
             if (global.document.body && global.document.body.style) global.document.body.style.overflow = ui.prevOverflow || '';
         }
         ui = null;
+        if (opener && opener.isConnected) focusOn(opener);
         if (reload && global.location && typeof global.location.reload === 'function') global.location.reload();
     }
 
@@ -468,12 +474,14 @@
         var card = tagged(el('div', 'ppr-card'), 'card');
         card.setAttribute('role', 'dialog');
         card.setAttribute('aria-modal', 'true');
+        card.setAttribute('tabindex', '-1');
         ui = {
             overlay: overlay,
             card: card,
             hpht: isDateString(hpht) ? hpht : null,
             reasonText: reasonText,
             embed: embed,
+            opener: global.document.activeElement,
             form: blankForm(''),
             buttons: [],
             busy: false,
@@ -489,6 +497,7 @@
             } else {
                 showChoose();
             }
+            focusOn(card);
         } catch (error) {
             // Never leave a locked page behind an empty overlay.
             close(false);

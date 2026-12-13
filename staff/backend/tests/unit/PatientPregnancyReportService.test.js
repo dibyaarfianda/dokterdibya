@@ -104,7 +104,7 @@ describe('status', () => {
         expect(await svc(makeDb([ahead()], { fail: ['schedules'] })).status('P1')).toEqual({ ask: false, hpht: '2026-02-22', reason: null });
         expect((await svc(makeDb([preg()], { fail: ['schedules'] })).status('P1')).ask).toBe(true);
         expect(logger.warn).toHaveBeenCalledTimes(1);
-        expect(logger.warn.mock.calls[0][1]).toEqual({ check: 'sc_passed', pregnancyId: 1, code: 'ER_TEST' });
+        expect(logger.warn.mock.calls[0][1]).toEqual({ pregnancyId: 1, code: 'ER_TEST' });
     });
 });
 
@@ -220,15 +220,16 @@ describe('submit', () => {
         await expectErr(svc(db).submit('P1', early), PatientReportError, 409, STALE);
         expect(db.state.updates).toHaveLength(1);
     });
-    test('failing checks fall back to the HPL rule', async () => {
-        const fail = ['schedules', 'forms'];
-        await expectErr(svc(makeDb([ahead()], { fail })).submit('P1', early), PatientReportError, 409, STALE);
-        expect(logger.warn.mock.calls.map(c => c[1])).toEqual([
-            { check: 'sc_passed', pregnancyId: 1, code: 'ER_TEST' },
-            { check: 'postnatal_form', pregnancyId: 1, code: 'ER_TEST' }
-        ]);
-        expect(await svc(makeDb([preg()], { fail })).submit('P1', birth)).toEqual({ closed: true });
-        expect(await svc(makeDb([ahead()], { fail: ['schedules'], forms: [form()] })).submit('P1', early)).toEqual({ closed: true });
+    test.each([['schedules'], ['forms']])('a technical failure of the %s check passes through: rolled back, never a 409', async table => {
+        const db = makeDb([ahead()], { fail: [table], forms: [form()] });
+        await expect(svc(db).submit('P1', early)).rejects.toMatchObject({ code: 'ER_TEST' });
+        expect(db.state.updates).toHaveLength(0);
+        expect(db.state.tx).toEqual({ begin: 1, commit: 0, rollback: 1, release: 1 });
+    });
+    test('past the HPL a submit needs no extra query', async () => {
+        const db = makeDb([preg()], { fail: ['schedules', 'forms'] });
+        expect(await svc(db).submit('P1', birth)).toEqual({ closed: true });
+        expect(db.state.sql).toHaveLength(2); // the locked SELECT and the UPDATE
     });
 });
 
