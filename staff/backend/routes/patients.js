@@ -19,6 +19,7 @@ const { validatePatient } = require('../middleware/validation');
 const activityLogger = require('../services/activityLogger');
 const logger = require('../utils/logger');
 const { ROLE_NAMES } = require('../constants/roles');
+const { formatPatientName } = require('../../../public/scripts/patient-name-rules.js');
 const PatientListService = require('../services/PatientListService');
 const PatientAccountSuspensionService = require('../services/PatientAccountSuspensionService');
 const { limitOf, scopeOf, encodeCursor, decodeCursor, seekAfter, PatientCursorError } = require('../services/PatientListCursor');
@@ -1074,14 +1075,8 @@ router.post('/api/patients/fix-names', verifyStaffToken, async (req, res) => {
         for (const patient of patients) {
             const originalName = patient.full_name;
 
-            // Convert to proper title case
-            // Handle: RAHAYU → Rahayu, perama indah hapsari → Perama Indah Hapsari
-            const fixedName = originalName
-                .toLowerCase()
-                .split(' ')
-                .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-                .join(' ')
-                .trim();
+            // Same rule as registration: RAHAYU → Rahayu, dotted titles (dr., RR.) stay as written
+            const fixedName = formatPatientName(originalName);
 
             // Only update if different
             if (fixedName !== originalName) {
@@ -1411,7 +1406,8 @@ router.get('/api/patients/:id', verifyStaffToken, async (req, res) => {
 // ADD NEW PATIENT
 router.post('/api/patients', verifyStaffToken, validatePatient, async (req, res) => {
     try {
-        const { id, full_name, whatsapp, birth_date } = req.body;
+        const { id, whatsapp, birth_date } = req.body;
+        const full_name = formatPatientName(req.body.full_name);
         
         if (!id || !full_name) {
             return res.status(400).json({ 
@@ -1575,7 +1571,7 @@ router.put('/api/patients/profile/me', verifyPatientToken, async (req, res) => {
                 whatsapp = ?,
                 updated_at = NOW()
             WHERE id = ?`,
-            [patient_name, patient_dob, age, patient_phone, patient_phone, userId]
+            [patient_name ? formatPatientName(patient_name) : patient_name, patient_dob, age, patient_phone, patient_phone, userId]
         );
 
         if (result.affectedRows === 0) {
@@ -1605,7 +1601,8 @@ router.put('/api/patients/profile/me', verifyPatientToken, async (req, res) => {
 // UPDATE PATIENT
 router.put('/api/patients/:id', verifyStaffToken, validatePatient, async (req, res) => {
     try {
-        const { full_name, whatsapp, birth_date, allergy, medical_history } = req.body;
+        const { whatsapp, birth_date, allergy, medical_history } = req.body;
+        const full_name = formatPatientName(req.body.full_name);
         
         // Calculate age from birth_date
         let age = null;

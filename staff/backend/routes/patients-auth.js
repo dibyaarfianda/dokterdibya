@@ -17,7 +17,7 @@ const PatientPasswordService = require('../services/PatientPasswordService');
 const PatientPasswordResetService = require('../services/PatientPasswordResetService');
 const PatientPortalSettingsService = require('../services/PatientPortalSettingsService');
 const PatientAccountSuspensionService = require('../services/PatientAccountSuspensionService');
-const { validatePatientName } = require('../../../public/scripts/patient-name-rules.js');
+const { validatePatientName, formatPatientName } = require('../../../public/scripts/patient-name-rules.js');
 const { ROLE_NAMES, isSuperadminRole, isAdminRole } = require('../constants/roles');
 const patientActivityLogger = require('../services/patientActivityLogger');
 const pushService = require('../services/pushNotificationService');
@@ -686,7 +686,7 @@ router.post('/auth/google', async (req, res) => {
             // Create new patient with medical record ID
             // Use Google display name as temporary; user still forced to complete profile (profile_completed=0)
             const medicalRecordId = await generateUniqueMedicalRecordId();
-            const tempName = name || email.split('@')[0];
+            const tempName = formatPatientName(name) || email.split('@')[0];
 
             const [result] = await db.query(
                 `INSERT INTO patients (id, full_name, email, google_id, photo_url, email_verified, registration_date, status, patient_type, profile_completed)
@@ -926,7 +926,7 @@ router.post('/google-auth-code', async (req, res) => {
             // Create new patient
             // Use Google display name as temporary; user still forced to complete profile (profile_completed=0)
             const medicalRecordId = await generateUniqueMedicalRecordId();
-            const tempName = name || email.split('@')[0];
+            const tempName = formatPatientName(name) || email.split('@')[0];
             console.log('[GOOGLE-AUTH-CODE] Creating new patient:', medicalRecordId, 'for email:', email);
 
             await db.query(
@@ -1231,7 +1231,7 @@ router.put('/profile', verifyToken, async (req, res) => {
         
         // Use existing values if new ones not provided
         // Support both full_name and fullname for compatibility
-        const updatedFullName = fullname || full_name || currentPatient[0].full_name;
+        let updatedFullName = fullname || full_name || currentPatient[0].full_name;
         const updatedEmail = email || currentPatient[0].email;
         const updatedPhone = phone || currentPatient[0].phone;
         const updatedProfilePicture = profile_picture !== undefined ? profile_picture : currentPatient[0].photo_url;
@@ -1247,6 +1247,7 @@ router.put('/profile', verifyToken, async (req, res) => {
             if (!nameCheck.valid) {
                 return res.status(400).json({ message: nameCheck.message, field: 'fullname' });
             }
+            updatedFullName = nameCheck.normalized;
         }
         
         // Validate email format if email is being updated
@@ -1722,7 +1723,6 @@ router.post('/complete-profile', verifyToken, async (req, res) => {
 router.post('/complete-profile-full', verifyToken, async (req, res) => {
     try {
         const {
-            patient_name,
             patient_phone,
             patient_dob,
             patient_age,
@@ -1740,14 +1740,15 @@ router.post('/complete-profile-full', verifyToken, async (req, res) => {
         } = req.body;
 
         // Validation
-        if (!patient_name || !patient_phone || !patient_dob) {
+        if (!req.body.patient_name || !patient_phone || !patient_dob) {
             return res.status(400).json({ message: 'Nama, nomor telepon, dan tanggal lahir harus diisi' });
         }
 
-        const nameCheck = validatePatientName(patient_name);
+        const nameCheck = validatePatientName(req.body.patient_name);
         if (!nameCheck.valid) {
             return res.status(400).json({ message: nameCheck.message, field: 'patient_name' });
         }
+        const patient_name = nameCheck.normalized;
 
         // Validate registration code is required
         if (!registration_code) {

@@ -88,6 +88,8 @@ document.addEventListener('DOMContentLoaded', async function() {
         });
     }
 
+    window.PatientNameRules?.bindNameInput(document.getElementById('fullname'));
+
     // Handle form submission
     const completeProfileForm = document.getElementById('complete-profile-form');
 
@@ -104,7 +106,7 @@ document.addEventListener('DOMContentLoaded', async function() {
         const ageInput = document.getElementById('age');
         const regCodeInput = document.getElementById('registration_code');
 
-        const fullname = fullnameInput ? fullnameInput.value.trim() : '';
+        let fullname = fullnameInput ? fullnameInput.value.trim() : '';
         const phone = phoneInput ? phoneInput.value.trim() : '';
         const birthdate = birthdateInput ? birthdateInput.value : '';
         const age = ageInput ? ageInput.value : '';
@@ -123,6 +125,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                 if (fullnameInput) fullnameInput.focus();
                 return;
             }
+            fullname = nameCheck.normalized;
         }
 
         const consentInput = document.getElementById('data_consent');
