@@ -78,8 +78,8 @@ export function renderLiveQueueHtml(queueItems = [], options = {}) {
   `;
 }
 
-export function renderOnlineQueuePageHtml(queueItems = [], options = {}) {
-  const items = Array.isArray(queueItems) ? queueItems : [];
+// Title, buttons and the "not shown yet" notice; replaced on every refresh.
+export function renderOnlineQueueControlsHtml(options = {}) {
   const dateLabel = options.dateLabel || 'Hari ini';
   const updatedAt = options.updatedAt
     ? DibyaDateTime.time(new Date(options.updatedAt), { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })
@@ -89,7 +89,6 @@ export function renderOnlineQueuePageHtml(queueItems = [], options = {}) {
   const isOnBreak = Boolean(options.isOnBreak);
 
   return `
-    <div class="card card-success card-outline">
       <div class="card-header d-flex justify-content-between align-items-center flex-wrap">
         <div class="mb-2 mb-md-0">
           <h3 class="card-title mb-1"><i class="fas fa-list-ol mr-2"></i>Antrian Online</h3>
@@ -110,15 +109,20 @@ export function renderOnlineQueuePageHtml(queueItems = [], options = {}) {
           </button>
         </div>
       </div>
-      <div class="card-body patient-queue-preview">
-        <link rel="stylesheet" href="/styles/patient-queue-view.css?v=${escapeHtml(options.assetVersion || '20261025homequeue1')}">
-        <div class="patient-queue-view">
-          <div class="patient-queue-heading">Antrian Klinik Hari Ini <span class="patient-queue-live">LIVE</span></div>
-          <div class="patient-queue-doctor" aria-live="polite">${PatientQueueView.renderDoctorStatusHtml({ doctor_arrived: doctorArrived, is_on_break: isOnBreak })}</div>
-          ${isQueueVisible ? '' : '<div class="alert alert-warning py-2 px-3 mb-2 small" role="status"><i class="fas fa-eye-slash mr-1"></i>Antrian belum ditampilkan di portal pasien. Pasien melihat "Antrian belum dibuka" sampai tombol <strong>Portal sembunyi</strong> diubah menjadi <strong>Portal tampil</strong>.</div>'}
-          ${PatientQueueView.renderPatientQueueHtml(items, { visible: true })}
-          <p class="privacy-note"><i class="fa fa-lock"></i> Nama pasien lain disamarkan untuk menjaga privasi</p>
-        </div>
+      ${isQueueVisible ? '' : '<div class="alert alert-warning py-2 px-3 m-3 mb-0 small" role="status"><i class="fas fa-eye-slash mr-1"></i>Antrian belum ditampilkan di portal pasien. Ubah tombol <strong>Portal sembunyi</strong> menjadi <strong>Portal tampil</strong> untuk membukanya.</div>'}
+  `;
+}
+
+// The preview is the patient portal page itself, so it never differs from what patients see.
+// The frame is created once; its data follows by postMessage (public/scripts/queue-staff-preview.js).
+export function renderOnlineQueuePageHtml(options = {}) {
+  return `
+    <div class="card card-success card-outline">
+      <div id="antrian-online-controls">${renderOnlineQueueControlsHtml(options)}</div>
+      <div class="card-body">
+        <p class="text-center text-muted small mb-2">Tampilan halaman antrian di portal pasien</p>
+        <iframe id="antrian-online-preview" src="/antrian.html?staff_preview=1" title="Halaman antrian di portal pasien"
+          style="display:block;width:100%;max-width:430px;height:780px;margin:0 auto;border:1px solid #ced4da;border-radius:24px;background:#fff;"></iframe>
       </div>
     </div>
   `;

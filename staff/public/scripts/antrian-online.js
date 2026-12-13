@@ -1,5 +1,5 @@
 import { getIdToken, hasPermission } from './vps-auth-v2.js';
-import { renderOnlineQueuePageHtml } from './live-queue-dashboard-utils.js';
+import { renderOnlineQueueControlsHtml, renderOnlineQueuePageHtml } from './live-queue-dashboard-utils.js';
 
 let pageBound = false;
 let socketBound = false;
@@ -8,6 +8,7 @@ const ONLINE_QUEUE_POLL_INTERVAL_MS = 30000;
 const ONLINE_QUEUE_ERROR_BACKOFF_MS = 60000;
 let queueInFlight = false;
 let queueBackoffUntil = 0;
+let previewMessage = null;
 let lastSettings = {
     is_queue_visible: false,
     doctor_arrived: false
@@ -31,6 +32,24 @@ function formatDateLabel(dateValue) {
         year: 'numeric',
         timeZone: 'Asia/Jakarta'
     });
+}
+
+function sendPreview(target, origin) {
+    if (previewMessage) target.postMessage(previewMessage, origin);
+}
+
+// The frame asks when it is ready and when Refresh is pressed. Its address redirects to the
+// portal domain, so answer the origin that asked, and only our own frame.
+let previewOrigin = null;
+function handlePreviewMessage(event) {
+    const frame = document.getElementById('antrian-online-preview');
+    if (!frame || event.source !== frame.contentWindow) return;
+    if (event.data?.type === 'staff-queue-preview:ready') {
+        previewOrigin = event.origin;
+        sendPreview(event.source, event.origin);
+    } else if (event.data?.type === 'staff-queue-preview:refresh') {
+        loadAntrianOnlineQueue(true);
+    }
 }
 
 function setRootLoading() {
@@ -133,14 +152,22 @@ async function loadAntrianOnlineQueue(forceRefresh = false, signal) {
         const queueItems = Array.isArray(result.data) ? result.data : [];
         queueBackoffUntil = 0;
         root.dataset.loaded = '1';
-        root.innerHTML = renderOnlineQueuePageHtml(queueItems, {
+        const options = {
             dateLabel: formatDateLabel(result.date),
             updatedAt: new Date(),
             isQueueVisible: settings.is_queue_visible,
             doctorArrived: settings.doctor_arrived,
-            isOnBreak: settings.is_on_break,
-            breaks: settings.breaks
-        });
+            isOnBreak: settings.is_on_break
+        };
+        previewMessage = { type: 'staff-queue-preview:data', settings, data: queueItems, date: result.date };
+        const frame = document.getElementById('antrian-online-preview');
+        if (frame) {
+            document.getElementById('antrian-online-controls').innerHTML = renderOnlineQueueControlsHtml(options);
+            if (previewOrigin) sendPreview(frame.contentWindow, previewOrigin);
+        } else {
+            previewOrigin = null;
+            root.innerHTML = renderOnlineQueuePageHtml(options);
+        }
         await applyQueueWriteAccess(root);
     } catch (error) {
         if (error?.name === 'AbortError') throw error;
@@ -156,6 +183,7 @@ function bindPageActions() {
     if (pageBound) return;
     pageBound = true;
     window.addEventListener('queue:settings_changed', () => loadAntrianOnlineQueue(true));
+    window.addEventListener('message', handlePreviewMessage);
 
     const page = document.getElementById('antrian-online-page');
     if (!page) return;

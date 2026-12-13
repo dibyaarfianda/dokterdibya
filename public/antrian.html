@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="id" data-portal-nav="off" data-portal-nav-active="jadwal">
 <head>
+    <script src="/scripts/queue-staff-preview.js?v=20261213staff1"></script>
     <script src="/scripts/date-time-format.js?v=20261018datetime4"></script>
     <script defer src="/scripts/date-time-inputs.js?v=20261018datetime4"></script>
     <script src="/scripts/socket-credentials.js?v=20260924realtime2"></script>
@@ -1880,6 +1881,10 @@
                 btn.classList.add('spinning');
                 setTimeout(() => btn.classList.remove('spinning'), 800);
             }
+            if (window.StaffQueuePreview) {
+                window.StaffQueuePreview.refresh();
+                return;
+            }
 
             // Check if queue is open first
             const visible = await checkQueueSettings();
@@ -1951,8 +1956,16 @@
             if (el) el.textContent = `Auto-refresh dalam ${countdownSec} detik`;
         }
 
+        // Staff page "Antrian Online": the data comes from the Staff page, see queue-staff-preview.js.
+        function renderStaffPreview({ settings = {}, data = [], date = null }) {
+            document.getElementById('queue-doctor-status').innerHTML = PatientQueueView.renderDoctorStatusHtml(settings);
+            document.getElementById('today-date').textContent = formatDate(date);
+            if (settings.is_queue_visible) renderQueue(data, date);
+            else showQueueHidden();
+        }
+
         window.loadQueue = loadQueue;
-        if (typeof window.onQueueChanged === 'function') window.onQueueChanged(() => loadQueue(false));
+        if (!window.StaffQueuePreview && typeof window.onQueueChanged === 'function') window.onQueueChanged(() => loadQueue(false));
 
         document.getElementById('queue-container').addEventListener('click', function(e) {
             if (!e.target.closest('[data-queue-toggle]')) return;
@@ -1963,10 +1976,14 @@
         // Public queue updates use the sanitized HTTP response and existing 30-second refresh.
 
         // Init
-        setupReminderControls();
-        loadRemoteReminderSettings();
-        refreshPushStatusIndicator();
-        loadQueue(false);
+        if (window.StaffQueuePreview) {
+            window.StaffQueuePreview.start(renderStaffPreview);
+        } else {
+            setupReminderControls();
+            loadRemoteReminderSettings();
+            refreshPushStatusIndicator();
+            loadQueue(false);
+        }
     </script>
 
     <script src="/scripts/patient-tool-shell.js?v=20261213lahir1"></script>

@@ -260,11 +260,6 @@
     color: var(--green, #5c7f72) !important;
 }
 
-.patient-queue-preview { background: linear-gradient(180deg, #fbfbf7, #f3f7f1) !important; }
-.patient-queue-preview .patient-queue-view { max-width: 520px; margin: 0 auto; padding: 8px 0 16px; }
-.patient-queue-view .patient-queue-heading { font-size: 18px; font-weight: 600; color: #111 !important; margin-bottom: 8px; }
-.patient-queue-view .patient-queue-live { float: right; color: #2d5a42 !important; font-size: 11px; padding: 4px 9px; border-radius: 20px; background: rgba(92,127,114,.1) !important; }
-.patient-queue-view .patient-queue-doctor { color: #717171 !important; font-size: 13px; margin-bottom: 18px; }
 .patient-queue-view p { margin-bottom: 0 !important; }
 .patient-queue-view .queue-status-badge { max-width: 48%; white-space: normal; text-align: center; }
 

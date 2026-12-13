@@ -1925,3 +1925,11 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 - **Portal complaint "Kontrol setelah melahirkan" (`pasca_salin`, obstetri):** HPHT is not asked, the recorder leaves HPHT/HPL/usia kehamilan empty and keeps `pasca_salin: true` in the anamnesa (it must survive staff saves, or the USG prefill puts them back). With an ongoing pregnancy the form opens the birth report (`PregnancyReportPrompt.openFor`).
 - **Known limits:** a second twin's facts are dropped when her birth is attached to an existing row (use "Ubah").
 - **Versions:** staff `v566` (`v565` first release), patient `20261213lahir1`. No migration.
+
+### 72. Staff "Antrian Online" Shows the Portal Page Itself (13 December 2026)
+
+- **User rule:** the staff preview is always a copy of the patient portal. The staff page frames `/antrian.html?staff_preview=1`; never rebuild its markup in the staff panel. A change to `antrian.html` reaches staff without a staff version bump.
+- `public/scripts/queue-staff-preview.js` must stay the FIRST script of `antrian.html`: only in that frame it replaces browser storage with an empty one (no patient session, tracking, push or reminder), blocks links, and takes the masked queue by `postMessage` from the staff page (dokterdibya.com frames sisiwanita.id, so the staff origins are listed in the file).
+- `antrian-online.js` creates the frame once; a refresh replaces only the buttons and sends new data. While the portal is hidden, staff also see "Antrian belum dibuka".
+- **Queue notes:** "Tunggu dengan nyaman, tidak perlu datang terlalu awal" above the list in `antrian.html`, one line in the Beranda panel. Never promise "no waiting".
+- Test: `StaffQueuePortalPreview.test.js`. **Versions:** staff `v567`.

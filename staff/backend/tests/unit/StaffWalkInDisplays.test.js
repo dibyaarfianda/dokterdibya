@@ -11,7 +11,7 @@ const source = (file) => (process.env.WALK_IN_DISPLAY_SRC_DIR
 
 function loadLiveQueue() {
     const code = source('live-queue-dashboard-utils.js').replace(/^export /gm, '');
-    const sandbox = { DibyaDateTime: { time: () => '08:00' }, PatientQueueView: {} };
+    const sandbox = { DibyaDateTime: { time: () => '08:00' } };
     vm.createContext(sandbox);
     vm.runInContext(`${code}\nthis.renderLiveQueueHtml = renderLiveQueueHtml;`, sandbox);
     return sandbox.renderLiveQueueHtml;

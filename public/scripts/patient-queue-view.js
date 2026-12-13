@@ -1,4 +1,4 @@
-// Shared by the patient portal and the Staff patient-view preview.
+// Patient queue list, used by antrian.html and the Beranda panel.
 (function(root, factory) {
     const api = factory();
     if (typeof module === "object" && module.exports) module.exports = api;
