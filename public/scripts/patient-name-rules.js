@@ -25,6 +25,33 @@
         return String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
     }
 
+    // Potongan sependek ini di dalam kata bertitik dianggap gelar (dr., RR., S.Keb).
+    const TITLE_PART_MAX = 4;
+
+    function capitalizeWord(word) {
+        return word.toLowerCase()
+            .replace(/(^|-)([^\p{L}]*)(\p{L})/gu, (match, start, symbols, letter) => start + symbols + letter.toUpperCase())
+            // O'Neil, D'Souza; tetapi Ma'ruf dan Nu'man tetap huruf kecil.
+            .replace(/^([OD]['`])(\p{L})/u, (match, prefix, letter) => prefix + letter.toUpperCase());
+    }
+
+    // Nama formal: huruf pertama tiap kata besar, sisanya kecil.
+    // Gelar bertitik dibiarkan persis seperti yang diketik.
+    function formatPatientName(value) {
+        return normalizePatientName(value).split(' ').map(word => {
+            if (!word.includes('.')) return capitalizeWord(word);
+            return word.split('.')
+                .map(part => (part.replace(/[^\p{L}]/gu, '').length > TITLE_PART_MAX ? capitalizeWord(part) : part))
+                .join('.');
+        }).join(' ');
+    }
+
+    // Merapikan isian nama begitu pasien selesai mengetik.
+    function bindNameInput(input) {
+        if (!input) return;
+        input.addEventListener('change', () => { input.value = formatPatientName(input.value); });
+    }
+
     function validatePatientName(value) {
         const name = normalizePatientName(value);
         const fail = message => ({ valid: false, message, normalized: name });
@@ -49,13 +76,15 @@
             return fail('Gunakan nama asli sesuai KTP, bukan nama panggilan atau nama samaran.');
         }
 
-        return { valid: true, message: '', normalized: name };
+        return { valid: true, message: '', normalized: formatPatientName(name) };
     }
 
     return Object.freeze({
         MIN_LETTERS,
         MAX_LENGTH,
         normalizePatientName,
+        formatPatientName,
+        bindNameInput,
         validatePatientName
     });
 });

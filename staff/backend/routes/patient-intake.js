@@ -16,7 +16,7 @@ const {
 const db = require('../db');
 const { getGMT7Timestamp } = require('../utils/idGenerator');
 const { ROLE_IDS, ROLE_NAMES, isSuperadminRole } = require('../constants/roles');
-const { validatePatientName } = require('../../../public/scripts/patient-name-rules.js');
+const { validatePatientName, formatPatientName } = require('../../../public/scripts/patient-name-rules.js');
 
 const router = express.Router();
 const STORAGE_DIR = path.join(__dirname, '..', 'logs', 'patient-intake');
@@ -610,6 +610,7 @@ router.post('/api/patient-intake', async (req, res, next) => {
         const payload = req.body;
         const authenticatedPatientId = getAuthenticatedPatientIdFromHeader(req);
 
+        if (payload?.full_name) payload.full_name = formatPatientName(payload.full_name);
         await fillDobFromPatientProfile(payload, authenticatedPatientId);
 
         const errors = validatePayload(payload, { enforceRealName: true });
@@ -998,6 +999,7 @@ router.put('/api/patient-intake/my-intake', verifyPatientToken, async (req, res,
         const patientId = req.user.id;
         const payload = req.body;
 
+        if (payload?.full_name) payload.full_name = formatPatientName(payload.full_name);
         await fillDobFromPatientProfile(payload, patientId);
 
         const errors = validatePayload(payload);
