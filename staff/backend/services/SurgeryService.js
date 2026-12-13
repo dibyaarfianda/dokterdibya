@@ -1,6 +1,7 @@
 const pool = require('../db');
 const logger = require('../utils/logger');
 const { AppError } = require('../middleware/errorHandler');
+const { isCaesareanOperation } = require('../constants/caesareanOperation');
 
 function formatDateLocal(date) {
   if (!date) return null;
@@ -288,11 +289,9 @@ class SurgeryService {
         ORDER BY s.surgery_date, s.surgery_time, s.id${options.lock ? ' FOR UPDATE' : ''}`,
       [today, patientId, patientId, patientId, ...(options.surgeryId ? [options.surgeryId] : [])]
     );
-    // Classify the operation itself, never a diagnosis such as "bekas SC".
-    const caesarean = /\b(?:SC|RE-SC|ERACS|sectio\s+caesarea|caesarean(?:\s+section)?|cesarean(?:\s+section)?|operasi\s+caesar)\b/i;
     return rows.filter(row => statuses.includes(row.status)
       && formatDateLocal(row.surgery_date) >= today
-      && caesarean.test([row.op_code, row.op_name, row.op_name_id, row.operation_type_other].filter(Boolean).join(' ')))
+      && isCaesareanOperation([row.op_code, row.op_name, row.op_name_id, row.operation_type_other]))
       .map(row => ({
         id: row.id,
         surgery_date: formatDateLocal(row.surgery_date),
