@@ -2279,6 +2279,9 @@ class SundayClinicApp {
                 return;
             }
 
+            // Set by the patient's own form; no field shows it, so it is handed back as loaded.
+            if (state.recordData?.anamnesa?.pasca_salin === true) data.pasca_salin = true;
+
             // Add saved timestamp
             data.saved_at = new Date().toISOString();
 

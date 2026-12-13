@@ -9,7 +9,9 @@
 const logger = require('../utils/logger');
 const rules = require('./PreAnamnesaRules');
 const { loadKnown } = require('./PreAnamnesaKnown');
-const { CATALOG_VERSION, CATEGORIES, DANGER_ADVISORY } = require('../constants/preAnamnesaCatalog');
+const { dayNumber } = require('./CurrentPregnancy');
+const { MIN_DAYS_SINCE_HPHT } = require('./BirthSignals');
+const { CATALOG_VERSION, CATEGORIES, DANGER_ADVISORY, POSTNATAL_COMPLAINT } = require('../constants/preAnamnesaCatalog');
 const { formatDateLocal } = require('../utils/date');
 
 const ACTIVE_STATUSES = ['confirmed', 'pending', 'pending_confirmation'];
@@ -128,6 +130,13 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
         };
     }
 
+    /** She picked "Kontrol setelah melahirkan" while her pregnancy (20 weeks or more) is still open: ask about the birth. */
+    function birthReport(complaints, known) {
+        const hpht = known.ongoing_hpht;
+        if (!hpht || !complaints.includes(POSTNATAL_COMPLAINT)) return null;
+        return dayNumber(today()) - dayNumber(hpht) >= MIN_DAYS_SINCE_HPHT ? { hpht } : null;
+    }
+
     function present({ booking, row, locked, known, gate }) {
         const category = categoryOf(booking);
         const complaints = parseJson(row && row.complaints, []);
@@ -153,6 +162,7 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
             complete: missing.length === 0,
             complaint_options: built.complaint_options,
             questions: built.questions,
+            birth_report: birthReport(clean.complaints, known),
             danger_advisory: DANGER_ADVISORY
         };
     }
@@ -184,6 +194,7 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
             complete: false,
             complaint_options: [],
             questions: [],
+            birth_report: null,
             danger_advisory: DANGER_ADVISORY
         };
     }

@@ -145,7 +145,7 @@ describe('PreAnamnesaCatalog', () => {
 
     describe('COMPLAINTS', () => {
         const CODES = {
-            obstetri: ['kontrol_rutin', 'usg_skrining', 'mual_muntah', 'perdarahan', 'nyeri_perut', 'cairan', 'gerakan_janin',
+            obstetri: ['kontrol_rutin', 'usg_skrining', 'pasca_salin', 'mual_muntah', 'perdarahan', 'nyeri_perut', 'cairan', 'gerakan_janin',
                 'pusing_bengkak', 'keputihan', 'lainnya', 'cerita'],
             gyn_repro: ['belum_pernah_hamil', 'ingin_hamil_lagi', 'haid_tidak_teratur', 'riwayat_keguguran',
                 'konsultasi_hasil', 'lainnya', 'cerita'],
@@ -160,6 +160,19 @@ describe('PreAnamnesaCatalog', () => {
             expect(isScreeningLikely({ chiefComplaint: scan.sentence })).toBe(true);
             const pap = COMPLAINTS.gyn_special.find(c => c.code === 'skrining');
             expect(isScreeningLikely({ chiefComplaint: pap.sentence })).toBe(false);
+        });
+
+        test('"Kontrol setelah melahirkan": obstetri only, one text question, no danger, no scan minutes', () => {
+            const { isScreeningLikely } = require('../../services/QueueCallEstimate');
+            const item = COMPLAINTS.obstetri.find(c => c.code === catalog.POSTNATAL_COMPLAINT);
+            expect(item).toEqual({
+                code: 'pasca_salin', label: 'Kontrol setelah melahirkan',
+                questions: [{ key: 'keluhan_pasca_salin', label: 'Apa keluhan Anda sekarang?', type: 'text', empty_label: 'Tidak ada' }],
+                sentence: 'Kontrol setelah melahirkan, keluhan: {keluhan_pasca_salin}', erm_target: 'riwayat_kehamilan_saat_ini'
+            });
+            ['gyn_repro', 'gyn_special'].forEach(cat => expect(COMPLAINTS[cat].some(c => c.code === 'pasca_salin')).toBe(false));
+            expect(isScreeningLikely({ chiefComplaint: item.label })).toBe(false);
+            expect(isScreeningLikely({ chiefComplaint: item.sentence })).toBe(false);
         });
 
         test.each(CATEGORIES)('%s has exactly the ruled complaint codes', cat => {

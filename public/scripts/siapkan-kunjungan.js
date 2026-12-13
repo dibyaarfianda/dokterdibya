@@ -267,7 +267,8 @@
         timer: null,
         inflight: null,
         busy: false,
-        seenDanger: {}
+        seenDanger: {},
+        birthAsked: false
     };
     var ui = { next: null, refreshWayOut: null };
 
@@ -453,13 +454,54 @@
         if (state.busy || !currentAnswered()) return;
         state.busy = true;
         updateNext();
+        var saved = false;
         try {
             await save();
+            saved = true;
         } catch (error) {
             if (handleWriteError(error)) { state.busy = false; return; }
             // Offline: continue with the last question list; the next change retries the save.
         }
+        if (saved && openBirthReport()) return; // stays busy until the report is closed
         state.busy = false;
+        goForward();
+    }
+
+    /**
+     * "Kontrol setelah melahirkan" while her pregnancy is still open: the birth report opens first, once
+     * per page view. The server accepts it only when the saved draft holds the complaint.
+     */
+    function openBirthReport() {
+        var report = state.data && state.data.birth_report;
+        var prompt = window.PregnancyReportPrompt;
+        if (state.step !== 'complaint' || state.birthAsked || !report || state.data.status === 'submitted') return false;
+        if (!prompt || typeof prompt.openFor !== 'function') return false;
+        try {
+            state.birthAsked = prompt.openFor({
+                hpht: report.hpht, answer: 'lahir_sehat', onDone: afterBirthReport, onLater: afterBirthReport
+            });
+        } catch (error) {
+            return false;
+        }
+        return state.birthAsked;
+    }
+
+    /** Reported or not: re-read the form (the pregnancy may have changed), keep her answers, go on. */
+    async function afterBirthReport() {
+        var fresh = null;
+        try {
+            fresh = (await api('GET', bookingId)).data;
+        } catch (error) {
+            if (error.status === 401) return;
+            // Offline: go on with the last data.
+        }
+        state.busy = false;
+        if (fresh && routeFor(fresh, state.editing).view !== 'wizard') { adopt(fresh); return; }
+        if (fresh) state.data = fresh;
+        if (state.view === 'wizard') goForward();
+    }
+
+    function goForward() {
         var steps = stepsFor(state.data);
         var index = steps.indexOf(state.step);
         var target = steps[nextStep(steps, index < 0 ? 0 : index, answeredMap())];

@@ -29,3 +29,30 @@ describe('anamnesa save button', () => {
         expect(source.slice(fin, fin + 80)).toContain('this._savingAnamnesa = false');
     });
 });
+
+describe('anamnesa save keeps the pasca_salin flag', () => {
+    // Runs the real saveAnamnesa method with stubbed page helpers.
+    async function savedData(anamnesa) {
+        const from = source.indexOf('    async saveAnamnesa() {');
+        const to = source.indexOf('    /**', from);
+        const saveSection = jest.fn(async () => ({ success: true }));
+        const state = { currentMrId: 'DRD1', recordData: { anamnesa } };
+        const fields = { 'btn-update-anamnesa': {}, 'anamnesa-datetime': { value: '2026-12-13T09:00' }, 'anamnesa-hpht': { value: '' } };
+        const app = new Function('window', 'document', 'stateManager', 'apiClient', 'MR_CATEGORIES', 'console',
+            `return ({ ${source.slice(from, to)} });`)(
+            { getToken: () => 'tok', showToast() {} }, { getElementById: id => fields[id] || null },
+            { getState: () => state }, { saveSection }, { OBSTETRI: 'obstetri' }, { log() {}, warn() {}, error() {} }
+        );
+        Object.assign(app, { requireAccountPermission: async () => true, showSuccess() {}, showError(m) { throw new Error(m); },
+            updateQueueStatusSafe: async () => {}, scheduleMetadataRefresh() {}, autoGenerateAndPersistDiagnosis: async () => {} });
+        await app.saveAnamnesa();
+        expect(saveSection).toHaveBeenCalledWith('DRD1', 'anamnesa', expect.any(Object));
+        return saveSection.mock.calls[0][2];
+    }
+
+    test('sends it back when the loaded anamnesa has it, and only then', async () => {
+        expect(await savedData({ pasca_salin: true })).toMatchObject({ pasca_salin: true, hpht: '' });
+        expect(await savedData({})).not.toHaveProperty('pasca_salin');
+        expect(await savedData(undefined)).not.toHaveProperty('pasca_salin');
+    });
+});

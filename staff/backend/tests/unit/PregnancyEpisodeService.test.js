@@ -197,6 +197,22 @@ describe('PregnancyEpisodeService.list', () => {
 });
 
 describe('PregnancyEpisodeService.resolveFromVisit', () => {
+    test('a postnatal visit (pasca_salin, empty HPHT) never creates or re-dates a pregnancy', async () => {
+        const visits = [{ mr_id: 'DRD9', patient_id: 'P1', created_at: '2026-11-21 09:00:00', pregnancy_id: null }];
+        const anamnesa = { DRD9: { hpht: '', hpl: '', usia_kehamilan: '', pasca_salin: true } };
+        const run = async pregnancies => {
+            const db = makeDb({ pregnancies, visits, anamnesa });
+            const res = await createPregnancyEpisodeService({ db, now: NOW }).resolveFromVisit('P1', 'DRD9', DOKTER);
+            expect(res.action).toBe('none');
+            expect(db.state.sql.some(s => /^(INSERT INTO|UPDATE) pregnancies/.test(s))).toBe(false);
+            expect(db.state.pregnancies).toEqual(pregnancies);
+        };
+        const row = { id: 5, patient_id: 'P1', sequence: 1, source: 'clinic', hpht: '2026-02-17', hpl: '2026-11-24' };
+        await run([]);
+        await run([{ ...row, status: 'ongoing' }]);
+        await run([{ ...row, status: 'ended', outcome: 'lahir_hidup', ended_on: '2026-11-12' }]);
+    });
+
     test('start: creates ongoing clinic pregnancy and links visit', async () => {
         const db = makeDb({ visits: [visit('DRD1', '2026-11-01 08:00:00')], anamnesa: { DRD1: { hpht: '2026-10-01', hpl: '2027-07-08' } } });
         const res = await createPregnancyEpisodeService({ db, now: NOW }).resolveFromVisit('P1', 'DRD1', DOKTER);

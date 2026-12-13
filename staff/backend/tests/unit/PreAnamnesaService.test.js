@@ -86,6 +86,7 @@ function fakeDb(seed = {}) {
             if (/FROM pregnancies WHERE patient_id IN \(\?\)/.test(sql)) {
                 return [state.pregnancies.filter(p => params[0].includes(p.patient_id))];
             }
+            if (/^SELECT id, pregnancy_id, note FROM pregnancy_outcomes WHERE voided_at IS NULL/.test(sql)) return [[]];
             throw new Error(`Unexpected SQL: ${sql}`);
         }
     };
@@ -436,5 +437,30 @@ describe('final review fixes', () => {
         await rejects(s.getForPatient(P1, 10), 'NOT_FOUND', 404);
         const pilot = service(fakeDb({ bookings: [booking()] }), { PRE_ANAMNESA_LIVE: 'true', PRE_ANAMNESA_PATIENTS: 'P777' });
         expect((await pilot.getForPatient(P1, 10)).available).toBe(false);
+    });
+});
+
+describe('birth_report', () => {
+    const preg = (over = {}) => ({ id: 1, patient_id: P1, sequence: 1, source: 'clinic', status: 'ongoing', hpht: '2026-03-17', hpl: '2026-12-22', ...over });
+    const report = async (complaints, pregnancies, env) => {
+        const db = fakeDb({ bookings: [booking()], pregnancies });
+        if (complaints) await service(db).save(P1, 10, { complaints, answers: {}, story: '' });
+        return (await service(db, env).getForPatient(P1, 10)).birth_report;
+    };
+
+    test('an ongoing pregnancy of 20 weeks or more, and pasca_salin picked', async () => {
+        expect(await report(['pasca_salin'], [preg()])).toEqual({ hpht: '2026-03-17' });
+        expect(await report(['kontrol_rutin', 'pasca_salin'], [preg()])).toEqual({ hpht: '2026-03-17' });
+        // 140 days before 2026-12-12 is 2026-07-25.
+        expect(await report(['pasca_salin'], [preg({ hpht: '2026-07-25', hpl: '2027-05-01' })])).toEqual({ hpht: '2026-07-25' });
+    });
+
+    test('null without the complaint, below 20 weeks, closed, without a pregnancy, or with the gate off', async () => {
+        expect(await report(['kontrol_rutin'], [preg()])).toBeNull();
+        expect(await report(null, [preg()])).toBeNull();
+        expect(await report(['pasca_salin'], [preg({ hpht: '2026-07-26', hpl: '2027-05-02' })])).toBeNull();
+        expect(await report(['pasca_salin'], [preg({ status: 'ended', ended_on: '2026-12-01', outcome: 'lahir_hidup' })])).toBeNull();
+        expect(await report(['pasca_salin'], [])).toBeNull();
+        expect(await report(['pasca_salin'], [preg()], {})).toBeNull();
     });
 });

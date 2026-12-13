@@ -42,6 +42,7 @@ const joinLines = (...parts) => parts.map(p => String(p || '').trim()).filter(Bo
 /**
  * The anamnesa section for a proposal, in the shape the staff form itself saves.
  * `dating` = the ongoing pregnancy's USG dating ({hpht, hpl}) or null; it wins like in the form.
+ * A visit after delivery (`proposal.pasca_salin`) is never dated; the flag keeps the form from doing it.
  */
 function buildAnamnesa({ proposal, visitCategory, dating = null, now = new Date() }) {
     const obstetri = visitCategory === 'obstetri';
@@ -62,7 +63,7 @@ function buildAnamnesa({ proposal, visitCategory, dating = null, now = new Date(
     const notes = [...(proposal.extra_text || [])];
     if (proposal.hpht_forgotten) notes.push('Haid terakhir: pasien lupa');
     if (obstetri) {
-        if (dating && dating.hpht) Object.assign(data, { hpht: dating.hpht, hpl: dating.hpl || '' });
+        if (dating && dating.hpht && !proposal.pasca_salin) Object.assign(data, { hpht: dating.hpht, hpl: dating.hpl || '' });
         const age = data.hpht ? dayNumber(dayText(now)) - dayNumber(data.hpht) : null;
         if (age !== null && (age < 0 || age > MAX_GA_DAYS)) {
             notes.push(`Haid terakhir yang tercatat ${data.hpht.split('-').reverse().join('-')}, perlu dicek`);
@@ -80,6 +81,7 @@ function buildAnamnesa({ proposal, visitCategory, dating = null, now = new Date(
     data.keluhan_utama = joinLines(data.keluhan_utama, proposal.story);
     const noteKey = obstetri ? 'riwayat_kehamilan_saat_ini' : 'catatan';
     data[noteKey] = joinLines(data[noteKey], ...notes);
+    if (proposal.pasca_salin) data.pasca_salin = true;
     if (proposal.submitted_at) data.patient_submitted_at = minuteText(new Date(proposal.submitted_at));
     data.saved_at = now.toISOString();
     return data;

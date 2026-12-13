@@ -321,6 +321,11 @@ const COMPLAINTS = {
         { code: 'usg_skrining', label: 'Ingin USG skrining kelainan janin', questions: [],
             sentence: 'Ingin USG skrining kelainan janin', erm_target: 'riwayat_kehamilan_saat_ini' },
         {
+            code: POSTNATAL_COMPLAINT, label: 'Kontrol setelah melahirkan',
+            questions: [text('keluhan_pasca_salin', 'Apa keluhan Anda sekarang?')],
+            sentence: 'Kontrol setelah melahirkan, keluhan: {keluhan_pasca_salin}', erm_target: 'riwayat_kehamilan_saat_ini'
+        },
+        {
             code: 'mual_muntah', label: 'Mual / muntah',
             questions: [
                 SEJAK,

@@ -665,3 +665,55 @@ describe('PreAnamnesaRules', () => {
         });
     });
 });
+
+describe('complaint pasca_salin (control after delivery)', () => {
+    const r = require('../../services/PreAnamnesaRules');
+    const questionKeys = (complaints, known, answers = {}) =>
+        r.buildQuestions({ category: 'obstetri', complaints, known, answers }).questions.map(x => x.key);
+    const returning = { is_returning: true, has_pregnancy_rows: true, values: {}, origins: {} };
+    const hphtFields = proposal => proposal.groups.flatMap(g => g.fields).filter(f => f.erm_key === 'hpht');
+    const propose = (complaints, answers, known, visitCategory = 'obstetri') =>
+        r.buildProposal({ visitCategory, bookingCategory: 'obstetri', complaints, answers, story: '', known });
+
+    test('the HPHT question is not asked, alone or with other complaints', () => {
+        expect(questionKeys(['pasca_salin'], returning)).toEqual(['keluhan_pasca_salin']);
+        expect(questionKeys(['kontrol_rutin', 'pasca_salin'], returning)).not.toContain('hpht');
+        const input = { category: 'obstetri', complaints: ['pasca_salin'], answers: { keluhan_pasca_salin: '-' }, story: '', known: returning };
+        expect(r.missing(input)).toEqual([]);
+        expect(r.progress(input)).toEqual({ done: 2, total: 2 });
+    });
+
+    test('a new patient keeps every other baseline question', () => {
+        const known = { is_returning: false, has_pregnancy_rows: false, values: {}, origins: {} };
+        const without = questionKeys(['kontrol_rutin'], known);
+        expect(without).toContain('hpht');
+        expect(questionKeys(['pasca_salin'], known)).toEqual(['keluhan_pasca_salin', ...without.filter(k => k !== 'hpht')]);
+    });
+
+    test('pasca_salin absent: HPHT still asked', () => {
+        expect(questionKeys(['kontrol_rutin'], returning)).toEqual(['hpht']);
+    });
+
+    test('the proposal has no HPHT, from the pregnancy, an old value or a stored answer', () => {
+        const known = { ...returning, ongoing_hpht: '2026-03-17', values: { hpht: '2026-03-17' } };
+        const proposal = propose(['kontrol_rutin', 'pasca_salin'], { hpht: '2026-03-20', keluhan_pasca_salin: 'Nyeri luka' }, known);
+        expect(proposal.pasca_salin).toBe(true);
+        expect(hphtFields(proposal)).toEqual([]);
+        expect(JSON.stringify(proposal)).not.toMatch(/2026|03\/2026/);
+        expect(proposal.groups[0].fields.map(f => f.value)).toContain('Kontrol rutin, tidak ada keluhan. Kontrol setelah melahirkan, keluhan: Nyeri luka');
+        expect(propose(['pasca_salin'], { hpht: 'lupa' }, known).hpht_forgotten).toBe(false);
+        expect(hphtFields(propose(['pasca_salin'], { hpht: '2026-03-20' }, known, 'gyn_special'))).toEqual([]);
+    });
+
+    test('"Tidak ada" leaves only the complaint name', () => {
+        const proposal = propose(['pasca_salin'], { keluhan_pasca_salin: '-' }, returning);
+        expect(proposal.groups[0].fields.find(f => f.erm_key === 'riwayat_kehamilan_saat_ini').value).toBe('Kontrol setelah melahirkan');
+    });
+
+    test('taking the complaint away brings HPHT and its stored answer back, without the flag', () => {
+        const proposal = propose(['kontrol_rutin'], { hpht: '2026-03-20', keluhan_pasca_salin: 'Nyeri luka' }, returning);
+        expect(hphtFields(proposal)).toHaveLength(1);
+        expect(proposal).not.toHaveProperty('pasca_salin');
+        expect(JSON.stringify(proposal)).not.toContain('Nyeri luka');
+    });
+});

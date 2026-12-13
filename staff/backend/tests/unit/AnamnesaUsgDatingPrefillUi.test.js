@@ -52,6 +52,14 @@ describe('anamnesa obstetri: HPHT/HPL follow the USG', () => {
             .toBe('Kehamilan mengikuti USG Trimester 2 (DRD0100): HPHT 04-08-2026, HPL 11-05-2027.');
     });
 
+    test('a postnatal visit (pasca_salin) asks nothing and stays empty', async () => {
+        const { Anamnesa, elements, fetch, hpht, hpl } = load(T1);
+        await Anamnesa.prefillFromUsg({ recordData: { patientId: 'P1', anamnesa: { hpht: '', pasca_salin: true } } });
+        expect(fetch).not.toHaveBeenCalled();
+        expect([hpht.value, hpl.value]).toEqual(['', '']);
+        expect(elements.has('anamnesa-hpl-usg-note')).toBe(false);
+    });
+
     test('a visit of another pregnancy, or no USG dating, changes nothing', async () => {
         let t = load(T1);
         await t.Anamnesa.prefillFromUsg({ recordData: { patientId: 'P1', pregnancy_id: 3, anamnesa: {} } });

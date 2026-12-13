@@ -155,3 +155,24 @@ describe('staff page', () => {
         expect(read('public/scripts/sunday-clinic/utils/helpers.js')).toContain(`=== '${RECORDER_NAME}'`);
     });
 });
+
+describe('complaint pasca_salin', () => {
+    const dating = { hpht: '2026-03-17', hpl: '2026-12-22' };
+    const known = { is_returning: true, has_pregnancy_rows: true, ongoing_hpht: '2026-03-17', values: {}, origins: {} };
+
+    test('HPHT, HPL and usia kehamilan stay empty, the anamnesa carries the flag', () => {
+        const data = buildAnamnesa({
+            proposal: proposalOf('obstetri', ['pasca_salin', 'kontrol_rutin'], { keluhan_pasca_salin: 'Nyeri luka', hpht: '2026-03-17' }, { known }),
+            visitCategory: 'obstetri', dating, now: NOW
+        });
+        expect(data).toMatchObject({ hpht: '', hpl: '', usia_kehamilan: '', pasca_salin: true });
+        expect(data.riwayat_kehamilan_saat_ini).toContain('Kontrol setelah melahirkan, keluhan: Nyeri luka');
+        expect(data.riwayat_kehamilan_saat_ini).not.toContain('Haid terakhir');
+    });
+
+    test('any other form is unchanged', () => {
+        const data = buildAnamnesa({ proposal: proposalOf('obstetri', ['kontrol_rutin'], {}, { known }), visitCategory: 'obstetri', dating, now: NOW });
+        expect([data.hpht, data.hpl, data.usia_kehamilan]).toEqual(['2026-03-17', '2026-12-22', '38 minggu 4 hari']);
+        expect(data).not.toHaveProperty('pasca_salin');
+    });
+});

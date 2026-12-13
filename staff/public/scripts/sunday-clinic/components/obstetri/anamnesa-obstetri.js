@@ -314,11 +314,14 @@ export default {
      * Returning pregnant patient: HPHT/HPL follow the USG (trimester 1 first, else the current-trimester tab of the
      * newest Klinik Privat USG). Fills the form only when this visit has no saved HPHT; otherwise shows the USG
      * dating as a note. The pregnancy itself is dated server-side. Never breaks the form.
+     * A visit after delivery (pasca_salin, from the patient's own form) is never dated.
      */
     async prefillFromUsg(state) {
         try {
             const data = (state && state.recordData) || {};
             const record = data.record || {};
+            const saved = data.anamnesa || record.anamnesa || {};
+            if (saved.pasca_salin === true) return;
             const patientId = data.patientId || data.patient_id || record.patientId || record.patient_id
                 || (state && state.patientData && state.patientData.id) || null;
             if (!patientId) return;
@@ -336,7 +339,6 @@ export default {
             const hphtInput = document.getElementById('anamnesa-hpht');
             const hplInput = document.getElementById('anamnesa-hpl');
             if (!hphtInput || !hplInput) return;
-            const saved = data.anamnesa || record.anamnesa || {};
             const savedHpht = typeof saved.hpht === 'string' ? saved.hpht.trim() : '';
             const label = dating.source === 'trimester_1'
                 ? 'USG Trimester 1'

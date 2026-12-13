@@ -19,7 +19,7 @@
  */
 
 const {
-    CATEGORIES, BASELINE, COMPLAINTS, STORY_MAX
+    CATEGORIES, BASELINE, COMPLAINTS, STORY_MAX, POSTNATAL_COMPLAINT
 } = require('../constants/preAnamnesaCatalog');
 
 const TEXT_MAX = 500;
@@ -237,6 +237,8 @@ function plan(category, complaintsIn, answersIn, knownIn, opts = {}) {
     const gyn = GYN.includes(category);
     // R19: obstetri always needs the last period unless an ongoing pregnancy row already dates it.
     const obstetriHpht = category === 'obstetri' && !known.ongoing_hpht;
+    // After delivery the last period says nothing about this visit, whatever else she picked.
+    const postnatal = complaints.includes(POSTNATAL_COMPLAINT);
     const baselineQuestions = [];
     const shown = new Set();
     const look = key => {
@@ -248,6 +250,7 @@ function plan(category, complaintsIn, answersIn, knownIn, opts = {}) {
     };
 
     baselineFor(category).forEach(q => {
+        if (postnatal && q.key === 'hpht') return;
         if (opts.ungated) {
             // every question valid for the category; only ask_if (read from the patient's own answers) applies
         } else if (q.key === 'hpht') {
@@ -269,7 +272,7 @@ function plan(category, complaintsIn, answersIn, knownIn, opts = {}) {
         ? pickedQuestions
         : pickedQuestions.filter(q => !(q.skip_if_asked && shown.has(q.skip_if_asked)));
 
-    return { complaints, eff, complaintQuestions, baselineQuestions, known, knownValues };
+    return { complaints, eff, complaintQuestions, baselineQuestions, known, knownValues, postnatal };
 }
 
 function toQuestion(q, section, category) {
@@ -548,7 +551,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
     const origins = p.known.origins && typeof p.known.origins === 'object' ? p.known.origins : {};
     const ongoingWins = form === 'obstetri' && p.known.ongoing_hpht && isIsoDate(p.known.ongoing_hpht);
     Object.keys(p.knownValues).forEach(key => {
-        if (key === 'hpht' && ongoingWins) return;
+        if (key === 'hpht' && (ongoingWins || p.postnatal)) return;
         // Pregnancy totals come from the pregnancies table when it has rows, never from an old anamnesa.
         if (PREGNANCY_KEYS.has(key) && p.known.has_pregnancy_rows) return;
         const q = BASELINE.find(b => b.key === key);
@@ -562,7 +565,7 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
         if (origins[key]) field.origin = origins[key];
         addField(lists.data_lama, field);
     });
-    if (p.known.ongoing_hpht && isIsoDate(p.known.ongoing_hpht) && eff.hpht === undefined
+    if (!p.postnatal && p.known.ongoing_hpht && isIsoDate(p.known.ongoing_hpht) && eff.hpht === undefined
         && !lists.data_lama.some(f => f.erm_key === 'hpht')) {
         lists.data_lama.push({
             erm_key: 'hpht', value: p.known.ongoing_hpht, display: fmtDate(p.known.ongoing_hpht),
@@ -641,7 +644,8 @@ function buildProposal({ visitCategory, bookingCategory, complaints, answers, kn
         hpht_forgotten: hphtForgotten,
         extra_text: extraText,
         story: storyIsComplaint ? '' : fullStory, // already in keluhan_utama: not offered twice
-        danger: dangerDetails(p, dangerFlags({ category: booking, complaints: p.complaints, answers: eff }))
+        danger: dangerDetails(p, dangerFlags({ category: booking, complaints: p.complaints, answers: eff })),
+        ...(p.postnatal ? { pasca_salin: true } : {})
     };
 }
 

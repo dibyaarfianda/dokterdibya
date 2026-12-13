@@ -222,3 +222,157 @@ describe('helpers', () => {
         expect(isAnswered(q('a', 'pregnancy_list'), [{ outcome: 'abortus' }, {}])).toBe(false);
     });
 });
+
+// The whole page on a small fake DOM: the birth report opened from the complaint step.
+describe('complaint "Kontrol setelah melahirkan"', () => {
+    class El {
+        constructor(tag) {
+            this.tag = tag; this.kids = []; this.listeners = {}; this.attrs = {}; this.style = {};
+            this.className = ''; this.disabled = false; this._text = '';
+            this.classList = { add() {}, remove() {}, toggle() {} };
+        }
+        appendChild(child) { this.kids.push(child); return child; }
+        remove() {}
+        set textContent(value) { this.kids = []; this._text = String(value); }
+        get textContent() { return this._text + this.kids.map(k => k.textContent).join(''); }
+        setAttribute(name, value) { this.attrs[name] = value; }
+        getAttribute(name) { return this.attrs[name]; }
+        addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+        querySelectorAll() { return []; }
+        all() { return [this, ...this.kids.flatMap(k => k.all())]; }
+    }
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+
+    async function page({ prompt = true, ongoing = true, server: over = {} } = {}) {
+        const app = new El('div');
+        const calls = [];
+        const server = {
+            complaints: [], answers: {}, story: '', status: 'draft', ongoing, available: true, active: true, locked: false, failPut: false, failGet: false, ...over
+        };
+        const view = () => ({
+            available: server.available, active: server.active, locked: server.locked, complete: false, status: server.status,
+            booking: { id: 7, date: '2026-12-13', category: 'obstetri' }, progress: { done: 0, total: 1 }, danger_flags: [], missing: ['complaints'],
+            complaints: server.complaints, answers: server.answers, story: server.story,
+            complaint_options: [{ code: 'kontrol_rutin', label: 'Kontrol rutin' }, { code: 'pasca_salin', label: 'Kontrol setelah melahirkan' }],
+            questions: server.complaints.includes('pasca_salin') ? [q('keluhan_pasca_salin', 'text', { label: 'Apa keluhan Anda sekarang?' })] : [q('hpht', 'date_or_unknown', { label: 'Haid terakhir' })],
+            birth_report: server.ongoing && server.complaints.includes('pasca_salin') ? { hpht: '2026-03-17' } : null
+        });
+        const fetch = async (url, init) => {
+            calls.push(init.method);
+            if (init.method === 'PUT') {
+                if (server.failPut) throw new Error('offline');
+                Object.assign(server, JSON.parse(init.body));
+            } else if (server.failGet) throw new Error('offline');
+            return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify({ success: true, data: view() })) };
+        };
+        const opened = [];
+        const win = {
+            location: { search: '?booking=7', pathname: '/siapkan-kunjungan.html' }, setTimeout: () => 1, clearTimeout() {},
+            PatientSession: { getToken: () => 'tok', clearAuth() {} }, PatientToolShell: { init() {} }
+        };
+        win.top = win; win.self = win;
+        if (prompt) win.PregnancyReportPrompt = { openFor: options => { calls.push('open'); opened.push(options); return prompt !== 'busy'; } };
+        const document = {
+            getElementById: id => (id === 'sk-app' ? app : app.all().find(n => n.id === id) || null), createElement: tag => new El(tag), body: new El('body')
+        };
+        new Function('window', 'document', 'fetch', JS)(win, document, fetch);
+        await settle();
+        const press = async text => {
+            const b = app.all().find(n => n.tag === 'button' && n.textContent === text);
+            if (!b) throw new Error('no button ' + text);
+            if (!b.disabled) b.listeners.click.forEach(fn => fn());
+            await settle(); await settle();
+        };
+        return { app, calls, opened, server, press, text: () => app.textContent };
+    }
+    const COMPLAINT = 'Kontrol setelah melahirkan';
+    const NEXT_QUESTION = 'Apa keluhan Anda sekarang?';
+
+    test('the prompt script is loaded before the page script, with the same version', () => {
+        expect(HTML).toMatch(/<script src="\/scripts\/pregnancy-report-prompt\.js\?v=([^"]+)"><\/script>\s*<script src="\/scripts\/siapkan-kunjungan\.js\?v=\1"><\/script>/);
+    });
+
+    test('"Lanjut" saves the draft, then opens the report; a result re-reads the form, keeps the answers and goes on', async () => {
+        const p = await page();
+        await p.press(COMPLAINT);
+        await p.press('Lanjut');
+        expect(p.calls).toEqual(['GET', 'PUT', 'open']);
+        expect(p.opened[0]).toMatchObject({ hpht: '2026-03-17', answer: 'lahir_sehat' });
+        expect(p.text()).not.toContain(NEXT_QUESTION);
+        p.server.ongoing = false;
+        p.opened[0].onDone('closed');
+        await settle(); await settle();
+        expect(p.calls).toEqual(['GET', 'PUT', 'open', 'GET']);
+        expect(p.text()).toContain(NEXT_QUESTION);
+        expect(p.server.complaints).toEqual(['pasca_salin']);
+    });
+
+    test('"Nanti saja" also re-reads the form and goes on; the report is opened once per page view', async () => {
+        const p = await page();
+        await p.press(COMPLAINT);
+        await p.press('Lanjut');
+        p.opened[0].onLater();
+        await settle(); await settle();
+        expect(p.calls.slice(-1)).toEqual(['GET']);
+        expect(p.text()).toContain(NEXT_QUESTION);
+        await p.press('Kembali');
+        await p.press('Lanjut');
+        expect(p.opened).toHaveLength(1);
+        expect(p.text()).toContain(NEXT_QUESTION);
+    });
+
+    test('"Lanjut" does nothing while the report is open', async () => {
+        const p = await page();
+        await p.press(COMPLAINT);
+        await p.press('Lanjut');
+        await p.press('Lanjut');
+        expect(p.opened).toHaveLength(1);
+        expect(p.text()).not.toContain(NEXT_QUESTION);
+    });
+
+    test('an unreadable refresh keeps the last data and goes on', async () => {
+        const p = await page();
+        await p.press(COMPLAINT);
+        await p.press('Lanjut');
+        p.server.failGet = true;
+        p.opened[0].onDone('closed');
+        await settle(); await settle();
+        expect(p.text()).toContain(NEXT_QUESTION);
+    });
+
+    test('a form the clinic opened meanwhile becomes read-only', async () => {
+        const p = await page();
+        await p.press(COMPLAINT);
+        await p.press('Lanjut');
+        p.server.locked = true;
+        p.opened[0].onLater();
+        await settle(); await settle();
+        expect(p.text()).toContain('Jawaban Anda sudah dibaca klinik.');
+    });
+
+    test.each([
+        ['no ongoing pregnancy', { ongoing: false }],
+        ['no prompt script', { prompt: false }],
+        ['a form already sent', { server: { status: 'submitted' } }]
+    ])('%s: goes straight on', async (_name, options) => {
+        const p = await page(options);
+        await p.press(COMPLAINT);
+        await p.press('Lanjut');
+        expect(p.opened).toHaveLength(0);
+        expect(p.text()).toContain(NEXT_QUESTION);
+    });
+
+    test('a prompt that is already open, or a failed save, never holds the page', async () => {
+        let p = await page({ prompt: 'busy' });
+        await p.press(COMPLAINT);
+        await p.press('Lanjut');
+        expect(p.text()).toContain(NEXT_QUESTION);
+        // The saved draft already has the complaint, so the last good data still offers a report.
+        p = await page({ server: { complaints: ['pasca_salin'] } });
+        await p.press('Kontrol rutin');
+        p.server.failPut = true;
+        await p.press('Lanjut');
+        expect(p.opened).toHaveLength(0);
+        expect(p.text()).not.toContain('Apa yang ingin Anda periksakan?');
+    });
+});
