@@ -1885,3 +1885,27 @@ Spec: `docs/superpowers/specs/2026-12-12-queue-estimated-call-time-design.md`. P
 - **Payload:** `GET /api/sunday-clinic/queue/public` and the staff preview add `estimated_call_time` per row and `estimate_basis {cycle_minutes, samples}`. Computed per request (depends on now), never stored in `queueTodayCache`; exam times of other patients are never sent.
 - **Known limit:** accuracy depends on when the examination start is recorded ("Periksa"); 21% of calls skip the slot order, so the next patient by slot is called about 21 min after the estimate on average.
 - **Versions:** patient `20261212antre1`; no staff bump (the staff preview picks up the row label at the next staff release).
+
+### 68. Resume Medis: Screening Display and Cycle Regularity (12 December 2026)
+
+- **Bug:** the staff resume view (`formatResumeWithColumns` in `components/shared/resume-medis.js`) hid everything after the congenital screening (diagnosis, therapy, plan) when no conclusion was ticked, because it waited for a "Kesimpulan:" line. The first line that is not a bullet now ends the screening. The saved resume and the patient portal were always complete.
+- **Bug:** `siklus_teratur` is saved as "Ya"/"Tidak"; `generateMedicalResume` compared with "ya", so every regular cycle was printed "Tidak Teratur". Resumes generated before this fix keep the wrong line until they are generated again.
+- **Trimester 2 measurements in a screening resume:** BPD, AC, FL, HC, DJJ and EFW are taken from the trimester 2 tab unless its date differs from the screening date. Sizes are printed in **minggu** (the form's unit: gestational age); before 12 Dec 2026 every resume printed them as "cm".
+- Test: `ResumeMedisScreening.test.js`. **Versions:** staff `v561`.
+
+### 69. Bulk Upload USG: Certain Names Only, No Duplicate Photos (12 December 2026)
+
+- **Why:** 12 photos had gone to a patient with a similar name (a one-word folder name matched a last name, while a patient with nearly that first name came the same day), and a repeated upload had stored 104 copies. Both were repaired by hand; backups are in `/root/backups/usg-move-20261212-205409.sql` and `usg-dedupe-20261212-205609.sql`.
+- **Matching** (`matchFolderName` in `UsgBulkUploadMatchingService.js`): automatic only when certain. Two or more exact words: the only best match. One word: exact first name AND no other patient of that day with a similar name. Everything else is `multiple_matches` with a `reason`, and staff choose (similar names first, then all patients of that day). The bot never uploads such a folder.
+- **Two folders, one patient:** both folders wait for staff. The page asks for confirmation; `/execute` answers 409 unless `allowSharedPatient=true`.
+- **Same photo:** SHA-256 against the visit's existing photos of the same `file_size`, and inside the upload. Copies are not stored; a folder with only copies is `skipped` ("Semua foto sudah ada"), without a notification. An old photo that cannot be read never blocks the upload.
+- **Limit:** only Bulk Upload checks content. The USG inbox and manual uploads do not.
+- Test: `UsgBulkUploadSafety.test.js`. **Versions:** staff `v562`.
+
+### 70. R2 File Routes Need a Login (13 December 2026)
+
+- **Why:** `/api/usg-photos/file/*`, `/api/lab-results/file/*` and `/api/r2/*` served ANY key of the private R2 bucket without a login (USG photos, and invoices with guessable names).
+- **Rule:** a route that reads R2 by a key from the request must check the caller AND the folder (`isKeyInFolders` in `utils/r2-file-scope.js`). USG route: staff, `usg-photos/` and `usg/`. Lab route: staff, `lab-results/`. `/api/r2/` has no login (image tags), so only `profile-photos`, `home-photos`, `birth-photos`; never add a medical or billing folder to `PUBLIC_FOLDERS`.
+- **Staff pages:** an `<img>`/`<a>` cannot send the token. Use `imageAttributes(url)`, `linkAttributes(url)` or `showImage(img, url)` from `staff/public/scripts/protected-media.js`; never put these addresses straight into `src`/`href`.
+- **Patient portal:** unchanged, it gets signed URLs from `/api/patient-documents/my-documents`.
+- Test: `R2FileRouteAccess.test.js`. **Versions:** staff `v563`.

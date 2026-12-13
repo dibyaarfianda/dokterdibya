@@ -12,6 +12,7 @@ const fs = require('fs').promises;
 const logger = require('../utils/logger');
 const { verifyStaffToken } = require('../middleware/auth');
 const r2Storage = require('../services/r2Storage');
+const { isKeyInFolders } = require('../utils/r2-file-scope');
 
 function safeLocalPath(key) {
     const uploadDir = path.resolve(__dirname, '../../uploads/usg-photos');
@@ -188,7 +189,7 @@ router.delete('/:key(*)', verifyStaffToken, async (req, res) => {
  * GET /api/usg-photos/file/:key(*)
  * Proxy to serve R2 files through the backend
  */
-router.get('/file/*', async (req, res) => {
+router.get('/file/*', verifyStaffToken, async (req, res) => {
     try {
         const key = req.params[0];
 
@@ -197,6 +198,10 @@ router.get('/file/*', async (req, res) => {
         }
 
         if (r2Storage.isR2Configured()) {
+            if (!isKeyInFolders(key, ['usg-photos', 'usg'])) {
+                return res.status(404).json({ error: 'File not found' });
+            }
+
             // Get file from R2
             const fileBuffer = await r2Storage.getFileBuffer(key);
 
@@ -212,7 +217,7 @@ router.get('/file/*', async (req, res) => {
             const contentType = contentTypes[ext] || 'image/jpeg';
 
             res.setHeader('Content-Type', contentType);
-            res.setHeader('Cache-Control', 'public, max-age=31536000');
+            res.setHeader('Cache-Control', 'private, max-age=3600');
             res.send(fileBuffer);
         } else {
             // Serve from local storage after validating the requested key stays in upload dir

@@ -1,0 +1,93 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+jest.mock('../../db', () => ({ query: jest.fn(), getConnection: jest.fn() }));
+
+const { generateMedicalResume } = require('../../routes/medical-records');
+
+const componentSource = fs.readFileSync(
+    path.join(__dirname, '../../../public/scripts/sunday-clinic/components/shared/resume-medis.js'),
+    'utf8'
+);
+const component = new Function(componentSource.replace('export default', 'return'))();
+
+const screening = (extra = {}) => ({
+    current_trimester: 'screening',
+    screening: { date: '2026-12-12', hemisphere: true, stomach: true, cord: true, ...extra }
+});
+const build = (usg) => generateMedicalResume({}, {
+    usg,
+    diagnosis: { diagnosis_utama: 'Primigravida 22+2 T/H' },
+    planning: { rencana: 'Kontrol saat usia kehamilan 28-31w' }
+});
+const count = (text, part) => text.split(part).length - 1;
+
+describe('resume medis with a congenital screening on the staff screen', () => {
+    test.each([
+        ['without a conclusion', {}, null],
+        ['no anomaly', { no_anomaly: true }, 'Kesimpulan: Tidak tampak kelainan kongenital mayor'],
+        ['suspected', { suspect: true, suspect_notes: 'cek ulang' }, 'Catatan: cek ulang']
+    ])('%s: shows every line of the resume once', (_name, extra, conclusion) => {
+        const resume = build(screening(extra));
+        const html = component.formatResumeWithColumns(resume);
+
+        for (const line of resume.split('\n').map((item) => item.trim()).filter((item) => item && !/^[═─]+$/.test(item))) {
+            expect(count(html, component.escapeHtml(line))).toBe(count(resume, line));
+        }
+        expect(html).toContain('VII. DIAGNOSIS');
+        expect(html).toContain('Kontrol saat usia kehamilan 28-31w');
+        if (conclusion) expect(html).toContain(conclusion);
+        expect(html.indexOf('Insersi tali pusat baik')).toBeLessThan(html.indexOf('VII. DIAGNOSIS'));
+        expect(html).toContain('column-count: 2');
+        expect(count(html, '<div')).toBe(count(html, '</div>'));
+    });
+});
+
+describe('cycle regularity in the resume', () => {
+    test.each([
+        ['Ya', 'Teratur'], ['ya', 'Teratur'], ['Tidak', 'Tidak Teratur'], ['tidak', 'Tidak Teratur']
+    ])('%s -> %s', (value, label) => {
+        const resume = generateMedicalResume({}, { anamnesa: { hpht: '2026-07-09', siklus_teratur: value } });
+        expect(resume).toContain(`- Keteraturan Siklus: ${label}\n`);
+    });
+});
+
+describe('fetal measurements of trimester 2 in a screening resume', () => {
+    const trimester2 = { date: '2026-12-12', fetus_count: 'single', gender: 'female', bpd: '22', ac: '21', fl: '23', heart_rate: '150', efw: '490' };
+    const withTrimester2 = (changes = {}) => build({ ...screening(), trimester_2: { ...trimester2, ...changes } });
+
+    test('prints them after the screening, sizes in weeks as on the form', () => {
+        const resume = withTrimester2();
+        expect(resume).toContain('Biometri Janin:\n'
+            + '- Biparietal Diameter (BPD): 22 minggu\n'
+            + '- Abdominal Circumference (AC): 21 minggu\n'
+            + '- Femur Length (FL): 23 minggu\n');
+        expect(resume).toContain('Denyut Jantung Janin (DJJ): 150 bpm\n');
+        expect(resume).toContain('Estimasi Berat Janin (EFW): 490 gram\n');
+        expect(count(resume, 'Jenis Kelamin')).toBe(0);
+        expect(resume.indexOf('Insersi tali pusat baik')).toBeLessThan(resume.indexOf('Biometri Janin:'));
+        expect(resume.indexOf('Biometri Janin:')).toBeLessThan(resume.indexOf('VII. DIAGNOSIS'));
+
+        const html = component.formatResumeWithColumns(resume);
+        for (const part of ['(BPD): 22 minggu', '490 gram', 'VII. DIAGNOSIS']) expect(html).toContain(part);
+    });
+
+    test('accepts an empty trimester 2 date, skips measurements of another date', () => {
+        expect(withTrimester2({ date: '' })).toContain('(BPD): 22 minggu');
+        expect(withTrimester2({ date: '2026-11-01' })).not.toContain('Biometri Janin');
+        expect(withTrimester2({ fetus_count: 'multiple' })).not.toContain('Biometri Janin');
+    });
+
+    test('adds nothing when trimester 2 has no measurements', () => {
+        const empty = { bpd: '', ac: '', fl: '', heart_rate: '', efw: '' };
+        expect(withTrimester2(empty)).toBe(build(screening()));
+    });
+
+    test('an ordinary trimester 2 resume also prints weeks', () => {
+        const resume = build({ current_trimester: 'second', trimester_2: trimester2 });
+        expect(resume).toContain('(BPD): 22 minggu');
+        expect(resume).not.toContain('22 cm');
+    });
+});

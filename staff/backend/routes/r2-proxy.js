@@ -7,6 +7,11 @@ const express = require('express');
 const router = express.Router();
 const r2Storage = require('../services/r2Storage');
 const logger = require('../utils/logger');
+const { isKeyInFolders } = require('../utils/r2-file-scope');
+
+// This route has no login (it feeds <img> tags), so only these photo folders may be served.
+// Medical files, invoices and every other folder go through signed URLs or staff routes.
+const PUBLIC_FOLDERS = ['profile-photos', 'home-photos', 'birth-photos'];
 
 // MIME type mapping
 const MIME_TYPES = {
@@ -30,6 +35,10 @@ router.get('/:folder/*', async (req, res) => {
         const folder = req.params.folder;
         const filePath = req.params[0]; // Everything after folder/
         const key = `${folder}/${filePath}`;
+
+        if (!isKeyInFolders(key, PUBLIC_FOLDERS)) {
+            return res.status(404).json({ success: false, message: 'File not found' });
+        }
 
         if (!r2Storage.isR2Configured()) {
             return res.status(500).json({ success: false, message: 'R2 storage not configured' });

@@ -7,6 +7,7 @@ import stateManager from '../../utils/state-manager.js';
 import apiClient from '../../utils/api-client.js';
 import { getMedicalRecordContext, formatDateDMY, escapeHtml } from '../../utils/helpers.js';
 import { formatDateLocal } from '../../../date-utils.js';
+import { imageAttributes, linkAttributes } from '../../../protected-media.js';
 
 // Helper function to get today's date in YYYY-MM-DD format for GMT+7
 function getTodayDate() {
@@ -21,8 +22,8 @@ function renderPhotosGrid(photos) {
     return photos.map((photo, index) => `
         <div class="col-md-3 col-sm-4 col-6 mb-3">
             <div class="card h-100">
-                <a href="${photo.url}" target="_blank">
-                    <img src="${photo.url}" class="card-img-top" alt="${photo.name}" style="height: 120px; object-fit: cover;">
+                <a ${linkAttributes(photo.url)}>
+                    <img ${imageAttributes(photo.url)} class="card-img-top" alt="${photo.name}" style="height: 120px; object-fit: cover;">
                 </a>
                 <div class="card-body p-2">
                     <small class="text-truncate d-block">${photo.name}</small>

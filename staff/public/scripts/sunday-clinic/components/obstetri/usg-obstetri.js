@@ -3,6 +3,8 @@
  * Classic format with 4 tabs: Trimester 1, 2, Screening, and 3
  */
 
+import { imageAttributes, linkAttributes } from '../../../protected-media.js';
+
 export default {
     /**
      * Render USG form for Obstetri with 4 trimester tabs
@@ -1225,8 +1227,8 @@ export default {
         return photos.map((photo, index) => `
             <div class="col-md-3 col-sm-4 col-6 mb-3">
                 <div class="card h-100">
-                    <a href="${photo.url}" target="_blank">
-                        <img src="${photo.url}" class="card-img-top" alt="${photo.name}" style="height: 120px; object-fit: cover;">
+                    <a ${linkAttributes(photo.url)}>
+                        <img ${imageAttributes(photo.url)} class="card-img-top" alt="${photo.name}" style="height: 120px; object-fit: cover;">
                     </a>
                     <div class="card-body p-2">
                         <small class="text-truncate d-block">${photo.name}</small>

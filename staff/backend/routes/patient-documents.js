@@ -1350,7 +1350,7 @@ router.get('/file/*', verifyStaffToken, async (req, res) => {
             const contentType = contentTypes[ext] || 'application/octet-stream';
 
             res.setHeader('Content-Type', contentType);
-            res.setHeader('Cache-Control', 'public, max-age=31536000');
+            res.setHeader('Cache-Control', 'private, max-age=3600');
             res.send(fileBuffer);
         } else {
             const filePath = path.join(__dirname, '../../uploads/patient-documents', key);

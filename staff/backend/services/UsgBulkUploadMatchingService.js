@@ -111,6 +111,25 @@ function findBestNameMatches(inputName, patients) {
         .map(({ patient }) => patient);
 }
 
+/**
+ * Folder name -> same-day patients. `certain` is true only when nobody else of that day could be meant:
+ * a photo in the wrong patient's album is worse than one extra choice for staff.
+ * Certain = the only best match and either two or more exact words, or one exact first name without any rival.
+ */
+function matchFolderName(inputName, patients) {
+    const scored = (patients || [])
+        .map((patient) => ({ patient, score: scoreNameMatch(inputName, patient.full_name) }))
+        .filter(({ score }) => score > 0)
+        .sort((left, right) => right.score - left.score);
+    if (!scored.length) return { patients: [], certain: false };
+
+    const isOnlyBest = scored.length === 1 || scored[1].score < scored[0].score;
+    const certain = normalizeNameTokens(inputName).length > 1
+        ? isOnlyBest && scored[0].score >= 95
+        : scored.length === 1 && scored[0].score >= 90;
+    return { patients: (certain ? scored.slice(0, 1) : scored).map(({ patient }) => patient), certain };
+}
+
 function deduplicateVisitCandidates(rows) {
     const withRecords = [];
     const withoutRecords = [];
@@ -249,6 +268,7 @@ module.exports = {
     extractDateFromFolder,
     scoreNameMatch,
     findBestNameMatches,
+    matchFolderName,
     deduplicateVisitCandidates,
     getPatientsForDate,
     resolveVisitRecord

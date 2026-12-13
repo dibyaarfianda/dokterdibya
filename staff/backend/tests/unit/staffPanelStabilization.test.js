@@ -498,7 +498,7 @@ describe('staff panel stabilization sources', () => {
         const labResults = readNormalizedFile('staff', 'backend', 'routes', 'lab-results.js');
         const usgPhotos = readNormalizedFile('staff', 'backend', 'routes', 'usg-photos.js');
 
-        expect(labResults).toContain("const { verifyToken } = require('../middleware/auth');");
+        expect(labResults).toContain("const { verifyToken, verifyStaffToken } = require('../middleware/auth');");
         expect(labResults).toContain("router.post('/upload', verifyToken, upload.array('files', 10)");
         expect(labResults).toContain("router.post('/interpret', verifyToken");
         expect(labResults).toContain("router.delete('/:key(*)', verifyToken");

@@ -129,7 +129,8 @@ router.post('/execute', verifyToken, upload.single('zipFile'), async (req, res) 
             date,
             hospital,
             originalFilename: req.file.originalname,
-            user: req.user
+            user: req.user,
+            allowSharedPatient: req.body.allowSharedPatient === 'true'
         });
 
         logger.info('[BulkUSG] Bulk upload complete', result.summary);
