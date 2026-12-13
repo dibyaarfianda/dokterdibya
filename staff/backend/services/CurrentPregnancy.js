@@ -165,4 +165,4 @@ function listFields(current, isObstetri, now = new Date()) {
     return out;
 }
 
-module.exports = { loadCurrentPregnancies, datingOf, dayNumber, listFields, PREGNANCY_END_TYPES };
+module.exports = { loadCurrentPregnancies, datingOf, dayNumber, fromDayNumber, listFields, PREGNANCY_END_TYPES };

@@ -80,3 +80,19 @@ test('isCaesareanOperation classifies the operation, not a diagnosis', () => {
     expect(isCaesareanOperation(['bekas operasi'])).toBe(false);
     expect(isCaesareanOperation([])).toBe(false);
 });
+
+test('a future completed schedule does not silence an older passed SC', () => {
+    expect(codes({ schedules: [sc('2026-12-01'), sc('2026-12-20', 'completed')] })).toEqual(['sc_passed']);
+});
+test('in_progress and completed count as passed; null or unknown status never counts', () => {
+    expect(codes({ schedules: [sc('2026-12-01', 'completed')] })).toEqual(['sc_passed']);
+    expect(codes({ schedules: [sc('2026-12-01', 'in_progress')] })).toEqual(['sc_passed']);
+    expect(codes({ schedules: [sc('2026-12-01', null)] })).toEqual([]);
+    expect(codes({ schedules: [sc('2026-12-01', 'weird')] })).toEqual([]);
+    expect(codes({ schedules: [sc('2026-12-01'), sc('2026-12-20', null)] })).toEqual(['sc_passed']);
+});
+test('visit dated exactly HPHT+140 counts, HPHT+139 does not', () => {
+    const v = date => [{ date, diagnosis: 'Post SC', complaint: '' }];
+    expect(codes({ visits: v('2026-08-04') })).toEqual(['postnatal_text']);
+    expect(codes({ visits: v('2026-08-03') })).toEqual([]);
+});

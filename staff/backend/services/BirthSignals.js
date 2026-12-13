@@ -3,7 +3,7 @@
 // Pure rules: signs that a patient has probably delivered while her pregnancy is still 'ongoing'.
 // No sign closes a pregnancy; staff or the patient decide. Day math is on 'YYYY-MM-DD' strings.
 
-const { datingOf, dayNumber } = require('./CurrentPregnancy');
+const { datingOf, dayNumber, fromDayNumber } = require('./CurrentPregnancy');
 const { toDateString } = require('./PregnancyEnd');
 const { VISIT_LOCATION_CONFIG } = require('../constants/visitLocations');
 
@@ -11,7 +11,8 @@ const MIN_DAYS_SINCE_HPHT = 140; // 20 weeks
 const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus',
     'September', 'Oktober', 'November', 'Desember'];
 const SC_METHOD = 'SC (Caesar)';
-const INACTIVE_SCHEDULE = new Set(['cancelled', 'postponed']);
+const PASSED_STATUSES = new Set(['planned', 'confirmed', 'in_progress', 'completed']);
+const AHEAD_STATUSES = new Set(['planned', 'confirmed']);
 const SC_FORM_TIMES = new Set(['kurang_1_minggu', '1_2_minggu', '3_6_minggu']);
 
 const POSTNATAL_TEXT = /\b(?:post|pasca)[\s-]*(?:sc|partum|salin|persalinan|melahirkan|spontan)\b|\bnifas\b/gi;
@@ -50,13 +51,13 @@ function isPostnatalForm({ complaints, answers } = {}) {
 function activeSchedules(schedules) {
     return (Array.isArray(schedules) ? schedules : [])
         .map(s => ({ date: toDateString(s && s.surgery_date), location: s && s.location, status: s && s.status }))
-        .filter(s => s.date && !INACTIVE_SCHEDULE.has(s.status));
+        .filter(s => s.date);
 }
 
 function newestPassedSc(schedules, today, minDate) {
     const items = activeSchedules(schedules);
-    if (items.some(s => s.date >= today)) return null; // rescheduled: a later active SC is ahead
-    const passed = items.filter(s => s.date < today && s.date >= minDate).sort((a, b) => (a.date < b.date ? 1 : -1));
+    if (items.some(s => s.date >= today && AHEAD_STATUSES.has(s.status))) return null; // rescheduled: a later SC is ahead
+    const passed = items.filter(s => s.date < today && s.date >= minDate && PASSED_STATUSES.has(s.status)).sort((a, b) => (a.date < b.date ? 1 : -1));
     return passed[0] || null;
 }
 
@@ -67,13 +68,9 @@ function context(pregnancy, today) {
     if (!dating || !todayStr) return null;
     const snoozed = toDateString(pregnancy.report_snoozed_until);
     if (snoozed && snoozed >= todayStr) return null;
-    const minDate = fromDay(dayNumber(dating.hpht) + MIN_DAYS_SINCE_HPHT);
+    const minDate = fromDayNumber(dayNumber(dating.hpht) + MIN_DAYS_SINCE_HPHT);
     if (todayStr < minDate) return null;
     return { dating, today: todayStr, minDate };
-}
-
-function fromDay(n) {
-    return new Date(n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10); // UTC day number -> its own calendar date
 }
 
 /** Signs in the order sc_passed, past_hpl, postnatal_text, postnatal_form. */
