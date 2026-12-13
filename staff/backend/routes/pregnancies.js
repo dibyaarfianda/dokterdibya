@@ -3,7 +3,9 @@
 /**
  * Pregnancy episodes (staff only; patients never see this data).
  *
- * GET    /api/pregnancies/needs-review                    flagged pregnancies (medical_records.view)
+ * GET    /api/pregnancies/needs-review                    probable births first, then flagged pregnancies (medical_records.view)
+ * GET    /api/pregnancies/patient/:patientId/birth-signal?mr_id=   signs of a birth on the newest visit, or null (medical_records.view)
+ * POST   /api/pregnancies/patient/:patientId/still-ongoing { pregnancy_id } "Masih hamil": hide the signs 7 days (patients.edit, dokter/bidan only)
  * GET    /api/pregnancies/patient/:patientId              { pregnancies, totals, riwayat_persalinan } (medical_records.view)
  * GET    /api/pregnancies/patient/:patientId/usg-dating   ongoing pregnancy HPHT/HPL from USG (medical_records.view)
  * POST   /api/pregnancies/patient/:patientId/resolve      { mr_id } visit-page resolve (anamnesa.edit)
@@ -45,6 +47,7 @@ function hasEndFields(body) {
 function createPregnanciesRouter({
     service,
     reportService,
+    signalService,
     verifyStaffToken = defaultVerifyStaffToken,
     logger = defaultLogger
 } = {}) {
@@ -69,6 +72,26 @@ function createPregnanciesRouter({
         return defaultReportService;
     };
 
+    let defaultSignalService = null;
+    const signals = () => {
+        if (signalService) return signalService;
+        if (!defaultSignalService) {
+            const { createBirthSignalService } = require('../services/BirthSignalService');
+            defaultSignalService = createBirthSignalService({ db: require('../db') });
+        }
+        return defaultSignalService;
+    };
+
+    // The watch list is an addition: when it fails, the flagged pregnancies are still listed.
+    async function watchRows() {
+        try {
+            return await signals().watchList();
+        } catch (error) {
+            logger.warn('[Pregnancies] Watch list unavailable', { code: error && error.code });
+            return [];
+        }
+    }
+
     function fail(res, error) {
         if (error instanceof PregnancyEpisodeError || error instanceof PatientReportError) {
             return res.status(error.status).json({ success: false, message: error.message });
@@ -84,7 +107,9 @@ function createPregnanciesRouter({
     // Declared before the :patientId routes; the paths differ anyway, but keep it explicit.
     router.get('/needs-review', verifyStaffToken, noStore, async (req, res) => {
         try {
-            res.json({ success: true, data: await episodes().listNeedsReview() });
+            const [watch, flagged] = await Promise.all([watchRows(), episodes().listNeedsReview()]);
+            const listed = new Set(watch.map(row => row.pregnancy_id));
+            res.json({ success: true, data: [...watch, ...flagged.filter(row => !listed.has(row.pregnancy_id))] });
         } catch (error) {
             fail(res, error);
         }
@@ -117,6 +142,31 @@ function createPregnanciesRouter({
             const patientId = patientIdOf(req.params.patientId);
             if (!patientId) return bad(res, 'ID pasien tidak valid');
             res.json({ success: true, data: await episodes().usgDating(patientId) });
+        } catch (error) {
+            fail(res, error);
+        }
+    });
+
+    router.get('/patient/:patientId/birth-signal', verifyStaffToken, noStore, async (req, res) => {
+        try {
+            const patientId = patientIdOf(req.params.patientId);
+            const mrId = mrIdOf(req.query.mr_id);
+            if (!patientId) return bad(res, 'ID pasien tidak valid');
+            if (!mrId) return bad(res, 'mr_id wajib diisi');
+            res.json({ success: true, data: await signals().forVisit(patientId, mrId) });
+        } catch (error) {
+            fail(res, error);
+        }
+    });
+
+    router.post('/patient/:patientId/still-ongoing', verifyStaffToken, noStore, async (req, res) => {
+        try {
+            const patientId = patientIdOf(req.params.patientId);
+            const pregnancyId = String((req.body && req.body.pregnancy_id) || '');
+            if (!patientId) return bad(res, 'ID pasien tidak valid');
+            if (!NUMERIC_ID.test(pregnancyId)) return bad(res, 'ID kehamilan tidak valid');
+            const data = await signals().markStillOngoing(patientId, Number(pregnancyId), req.user);
+            res.json({ success: true, data });
         } catch (error) {
             fail(res, error);
         }

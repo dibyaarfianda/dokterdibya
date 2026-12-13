@@ -100,3 +100,13 @@ describe('legacy-to-account grant parity', () => {
         expect(source).toContain('INSERT IGNORE INTO user_permission_grants');
     });
 });
+
+describe('birth signal routes', () => {
+    test.each([
+        ['GET', '/patient/:patientId/birth-signal', 'medical_records.view'],
+        ['POST', '/patient/:patientId/still-ongoing', 'patients.edit']
+    ])('%s %s needs %s', (method, routePath, permission) => {
+        const { resolveRouteAccess } = require('../../config/accessControlRegistry');
+        expect(resolveRouteAccess({ sourceFile: 'pregnancies', method, routePath, handlerPrefix: 'verifyStaffToken' }).permission).toBe(permission);
+    });
+});

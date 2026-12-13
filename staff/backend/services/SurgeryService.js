@@ -2,6 +2,7 @@ const pool = require('../db');
 const logger = require('../utils/logger');
 const { AppError } = require('../middleware/errorHandler');
 const { isCaesareanOperation } = require('../constants/caesareanOperation');
+const { schedulePatientLinkSql } = require('./SurgeryScheduleLink');
 
 function formatDateLocal(date) {
   if (!date) return null;
@@ -275,16 +276,7 @@ class SurgeryService {
          FROM surgery_schedules s
          LEFT JOIN surgery_operation_types ot ON ot.id = s.operation_type_id
         WHERE s.surgery_date >= ? AND s.status IN (${statuses.map(status => `'${status}'`).join(', ')})
-          AND NOT EXISTS (
-                 SELECT 1 FROM sunday_clinic_records conflict
-                  WHERE conflict.mr_id = s.mr_id COLLATE utf8mb4_unicode_ci
-                    AND conflict.patient_id <> ?
-               )
-          AND (s.patient_id = ? OR ((s.patient_id IS NULL OR s.patient_id = '') AND EXISTS (
-                 SELECT 1 FROM sunday_clinic_records linked
-                  WHERE linked.mr_id = s.mr_id COLLATE utf8mb4_unicode_ci
-                    AND linked.patient_id = ?
-               )))
+          AND ${schedulePatientLinkSql('?')}
           ${options.surgeryId ? 'AND s.id = ?' : ''}
         ORDER BY s.surgery_date, s.surgery_time, s.id${options.lock ? ' FOR UPDATE' : ''}`,
       [today, patientId, patientId, patientId, ...(options.surgeryId ? [options.surgeryId] : [])]

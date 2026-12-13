@@ -36,10 +36,19 @@ function makeService(overrides = {}) {
     };
 }
 
-function buildApp(service, reportService) {
+function makeSignals(overrides = {}) {
+    return {
+        forVisit: jest.fn().mockResolvedValue(null),
+        watchList: jest.fn().mockResolvedValue([]),
+        markStillOngoing: jest.fn().mockResolvedValue({ snoozed_until: '2026-12-20' }),
+        ...overrides
+    };
+}
+
+function buildApp(service, reportService, signalService = makeSignals()) {
     const app = express();
     app.use(express.json());
-    app.use('/api/pregnancies', createPregnanciesRouter({ service, reportService, verifyStaffToken: staffAuth, logger }));
+    app.use('/api/pregnancies', createPregnanciesRouter({ service, reportService, signalService, verifyStaffToken: staffAuth, logger }));
     return app;
 }
 
@@ -57,7 +66,9 @@ describe('pregnancy routes', () => {
         ['put', '/api/pregnancies/7'],
         ['delete', '/api/pregnancies/7?patient_id=P0001'],
         ['get', '/api/pregnancies/needs-review'],
-        ['get', '/api/pregnancies/patient/P0001/usg-dating']
+        ['get', '/api/pregnancies/patient/P0001/usg-dating'],
+        ['get', '/api/pregnancies/patient/P0001/birth-signal?mr_id=DRD1'],
+        ['post', '/api/pregnancies/patient/P0001/still-ongoing']
     ])('%s %s requires a staff session', async (method, url) => {
         const res = await request(buildApp(makeService()))[method](url);
         expect(res.status).toBe(401);
@@ -187,6 +198,66 @@ describe('pregnancy routes', () => {
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ success: true, data: rows });
         expect(service.list).not.toHaveBeenCalled();
+    });
+
+    test('needs-review lists watch rows first, without a duplicate pregnancy', async () => {
+        const watch = [{ patient_id: 'P2', full_name: 'Ibu B', pregnancy_id: 6, reason: 'HPL 1 November 2026 sudah lewat.', can_close: true }];
+        const review = [
+            { patient_id: 'P0001', full_name: 'Ibu A', pregnancy_id: 5, reason: 'Perlu dicek' },
+            { patient_id: 'P2', full_name: 'Ibu B', pregnancy_id: 6, reason: 'Perlu dicek' }
+        ];
+        const service = makeService({ listNeedsReview: jest.fn().mockResolvedValue(review) });
+        const signals = makeSignals({ watchList: jest.fn().mockResolvedValue(watch) });
+        const res = await auth(request(buildApp(service, undefined, signals)).get('/api/pregnancies/needs-review'));
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual([watch[0], review[0]]);
+    });
+
+    test('needs-review still answers when the watch list fails; the log holds no error text', async () => {
+        const rows = [{ patient_id: 'P0001', full_name: 'Ibu A', pregnancy_id: 5, reason: 'Perlu dicek' }];
+        const service = makeService({ listNeedsReview: jest.fn().mockResolvedValue(rows) });
+        const error = Object.assign(new Error('bad value Ibu Rahasia'), { code: 'ER_X' });
+        const signals = makeSignals({ watchList: jest.fn().mockRejectedValue(error) });
+        const res = await auth(request(buildApp(service, undefined, signals)).get('/api/pregnancies/needs-review'));
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, data: rows });
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('Rahasia');
+    });
+
+    test('birth-signal returns the visit signs, never cached; missing mr_id -> 400', async () => {
+        const data = { pregnancy_id: 5, hpht: '2026-03-17', hpl: '2026-12-22', signals: [{ code: 'past_hpl', text: 'x' }], prefill: null };
+        const signals = makeSignals({ forVisit: jest.fn().mockResolvedValue(data) });
+        const app = buildApp(makeService(), undefined, signals);
+        const res = await auth(request(app).get('/api/pregnancies/patient/P1/birth-signal?mr_id=DRD1'));
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, data });
+        expect(res.headers['cache-control']).toMatch(/no-store/);
+        expect(signals.forVisit).toHaveBeenCalledWith('P1', 'DRD1');
+
+        const bad = await auth(request(app).get('/api/pregnancies/patient/P1/birth-signal'));
+        expect(bad.status).toBe(400);
+        expect(signals.forVisit).toHaveBeenCalledTimes(1);
+    });
+
+    test('still-ongoing passes the pregnancy and the actor; a bad id -> 400; 403 and 409 pass through', async () => {
+        const signals = makeSignals();
+        const app = buildApp(makeService(), undefined, signals);
+        const url = '/api/pregnancies/patient/P1/still-ongoing';
+        const res = await auth(request(app).post(url)).send({ pregnancy_id: 5 });
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, data: { snoozed_until: '2026-12-20' } });
+        expect(signals.markStillOngoing).toHaveBeenCalledWith('P1', 5, USER);
+
+        for (const body of [{}, { pregnancy_id: 'x' }, { pregnancy_id: 0 }]) {
+            expect((await auth(request(app).post(url)).send(body)).status).toBe(400);
+        }
+        expect(signals.markStillOngoing).toHaveBeenCalledTimes(1);
+
+        for (const status of [403, 409]) {
+            signals.markStillOngoing.mockRejectedValueOnce(new PregnancyEpisodeError(status, 'ditolak'));
+            expect((await auth(request(app).post(url)).send({ pregnancy_id: 5 })).status).toBe(status);
+        }
     });
 
     test('PregnancyEpisodeError status passes through, unknown errors become a generic 500', async () => {
