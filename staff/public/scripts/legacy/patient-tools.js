@@ -1270,9 +1270,17 @@
     }
     window.renderPregnancyReviewRows = renderPregnancyReviewRows;
 
+    // The form script can fail to load on its own (see patientTools in feature-loader.js).
+    function birthFormReady() {
+        if (window.BirthForm) return true;
+        Swal.fire({ icon: 'error', title: 'Gagal', text: 'Formulir gagal dimuat. Muat ulang halaman.' });
+        return false;
+    }
+
     // "Masih hamil": hides the signs of this pregnancy for 7 days (server side).
     window.markStillPregnant = async function(patientId, pregnancyId, btnEl) {
         if (!canClosePregnancy()) return;
+        if (!birthFormReady()) return;
         if (btnEl) btnEl.disabled = true;
         try {
             await window.BirthForm.stillPregnant(patientId, pregnancyId);
@@ -2084,6 +2092,7 @@ Apakah Anda yakin ingin melanjutkan?`;
     // Mark patient as delivered: the birth form asks for the facts, then the pregnancy is closed.
     window.markAsDelivered = async function(patientId, patientName, btnEl) {
         if (!canClosePregnancy()) return;
+        if (!birthFormReady()) return;
 
         const originalHtml = btnEl ? btnEl.innerHTML : '';
         const birth = await window.BirthForm.open({
@@ -2099,7 +2108,8 @@ Apakah Anda yakin ingin melanjutkan?`;
                     await window.BirthForm.submit(patientId, facts);
                 } catch (error) {
                     if (btnEl) {
-                        btnEl.disabled = false;
+                        // Unknown result: the save may have arrived, so this row needs a reload first.
+                        btnEl.disabled = Boolean(error.unknownResult);
                         btnEl.innerHTML = originalHtml;
                     }
                     throw error;

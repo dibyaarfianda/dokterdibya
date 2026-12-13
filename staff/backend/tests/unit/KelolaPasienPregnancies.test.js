@@ -215,6 +215,17 @@ describe('birth form and watch rows in Kelola Pasien', () => {
         expect(ctx.loadHplRiskPatients).not.toHaveBeenCalled();
     });
 
+    test('after a save without a known result the row button stays disabled', async () => {
+        const { ctx } = setup();
+        ctx.BirthForm.submit = jest.fn(async () => { throw Object.assign(new Error('Koneksi terputus.'), { unknownResult: true }); });
+        ctx.BirthForm.open = jest.fn(async ({ onSave }) => { await onSave(birth).catch(() => {}); return null; });
+        const btn = button();
+        await ctx.markAsDelivered('P1', 'Ibu Melati', btn);
+        expect(btn.disabled).toBe(true);
+        expect(btn.innerHTML).toBe('Sudah Lahir');
+        expect(btn.removed).toEqual([]);
+    });
+
     test('watch rows get both buttons for a closer, none for other staff; old rows never', () => {
         const old = { patient_id: 'P2', full_name: 'Ibu Mawar', pregnancy_id: 8, reason: 'Dilaporkan pasien' };
         const html = setup().ctx.renderPregnancyReviewRows([watch, old]);
@@ -252,6 +263,21 @@ describe('birth form and watch rows in Kelola Pasien', () => {
         expect(second.disabled).toBe(false);
         expect(ctx.loadPregnancyReviewList).toHaveBeenCalledTimes(1);
         expect(ctx.Swal.fire.mock.calls.pop()[0]).toMatchObject({ icon: 'error', text: 'Data kehamilan sudah berubah. Muat ulang halaman.' });
+    });
+
+    test.each([
+        ['markAsDelivered', ['P1', 'Ibu Melati']],
+        ['markStillPregnant', ['P1', '7']]
+    ])('%s without the form script shows a message and sends nothing', async (name, args) => {
+        const { ctx } = setup();
+        delete ctx.BirthForm;
+        const btn = button();
+        await ctx[name](...args, btn);
+        expect(ctx.Swal.fire).toHaveBeenCalledTimes(1);
+        expect(ctx.Swal.fire.mock.calls[0][0]).toMatchObject({ icon: 'error', text: 'Formulir gagal dimuat. Muat ulang halaman.' });
+        expect(ctx.fetch).not.toHaveBeenCalled();
+        expect(btn.disabled).toBe(false);
+        expect(btn.removed).toEqual([]);
     });
 
     test('"Masih hamil" does nothing for a role that may not close', async () => {

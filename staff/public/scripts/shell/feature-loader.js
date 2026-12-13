@@ -97,7 +97,9 @@ const featureLoaders = {
     appointmentDebug: () => loadScript('/staff/public/scripts/shell/appointment-debug.js'),
     patientSearchDetail: () => loadScript('/staff/public/scripts/shell/patient-search-detail.js'),
     patientTools: async () => {
-        await loadScript('/staff/public/scripts/shared/birth-form.js');
+        // patient-tools.js serves many pages: without the form it must still load (its buttons show a message).
+        await loadScript('/staff/public/scripts/shared/birth-form.js')
+            .catch(error => console.error('[feature-loader] Birth form not loaded:', error));
         await loadScript('/staff/public/scripts/legacy/patient-tools.js');
     },
     financeAnalysis: async () => {

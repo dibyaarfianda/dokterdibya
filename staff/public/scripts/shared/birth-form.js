@@ -7,6 +7,7 @@
  *   hpht only feeds the gestational age line; the server checks the weeks.
  *   onSave(birth) is optional. When it rejects, the form stays open with the typed facts and shows
  *   error.message; open() then resolves only after a save that worked, or null when the staff member leaves.
+ *   When the error has unknownResult (no readable answer: the save may have arrived), Simpan stays disabled.
  * submit(patientId, birth) and stillPregnant(patientId, pregnancyId) throw with the server message.
  */
 (function () {
@@ -126,6 +127,7 @@
     async function open({ patientName, hpht = null, prefill = null, onSave = null } = {}) {
         // showValidationMessage writes HTML.
         const refuse = message => { Swal.showValidationMessage(esc(message)); return false; };
+        let unknownResult = null; // message of a save that may have arrived: never send it again from here
         const result = await Swal.fire({
             title: 'Data kelahiran',
             html: formHtml({ patientName, prefill }),
@@ -140,19 +142,32 @@
             allowEscapeKey: () => !Swal.isLoading(),
             didOpen: popup => wire(popup, hpht),
             preConfirm: async () => {
+                if (unknownResult) return refuse(unknownResult);
                 const { birth, error } = read(Swal.getPopup());
                 if (error) return refuse(error);
                 if (onSave) {
                     try {
                         await onSave(birth);
                     } catch (failure) {
-                        return refuse((failure && failure.message) || 'Gagal menyimpan data kelahiran');
+                        const message = (failure && failure.message) || 'Gagal menyimpan data kelahiran';
+                        if (failure && failure.unknownResult) {
+                            unknownResult = message;
+                            // SweetAlert2 re-enables its buttons right after this returns.
+                            const button = Swal.getConfirmButton();
+                            setTimeout(() => { button.disabled = true; }, 0);
+                        }
+                        return refuse(message);
                     }
                 }
                 return birth;
             }
         });
         return result && result.isConfirmed ? result.value : null;
+    }
+
+    /** No readable answer: the save may have reached the server, so a blind retry could record it twice. */
+    function unknownResultError(message) {
+        return Object.assign(new Error(message), { unknownResult: true });
     }
 
     async function post(url, body) {
@@ -167,13 +182,13 @@
                 body: JSON.stringify(body)
             });
         } catch (_) {
-            // The save may have reached the server, so do not invite a blind retry.
-            throw new Error('Koneksi terputus. Muat ulang halaman sebelum mencoba lagi.');
+            throw unknownResultError('Koneksi terputus. Muat ulang halaman sebelum mencoba lagi.');
         }
         const result = await response.json().catch(() => null);
-        if (!response.ok || !result || result.success === false) {
-            throw new Error((result && result.message) || 'Gagal menyimpan. Muat ulang halaman sebelum mencoba lagi.');
+        if (!result || (!response.ok && !result.message)) {
+            throw unknownResultError('Gagal menyimpan. Muat ulang halaman sebelum mencoba lagi.');
         }
+        if (!response.ok || result.success === false) throw new Error(result.message || 'Gagal menyimpan.');
         return result;
     }
 

@@ -44,10 +44,11 @@ function popupFrom(html) {
 /** scenario(popup, api) plays the staff member: fills fields, presses Simpan (confirm) or leaves (cancel). */
 function load(scenario) {
     const fetch = jest.fn();
-    const shown = { messages: [] };
+    const shown = { messages: [], confirmButton: { disabled: false } };
     const Swal = {
         showValidationMessage: jest.fn(message => shown.messages.push(message)),
         getPopup: () => shown.popup,
+        getConfirmButton: () => shown.confirmButton,
         isLoading: () => false,
         fire: jest.fn(async options => {
             shown.options = options;
@@ -63,7 +64,7 @@ function load(scenario) {
         })
     };
     const window = { getAuthToken: () => 'tok' };
-    const context = vm.createContext({ window, document: {}, Swal, fetch, console, Date });
+    const context = vm.createContext({ window, document: {}, Swal, fetch, console, Date, setTimeout });
     vm.runInContext(fs.readFileSync(path.join(scripts, 'shared/birth-form.js'), 'utf8'), context);
     return { BirthForm: window.BirthForm, fetch, Swal, shown };
 }
@@ -218,6 +219,48 @@ describe('BirthForm.open', () => {
     });
 });
 
+describe('BirthForm.open after a save without a known result', () => {
+    const facts = { date: '2026-12-01', method: SPONTAN };
+    const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+
+    test.each([
+        ['no connection', fetch => fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))],
+        ['a gateway page', fetch => fetch.mockResolvedValueOnce({ ok: false, status: 504, json: async () => { throw new Error('html'); } })]
+    ])('%s: Simpan stays disabled and nothing is sent again', async (_, answer) => {
+        const ctx = load(async (popup, { confirm, cancel }) => {
+            fill(popup, facts);
+            expect(await confirm()).toBeNull();
+            ctx.shown.confirmButton.disabled = false; // SweetAlert2 re-enables its buttons after a refused preConfirm
+            await settle();
+            expect(ctx.shown.confirmButton.disabled).toBe(true);
+            expect(await confirm()).toBeNull();
+            return cancel();
+        });
+        answer(ctx.fetch);
+        await expect(ctx.BirthForm.open({ patientName: 'Ibu Melati', onSave: b => ctx.BirthForm.submit('P1', b) })).resolves.toBeNull();
+        expect(ctx.fetch).toHaveBeenCalledTimes(1);
+        expect(ctx.shown.messages).toHaveLength(2);
+        expect(ctx.shown.messages[1]).toBe(ctx.shown.messages[0]);
+        expect(ctx.shown.messages[0]).toContain('Muat ulang halaman sebelum mencoba lagi.');
+    });
+
+    test('a server refusal leaves Simpan usable', async () => {
+        const ctx = load(async (popup, { confirm }) => {
+            fill(popup, facts);
+            expect(await confirm()).toBeNull();
+            await settle();
+            expect(ctx.shown.confirmButton.disabled).toBe(false);
+            return confirm();
+        });
+        ctx.fetch
+            .mockResolvedValueOnce(reply(400, { success: false, message: 'Tanggal lahir tidak valid.' }))
+            .mockResolvedValueOnce(reply(200, { success: true }));
+        const birth = await ctx.BirthForm.open({ patientName: 'Ibu Melati', onSave: b => ctx.BirthForm.submit('P1', b) });
+        expect(birth.ended_on).toBe('2026-12-01');
+        expect(ctx.fetch).toHaveBeenCalledTimes(2);
+    });
+});
+
 describe('BirthForm requests', () => {
     const birth = { ended_on: '2026-12-01', delivery_method: SPONTAN };
 
@@ -262,10 +305,46 @@ test('the delivery methods are the ones the server accepts', async () => {
     expect(values).toEqual([...DELIVERY_METHODS]);
 });
 
-test('Kelola Pasien loads the form before patient-tools.js', () => {
-    const loader = fs.readFileSync(path.join(scripts, 'shell/feature-loader.js'), 'utf8');
-    const block = loader.slice(loader.indexOf('patientTools:'), loader.indexOf('financeAnalysis:'));
-    const form = block.indexOf("await loadScript('/staff/public/scripts/shared/birth-form.js')");
-    expect(form).toBeGreaterThan(-1);
-    expect(block.indexOf("await loadScript('/staff/public/scripts/legacy/patient-tools.js')")).toBeGreaterThan(form);
+describe('the patientTools feature', () => {
+    /** Runs the real loader; a script whose address contains `broken` fails to load. */
+    async function loadPatientTools(broken) {
+        const requested = [];
+        const window = { location: { href: 'https://example.test/', origin: 'https://example.test' }, STAFF_CACHE_VERSION: 'v1' };
+        const document = {
+            scripts: [],
+            createElement: () => ({ dataset: {}, on: {}, addEventListener(name, fn) { this.on[name] = fn; } }),
+            head: {
+                appendChild(script) {
+                    requested.push(new URL(script.src).pathname.split('/').pop());
+                    setTimeout(() => script.on[broken && script.src.includes(broken) ? 'error' : 'load'](), 0);
+                }
+            }
+        };
+        const log = { error: jest.fn() };
+        const source = fs.readFileSync(path.join(scripts, 'shell/feature-loader.js'), 'utf8')
+            .replace('export function ensureFeature', 'function ensureFeature')
+            .replace(/export \{[^}]*\};/, 'globalThis.ensureFeature = ensureFeature;');
+        const context = vm.createContext({ window, document, URL, console: log });
+        vm.runInContext(source, context);
+        const error = await context.ensureFeature('patientTools').then(() => null, e => e);
+        return { requested, error, log };
+    }
+
+    test('loads the form, then patient-tools.js', async () => {
+        const { requested, error, log } = await loadPatientTools();
+        expect(error).toBeNull();
+        expect(requested).toEqual(['birth-form.js', 'patient-tools.js']);
+        expect(log.error).not.toHaveBeenCalled();
+    });
+
+    test('still loads patient-tools.js when the form fails to load, and logs it', async () => {
+        const { requested, error, log } = await loadPatientTools('birth-form.js');
+        expect(error).toBeNull();
+        expect(requested).toEqual(['birth-form.js', 'patient-tools.js']);
+        expect(log.error).toHaveBeenCalledTimes(1);
+    });
+
+    test('a failed patient-tools.js is still an error', async () => {
+        expect((await loadPatientTools('patient-tools.js')).error).not.toBeNull();
+    });
 });
