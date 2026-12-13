@@ -1159,7 +1159,7 @@
                 ? `<span class="badge badge-danger ml-1">Lewat HPL ${hplDate}</span>`
                 : `<span class="badge badge-warning ml-1">Mendekati HPL ${hplDate}</span>`;
             const actionButton = canClosePregnancy()
-                ? `<button type="button" class="btn btn-xs btn-success" onclick="${onclickCall('markAsDelivered', [patientIdRaw, fullNameRaw], ', this')}" title="Tandai Sudah Melahirkan"><i class="fas fa-baby"></i> Sudah Lahir</button>`
+                ? `<button type="button" class="btn btn-xs btn-success" data-hpht="${escapeHtmlSafe(patient.hpht || '')}" onclick="${onclickCall('markAsDelivered', [patientIdRaw, fullNameRaw], ', this')}" title="Tandai Sudah Melahirkan"><i class="fas fa-baby"></i> Sudah Lahir</button>`
                     + ` <button type="button" class="btn btn-xs btn-secondary" onclick="${pregnancyEndOnclick(patientIdRaw, fullNameRaw)}" title="Kehamilan Berakhir (keguguran / lahir mati)"><i class="fas fa-ribbon"></i></button>`
                 : '';
 
@@ -1260,10 +1260,28 @@
         return items.map(item => {
             const name = item.full_name || item.patient_id;
             const onclick = onclickCall('showPatientMRList', [item.patient_id, name]);
-            return `<tr><td><a href="#" onclick="${onclick}; return false;">${escapeHtmlSafe(name)}</a></td><td>${escapeHtmlSafe(item.reason || 'Perlu dicek')}</td></tr>`;
+            // Watch rows (can_close): probably delivered, pregnancy still ongoing.
+            const actions = item.can_close && canClosePregnancy()
+                ? `<div class="mt-1"><button type="button" class="btn btn-xs btn-success" onclick="${onclickCall('markAsDelivered', [item.patient_id, name], ', this')}"><i class="fas fa-baby mr-1"></i>Sudah Lahir</button>`
+                    + ` <button type="button" class="btn btn-xs btn-outline-secondary" onclick="${onclickCall('markStillPregnant', [item.patient_id, item.pregnancy_id], ', this')}">Masih hamil</button></div>`
+                : '';
+            return `<tr><td><a href="#" onclick="${onclick}; return false;">${escapeHtmlSafe(name)}</a></td><td>${escapeHtmlSafe(item.reason || 'Perlu dicek')}${actions}</td></tr>`;
         }).join('');
     }
     window.renderPregnancyReviewRows = renderPregnancyReviewRows;
+
+    // "Masih hamil": hides the signs of this pregnancy for 7 days (server side).
+    window.markStillPregnant = async function(patientId, pregnancyId, btnEl) {
+        if (!canClosePregnancy()) return;
+        if (btnEl) btnEl.disabled = true;
+        try {
+            await window.BirthForm.stillPregnant(patientId, pregnancyId);
+            window.loadPregnancyReviewList();
+        } catch (error) {
+            if (btnEl) btnEl.disabled = false;
+            Swal.fire({ icon: 'error', title: 'Gagal', text: error.message });
+        }
+    };
 
     window.loadPregnancyReviewList = async function() {
         const tbody = document.getElementById('pregnancy-review-tbody');
@@ -2063,73 +2081,53 @@ Apakah Anda yakin ingin melanjutkan?`;
         }
     };
 
-    // Mark patient as delivered (create birth_congratulations entry)
+    // Mark patient as delivered: the birth form asks for the facts, then the pregnancy is closed.
     window.markAsDelivered = async function(patientId, patientName, btnEl) {
         if (!canClosePregnancy()) return;
 
-        const confirmResult = await Swal.fire({
-            title: 'Tandai Sudah Melahirkan?',
-            text: `Tandai "${patientName}" sudah melahirkan? Ini akan menghapus pasien dari daftar monitoring kehamilan.`,
-            icon: 'question',
-            showCancelButton: true,
-            confirmButtonText: 'Ya, Tandai',
-            cancelButtonText: 'Batal',
-            confirmButtonColor: '#28a745'
-        });
-
-        if (!confirmResult.isConfirmed) return;
-
-        // Disable button while processing
         const originalHtml = btnEl ? btnEl.innerHTML : '';
-        if (btnEl) {
-            btnEl.disabled = true;
-            btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
-        }
-
-        try {
-            const response = await fetch(`/api/patients/${patientId}/mark-delivered`, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `Bearer ${(window.getAuthToken ? window.getAuthToken() : '')}`,
-                    'Content-Type': 'application/json'
+        const birth = await window.BirthForm.open({
+            patientName,
+            hpht: (btnEl && btnEl.dataset && btnEl.dataset.hpht) || null,
+            // A refused save keeps the form open with the server message.
+            onSave: async facts => {
+                if (btnEl) {
+                    btnEl.disabled = true;
+                    btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
                 }
-            });
-
-            const result = await response.json();
-
-            if (!response.ok) {
-                throw new Error(result.message || 'Gagal menandai pasien');
-            }
-
-            // Update the row in-place — no table reload needed
-            if (btnEl) {
-                const row = btnEl.closest('tr');
-                if (row) {
-                    // Update HPL column (4th cell, index 3) to show "Sudah Lahir"
-                    const hplCell = row.cells[3];
-                    if (hplCell) {
-                        hplCell.innerHTML = '<span class="badge badge-success"><i class="fas fa-baby mr-1"></i>Sudah Lahir</span>';
+                try {
+                    await window.BirthForm.submit(patientId, facts);
+                } catch (error) {
+                    if (btnEl) {
+                        btnEl.disabled = false;
+                        btnEl.innerHTML = originalHtml;
                     }
-                    // Remove the delivery and pregnancy-end buttons
-                    row.querySelectorAll('.js-delivery-btn, .js-pregnancy-end-btn').forEach(el => el.remove());
-                    btnEl.remove();
+                    throw error;
                 }
             }
+        });
+        if (!birth) return;
 
-            if (typeof window.loadHplRiskPatients === 'function') {
-                window.loadHplRiskPatients();
-            }
-
-            Swal.fire({ icon: 'success', title: 'Berhasil', text: `${patientName} ditandai sudah melahirkan!`, timer: 2000, showConfirmButton: false });
-
-        } catch (error) {
-            console.error('Error marking patient as delivered:', error);
-            Swal.fire({ icon: 'error', title: 'Gagal', text: error.message });
-            if (btnEl) {
-                btnEl.disabled = false;
-                btnEl.innerHTML = originalHtml;
+        // Update the row in-place — no table reload needed
+        if (btnEl) {
+            const row = btnEl.closest('tr');
+            if (row) {
+                // Update HPL column (4th cell, index 3) to show "Sudah Lahir"
+                const hplCell = row.cells[3];
+                if (hplCell) {
+                    hplCell.innerHTML = '<span class="badge badge-success"><i class="fas fa-baby mr-1"></i>Sudah Lahir</span>';
+                }
+                // Remove the delivery and pregnancy-end buttons
+                row.querySelectorAll('.js-delivery-btn, .js-pregnancy-end-btn').forEach(el => el.remove());
+                btnEl.remove();
             }
         }
+
+        if (typeof window.loadHplRiskPatients === 'function') {
+            window.loadHplRiskPatients();
+        }
+
+        Swal.fire({ icon: 'success', title: 'Berhasil', text: `${patientName} ditandai sudah melahirkan!`, timer: 2000, showConfirmButton: false });
     };
 
     // Mark pregnancy as ended without a birth (keguguran / lahir mati). Silent: never notifies the patient.

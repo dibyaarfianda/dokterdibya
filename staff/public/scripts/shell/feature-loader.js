@@ -96,7 +96,10 @@ const featureLoaders = {
     },
     appointmentDebug: () => loadScript('/staff/public/scripts/shell/appointment-debug.js'),
     patientSearchDetail: () => loadScript('/staff/public/scripts/shell/patient-search-detail.js'),
-    patientTools: () => loadScript('/staff/public/scripts/legacy/patient-tools.js'),
+    patientTools: async () => {
+        await loadScript('/staff/public/scripts/shared/birth-form.js');
+        await loadScript('/staff/public/scripts/legacy/patient-tools.js');
+    },
     financeAnalysis: async () => {
         await ensureFeature('apexCharts');
         const version = encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev');

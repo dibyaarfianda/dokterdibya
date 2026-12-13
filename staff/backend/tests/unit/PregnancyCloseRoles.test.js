@@ -63,6 +63,8 @@ describe('closing a pregnancy is dokter/bidan only', () => {
         expect(source).toContain('if (canClosePregnancy() && patient.is_obstetri && !patient.pregnancy_end)');
         expect(source).toMatch(/window\.markAsDelivered = async function[^\n]*\n\s*if \(!canClosePregnancy\(\)\) return;/);
         expect(source).toMatch(/window\.markPregnancyEnded = async function[^\n]*\n\s*if \(!canClosePregnancy\(\)\) return;/);
+        expect(source).toMatch(/window\.markStillPregnant = async function[^\n]*\n\s*if \(!canClosePregnancy\(\)\) return;/);
+        expect(source).toContain('item.can_close && canClosePregnancy()');
         expect(source).toContain('const canEdit = Boolean(canClosePregnancy() && outcome.id);');
     });
 
