@@ -6,6 +6,7 @@ const { datingOf } = require('./CurrentPregnancy');
 const MIN_BIRTH_GA_WEEKS = 20;
 const MAX_BIRTH_GA_WEEKS = 45;
 const MISSING_FACTS = 'Isi tanggal dan cara lahir. Muat ulang halaman bila formulir tidak muncul.';
+const PREGNANCY_CHANGED = 'Data kehamilan sudah berubah. Muat ulang halaman.';
 const BIRTH_FIELDS = ['ended_on', 'delivery_method', 'delivery_indication', 'delivery_place', 'babies'];
 
 function bad(message) {
@@ -40,11 +41,19 @@ function checkBirthFacts(birth, today) {
     return { facts };
 }
 
+/** birth.pregnancy_id (optional) is the pregnancy the screen showed; anything but that ongoing row is a mismatch. */
+function isOtherPregnancy(birth, ongoing) {
+    const id = birth.pregnancy_id;
+    if (id === undefined) return false;
+    if (!ongoing || !['number', 'string'].includes(typeof id)) return true;
+    return String(id) !== String(ongoing.id);
+}
+
 /**
  * Mark a patient as delivered: creates the birth_congratulations row (or reuses the card already
  * linked to the ongoing pregnancy, e.g. a patient self-report) and ends the patient's ongoing
  * pregnancy (lahir_hidup) in one transaction, with the real birth date and delivery method.
- * birth = { ended_on, delivery_method, delivery_indication, delivery_place, babies }.
+ * birth = { ended_on, delivery_method, delivery_indication, delivery_place, babies, pregnancy_id }.
  * Returns { status, body } for the route to send; throws on unexpected errors (after rollback).
  */
 async function markPatientDelivered({ db, episodes, patientId, actor, today, birth }) {
@@ -69,6 +78,12 @@ async function markPatientDelivered({ db, episodes, patientId, actor, today, bir
         );
         const ongoingRows = (pregnancyRows || []).filter(p => p.status === 'ongoing');
         const ongoing = ongoingRows.length ? ongoingRows[ongoingRows.length - 1] : null;
+
+        // A screen loaded before the pregnancy was closed must not record a second birth.
+        if (isOtherPregnancy(birth, ongoing)) {
+            await conn.rollback();
+            return { status: 409, body: { success: false, message: PREGNANCY_CHANGED } };
+        }
 
         // The date must fit this pregnancy (20 to 45 weeks since HPHT). Without an ongoing row
         // (twins, a retry) there is nothing to measure against; the episode service decides.

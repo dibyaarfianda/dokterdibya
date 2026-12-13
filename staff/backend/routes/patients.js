@@ -1120,6 +1120,7 @@ router.get('/api/patients/near-due-pregnancies', verifyStaffToken, async (req, r
         const query = `
             SELECT
                 p.id as patient_id,
+                cur.id as pregnancy_id,
                 p.full_name,
                 p.whatsapp,
                 p.phone,
@@ -1176,6 +1177,7 @@ router.get('/api/patients/near-due-pregnancies', verifyStaffToken, async (req, r
 
             return {
                 patient_id: row.patient_id,
+                pregnancy_id: row.pregnancy_id,
                 full_name: row.full_name,
                 whatsapp: row.whatsapp,
                 phone: row.phone,
@@ -1216,6 +1218,7 @@ router.get('/api/patients/overdue-pregnancies', verifyStaffToken, async (req, re
         const query = `
             SELECT
                 p.id as patient_id,
+                cur.id as pregnancy_id,
                 p.full_name,
                 p.whatsapp,
                 p.phone,
@@ -1272,6 +1275,7 @@ router.get('/api/patients/overdue-pregnancies', verifyStaffToken, async (req, re
 
             return {
                 patient_id: row.patient_id,
+                pregnancy_id: row.pregnancy_id,
                 full_name: row.full_name,
                 whatsapp: row.whatsapp,
                 phone: row.phone,

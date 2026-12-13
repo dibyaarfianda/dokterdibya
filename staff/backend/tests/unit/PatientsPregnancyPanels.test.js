@@ -27,6 +27,8 @@ describe('patients.js uses the pregnancy end rule', () => {
             expect(body).toMatch(/ORDER BY sequence DESC, id DESC/);
             expect(body).toMatch(/COALESCE\(pg\.hpl, DATE_ADD\(pg\.hpht, INTERVAL 280 DAY\)\)/);
             expect(body).toMatch(bounds);
+            expect(body).toMatch(/cur\.id as pregnancy_id/);
+            expect(body).toMatch(/pregnancy_id: row\.pregnancy_id/);
             expect(body).not.toMatch(/LEFT JOIN birth_congratulations bc/);
             expect(body).not.toMatch(/endedSqlCondition\(/);
             expect(body).not.toMatch(/ROW_NUMBER\(\) OVER \(PARTITION BY scr\.patient_id/);

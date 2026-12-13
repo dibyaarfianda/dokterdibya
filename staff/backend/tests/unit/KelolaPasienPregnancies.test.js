@@ -179,15 +179,17 @@ describe('birth form and watch rows in Kelola Pasien', () => {
         expect(btn.disabled).toBe(false);
         expect(btn.removed).toEqual([]);
         expect(ctx.Swal.fire).not.toHaveBeenCalled();
+        expect(ctx.loadHplRiskPatients).not.toHaveBeenCalled();
     });
 
     test('a save sends the facts, updates the row and reloads the panels', async () => {
         const { ctx } = setup();
         const btn = button();
         btn.dataset.hpht = '2026-03-08';
+        btn.dataset.pregnancyId = '7';
         await ctx.markAsDelivered('P1', 'Ibu Melati', btn);
         expect(ctx.BirthForm.open.mock.calls[0][0]).toMatchObject({ patientName: 'Ibu Melati', hpht: '2026-03-08' });
-        expect(ctx.BirthForm.submit).toHaveBeenCalledWith('P1', birth);
+        expect(ctx.BirthForm.submit).toHaveBeenCalledWith('P1', birth, { pregnancyId: '7' });
         expect(btn.row.cells[3].innerHTML).toContain('Sudah Lahir');
         expect(btn.removed).toEqual(['pair', 'self']);
         expect(ctx.loadHplRiskPatients).toHaveBeenCalledTimes(1);
@@ -212,7 +214,29 @@ describe('birth form and watch rows in Kelola Pasien', () => {
         expect(btn.disabled).toBe(false);
         expect(btn.innerHTML).toBe('Sudah Lahir');
         expect(btn.removed).toEqual([]);
-        expect(ctx.loadHplRiskPatients).not.toHaveBeenCalled();
+        // The row may be out of date: the panels are read again once the form is closed.
+        expect(ctx.loadHplRiskPatients).toHaveBeenCalledTimes(1);
+    });
+
+    test('a row without its pregnancy sends none', async () => {
+        const { ctx } = setup();
+        await ctx.markAsDelivered('P1', 'Ibu Melati', button());
+        expect(ctx.BirthForm.submit).toHaveBeenCalledWith('P1', birth, { pregnancyId: null });
+    });
+
+    test('the HPL panel rows carry their pregnancy', async () => {
+        const { ctx, el } = load();
+        ctx.currentStaffUser = { role: 'bidan' };
+        ctx.isPregnancyCloserUser = () => true;
+        ctx.DibyaDateTime = { date: String };
+        ctx.loadPregnancyReviewList = jest.fn();
+        ctx.fetch.mockImplementation(async url => ok([{
+            patient_id: 'P1', full_name: 'Ibu Melati', hpht: '2026-03-08', hpl: '2026-12-13',
+            pregnancy_id: url.includes('near-due') ? 7 : 8
+        }]));
+        await ctx.loadHplRiskPatients();
+        expect(el('near-hpl-patients-tbody').innerHTML).toContain('data-pregnancy-id="7"');
+        expect(el('overdue-hpl-patients-tbody').innerHTML).toContain('data-pregnancy-id="8"');
     });
 
     test('after a save without a known result the row button stays disabled', async () => {
@@ -233,6 +257,7 @@ describe('birth form and watch rows in Kelola Pasien', () => {
         expect(html.match(/Masih hamil/g)).toHaveLength(1);
         expect(html).toContain('markStillPregnant(&#39;P\\&#39;1&#39;, &#39;7&#39;, this)');
         expect(html).toContain('markAsDelivered(&#39;P\\&#39;1&#39;, ');
+        expect(html).toContain('data-pregnancy-id="7"');
         expect(html).not.toContain('<img');
         expect(html).toContain('Ibu Mawar');
         expect(html.match(/<td>/g)).toHaveLength(4);

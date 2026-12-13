@@ -275,6 +275,16 @@ describe('BirthForm requests', () => {
         expect(JSON.parse(options.body)).toEqual(birth);
     });
 
+    test('submit sends the pregnancy on screen when the caller knows it', async () => {
+        const { BirthForm, fetch } = load();
+        fetch.mockResolvedValue(reply(200, { success: true }));
+        await BirthForm.submit('P1', birth, { pregnancyId: 7 });
+        await BirthForm.submit('P1', birth, { pregnancyId: '' });
+        expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ ...birth, pregnancy_id: 7 });
+        expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual(birth);
+        expect(birth).not.toHaveProperty('pregnancy_id');
+    });
+
     test('submit throws the server message, or a clear one when there is no answer', async () => {
         const { BirthForm, fetch } = load();
         fetch.mockResolvedValueOnce(reply(409, { success: false, message: 'Kehamilan sudah dilaporkan pasien. Muat ulang halaman.' }));

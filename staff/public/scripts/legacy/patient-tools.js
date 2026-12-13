@@ -1159,7 +1159,7 @@
                 ? `<span class="badge badge-danger ml-1">Lewat HPL ${hplDate}</span>`
                 : `<span class="badge badge-warning ml-1">Mendekati HPL ${hplDate}</span>`;
             const actionButton = canClosePregnancy()
-                ? `<button type="button" class="btn btn-xs btn-success" data-hpht="${escapeHtmlSafe(patient.hpht || '')}" onclick="${onclickCall('markAsDelivered', [patientIdRaw, fullNameRaw], ', this')}" title="Tandai Sudah Melahirkan"><i class="fas fa-baby"></i> Sudah Lahir</button>`
+                ? `<button type="button" class="btn btn-xs btn-success" data-hpht="${escapeHtmlSafe(patient.hpht || '')}" data-pregnancy-id="${escapeHtmlSafe(patient.pregnancy_id || '')}" onclick="${onclickCall('markAsDelivered', [patientIdRaw, fullNameRaw], ', this')}" title="Tandai Sudah Melahirkan"><i class="fas fa-baby"></i> Sudah Lahir</button>`
                     + ` <button type="button" class="btn btn-xs btn-secondary" onclick="${pregnancyEndOnclick(patientIdRaw, fullNameRaw)}" title="Kehamilan Berakhir (keguguran / lahir mati)"><i class="fas fa-ribbon"></i></button>`
                 : '';
 
@@ -1262,7 +1262,7 @@
             const onclick = onclickCall('showPatientMRList', [item.patient_id, name]);
             // Watch rows (can_close): probably delivered, pregnancy still ongoing.
             const actions = item.can_close && canClosePregnancy()
-                ? `<div class="mt-1"><button type="button" class="btn btn-xs btn-success" onclick="${onclickCall('markAsDelivered', [item.patient_id, name], ', this')}"><i class="fas fa-baby mr-1"></i>Sudah Lahir</button>`
+                ? `<div class="mt-1"><button type="button" class="btn btn-xs btn-success" data-pregnancy-id="${escapeHtmlSafe(item.pregnancy_id || '')}" onclick="${onclickCall('markAsDelivered', [item.patient_id, name], ', this')}"><i class="fas fa-baby mr-1"></i>Sudah Lahir</button>`
                     + ` <button type="button" class="btn btn-xs btn-outline-secondary" onclick="${onclickCall('markStillPregnant', [item.patient_id, item.pregnancy_id], ', this')}">Masih hamil</button></div>`
                 : '';
             return `<tr><td><a href="#" onclick="${onclick}; return false;">${escapeHtmlSafe(name)}</a></td><td>${escapeHtmlSafe(item.reason || 'Perlu dicek')}${actions}</td></tr>`;
@@ -2095,9 +2095,12 @@ Apakah Anda yakin ingin melanjutkan?`;
         if (!birthFormReady()) return;
 
         const originalHtml = btnEl ? btnEl.innerHTML : '';
+        // Only the panel rows know their pregnancy; the main patient list does not.
+        const { hpht = null, pregnancyId = null } = (btnEl && btnEl.dataset) || {};
+        let refused = false;
         const birth = await window.BirthForm.open({
             patientName,
-            hpht: (btnEl && btnEl.dataset && btnEl.dataset.hpht) || null,
+            hpht: hpht || null,
             // A refused save keeps the form open with the server message.
             onSave: async facts => {
                 if (btnEl) {
@@ -2105,8 +2108,9 @@ Apakah Anda yakin ingin melanjutkan?`;
                     btnEl.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
                 }
                 try {
-                    await window.BirthForm.submit(patientId, facts);
+                    await window.BirthForm.submit(patientId, facts, { pregnancyId });
                 } catch (error) {
+                    refused = !error.unknownResult;
                     if (btnEl) {
                         // Unknown result: the save may have arrived, so this row needs a reload first.
                         btnEl.disabled = Boolean(error.unknownResult);
@@ -2116,7 +2120,11 @@ Apakah Anda yakin ingin melanjutkan?`;
                 }
             }
         });
-        if (!birth) return;
+        if (!birth) {
+            // The server refused: this row may be out of date.
+            if (refused) window.loadHplRiskPatients?.();
+            return;
+        }
 
         // Update the row in-place — no table reload needed
         if (btnEl) {

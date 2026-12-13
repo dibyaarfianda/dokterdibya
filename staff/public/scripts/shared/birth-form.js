@@ -8,7 +8,8 @@
  *   onSave(birth) is optional. When it rejects, the form stays open with the typed facts and shows
  *   error.message; open() then resolves only after a save that worked, or null when the staff member leaves.
  *   When the error has unknownResult (no readable answer: the save may have arrived), Simpan stays disabled.
- * submit(patientId, birth) and stillPregnant(patientId, pregnancyId) throw with the server message.
+ * submit(patientId, birth, { pregnancyId }) and stillPregnant(patientId, pregnancyId) throw with the server message.
+ *   pregnancyId (optional): the pregnancy on screen; the server refuses when it is no longer the ongoing one.
  */
 (function () {
     'use strict';
@@ -192,8 +193,9 @@
         return result;
     }
 
-    function submit(patientId, birth) {
-        return post(`/api/patients/${encodeURIComponent(patientId)}/mark-delivered`, birth);
+    function submit(patientId, birth, { pregnancyId = null } = {}) {
+        return post(`/api/patients/${encodeURIComponent(patientId)}/mark-delivered`,
+            pregnancyId ? { ...birth, pregnancy_id: pregnancyId } : birth);
     }
 
     async function stillPregnant(patientId, pregnancyId) {

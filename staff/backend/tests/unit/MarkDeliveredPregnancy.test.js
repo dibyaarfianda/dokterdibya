@@ -254,6 +254,29 @@ describe('markPatientDelivered takes the facts', () => {
         expect(episodes.endOngoing).toHaveBeenCalledTimes(1);
     });
 
+    test.each([
+        ['an older pregnancy', 2, [{ id: 2, status: 'ended' }, ongoing]],
+        ['a closed pregnancy, nothing ongoing', 3, [{ id: 3, status: 'ended' }]],
+        ['null', null, [ongoing]],
+        ['an empty text', '', [ongoing]],
+        ['a text', 'abc', [ongoing]],
+        ['a list', [3], [ongoing]]
+    ])('pregnancy_id %s is not the ongoing one -> 409, rolled back, no card', async (_name, pregnancy_id, pregnancies) => {
+        const { db, episodes, promise } = run({ ...birth, pregnancy_id }, { pregnancies });
+        expect(await promise).toEqual({ status: 409, body: { success: false, message: 'Data kehamilan sudah berubah. Muat ulang halaman.' } });
+        expect(db.conn.rollback).toHaveBeenCalledTimes(1);
+        expect(db.conn.commit).not.toHaveBeenCalled();
+        expect(db.calls.some(c => /^\s*(INSERT|UPDATE)/.test(c.sql))).toBe(false);
+        expect(episodes.endOngoing).not.toHaveBeenCalled();
+        expect(db.conn.release).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([3, '3'])('pregnancy_id %p of the ongoing pregnancy is accepted and not passed on', async pregnancy_id => {
+        const { episodes, promise } = run({ ...birth, pregnancy_id });
+        expect((await promise).status).toBe(200);
+        expect(episodes.endOngoing.mock.calls[0][1]).not.toHaveProperty('pregnancy_id');
+    });
+
     test('a client body cannot change the outcome or the link table', async () => {
         const db = makeDb({ pregnancies: [ongoing] });
         const episodes = { endOngoing: jest.fn(async () => ({})) };
