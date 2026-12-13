@@ -282,6 +282,11 @@ async function updateQueueStatus(mrId, newStatus) {
                 status: newStatus
             });
         }
+        // Patients' queue pages reload at once on this signal. It carries no patient
+        // data: every signed-in client fetches its own projection afterwards.
+        if (realtimeSync && realtimeSync.broadcastToRoom) {
+            realtimeSync.broadcastToRoom('authenticated', { type: 'queue:changed', date: todayStr });
+        }
         processQueueReminderNotifications().catch((error) => {
             logger.warn('Queue reminder background process failed', {
                 mrId,
