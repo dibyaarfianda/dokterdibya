@@ -31,6 +31,8 @@ function sectionChanges(before, incoming, prefix = '') {
 class APIClient {
     constructor() {
         this.baseURL = '';
+        // Set by the visit page: (mrId, section) after a section was really saved.
+        this.onSectionSaved = null;
     }
 
     /**
@@ -233,6 +235,11 @@ class APIClient {
             if (!draftChangedDuringSave) {
                 stateManager.replaceSectionData(section, row.record_data);
                 stateManager.markClean(saveRevision);
+            }
+            try {
+                this.onSectionSaved?.(mrId, section);
+            } catch (error) {
+                console.error('onSectionSaved failed:', error);
             }
         }
 

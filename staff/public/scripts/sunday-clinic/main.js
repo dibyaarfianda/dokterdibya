@@ -43,6 +43,7 @@ import {
     validateDocBoardSchedule
 } from './utils/docboard-planning.js';
 import { loadPlannedSc } from './utils/planned-sc.js';
+import { refreshBirthSignalLine } from './components/shared/birth-signal-line.js';
 import { computeKontrolDate } from './utils/kontrol-schedule.js';
 
 const QUEUE_STATUS_TIMEOUT_MS = 12000;
@@ -138,6 +139,10 @@ class SundayClinicApp {
         this.formDirtyTrackingBound = false;
         this.docBoardScheduleState = null;
         this.docBoardScheduleSubmitting = false;
+        // Every section save goes through the api client, from this file and from the components.
+        apiClient.onSectionSaved = mrId => {
+            if (mrId === this.currentMrId) this.refreshBirthSignal();
+        };
     }
 
     isMedifyLocation(location = this.currentLocation) {
@@ -451,6 +456,9 @@ class SundayClinicApp {
         // Render category badge
         html += this.renderCategoryBadge(activeSection);
 
+        // "Sudah lahir?" (filled by refreshBirthSignal below)
+        html += '<div id="birth-signal-line"></div>';
+
         // Render ONLY the active section
         const component = this.components[activeSection];
         if (component) {
@@ -482,6 +490,7 @@ class SundayClinicApp {
         console.log('[SundayClinic] Setting container HTML, length:', html.length);
         console.log('[SundayClinic] Container element:', container);
         container.innerHTML = html;
+        this.refreshBirthSignal();
         applySundayClinicPwaPrimitives(container);
         console.log('[SundayClinic] Container innerHTML after set:', container.innerHTML.length);
 
@@ -506,6 +515,20 @@ class SundayClinicApp {
 
         // Hide loading
         this.hideLoading();
+    }
+
+    /**
+     * "Kehamilan masih tercatat berjalan. Sudah lahir?" above the section. Never awaited, never throws.
+     */
+    refreshBirthSignal() {
+        const mrId = this.currentMrId;
+        const { recordData, patientData } = stateManager.getState();
+        refreshBirthSignalLine({
+            patientId: recordData?.patientId || recordData?.patient_id || patientData?.id,
+            mrId,
+            patientName: patientData?.fullName || patientData?.full_name || patientData?.name || '',
+            isCurrent: () => this.currentMrId === mrId
+        });
     }
 
     setupFormDirtyTracking() {
@@ -2316,6 +2339,8 @@ class SundayClinicApp {
                     console.error('[SundayClinic] Pregnancy resolve failed:', pregnancyError);
                     if (typeof window.PregnancyHistoryCard.clearTotals === 'function') window.PregnancyHistoryCard.clearTotals();
                 }
+                // This step can close the previous pregnancy or start a new one.
+                this.refreshBirthSignal();
             }
 
             // Auto-generate diagnosis from latest local state.

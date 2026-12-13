@@ -96,6 +96,7 @@ const featureLoaders = {
     },
     appointmentDebug: () => loadScript('/staff/public/scripts/shell/appointment-debug.js'),
     patientSearchDetail: () => loadScript('/staff/public/scripts/shell/patient-search-detail.js'),
+    birthForm: () => loadScript('/staff/public/scripts/shared/birth-form.js'),
     patientTools: async () => {
         // patient-tools.js serves many pages: without the form it must still load (its buttons show a message).
         await loadScript('/staff/public/scripts/shared/birth-form.js')
