@@ -4,6 +4,8 @@
  * error show nothing. Nothing here closes a pregnancy by itself: dokter/bidan fill in the birth form.
  */
 
+import unsavedHistory from './unsaved-history.js';
+
 const HOLDER_ID = 'birth-signal-line';
 const ANSWER_TIMEOUT_MS = 10000;
 const OPEN_ANAMNESA = 'Data kelahiran tersimpan. Buka Anamnesa, periksa G/P/A, lalu tekan Simpan.';
@@ -180,9 +182,7 @@ async function refreshHistory({ patientId, mrId, category, isCurrent }) {
         const applied = await Card.afterHistoryChange().catch(() => false);
         if (applied || !obstetri) return;
     }
-    if (obstetri) {
-        (window.__pregnancyHistoryMissed = window.__pregnancyHistoryMissed || new Set()).add(mrId);
-    }
+    if (obstetri) unsavedHistory.add(mrId);
     toast('success', obstetri ? OPEN_ANAMNESA : 'Data kelahiran tersimpan.');
     // The automatic diagnosis reads these totals.
     if (!Card || !isCurrent()) return;

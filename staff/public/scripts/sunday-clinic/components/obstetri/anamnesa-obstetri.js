@@ -387,6 +387,7 @@ export default {
                     // Cancelled replace keeps the typed riwayat, so keep the typed G/P/A too.
                     const replaced = await this.replaceRPFromPregnancies(data.riwayat_persalinan || []);
                     if (replaced) Card.prefillTotals(data.totals, true);
+                    return replaced;
                 }
             });
         } catch (error) {

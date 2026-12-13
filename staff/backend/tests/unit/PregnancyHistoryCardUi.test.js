@@ -20,6 +20,7 @@ function context() {
     });
     const source = fs.readFileSync(path.join(root, 'shared/pregnancy-history-card.js'), 'utf8')
         .replace(/^import .*;\r?\n/gm, '').replace('export default PregnancyHistoryCard;', 'globalThis.Card = PregnancyHistoryCard;');
+    ctx.unsavedHistory = { has: () => false, add: jest.fn(), remove: jest.fn() };
     vm.runInContext(source, ctx);
     return { ctx, node, swalResults, Card: ctx.Card };
 }

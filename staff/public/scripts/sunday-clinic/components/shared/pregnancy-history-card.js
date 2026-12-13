@@ -3,6 +3,8 @@
  * Data comes from /api/pregnancies; the visit page keeps explicit-save semantics.
  */
 
+import unsavedHistory from './unsaved-history.js';
+
 const COMPLICATIONS = [
     { code: 'preeklamsia', label: 'Preeklamsia/PEB' },
     { code: 'eklamsia', label: 'Eklamsia' },
@@ -523,24 +525,35 @@ const PregnancyHistoryCard = {
         return Boolean(data);
     },
 
-    /** Riwayat persalinan and G/P/A of the open form follow the history; read-only cards have no such form. */
+    /**
+     * Riwayat persalinan and G/P/A of the open form follow the history; read-only cards have no such form.
+     * Until the anamnesa is saved the visit stays marked: opening the form again repeats this.
+     */
     async applyHistoryChange(data) {
         if (!this._opts || typeof this._opts.onHistoryChanged !== 'function') return;
-        if (data) await this._opts.onHistoryChanged(data);
+        const mrId = this.mrIdOf(this._state);
+        unsavedHistory.add(mrId);
+        this._followed = false;
+        if (data) {
+            if (await this._opts.onHistoryChanged(data) === false) {
+                // Staff keep what was typed in this visit: do not ask again.
+                unsavedHistory.remove(mrId);
+                return;
+            }
+            this._followed = true;
+            // As if typed: no refresh from the server over it, and a warning before leaving the page.
+            const field = document.getElementById('anamnesa-gravida');
+            if (field && typeof field.dispatchEvent === 'function') field.dispatchEvent(new Event('input', { bubbles: true }));
+        }
         toast('info', SAVE_HINT);
     },
 
-    /**
-     * mount() for a form that was just opened. A birth recorded while this visit's anamnesa was closed
-     * (birth-signal-line.js) is applied once, like a change made in the card.
-     */
+    /** mount() for a form that was just opened; a history change that was never saved is applied again. */
     async mountOpenedForm(state, opts) {
         const container = document.getElementById(CARD_ID);
+        this._followed = false;
         const data = await this.mount(state, opts);
-        const missed = window.__pregnancyHistoryMissed;
-        const mrId = this.mrIdOf(state);
-        if (!data || !missed || !missed.has(mrId) || document.getElementById(CARD_ID) !== container) return;
-        missed.delete(mrId);
+        if (!data || !unsavedHistory.has(this.mrIdOf(state)) || document.getElementById(CARD_ID) !== container) return;
         await this.applyHistoryChange(data);
     },
 
@@ -553,6 +566,8 @@ const PregnancyHistoryCard = {
         this.clearTotals();
         const patientId = this.patientIdOf(state);
         const mrId = this.mrIdOf(state);
+        // Saved with the newest history. A form that could not follow it keeps the mark.
+        if (this._followed) unsavedHistory.remove(mrId);
         if (!patientId || !mrId) return 'skipped';
         let resolved;
         try {
@@ -584,8 +599,7 @@ const PregnancyHistoryCard = {
             return 'start_failed';
         }
         const data = await this.mount(state, this._opts || { category: 'obstetri' });
-        if (data && this._opts && typeof this._opts.onHistoryChanged === 'function') await this._opts.onHistoryChanged(data);
-        toast('info', SAVE_HINT);
+        await this.applyHistoryChange(data);
         return 'started';
     }
 };

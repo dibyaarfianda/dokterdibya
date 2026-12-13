@@ -60,8 +60,8 @@ function load({ role = 'dokter', user = { id: 1 } } = {}) {
     const document = {
         getElementById: id => ({ 'birth-signal-line': dom.holder, 'pregnancy-history-card': dom.card }[id] || null)
     };
-    const context = vm.createContext({ window, document, fetch, console, Date, encodeURIComponent, AbortController, setTimeout, clearTimeout });
-    const source = read('sunday-clinic/components/shared/birth-signal-line.js').replace(/^export /gm, '');
+    const context = vm.createContext({ window, document, fetch, console, unsavedHistory: { add() {}, has: () => false, remove() {} }, Date, encodeURIComponent, AbortController, setTimeout, clearTimeout });
+    const source = read('sunday-clinic/components/shared/birth-signal-line.js').replace(/^import .*;$/gm, '').replace(/^export /gm, '');
     vm.runInContext(`${source}\nglobalThis.refresh = refreshBirthSignalLine;`, context);
     const opts = { patientId: 'P1', mrId: 'DRD9001', patientName: 'Ibu Melati', isCurrent: () => true };
     return { dom, fetch, window, BirthForm, opts, refresh: extra => context.refresh({ ...opts, ...extra }) };
@@ -202,8 +202,8 @@ describe('the anamnesa follows a birth saved from the line', () => {
     };
 
     /** The real line, history card and obstetri anamnesa; only the DOM, fetch and the birth form are fakes. */
-    function page({ typed = [], replace = true, category = 'obstetri' } = {}) {
-        const app = { mrId: 'DRD9001', down: false };
+    function page({ typed = [], replace = true, category = 'obstetri', storage = new Map() } = {}) {
+        const app = { mrId: 'DRD9001', down: false, dirty: 0 };
         const fields = {};
         const card = () => ({ innerHTML: '', dataset: {}, addEventListener() {} });
         const fetch = jest.fn(async url => {
@@ -213,13 +213,17 @@ describe('the anamnesa follows a birth saved from the line', () => {
         });
         const BirthForm = { open: async ({ onSave }) => { await onSave(BIRTH); return BIRTH; }, submit: jest.fn(async () => ({})) };
         const window = { getAuthToken: () => 'tok', showToast: jest.fn(), BirthForm };
+        if (storage) window.sessionStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v) };
         const document = { getElementById: id => fields[id] || null, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };
         const Swal = { fire: jest.fn(async () => ({ isConfirmed: replace })) };
-        const context = vm.createContext({ window, document, Swal, fetch, console: { error: jest.fn(), warn: jest.fn() }, Date, encodeURIComponent, AbortController, setTimeout, clearTimeout });
+        const context = vm.createContext({ window, document, Swal, fetch, console: { error: jest.fn(), warn: jest.fn() }, Date, encodeURIComponent, AbortController, setTimeout, clearTimeout, Event });
         const run = (file, tail) => vm.runInContext(`(() => {${read(file)
+            .replace(/^import .*;$/gm, '')
             .replace(/^export (?=async|function)/gm, '').replace('export default PregnancyHistoryCard;', '')
+            .replace('export default unsavedHistory;', 'globalThis.unsavedHistory = unsavedHistory;')
             .replace('export default {', 'const Comp = {')
             .replace(/await import\('\.\.\/shared\/pregnancy-history-card\.js\?v=' \+ version\)/, '{ default: globalThis.CardModule }')}\n${tail}})()`, context);
+        run('sunday-clinic/components/shared/unsaved-history.js', '');
         run('sunday-clinic/components/shared/birth-signal-line.js', 'globalThis.refresh = refreshBirthSignalLine;');
         run('sunday-clinic/components/shared/pregnancy-history-card.js', 'globalThis.CardModule = PregnancyHistoryCard;');
         delete window.PregnancyHistoryCard; // like a visit whose anamnesa was never opened
@@ -240,7 +244,7 @@ describe('the anamnesa follows a birth saved from the line', () => {
             window.PregnancyHistoryCard = context.CardModule;
             fields['pregnancy-history-card'] = card();
             Object.entries({ gravida: '1', para: '0', abortus: '0', 'anak-hidup': '0', hpht: '2026-03-08', hpl: '2026-12-13', 'usia-kehamilan-display': '38 minggu 2 hari' })
-                .forEach(([name, value]) => { fields[`anamnesa-${name}`] = { value }; });
+                .forEach(([name, value]) => { fields[`anamnesa-${name}`] = { value, dispatchEvent: event => { if (event.type === 'input' && event.bubbles) app.dirty += 1; } }; });
             Comp._rpEntries = typed.slice();
             await Comp.mountPregnancyHistory(state());
         };
@@ -255,8 +259,10 @@ describe('the anamnesa follows a birth saved from the line', () => {
             await context.refresh({ patientId: 'P1', mrId, category, patientName: 'Ibu Melati', isCurrent: () => app.mrId === mrId });
             await fields['birth-signal-line'].button('fill').click();
         };
+        // main.js runs this only after the anamnesa was really saved.
+        const save = () => context.CardModule.runAfterSave(state());
         leaveSection();
-        return { app, fields, window, Swal, Comp, values, toasts, openAnamnesa, openGyn, leaveSection, close };
+        return { save, app, fields, window, Swal, Comp, values, toasts, openAnamnesa, openGyn, leaveSection, close };
     }
     const before = { gravida: '1', para: '0', abortus: '0', 'anak-hidup': '0', hpht: '2026-03-08', hpl: '2026-12-13', 'usia-kehamilan-display': '38 minggu 2 hari' };
     const after = { ...before, para: '1', 'anak-hidup': '1' };
@@ -271,10 +277,48 @@ describe('the anamnesa follows a birth saved from the line', () => {
         expect(p.Comp._rpEntries[0]).toMatchObject({ tahun: 2026, metode_persalinan: 'SC (Caesar)' });
         expect(p.toasts()).toEqual([SAVED, HINT]);
         expect(p.window.__pregnancyHistoryTotals.totals.para).toBe(1);
+        // Counts as typed: a server refresh must not draw the old values over it.
+        expect(p.app.dirty).toBe(1);
+    });
 
-        // Nothing is left over for the next opening.
+    test('on screen but left without saving: every opening follows again, until the anamnesa is saved', async () => {
+        const p = page();
         await p.openAnamnesa();
-        expect(p.values()).toEqual(before);
+        await p.close();
+        for (let i = 0; i < 2; i += 1) {
+            p.leaveSection();
+            await p.openAnamnesa();
+            expect(p.values()).toEqual(after);
+        }
+        await p.save();
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(before); // the fake record still holds the old values: nothing is applied any more
+    });
+
+    test('a page reload before saving does not lose it', async () => {
+        const storage = new Map();
+        await page({ storage }).close();
+        const reloaded = page({ storage });
+        await reloaded.openAnamnesa();
+        expect(reloaded.values()).toEqual(after);
+    });
+
+    test('without session storage it still works on this page', async () => {
+        const p = page({ storage: null });
+        await p.close();
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(after);
+    });
+
+    test('saving a form that could not follow the history keeps the mark', async () => {
+        const p = page();
+        await p.openAnamnesa();
+        p.app.down = true;
+        await p.close();
+        await p.save();
+        p.app.down = false;
+        await p.openAnamnesa();
+        expect(p.values()).toEqual(after);
     });
 
     test('on screen with typed riwayat: asks first; Batal keeps the riwayat and G/P/A', async () => {
@@ -285,9 +329,13 @@ describe('the anamnesa follows a birth saved from the line', () => {
         expect(p.Swal.fire).toHaveBeenCalledTimes(1);
         expect(p.values()).toEqual(before);
         expect(p.Comp._rpEntries).toEqual(typed);
+        expect(p.toasts()).toEqual([SAVED]);
+        expect(p.app.dirty).toBe(0);
+        await p.openAnamnesa();
+        expect(p.Swal.fire).toHaveBeenCalledTimes(1);
     });
 
-    test.each([['never opened', false], ['opened before', true]])('another section, anamnesa %s: a clear message, and the next opening follows once', async (_, opened) => {
+    test.each([['never opened', false], ['opened before', true]])('another section, anamnesa %s: a clear message, and the next opening follows', async (_, opened) => {
         const p = page();
         if (opened) {
             await p.openAnamnesa();
@@ -301,10 +349,6 @@ describe('the anamnesa follows a birth saved from the line', () => {
         expect(p.values()).toEqual(after);
         expect(p.Comp._rpEntries).toHaveLength(1);
         expect(p.toasts()).toEqual([OPEN, HINT]);
-
-        await p.openAnamnesa();
-        expect(p.values()).toEqual(before);
-        expect(p.toasts()).toHaveLength(2);
     });
 
     test('another visit keeps its own G/P/A, and the closed visit still follows later', async () => {
@@ -333,10 +377,11 @@ describe('the anamnesa follows a birth saved from the line', () => {
     });
 
     test('a visit without the obstetri anamnesa only says it is saved', async () => {
-        const away = page({ category: 'gyn_repro' });
+        const awayStorage = new Map();
+        const away = page({ category: 'gyn_repro', storage: awayStorage });
         await away.close();
         expect(away.toasts()).toEqual([SAVED]);
-        expect(away.window.__pregnancyHistoryMissed).toBeUndefined();
+        expect(awayStorage.size).toBe(0);
 
         const shown = page({ category: 'gyn_repro' });
         await shown.openGyn();
