@@ -530,7 +530,8 @@ function screeningChecklist(scr) {
     const heartItems = [];
     if (scr['4chamber'] || scr.four_chamber) heartItems.push('Gambaran jelas 4-chamber view');
     if (scr.heart_left || scr.jantung_kiri) heartItems.push('Jantung di sebelah kiri');
-    if (scr.apex || scr.septum_interv) heartItems.push('Septum interventrikular intak');
+    // septum_interv: the old form stored this same "Apex" tick under that name
+    if (scr.apex || scr.septum_interv) heartItems.push('Apex jantung ke arah kiri (~45°)');
     if (scr.heart_size || scr.besar_jantung) heartItems.push('Besar jantung <1/3 area dada');
     if (scr.dua_atrium) heartItems.push('Terlihat 2 atrium');
     if (scr.katup_atrioventricular) heartItems.push('Katup atrioventricular terlihat');

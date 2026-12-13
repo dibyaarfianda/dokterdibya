@@ -45,6 +45,14 @@ describe('resume medis with a congenital screening on the staff screen', () => {
     });
 });
 
+describe('heart items of the screening', () => {
+    test.each(['apex', 'septum_interv'])('%s ("Apex" on the form, new and old) prints the apex, never the septum', (field) => {
+        const resume = build(screening({ [field]: true }));
+        expect(resume).toContain('• Apex jantung ke arah kiri (~45°)\n');
+        expect(resume).not.toContain('Septum');
+    });
+});
+
 describe('cycle regularity in the resume', () => {
     test.each([
         ['Ya', 'Teratur'], ['ya', 'Teratur'], ['Tidak', 'Tidak Teratur'], ['tidak', 'Tidak Teratur']
