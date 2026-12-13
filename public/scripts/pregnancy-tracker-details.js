@@ -122,7 +122,7 @@ function usgCard(details) {
         tiles = tile('TBJ', tbj)
             + tile('Detak jantung', show(usg.heart_rate))
             + tile('Posisi bayi', show(usg.presentation))
-            + tile('Air ketuban', filled(usg.afi) ? `${esc(usg.afi)} cm` : DASH);
+            + tile('Air ketuban', withUnit(usg.afi, 'cm'));
     }
     return panel('Hasil USG Terakhir',
         `<div class="pt-d-date">${esc(formatDate(usg.date))}</div><div class="pt-d-tiles">${tiles}</div>`);

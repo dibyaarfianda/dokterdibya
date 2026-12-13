@@ -106,6 +106,21 @@ describe('placenta, membranes and amniotic fluid', () => {
         expect(data.trimester_3).toMatchObject({ chorionicity: 'monochorion', amnionicity: 'monoamnion', amniotic_fluid: 'afi', afi: '12' });
     });
 
+    test('reach the portal card "Hasil USG Terakhir"', () => {
+        const { pickUsg } = require('../../services/PregnancyTrackerDetailsRules');
+        const afi = (data) => pickUsg({ current_trimester: 'second', trimester_2: { bpd: '20', ...data } }, '2026-12-14')?.afi;
+        expect(afi({ amniotic_fluid: 'adequate', afi: '' })).toBe('Cukup');
+        expect(afi({ amniotic_fluid: 'low' })).toBe('Kurang');
+        expect(afi({ amniotic_fluid: 'afi', afi: '12' })).toBe('12');
+        expect(afi({ amniotic_fluid: 'afi', afi: '' })).toBeUndefined();
+
+        const ui = fs.readFileSync(path.join(__dirname, '../../../../public/scripts/pregnancy-tracker-details.js'), 'utf8');
+        const render = new Function(`${ui.replace(/^import .*$/gm, '').replace(/^export /gm, '')}\nreturn usgCard;`)();
+        const tile = (value) => />Air ketuban<\/div><div class="pt-d-tile-value">([^<]*)</.exec(render({ latest_usg: { trimester_key: 'second', date: '2026-12-14', afi: value } }))[1];
+        expect(['Cukup', 'Kurang', '12', '12,5'].map(tile)).toEqual(['Cukup', 'Kurang', '12 cm', '12,5 cm']);
+        expect(tile(null)).toBe('—');
+    });
+
     test('are printed in the resume', () => {
         const third = (data) => resumeOf({ current_trimester: 'third', trimester_3: { fetus_count: 'multiple', ...data } });
         expect(third({ chorionicity: 'monochorion', amnionicity: 'diamnion', amniotic_fluid: 'low' })).toContain('Jenis Kembar: Monochorion Diamnion\n');

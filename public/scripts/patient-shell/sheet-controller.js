@@ -1,4 +1,4 @@
-import { paintSheetCounts } from './doc-unread.js?v=20261213antre2';
+import { paintSheetCounts } from './doc-unread.js?v=20261214ketuban1';
 
 const RUANG_BACA_BADGE_KEY = 'patient_ruang_baca_opened_v1';
 

@@ -93,6 +93,7 @@ function presentationText(value) {
     return PRESENTATION_LABEL[s.toLowerCase()] || s;
 }
 
+const FLUID_LABEL = { adequate: 'Cukup', low: 'Kurang' };
 const COUNT_LABEL = { single: 'Tunggal', multiple: 'Kembar', not_visible: null };
 
 function countText(value) {
@@ -131,7 +132,7 @@ function pickUsg(recordData, visitDateYmd) {
             efw_g: parseEfwGrams(t.efw),
             efw_text: text(t.efw),
             presentation: presentationText(t.presentation),
-            afi: text(t.afi)
+            afi: text(t.afi) || FLUID_LABEL[t.amniotic_fluid] || null
         };
         const hasValue = ['heart_rate', 'crl', 'efw_g', 'efw_text', 'presentation', 'afi'].some((k) => out[k] !== null);
         return hasValue ? out : null;
