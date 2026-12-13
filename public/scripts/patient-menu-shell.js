@@ -20,14 +20,14 @@ import {
     PATIENT_MENU_DATA
 } from './patient-shell/routes.js?v=20261018datetime4';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
-import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261213lahir1';
-import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261213lahir1';
+import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261213antre2';
+import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261213antre2';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
 import { createPatientPwaInstallController } from './patient-shell/pwa-install-controller.js?v=20260917nickname1';
 import { createPatientExitController } from './patient-shell/exit-controller.js?v=20261025edgechat1';
-import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261213lahir1';
+import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261213antre2';
 
 (function initPatientMenuShell() {
         const CORNER_NAME_KEY = 'patient_my_corner_name';
@@ -1792,18 +1792,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261213lahir
             }
         }
 
-        function getQueueStatusLabel(status) {
-            const labels = {
-                menunggu: 'Menunggu',
-                anamnesa: 'Hadir',
-                diperiksa: 'Diperiksa',
-                selesai_periksa: 'Selesai',
-                lunas: 'Lunas'
-            };
-            return labels[status] || 'Menunggu';
-        }
-
-        function renderLiveQueueHome(queueItems, settings = {}) {
+        function renderLiveQueueHome(queueItems, settings = {}, booking = null) {
             const list = document.getElementById('live-queue-home-list');
             const empty = document.getElementById('live-queue-empty');
             const total = document.getElementById('live-queue-total');
@@ -1822,22 +1811,9 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261213lahir
             }
 
             empty.style.display = 'none';
-            const rows = items.slice(0, 4).map(item => ({...item, time: item.slot_time}));
-            for (const rest of [...(settings.breaks || [])].sort((a,b) => a.startTime.localeCompare(b.startTime))) {
-                const index = rows.findIndex(item => item.time >= rest.startTime);
-                rows.splice(index < 0 ? rows.length : index, 0, {isBreak: true, ...rest});
-            }
-            let patientIndex = 0;
-            list.innerHTML = rows.map(function(item) {
-                if (item.isBreak) return BookingBreakDisplay.block(item, settings.is_on_break);
-                const index = patientIndex++;
-                const position = item.slot_number || item.queue_position || (index + 1);
-                return '<div class="live-queue-item">' +
-                    '<div class="live-queue-number">' + escapeHtml(position) + '</div>' +
-                    '<div class="live-queue-name">' + escapeHtml(item.masked_name || 'Pasien') + '</div>' +
-                    '<div class="live-queue-time">' + escapeHtml((item.estimated_call_time ? '± ' + item.estimated_call_time : item.slot_time) || getQueueStatusLabel(item.queue_status)) + '</div>' +
-                '</div>';
-            }).join('');
+            list.innerHTML = PatientQueueView.renderHomeQueueHtml(items, booking, {
+                breaks: settings.breaks, onBreak: settings.is_on_break, renderBreak: BookingBreakDisplay.block
+            });
         }
 
         async function loadLiveQueueHome() {
@@ -1876,21 +1852,21 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261213lahir
                 }
 
                 const booking = queue.my_booking;
-                if (booking.session == null) {
-                    const ownWalkIn = (queue.data || []).find(item => item.is_walk_in && !/\*\*\*$/.test(String(item.masked_name || '')));
-                    document.getElementById('live-queue-my-booking').textContent = 'Walk-in' + (typeof ownWalkIn?.patients_ahead === 'number' ? ' · ' + ownWalkIn.patients_ahead + ' pasien di depan Anda' : '');
-                } else {
-                const ownItem = (queue.data || []).find(item => String(item.session) === String(booking.session) && String(item.slot_number) === String(booking.slot_number));
-                document.getElementById('live-queue-my-booking').textContent = 'Nomor ' + booking.slot_number + ' · Sesi ' + (ownItem?.session_label || booking.session) + (ownItem?.slot_time ? ' · ' + ownItem.slot_time + ' WIB' : '');
-                }
-                document.getElementById('live-queue-doctor-status').innerHTML = PatientQueueView.renderDoctorStatusHtml(settings);
                 const visible = Boolean(settings.is_queue_visible);
+                const ownItem = (queue.data || []).find(item => String(item.session) === String(booking.session) && String(item.slot_number) === String(booking.slot_number));
+                document.getElementById('live-queue-my-booking').textContent = booking.session == null ? 'Walk-in'
+                    : 'Nomor ' + booking.slot_number + ' · Sesi ' + (ownItem?.session_label || booking.session) + (!visible && ownItem?.slot_time ? ' · ' + ownItem.slot_time + ' WIB' : '');
+                document.getElementById('live-queue-doctor-status').innerHTML = PatientQueueView.renderDoctorStatusHtml(settings);
+                const mine = PatientQueueView.homeProgress(queue.data, booking);
+                const progress = document.getElementById('live-queue-progress');
+                progress.textContent = visible ? mine.text : '';
+                progress.className = 'live-queue-progress' + (mine.waiting ? '' : ' is-present');
                 document.getElementById('live-queue-meta').hidden = !visible;
                 document.getElementById('live-queue-home-list').hidden = !visible;
                 const empty = document.getElementById('live-queue-empty');
                 empty.textContent = visible ? 'Belum ada antrian hari ini.' : 'Antrian online belum dibuka. Booking Anda sudah terdaftar untuk hari ini.';
                 if (visible) {
-                    renderLiveQueueHome(queue.data, settings);
+                    renderLiveQueueHome(queue.data, settings, booking);
                 } else {
                     document.getElementById('live-queue-home-list').innerHTML = '';
                     empty.style.display = 'block';
@@ -1951,7 +1927,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261213lahir
             const section = document.getElementById('pregnancy-home-section');
             if (!section || document.body.classList.contains('has-birth-congrats')) return;
             try {
-                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261213lahir1');
+                const view = await import('/scripts/pregnancy-tracker-view.js?v=20261213antre2');
                 const linkAttrs = href => 'data-shell-action="go" data-shell-href="' + escapeHtml(href) + '"';
                 section.innerHTML = view.renderTrackerCards(view.normalizeTrackerData(data), { linkAttrs });
                 section.hidden = false;
@@ -1960,7 +1936,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261213lahir
                 const images = await view.loadLatestUsg({ token: getToken(), since: view.hphtFromTracker(data) });
                 view.fillUsgCard(section, images, { linkAttrs });
                 view.fillLabCard(section, await view.loadLatestLab({ token: getToken() }), { linkAttrs });
-                import('/scripts/pregnancy-tracker-details.js?v=20261213lahir1').then(m => m.mountTrackerDetails(section.appendChild(document.createElement('div')), { token: getToken(), linkAttrs, toast: showToast })).catch(() => {});
+                import('/scripts/pregnancy-tracker-details.js?v=20261213antre2').then(m => m.mountTrackerDetails(section.appendChild(document.createElement('div')), { token: getToken(), linkAttrs, toast: showToast })).catch(() => {});
             } catch (error) {
                 console.error('[Home] Pregnancy tracker cards failed:', error);
                 clearPregnancyHomeCards();

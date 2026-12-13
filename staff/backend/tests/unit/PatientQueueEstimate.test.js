@@ -31,8 +31,10 @@ test('the estimate is escaped', () => {
 });
 
 test('the Beranda queue panel shows the estimate before the slot time', () => {
-    const shell = fs.readFileSync(path.join(__dirname, '../../../../public/scripts/patient-menu-shell.js'), 'utf8');
-    expect(shell).toContain("item.estimated_call_time ? '\u00b1 ' + item.estimated_call_time : item.slot_time");
+    const { renderHomeQueueHtml } = require('../../../../public/scripts/patient-queue-view.js');
+    const row = { session: 1, slot_number: 1, slot_time: '09:00', masked_name: 'A***', queue_status: 'menunggu' };
+    expect(renderHomeQueueHtml([{ ...row, estimated_call_time: '09.40' }], null)).toContain('>\u00b1 09.40<');
+    expect(renderHomeQueueHtml([row], null)).toContain('>09:00<');
 });
 
 test('the queue page explains that the estimate can change', () => {

@@ -92,5 +92,71 @@ function renderPatientQueueHtml(data = [], { visible = true, myBooking = null, c
     return html;
 }
 
-return Object.freeze({ renderPatientQueueHtml, renderDoctorStatusHtml });
+function sortQueue(data) {
+    return (Array.isArray(data) ? data : []).map((item, order) => ({ item, order }))
+        .sort((a, b) => (sessionRank(a.item) - sessionRank(b.item)) || (a.order - b.order))
+        .map(entry => entry.item);
+}
+
+// Beranda panel: where the viewer stands. "Ahead" = every unfinished patient of the day before
+// her, earlier sessions included; a walk-in uses the server's patients_ahead.
+// waiting = she has not arrived yet (the "Datang saat tersisa 2 antrian" line applies).
+function homeProgress(data, myBooking) {
+    const items = sortQueue(data);
+    const index = items.findIndex(item => isMyBooking(item, myBooking));
+    if (index < 0) return { text: '', waiting: true };
+    const mine = items[index];
+    if (FINISHED_STATUSES.has(mine.queue_status)) return { text: 'Pemeriksaan Anda sudah selesai', waiting: false };
+    if (SERVING_STATUSES.has(mine.queue_status)) return { text: 'Anda sedang diperiksa', waiting: false };
+    const ahead = mine.is_walk_in && typeof mine.patients_ahead === 'number'
+        ? mine.patients_ahead
+        : items.slice(0, index).filter(item => !FINISHED_STATUSES.has(item.queue_status)).length;
+    const time = mine.estimated_call_time || mine.slot_time;
+    return {
+        text: (ahead ? `${ahead} pasien lagi sebelum Anda` : 'Giliran Anda berikutnya')
+            + (time ? ` \u00b7 ${mine.estimated_call_time ? 'perkiraan dipanggil' : 'jadwal'} ${time}` : ''),
+        waiting: mine.queue_status !== 'anamnesa'
+    };
+}
+
+function homeBoxTime(item) {
+    if (SERVING_STATUSES.has(item.queue_status)) return 'Diperiksa';
+    if (FINISHED_STATUSES.has(item.queue_status)) return 'Selesai';
+    return item.estimated_call_time ? '\u00b1 ' + item.estimated_call_time : (item.slot_time || 'Menunggu');
+}
+
+// Clock time in WIB (UTC+7, no daylight saving) as "HH:MM", whatever the phone's time zone.
+function wibTime() {
+    return new Date(Date.now() + 7 * 3600000).toISOString().slice(11, 16);
+}
+
+// Beranda panel: `count` boxes from the patient being examined; the viewer's own box is always
+// one of them. Breaks that are over (endTime <= now, "HH:MM") are left out.
+function renderHomeQueueHtml(data, myBooking, { breaks = [], onBreak = false, now = wibTime(), renderBreak = () => '', count = 4 } = {}) {
+    const items = sortQueue(data);
+    const start = collapsedWindowStart(items, count);
+    const mine = items.findIndex(item => isMyBooking(item, myBooking));
+    const shown = items.map((item, index) => index).slice(start, start + count);
+    if (mine >= 0 && !shown.includes(mine)) {
+        if (shown.length >= count) shown.pop();
+        shown.push(mine);
+        shown.sort((a, b) => a - b);
+    }
+    const rows = shown.map(index => ({ item: items[index], mine: index === mine }));
+    for (const rest of [...breaks].sort((a, b) => a.startTime.localeCompare(b.startTime))) {
+        if (!onBreak && rest.endTime <= now) continue;
+        const at = rows.findIndex(row => row.item && row.item.slot_time >= rest.startTime);
+        rows.splice(at < 0 ? rows.length : at, 0, { rest });
+    }
+    return rows.map(row => {
+        if (row.rest) return renderBreak(row.rest, onBreak);
+        const item = row.item;
+        return `<div class="live-queue-item${row.mine ? ' is-mine' : ''}${SERVING_STATUSES.has(item.queue_status) ? ' is-serving' : ''}">`
+            + `<div class="live-queue-number">${escapeHtml(item.slot_number || item.queue_position || '-')}</div>`
+            + `<div class="live-queue-name">${row.mine ? 'Anda' : escapeHtml(item.masked_name || 'Pasien')}</div>`
+            + `<div class="live-queue-time">${escapeHtml(homeBoxTime(item))}</div></div>`;
+    }).join('');
+}
+
+return Object.freeze({ renderPatientQueueHtml, renderDoctorStatusHtml, homeProgress, renderHomeQueueHtml });
 });
