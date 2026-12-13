@@ -529,3 +529,15 @@ test('script has no vh units and no innerHTML; both pages include it and call ch
         expect(page).toMatch(/maximum-scale=1\.0, user-scalable=no/);
     }
 });
+
+test('the card never grows past a short window (booking pop up) and scrolls inside, without vh', () => {
+    const source = fs.readFileSync(scriptPath, 'utf8');
+    const css = source.slice(source.indexOf('var CSS = ['), source.indexOf("].join('')"))
+        .split('\n').map(line => (line.match(/^\s*'(.*)',?\s*$/) || [])[1] || '').join('');
+    const card = css.match(/\.ppr-card\{([^}]*)\}/)[1];
+    expect(card).toContain('max-height:600px;max-height:min(600px, calc(100% - 28px));');
+    expect(card).toContain('overflow:auto;');
+    expect(card).toContain('box-sizing:border-box;');
+    expect(card).not.toMatch(/min-height/);
+    expect(css).not.toMatch(/\d(?:\.\d+)?[sdl]?vh\b/);
+});

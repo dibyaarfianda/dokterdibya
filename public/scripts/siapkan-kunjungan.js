@@ -8,6 +8,7 @@
     // Server text is written with textContent, or through escapeHtml in summaryLines.
 
     var SAVE_DELAY_MS = 600;
+    var REFRESH_LIMIT_MS = 8000;
     var STORY_MAX = 10000;
     var TEXT_MAX = 500;
     var STORY_MIN_FOR_CERITA = 10;
@@ -489,11 +490,14 @@
     /** Reported or not: re-read the form (the pregnancy may have changed), keep her answers, go on. */
     async function afterBirthReport() {
         var fresh = null;
+        if (ui.next) ui.next.textContent = 'Memuat...';
         try {
-            fresh = (await api('GET', bookingId)).data;
+            fresh = (await Promise.race([api('GET', bookingId), new Promise(function (resolve, reject) {
+                window.setTimeout(function () { reject(new Error('timeout')); }, REFRESH_LIMIT_MS);
+            })])).data;
         } catch (error) {
             if (error.status === 401) return;
-            // Offline: go on with the last data.
+            // Offline or too slow: go on with the last data.
         }
         state.busy = false;
         if (fresh && routeFor(fresh, state.editing).view !== 'wizard') { adopt(fresh); return; }

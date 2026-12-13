@@ -243,11 +243,11 @@ describe('complaint "Kontrol setelah melahirkan"', () => {
     }
     const settle = () => new Promise(resolve => setImmediate(resolve));
 
-    async function page({ prompt = true, ongoing = true, server: over = {} } = {}) {
+    async function page({ prompt = true, ongoing = true, realTimers = false, server: over = {} } = {}) {
         const app = new El('div');
         const calls = [];
         const server = {
-            complaints: [], answers: {}, story: '', status: 'draft', ongoing, available: true, active: true, locked: false, failPut: false, failGet: false, ...over
+            complaints: [], answers: {}, story: '', status: 'draft', ongoing, available: true, active: true, locked: false, failPut: false, failGet: false, hangGet: false, ...over
         };
         const view = () => ({
             available: server.available, active: server.active, locked: server.locked, complete: false, status: server.status,
@@ -262,7 +262,8 @@ describe('complaint "Kontrol setelah melahirkan"', () => {
             if (init.method === 'PUT') {
                 if (server.failPut) throw new Error('offline');
                 Object.assign(server, JSON.parse(init.body));
-            } else if (server.failGet) throw new Error('offline');
+            } else if (server.hangGet) return new Promise(() => {});
+            else if (server.failGet) throw new Error('offline');
             return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify({ success: true, data: view() })) };
         };
         const opened = [];
@@ -271,6 +272,7 @@ describe('complaint "Kontrol setelah melahirkan"', () => {
             PatientSession: { getToken: () => 'tok', clearAuth() {} }, PatientToolShell: { init() {} }
         };
         win.top = win; win.self = win;
+        if (realTimers) win.setTimeout = (fn, ms) => setTimeout(fn, ms);
         if (prompt) win.PregnancyReportPrompt = { openFor: options => { calls.push('open'); opened.push(options); return prompt !== 'busy'; } };
         const document = {
             getElementById: id => (id === 'sk-app' ? app : app.all().find(n => n.id === id) || null), createElement: tag => new El(tag), body: new El('body')
@@ -338,6 +340,30 @@ describe('complaint "Kontrol setelah melahirkan"', () => {
         p.opened[0].onDone('closed');
         await settle(); await settle();
         expect(p.text()).toContain(NEXT_QUESTION);
+    });
+
+    test('while re-reading "Lanjut" says "Memuat..."; a hanging request gives up after 8 seconds', async () => {
+        jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+        try {
+            const p = await page({ realTimers: true });
+            await p.press(COMPLAINT);
+            await p.press('Lanjut');
+            p.server.hangGet = true;
+            p.opened[0].onLater();
+            await settle();
+            const next = p.app.all().find(n => n.tag === 'button' && n.textContent === 'Memuat...');
+            expect(next.disabled).toBe(true);
+            jest.advanceTimersByTime(7999);
+            await settle();
+            expect(p.text()).not.toContain(NEXT_QUESTION);
+            jest.advanceTimersByTime(1);
+            await settle(); await settle();
+            expect(p.text()).toContain(NEXT_QUESTION);
+            expect(p.app.all().find(n => n.tag === 'button' && n.textContent === 'Lanjut')).toBeDefined();
+            expect(p.text()).not.toContain('Memuat...');
+        } finally {
+            jest.useRealTimers();
+        }
     });
 
     test('a form the clinic opened meanwhile becomes read-only', async () => {
