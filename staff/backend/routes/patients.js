@@ -1717,7 +1717,8 @@ router.post('/api/patients/:id/mark-delivered', verifyStaffToken, async (req, re
             episodes: getPregnancyEpisodes(),
             patientId: req.params.id,
             actor: req.user,
-            today
+            today,
+            birth: req.body
         });
         if (result.status === 200) {
             // Invalidate cache

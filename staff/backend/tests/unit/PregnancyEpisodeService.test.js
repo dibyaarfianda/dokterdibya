@@ -456,6 +456,39 @@ describe('PregnancyEpisodeService.endOngoing', () => {
         expect(db.state.tx).toMatchObject({ begin: 1, commit: 1, release: 1 });
     });
 
+    test('stores delivery_place trimmed, null when empty, and leaves it alone when the key is absent', async () => {
+        const place = async (payload, over = {}) => {
+            const db = makeDb({ pregnancies: [ongoingPreg(over)] });
+            await createPregnancyEpisodeService({ db, now: NOW }).endOngoing('P1', { ...birth, ...payload }, DOKTER);
+            return db.state.pregnancies[0];
+        };
+        expect((await place({ delivery_place: '  RSIA Melinda ' })).delivery_place).toBe('RSIA Melinda');
+        expect((await place({ delivery_place: '   ' }, { delivery_place: 'Lama' })).delivery_place).toBeNull();
+        expect((await place({ delivery_place: undefined }, { delivery_place: 'Lama' })).delivery_place).toBe('Lama');
+        expect((await place({}, { delivery_place: 'Lama' })).delivery_place).toBe('Lama');
+        expect((await place({ delivery_place: 'x'.repeat(120) })).delivery_place).toHaveLength(120);
+        const db = makeDb({ pregnancies: [ongoingPreg()] });
+        await expectError(createPregnancyEpisodeService({ db, now: NOW }).endOngoing('P1', { ...birth, delivery_place: 'x'.repeat(121) }, DOKTER), 400, 'Tempat lahir maksimal 120 karakter');
+        expect(db.state.pregnancies[0].status).toBe('ongoing');
+    });
+
+    test('SC without indication still throws 400 and ends nothing', async () => {
+        const db = makeDb({ pregnancies: [ongoingPreg()] });
+        await expectError(createPregnancyEpisodeService({ db, now: NOW }).endOngoing('P1', { ...birth, delivery_method: 'SC (Caesar)' }, DOKTER), 400, 'Indikasi wajib diisi untuk persalinan SC/Vakum/Forceps');
+        expect(db.state.pregnancies[0].status).toBe('ongoing');
+    });
+
+    test('a twin attaching to an ended pregnancy leaves its stored fields untouched', async () => {
+        const db = makeDb({ pregnancies: [ongoingPreg()] });
+        const svc = createPregnancyEpisodeService({ db, now: NOW });
+        await svc.endOngoing('P1', { ...birth, delivery_place: 'RSIA Melinda', delivery_method: 'SC (Caesar)', delivery_indication: 'Letak sungsang', babies: [{ weight_g: 2900, sex: 'L', alive: true }] }, DOKTER);
+        const before = { ...db.state.pregnancies[0] };
+        const second = await svc.endOngoing('P1', { outcome: 'lahir_hidup', ended_on: '2026-11-11', delivery_method: 'Vakum', delivery_indication: 'x', delivery_place: 'Tempat lain', linkTable: 'birth_congratulations', linkId: 42 }, DOKTER);
+        expect(second.attached).toBe(true);
+        expect(db.state.pregnancies).toHaveLength(1);
+        expect(db.state.pregnancies[0]).toEqual(before);
+    });
+
     test('with a conn it uses that connection and does not manage the transaction', async () => {
         const db = makeDb({ pregnancies: [ongoingPreg()] });
         const conn = await db.getConnection();
@@ -691,8 +724,8 @@ describe('final review fixes', () => {
         const conn = { ...(await db.getConnection()), query };
         const wrapped = { query, getConnection: async () => conn };
         const episodes = createPregnancyEpisodeService({ db: wrapped, now: NOW });
-        await markPatientDelivered({ db: wrapped, episodes, patientId: 'P1', actor: DOKTER, today: '2026-11-20' });
-        await markPatientDelivered({ db: wrapped, episodes, patientId: 'P1', actor: DOKTER, today: '2026-11-21' });
+        await markPatientDelivered({ db: wrapped, episodes, patientId: 'P1', actor: DOKTER, today: '2026-11-20', birth: { ended_on: '2026-11-20', delivery_method: 'Spt B (Spontan)' } });
+        await markPatientDelivered({ db: wrapped, episodes, patientId: 'P1', actor: DOKTER, today: '2026-11-21', birth: { ended_on: '2026-11-21', delivery_method: 'Spt B (Spontan)' } });
         expect(db.state.pregnancies).toHaveLength(1);
         expect(db.state.links.filter(l => l.table === 'birth_congratulations')).toEqual([
             { table: 'birth_congratulations', pregnancy_id: 1, id: 41 },
@@ -727,7 +760,7 @@ describe('final review fixes', () => {
         await episodes.flagReportedBirth('P1', 'birth_congratulations', 41, DOKTER);
         expect(db.state.pregnancies[0]).toMatchObject({ status: 'ongoing', needs_review: 1 });
 
-        const out = await markPatientDelivered({ db: wrapped, episodes, patientId: 'P1', actor: DOKTER, today: '2026-11-21' });
+        const out = await markPatientDelivered({ db: wrapped, episodes, patientId: 'P1', actor: DOKTER, today: '2026-11-21', birth: { ended_on: '2026-11-21', delivery_method: 'Spt B (Spontan)' } });
         expect(out.body.child_number).toBe(1);
         expect(cards).toHaveLength(1);
         expect(cards.filter(c => c.patient_data_submitted === 0)).toHaveLength(0);

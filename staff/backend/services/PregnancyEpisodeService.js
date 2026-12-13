@@ -624,6 +624,10 @@ function createPregnancyEpisodeService({ db, now = () => new Date() }) {
             // Mark-delivered / pregnancy-outcome callers may not know the delivery details yet:
             // the birth is flagged needs_review and completed later through updateHistory.
             const end = normalizeEnd(payload, { hpht: ongoing ? ongoing.hpht : null, requireBirthDetails: false });
+            // Where the birth took place: written only when the caller sent the key (never blanked by omission).
+            if (payload && payload.delivery_place !== undefined) {
+                end.cols.delivery_place = cleanText(payload.delivery_place, 120, 'Tempat lahir maksimal 120 karakter');
+            }
             if (!ongoing && end.cols.outcome === 'lahir_hidup' && end.cols.ended_on) {
                 // Twins / a second "Sudah Lahir": attach to the live birth that just ended, never insert.
                 const target = dayNumber(end.cols.ended_on);
