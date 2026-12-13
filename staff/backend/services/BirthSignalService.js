@@ -16,6 +16,8 @@ const { formatDateLocal } = require('../utils/date');
 
 const WATCH_HPL_GRACE_DAYS = 14;
 const WATCH_VISIT_DAYS = 60;
+// The sign's own text says "Kunjungan ini", which only fits the visit page.
+const WATCH_POSTNATAL_TEXT = 'Ada kunjungan yang tercatat setelah persalinan.';
 const STALE_MESSAGE = 'Data kehamilan sudah berubah. Muat ulang halaman.';
 const DIAGNOSIS_KEYS = ['diagnosis_utama', 'diagnosisUtama', 'diagnosis'];
 const COMPLAINT_KEYS = ['keluhan_utama', 'keluhanUtama', 'chief_complaint'];
@@ -159,7 +161,7 @@ function createBirthSignalService({ db, now = () => new Date() }) {
                 patient_id: pregnancy.patient_id,
                 full_name: pregnancy.full_name,
                 pregnancy_id: pregnancy.id,
-                reason: first.text,
+                reason: first.code === 'postnatal_text' ? WATCH_POSTNATAL_TEXT : first.text,
                 can_close: true
             });
         }

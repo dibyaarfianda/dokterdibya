@@ -222,7 +222,7 @@ describe('pregnancy routes', () => {
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ success: true, data: rows });
         expect(logger.warn).toHaveBeenCalledTimes(1);
-        expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('Rahasia');
+        expect(logger.warn.mock.calls[0][1]).toEqual({ name: 'Error', code: 'ER_X' });
     });
 
     test('birth-signal returns the visit signs, never cached; missing mr_id -> 400', async () => {

@@ -141,6 +141,8 @@ describe('SC schedule query', () => {
         expect(sql).toContain('conflict.patient_id <> p.patient_id COLLATE utf8mb4_unicode_ci');
         expect(sql).toContain('s.patient_id = p.patient_id COLLATE utf8mb4_unicode_ci');
         expect(sql).not.toMatch(/patient_name|full_name/);
+        // The patient match first: the conflict check then runs for her own schedules only.
+        expect(sql.indexOf('linked.patient_id')).toBeLessThan(sql.indexOf('NOT EXISTS'));
     });
 });
 
@@ -168,6 +170,11 @@ describe('watchList', () => {
             patient_id: 'P1', full_name: 'Ibu Melati', pregnancy_id: 1,
             reason: expect.stringMatching(/^Rencana SC 1 Desember 2026/), can_close: true
         }]);
+    });
+    test('postnatal_text has its own reason in the list; the visit page keeps its text', async () => {
+        const db = makeDb({ pregnancies: [preg()], visits: [visit()], records: [medical()] });
+        expect((await svc(db).watchList()).map(r => r.reason)).toEqual(['Ada kunjungan yang tercatat setelah persalinan.']);
+        expect((await svc(db).forVisit('P1', 'DRD1')).signals[0].text).toBe('Kunjungan ini tercatat setelah persalinan.');
     });
     test('HPL waits 14 days', async () => {
         const list = hpl => svc(makeDb({ pregnancies: [preg({ hpht: null, hpl })] })).watchList();

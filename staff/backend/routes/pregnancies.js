@@ -87,7 +87,7 @@ function createPregnanciesRouter({
         try {
             return await signals().watchList();
         } catch (error) {
-            logger.warn('[Pregnancies] Watch list unavailable', { code: error && error.code });
+            logger.warn('[Pregnancies] Watch list unavailable', { name: error && error.name, code: error && error.code });
             return [];
         }
     }
