@@ -1957,3 +1957,12 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 - **Kept on purpose:** "Kembar" for the form's "Multipel" (the user's word); spelling corrected for "kearah" and "echogenocity". The automatic diagnosis still says "Letak Sungsang" (user decision).
 - A saved resume keeps its old text until it is generated again. Backend only, no staff version bump.
 - **Diagnosis Utama keeps its lines (staff `v571`):** the form joined them on opening, and "Simpan Diagnosis" stored the joined text. Test: `DiagnosisFormLines.test.js`.
+
+### 75. The Screening Tab Holds the Trimester 2 Measurements (14 December 2026)
+
+- **User rule:** the resume reads only the tab that was saved. Saved on Skrining Kongenital = only `usg.screening`; saved on Trimester 2 = only `usg.trimester_2`.
+- The screening tab has every trimester 2 field ABOVE its checklist, single and twins (`renderSecondTrimesterFields(prefix, tab)` and `collectSecondTrimester(prefix)` serve both `t2` and `scr`). A new trimester 2 field is added once, there. Twins: `screening.fetuses.{a,b}` = measurements + checklist of that fetus.
+- The resume prints the measurements first, then "Hasil Skrining Kelainan Kongenital". The sex is asked and printed once, with the measurements.
+- **Older records** (no `bpd` key in `screening`) still take the measurements from trimester 2 of the same scan date: `services/ScreeningTab.js`, `screeningValues` in `usg-obstetri.js`, and the diagnosis generator. This replaces "a screening resume takes the twins from trimester 2" (sections 68, 73).
+- Also read from the screening tab now: automatic diagnosis (presentation comes from the saved tab), HPL of the pregnancy (`PregnancyUsgDating.js`), portal tracker, Medify summary, "Baca dari Foto".
+- Test: `ScreeningHoldsTrimester2.test.js`. **Versions:** staff `v572`.

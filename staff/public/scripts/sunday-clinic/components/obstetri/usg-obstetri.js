@@ -585,63 +585,71 @@ export default {
      * Render Trimester 2 (14-27 weeks)
      */
     renderTrimester2(data) {
-        const t2 = data.trimester_2 || {};
+        return `
+            <h4 class="mb-3">BIOMETRI JANIN - Trimester Kedua (14-27 minggu)</h4>
+            ${this.renderSecondTrimesterFields('t2', data.trimester_2 || {})}
+        `;
+    },
+
+    /**
+     * Measurements of the trimester 2 tab ("t2") and of the congenital screening tab ("scr").
+     */
+    renderSecondTrimesterFields(prefix, tab) {
         const escapeHtml = (str) => str ? String(str).replace(/"/g, '&quot;') : '';
 
         return `
-            <h4 class="mb-3">BIOMETRI JANIN - Trimester Kedua (14-27 minggu)</h4>
             <div class="form-row">
                 <div class="form-group col-md-4">
                     <label class="font-weight-bold">Tanggal</label>
-                    <input type="date" class="form-control usg-field" name="t2_date" value="${escapeHtml(t2.date || '')}">
+                    <input type="date" class="form-control usg-field" name="${prefix}_date" value="${escapeHtml(tab.date || '')}">
                 </div>
                 <div class="form-group col-md-4">
                     <label class="font-weight-bold">Jumlah Janin</label>
                     <div class="d-flex gap-3">
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_fetus_count" id="t2-single" value="single" ${(t2.fetus_count || 'single') === 'single' ? 'checked' : ''} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('t2')">
-                            <label class="custom-control-label" for="t2-single">Tunggal</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_fetus_count" id="${prefix}-single" value="single" ${(tab.fetus_count || 'single') === 'single' ? 'checked' : ''} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('${prefix}')">
+                            <label class="custom-control-label" for="${prefix}-single">Tunggal</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_fetus_count" id="t2-multiple" value="multiple" ${t2.fetus_count === 'multiple' ? 'checked' : ''} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('t2')">
-                            <label class="custom-control-label" for="t2-multiple">Multipel</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_fetus_count" id="${prefix}-multiple" value="multiple" ${tab.fetus_count === 'multiple' ? 'checked' : ''} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('${prefix}')">
+                            <label class="custom-control-label" for="${prefix}-multiple">Multipel</label>
                         </div>
                     </div>
                 </div>
-                <div class="form-group col-md-4 t2-single-format">
+                <div class="form-group col-md-4 ${prefix}-single-format">
                     <label class="font-weight-bold">Jenis Kelamin</label>
                     <div class="d-flex flex-wrap gap-3">
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_gender" id="t2-male" value="male" ${t2.gender === 'male' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-male">Laki-laki</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_gender" id="${prefix}-male" value="male" ${tab.gender === 'male' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-male">Laki-laki</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_gender" id="t2-female" value="female" ${t2.gender === 'female' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-female">Perempuan</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_gender" id="${prefix}-female" value="female" ${tab.gender === 'female' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-female">Perempuan</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_gender" id="t2-gender-not-visible" value="not_visible" ${t2.gender === 'not_visible' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-gender-not-visible">Tidak tampak</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_gender" id="${prefix}-gender-not-visible" value="not_visible" ${tab.gender === 'not_visible' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-gender-not-visible">Tidak tampak</label>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <div class="form-row t2-single-format">
+            <div class="form-row ${prefix}-single-format">
                 <div class="form-group col-md-6">
                     <label class="font-weight-bold">Letak Janin</label>
                     <div class="d-flex gap-3">
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_fetus_lie" id="t2-longitudinal" value="longitudinal" ${t2.fetus_lie === 'longitudinal' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-longitudinal">Membujur</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_fetus_lie" id="${prefix}-longitudinal" value="longitudinal" ${tab.fetus_lie === 'longitudinal' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-longitudinal">Membujur</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_fetus_lie" id="t2-transverse" value="transverse" ${t2.fetus_lie === 'transverse' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-transverse">Melintang</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_fetus_lie" id="${prefix}-transverse" value="transverse" ${tab.fetus_lie === 'transverse' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-transverse">Melintang</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_fetus_lie" id="t2-oblique" value="oblique" ${t2.fetus_lie === 'oblique' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-oblique">Oblique</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_fetus_lie" id="${prefix}-oblique" value="oblique" ${tab.fetus_lie === 'oblique' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-oblique">Oblique</label>
                         </div>
                     </div>
                 </div>
@@ -649,114 +657,114 @@ export default {
                     <label class="font-weight-bold">Presentasi Janin</label>
                     <div class="d-flex gap-3">
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_presentation" id="t2-cephalic" value="cephalic" ${t2.presentation === 'cephalic' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-cephalic">Kepala</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_presentation" id="${prefix}-cephalic" value="cephalic" ${tab.presentation === 'cephalic' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-cephalic">Kepala</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_presentation" id="t2-breech" value="breech" ${t2.presentation === 'breech' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-breech">Bokong</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_presentation" id="${prefix}-breech" value="breech" ${tab.presentation === 'breech' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-breech">Bokong</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_presentation" id="t2-shoulder" value="shoulder" ${t2.presentation === 'shoulder' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-shoulder">Bahu/Punggung</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_presentation" id="${prefix}-shoulder" value="shoulder" ${tab.presentation === 'shoulder' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-shoulder">Bahu/Punggung</label>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <h5 class="mt-3 mb-2 t2-single-format">Biometri</h5>
-            <div class="form-row t2-single-format">
+            <h5 class="mt-3 mb-2 ${prefix}-single-format">Biometri</h5>
+            <div class="form-row ${prefix}-single-format">
                 <div class="form-group col-md-3">
                     <label>BPD (Diameter Parietal)</label>
                     <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t2_bpd" value="${escapeHtml(t2.bpd || '')}">
+                        <input type="number" step="0.1" class="form-control usg-field" name="${prefix}_bpd" value="${escapeHtml(tab.bpd || '')}">
                         <div class="input-group-append"><span class="input-group-text">minggu</span></div>
                     </div>
                 </div>
                 <div class="form-group col-md-3">
                     <label>AC (Lingkar Perut)</label>
                     <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t2_ac" value="${escapeHtml(t2.ac || '')}">
+                        <input type="number" step="0.1" class="form-control usg-field" name="${prefix}_ac" value="${escapeHtml(tab.ac || '')}">
                         <div class="input-group-append"><span class="input-group-text">minggu</span></div>
                     </div>
                 </div>
                 <div class="form-group col-md-3">
                     <label>FL (Panjang Femur)</label>
                     <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t2_fl" value="${escapeHtml(t2.fl || '')}">
+                        <input type="number" step="0.1" class="form-control usg-field" name="${prefix}_fl" value="${escapeHtml(tab.fl || '')}">
                         <div class="input-group-append"><span class="input-group-text">minggu</span></div>
                     </div>
                 </div>
                 <div class="form-group col-md-3">
                     <label>Detak Jantung</label>
                     <div class="input-group">
-                        <input type="number" class="form-control usg-field" name="t2_heart_rate" value="${escapeHtml(t2.heart_rate || '')}">
+                        <input type="number" class="form-control usg-field" name="${prefix}_heart_rate" value="${escapeHtml(tab.heart_rate || '')}">
                         <div class="input-group-append"><span class="input-group-text">x/menit</span></div>
                     </div>
                 </div>
             </div>
 
-            ${this.renderTwinFetusFields('t2', t2)}
+            ${this.renderTwinFetusFields(prefix, tab)}
 
             <h5 class="mt-3 mb-2">Plasenta & Ketuban</h5>
-            ${this.renderTwinTypeFields('t2', t2)}
+            ${this.renderTwinTypeFields(prefix, tab)}
             <div class="form-row">
                 <div class="form-group col-md-6">
                     <label class="font-weight-bold">Lokasi Plasenta</label>
                     <div class="d-flex gap-2 flex-wrap">
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_placenta" id="t2-anterior" value="anterior" ${t2.placenta === 'anterior' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-anterior">Anterior</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_placenta" id="${prefix}-anterior" value="anterior" ${tab.placenta === 'anterior' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-anterior">Anterior</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_placenta" id="t2-posterior" value="posterior" ${t2.placenta === 'posterior' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-posterior">Posterior</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_placenta" id="${prefix}-posterior" value="posterior" ${tab.placenta === 'posterior' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-posterior">Posterior</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_placenta" id="t2-fundus" value="fundus" ${t2.placenta === 'fundus' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-fundus">Fundus</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_placenta" id="${prefix}-fundus" value="fundus" ${tab.placenta === 'fundus' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-fundus">Fundus</label>
                         </div>
                         <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="t2_placenta" id="t2-lateral" value="lateral" ${t2.placenta === 'lateral' ? 'checked' : ''}>
-                            <label class="custom-control-label" for="t2-lateral">Lateral</label>
+                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_placenta" id="${prefix}-lateral" value="lateral" ${tab.placenta === 'lateral' ? 'checked' : ''}>
+                            <label class="custom-control-label" for="${prefix}-lateral">Lateral</label>
                         </div>
                     </div>
                 </div>
                 <div class="form-group col-md-6">
                     <label>Plasenta Previa</label>
-                    <input type="text" class="form-control usg-field" name="t2_placenta_previa" placeholder="Jika ada, sebutkan..." value="${escapeHtml(t2.placenta_previa || '')}">
+                    <input type="text" class="form-control usg-field" name="${prefix}_placenta_previa" placeholder="Jika ada, sebutkan..." value="${escapeHtml(tab.placenta_previa || '')}">
                 </div>
             </div>
 
             <div class="form-row">
-                ${this.renderFluidField('t2', t2)}
+                ${this.renderFluidField(prefix, tab)}
                 <div class="form-group col-md-4">
                     <label>Taksiran Berat Janin (EFW)</label>
                     <div class="input-group">
-                        <input type="text" class="form-control usg-field" name="t2_efw" placeholder="gram" value="${escapeHtml(t2.efw || '')}">
+                        <input type="text" class="form-control usg-field" name="${prefix}_efw" placeholder="gram" value="${escapeHtml(tab.efw || '')}">
                         <div class="input-group-append"><span class="input-group-text">gram</span></div>
                     </div>
                 </div>
                 <div class="form-group col-md-4">
                     <label>Hari Perkiraan Lahir (HPL)</label>
-                    <input type="date" class="form-control usg-field" name="t2_edd" id="t2-edd-input" value="${escapeHtml(t2.edd || '')}" onchange="window.calculateFromEDD && window.calculateFromEDD('t2')">
+                    <input type="date" class="form-control usg-field" name="${prefix}_edd" id="${prefix}-edd-input" value="${escapeHtml(tab.edd || '')}" onchange="window.calculateFromEDD && window.calculateFromEDD('${prefix}')">
                 </div>
             </div>
 
             <div class="form-row">
                 <div class="form-group col-md-4">
                     <label>HPHT/LMP <small class="text-muted">(dari HPL)</small></label>
-                    <input type="date" class="form-control usg-field" name="t2_lmp" id="t2-lmp-calculated" value="${escapeHtml(t2.lmp || '')}" readonly style="background-color: #f8f9fa;">
+                    <input type="date" class="form-control usg-field" name="${prefix}_lmp" id="${prefix}-lmp-calculated" value="${escapeHtml(tab.lmp || '')}" readonly style="background-color: #f8f9fa;">
                 </div>
                 <div class="form-group col-md-4">
                     <label>Usia Kehamilan <small class="text-muted">(dari HPL)</small></label>
-                    <input type="text" class="form-control" id="t2-ga-calculated" value="${escapeHtml(t2.ga_from_edd || '')}" readonly style="background-color: #f8f9fa;" placeholder="Otomatis dari HPL">
+                    <input type="text" class="form-control" id="${prefix}-ga-calculated" value="${escapeHtml(tab.ga_from_edd || '')}" readonly style="background-color: #f8f9fa;" placeholder="Otomatis dari HPL">
                 </div>
             </div>
 
             <div class="form-group">
                 <label>Catatan</label>
-                <textarea class="form-control usg-field" name="t2_notes" rows="2" placeholder="Catatan tambahan...">${escapeHtml(t2.notes || '')}</textarea>
+                <textarea class="form-control usg-field" name="${prefix}_notes" rows="2" placeholder="Catatan tambahan...">${escapeHtml(tab.notes || '')}</textarea>
             </div>
         `;
     },
@@ -765,36 +773,19 @@ export default {
      * Render Screening (18-23 weeks)
      */
     renderScreening(data) {
-        const scr = data.screening || {};
-        const escapeHtml = (str) => str ? String(str).replace(/"/g, '&quot;') : '';
+        const saved = data.screening || {};
         // A new screening follows the trimester 2 tab; a filled single checklist stays visible.
-        const isTwins = scr.fetus_count
-            ? scr.fetus_count === 'multiple'
-            : data.trimester_2?.fetus_count === 'multiple' && !SCREENING_FIELDS.some(name => scr[name]);
+        const isTwins = saved.fetus_count
+            ? saved.fetus_count === 'multiple'
+            : data.trimester_2?.fetus_count === 'multiple' && !SCREENING_FIELDS.some(name => saved[name]);
+        const scr = { ...this.screeningValues(data), fetus_count: isTwins ? 'multiple' : 'single' };
         const twins = scr.fetuses || {};
 
         return `
             <h4 class="mb-3">SKRINING KELAINAN KONGENITAL (18-23 minggu)</h4>
-            <div class="form-row">
-                <div class="form-group col-md-4">
-                    <label class="font-weight-bold">Tanggal</label>
-                    <input type="date" class="form-control usg-field" name="scr_date" value="${escapeHtml(scr.date || '')}">
-                </div>
-                <div class="form-group col-md-4">
-                    <label class="font-weight-bold">Jumlah Janin</label>
-                    <div class="d-flex gap-3">
-                        <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="scr_fetus_count" id="scr-single" value="single" ${isTwins ? '' : 'checked'} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('scr')">
-                            <label class="custom-control-label" for="scr-single">Tunggal</label>
-                        </div>
-                        <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="scr_fetus_count" id="scr-multiple" value="multiple" ${isTwins ? 'checked' : ''} onchange="window.toggleUSGMultipleFormat && window.toggleUSGMultipleFormat('scr')">
-                            <label class="custom-control-label" for="scr-multiple">Multipel</label>
-                        </div>
-                    </div>
-                </div>
-            </div>
+            ${this.renderSecondTrimesterFields('scr', scr)}
 
+            <h4 class="mt-4 pt-3 mb-3 border-top">Checklist Skrining</h4>
             <div class="scr-single-format">
                 ${this.renderScreeningChecklist('scr', scr)}
             </div>
@@ -815,7 +806,25 @@ export default {
     },
 
     /**
-     * Sex, checklist and conclusion of one fetus. Field names: `${prefix}_gender`, `${prefix}_hemisphere`, ...
+     * Saved values of the screening tab. A screening saved before staff v572 (no `bpd` key) has its
+     * measurements on the trimester 2 tab of the same scan (same rule: backend services/ScreeningTab.js).
+     */
+    screeningValues(data) {
+        const scr = data.screening || {};
+        const t2 = data.trimester_2;
+        if ('bpd' in scr || !t2 || data.current_trimester !== 'screening') return scr;
+        if (t2.date && scr.date && t2.date !== scr.date) return scr;
+        const filled = Object.fromEntries(Object.entries(scr).filter(([, value]) => value !== '' && value !== undefined));
+        const twin = (key) => {
+            const own = scr.fetuses?.[key] || {};
+            const measured = t2.fetuses?.[key] || {};
+            return { ...measured, ...own, gender: own.gender || measured.gender || '' };
+        };
+        return { ...t2, ...filled, fetuses: { a: twin('a'), b: twin('b') } };
+    },
+
+    /**
+     * Checklist and conclusion of one fetus. Field names: `${prefix}_hemisphere`, ...
      */
     renderScreeningChecklist(prefix, scr) {
         const escapeHtml = (str) => str ? String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;') : '';
@@ -826,20 +835,8 @@ export default {
                     <label class="custom-control-label" for="${idOf(name)}">${label}</label>
                 </div>`;
         const allTicked = SCREENING_GROUPS.every(([, items]) => items.every(([name]) => scr[name]));
-        const genders = [['male', 'male', 'Laki-laki'], ['female', 'female', 'Perempuan'], ['not_visible', 'gender_not_visible', 'Tidak tampak']];
 
         return `
-            <div class="form-group">
-                <label class="font-weight-bold">Jenis Kelamin</label>
-                <div class="d-flex flex-wrap gap-3">
-                    ${genders.map(([value, id, label]) => `
-                        <div class="custom-control custom-radio mr-4">
-                            <input type="radio" class="custom-control-input usg-field" name="${prefix}_gender" id="${idOf(id)}" value="${value}" ${scr.gender === value ? 'checked' : ''}>
-                            <label class="custom-control-label" for="${idOf(id)}">${label}</label>
-                        </div>
-                    `).join('')}
-                </div>
-            </div>
             <div class="scr-checklist">
                 <div class="custom-control custom-checkbox">
                     <input type="checkbox" class="custom-control-input usg-field scr-select-all" id="${idOf('select_all')}" onchange="window.toggleScreeningAll(this)"${allTicked ? ' checked' : ''}>
@@ -1194,50 +1191,54 @@ export default {
     },
 
     collectTrimester2Data() {
-        const fetusCount = document.querySelector('input[name="t2_fetus_count"]:checked')?.value;
+        return this.collectSecondTrimester('t2');
+    },
+
+    collectSecondTrimester(prefix) {
+        const fetusCount = document.querySelector(`input[name="${prefix}_fetus_count"]:checked`)?.value;
 
         return {
-            date: document.querySelector('[name="t2_date"]')?.value,
+            date: document.querySelector(`[name="${prefix}_date"]`)?.value,
             fetus_count: fetusCount,
-            gender: document.querySelector('input[name="t2_gender"]:checked')?.value,
-            fetus_lie: document.querySelector('input[name="t2_fetus_lie"]:checked')?.value,
-            presentation: document.querySelector('input[name="t2_presentation"]:checked')?.value,
-            bpd: document.querySelector('[name="t2_bpd"]')?.value,
-            ac: document.querySelector('[name="t2_ac"]')?.value,
-            fl: document.querySelector('[name="t2_fl"]')?.value,
-            heart_rate: document.querySelector('[name="t2_heart_rate"]')?.value,
-            fetuses: fetusCount === 'multiple' ? this.collectTwinFetusData('t2') : undefined,
-            placenta: document.querySelector('input[name="t2_placenta"]:checked')?.value,
-            placenta_previa: document.querySelector('[name="t2_placenta_previa"]')?.value,
-            ...this.collectTwinType('t2', fetusCount),
-            ...this.collectFluid('t2'),
-            efw: document.querySelector('[name="t2_efw"]')?.value,
-            edd: document.querySelector('[name="t2_edd"]')?.value,
-            lmp: document.querySelector('[name="t2_lmp"]')?.value,
-            ga_from_edd: document.getElementById('t2-ga-calculated')?.value,
-            notes: document.querySelector('[name="t2_notes"]')?.value
+            gender: document.querySelector(`input[name="${prefix}_gender"]:checked`)?.value,
+            fetus_lie: document.querySelector(`input[name="${prefix}_fetus_lie"]:checked`)?.value,
+            presentation: document.querySelector(`input[name="${prefix}_presentation"]:checked`)?.value,
+            bpd: document.querySelector(`[name="${prefix}_bpd"]`)?.value,
+            ac: document.querySelector(`[name="${prefix}_ac"]`)?.value,
+            fl: document.querySelector(`[name="${prefix}_fl"]`)?.value,
+            heart_rate: document.querySelector(`[name="${prefix}_heart_rate"]`)?.value,
+            fetuses: fetusCount === 'multiple' ? this.collectTwinFetusData(prefix) : undefined,
+            placenta: document.querySelector(`input[name="${prefix}_placenta"]:checked`)?.value,
+            placenta_previa: document.querySelector(`[name="${prefix}_placenta_previa"]`)?.value,
+            ...this.collectTwinType(prefix, fetusCount),
+            ...this.collectFluid(prefix),
+            efw: document.querySelector(`[name="${prefix}_efw"]`)?.value,
+            edd: document.querySelector(`[name="${prefix}_edd"]`)?.value,
+            lmp: document.querySelector(`[name="${prefix}_lmp"]`)?.value,
+            ga_from_edd: document.getElementById(`${prefix}-ga-calculated`)?.value,
+            notes: document.querySelector(`[name="${prefix}_notes"]`)?.value
         };
     },
 
     collectScreeningData() {
-        const value = (selector) => document.querySelector(selector)?.value || '';
         const checklist = (prefix) => {
-            const data = {
-                gender: value(`input[name="${prefix}_gender"]:checked`),
-                suspect_notes: value(`[name="${prefix}_suspect_notes"]`)
-            };
+            const data = { suspect_notes: document.querySelector(`[name="${prefix}_suspect_notes"]`)?.value || '' };
             SCREENING_FIELDS.forEach(name => {
                 data[name] = document.querySelector(`[name="${prefix}_${name}"]`)?.checked || false;
             });
             return data;
         };
-        const fetusCount = value('input[name="scr_fetus_count"]:checked');
+        const measured = this.collectSecondTrimester('scr');
 
         return {
-            date: value('[name="scr_date"]'),
-            fetus_count: fetusCount,
+            ...measured,
+            // Always present: this key says that the tab holds its own measurements.
+            bpd: measured.bpd || '',
             ...checklist('scr'),
-            fetuses: fetusCount === 'multiple' ? { a: checklist('scr_a'), b: checklist('scr_b') } : undefined
+            fetuses: measured.fetuses && {
+                a: { ...measured.fetuses.a, ...checklist('scr_a') },
+                b: { ...measured.fetuses.b, ...checklist('scr_b') }
+            }
         };
     },
 
@@ -1687,8 +1688,8 @@ export default {
                     }
 
                     // Setting a radio from code fires no change event
-                    ['t1', 't2', 't3'].forEach(prefix => window.toggleUSGMultipleFormat?.(prefix));
-                    ['t2', 't3'].filter(prefix => formData[`${prefix}_afi`]).forEach(prefix => {
+                    ['t1', 't2', 'scr', 't3'].forEach(prefix => window.toggleUSGMultipleFormat?.(prefix));
+                    ['t2', 'scr', 't3'].filter(prefix => formData[`${prefix}_afi`]).forEach(prefix => {
                         document.querySelector(`input[name="${prefix}_amniotic_fluid"][value="afi"]`).checked = true;
                         window.toggleUSGFluid(prefix);
                     });
@@ -1727,6 +1728,16 @@ export default {
                 t2_presentation: 'Presentasi',
                 t2_placenta: 'Plasenta',
                 t2_gender: 'Jenis Kelamin',
+                scr_bpd: 'BPD',
+                scr_ac: 'AC',
+                scr_fl: 'FL',
+                scr_heart_rate: 'Detak Jantung',
+                scr_efw: 'Taksiran Berat (EFW)',
+                scr_afi: 'AFI',
+                scr_edd: 'HPL/EDD',
+                scr_presentation: 'Presentasi',
+                scr_placenta: 'Plasenta',
+                scr_gender: 'Jenis Kelamin',
                 t3_bpd: 'BPD',
                 t3_ac: 'AC',
                 t3_fl: 'FL',

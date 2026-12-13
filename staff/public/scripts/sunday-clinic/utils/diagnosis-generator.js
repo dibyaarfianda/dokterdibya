@@ -32,11 +32,13 @@ export function generateObstetricDiagnosis(state) {
     const t1 = usg.trimester_1 || {};
 
     // Only the open tab tells the number of fetuses: the form pre-selects "Tunggal" on the others.
-    // Measurements of a screening are entered on the trimester 2 tab, so twins on either tab count.
-    const activeTab = { first: t1, second: t2, screening: t2, third: t3 }[usg.current_trimester];
-    const twinScreening = usg.current_trimester === 'screening' && usg.screening?.fetus_count === 'multiple';
+    // A screening saved before staff v572 (no `bpd` key) has its measurements on the trimester 2 tab.
+    const saved = usg.screening || {};
+    const twinScreening = saved.fetus_count === 'multiple' || (!('bpd' in saved) && t2.fetus_count === 'multiple');
+    const screening = 'bpd' in saved ? saved : { ...t2, ...(twinScreening ? { fetus_count: 'multiple' } : {}) };
+    const activeTab = { first: t1, second: t2, screening, third: t3 }[usg.current_trimester];
     const fetusCount = activeTab
-        ? (twinScreening ? 'multiple' : activeTab.fetus_count || activeTab.embryo_count)
+        ? (activeTab.fetus_count || activeTab.embryo_count)
         : (t3.fetus_count || t2.fetus_count || t1.embryo_count);
 
     // --- GPAPAL ---
@@ -95,8 +97,9 @@ export function generateObstetricDiagnosis(state) {
             .map(key => `Janin ${key.toUpperCase()} ${presentationLabels[fetuses[key].presentation]}`)
             .join(', ');
     } else {
-        const fetusLie = t3.fetus_lie || t2.fetus_lie;
-        presentationStr = presentationLabels[t3.presentation || t2.presentation]
+        // The saved tab decides; without one (old records) the latest trimester does.
+        const fetusLie = activeTab ? activeTab.fetus_lie : t3.fetus_lie || t2.fetus_lie;
+        presentationStr = presentationLabels[activeTab ? activeTab.presentation : t3.presentation || t2.presentation]
             || (fetusLie === 'transverse' ? 'Letak Lintang' : '');
     }
 

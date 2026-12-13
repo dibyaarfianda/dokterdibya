@@ -66,7 +66,7 @@ describe('fetal measurements of trimester 2 in a screening resume', () => {
     const trimester2 = { date: '2026-12-12', fetus_count: 'single', gender: 'female', bpd: '22', ac: '21', fl: '23', heart_rate: '150', efw: '490' };
     const withTrimester2 = (changes = {}) => build({ ...screening(), trimester_2: { ...trimester2, ...changes } });
 
-    test('prints them after the screening, sizes in weeks as on the form', () => {
+    test('a record saved before v572 prints them above the checklist, sizes in weeks as on the form', () => {
         const resume = withTrimester2();
         expect(resume).toContain('Biometri Janin:\n'
             + '- BPD (Diameter Parietal): 22 minggu\n'
@@ -74,9 +74,9 @@ describe('fetal measurements of trimester 2 in a screening resume', () => {
             + '- FL (Panjang Femur): 23 minggu\n');
         expect(resume).toContain('Detak Jantung Janin (DJJ): 150 x/menit\n');
         expect(resume).toContain('Taksiran Berat Janin (EFW): 490 gram\n');
-        expect(count(resume, 'Jenis Kelamin')).toBe(0);
-        expect(resume.indexOf('Insersi tali pusat baik')).toBeLessThan(resume.indexOf('Biometri Janin:'));
-        expect(resume.indexOf('Biometri Janin:')).toBeLessThan(resume.indexOf('VII. DIAGNOSIS'));
+        expect(count(resume, 'Jenis Kelamin: Perempuan')).toBe(1);
+        expect(resume.indexOf('Biometri Janin:')).toBeLessThan(resume.indexOf('Insersi tali pusat baik'));
+        expect(resume.indexOf('Insersi tali pusat baik')).toBeLessThan(resume.indexOf('VII. DIAGNOSIS'));
 
         const html = component.formatResumeWithColumns(resume);
         for (const part of ['(Diameter Parietal): 22 minggu', '490 gram', 'VII. DIAGNOSIS']) expect(html).toContain(part);
@@ -88,9 +88,9 @@ describe('fetal measurements of trimester 2 in a screening resume', () => {
         expect(withTrimester2({ fetus_count: 'multiple' })).not.toContain('Biometri Janin');
     });
 
-    test('adds nothing when trimester 2 has no measurements', () => {
+    test('prints no empty measurement when trimester 2 has no measurements', () => {
         const empty = { bpd: '', ac: '', fl: '', heart_rate: '', efw: '' };
-        expect(withTrimester2(empty)).toBe(build(screening()));
+        expect(withTrimester2(empty)).not.toMatch(/Biometri|Detak|Taksiran/);
     });
 
     test('an ordinary trimester 2 resume also prints weeks', () => {

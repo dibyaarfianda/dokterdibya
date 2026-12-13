@@ -252,20 +252,20 @@ describe('congenital screening of twins', () => {
     test('the resume prints each checklist with its own conclusion', () => {
         const resume = resumeOf(twins({ cord: true }));
         expect(count(resume, 'Jumlah Janin: Kembar')).toBe(1);
-        expect(resume).toContain('Skrining Janin A:\nJenis Kelamin: Laki-laki\n\nKepala dan Otak:\n• Simetris hemisfer, Falx cerebri jelas\n• Cavum septum pellucidum\n');
+        expect(resume).toContain('Skrining Janin A:\nKepala dan Otak:\n• Simetris hemisfer, Falx cerebri jelas\n• Cavum septum pellucidum\n');
         const [partA, partB] = resume.split('Skrining Janin B:\n');
         expect(partA).toContain('Kesimpulan: Tidak ditemukan kelainan');
         expect(partB).toContain('Kesimpulan: Kecurigaan: bibir atas, cek ulang');
         expect(partB).not.toContain('Cavum septum');
         expect(resume).not.toContain('Insersi tali pusat');
-        expect(partB).toContain('Janin A:\n- BPD (Diameter Parietal): 30 minggu');
+        expect(partA).toContain('Janin A:\n- BPD (Diameter Parietal): 30 minggu');
         expect(count(resume, 'Jenis Kelamin')).toBe(2);
     });
 
     test('without measurements it prints no empty or single-fetus lines', () => {
         const resume = resumeOf(twins({}, { fetus_count: 'single', fetuses: undefined }));
         expect(resume).toContain('Skrining Janin B:\n');
-        expect(count(resume, 'Janin A:')).toBe(1);
+        expect(resume).toContain('Janin A:\n- Jenis Kelamin: Laki-laki\n\nJanin B:');
         expect(resume).not.toContain('Tunggal');
     });
 
@@ -287,7 +287,7 @@ describe('congenital screening of twins', () => {
     test('Simpan USG sends both checklists', async () => {
         const from = mainSource.indexOf('    async saveUSGExam() {');
         expect(mainSource.slice(from, mainSource.indexOf('    /**', from))).toContain('screening: usgForm.collectScreeningData()');
-        global.document = { querySelector: (selector) => ({
+        global.document = { getElementById: () => null, querySelector: (selector) => ({
             scr_fetus_count: { value: 'multiple' }, scr_a_gender: { value: 'male' }, scr_a_cavum: { checked: true },
             scr_b_suspect: { checked: true }, scr_b_suspect_notes: { value: 'cek' }
         })[/name="([^"]+)"/.exec(selector)[1]] || null };

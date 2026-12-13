@@ -1,6 +1,7 @@
 'use strict';
 
 const { FETAL_COUNT, FETAL_GENDER, FETAL_LIE, FETAL_PRESENTATION, PLACENTA } = require('../constants/usgLabels');
+const { screeningTab } = require('./ScreeningTab');
 const crypto = require('crypto');
 const db = require('../db');
 const logger = require('../utils/logger');
@@ -180,6 +181,7 @@ function buildUsgSummary(usg) {
     const trimesterMap = {
         first: usg.trimester_1,
         second: usg.trimester_2,
+        screening: screeningTab(usg),
         third: usg.trimester_3
     };
     const activeTrimester = trimesterMap[usg.current_trimester] || usg.trimester_3 || usg.trimester_2 || usg.trimester_1;

@@ -17,7 +17,7 @@ const FULL_TERM_DAYS = 280;
 const MAX_GA_DAYS = 315;
 const SCOPE_TOLERANCE_DAYS = 14;
 const KLINIK_PRIVATE = 'klinik_private';
-const TAB_OF = { first: 'trimester_1', second: 'trimester_2', third: 'trimester_3' };
+const TAB_OF = { first: 'trimester_1', second: 'trimester_2', screening: 'screening', third: 'trimester_3' };
 
 function dayNumber(str) {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || ''));

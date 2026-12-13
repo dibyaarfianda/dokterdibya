@@ -2,6 +2,7 @@ const DibyaDateTime = require('../../../public/scripts/date-time-format.js');
 const {
     FETAL_LIE, FETAL_PRESENTATION, FETAL_GENDER, FETAL_COUNT, PLACENTA, IMPLANTATION, MEMBRANE_SWEEP, CONTRACEPTION
 } = require('../constants/usgLabels');
+const { screeningTab } = require('../services/ScreeningTab');
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
@@ -628,11 +629,9 @@ function twinLines(data) {
     return lines;
 }
 
-/** Sex, checklist and conclusion of one fetus; '' when nothing was filled in. */
+/** Checklist and conclusion of one fetus; '' when nothing was filled in. */
 function screeningChecklist(scr) {
     let resume = '';
-    if (scr.gender) resume += `Jenis Kelamin: ${FETAL_GENDER[scr.gender] || scr.gender}\n\n`;
-
     // Kepala dan Otak - support both old and new field names
     const headItems = [];
     if (scr.hemisphere) headItems.push('Simetris hemisfer, Falx cerebri jelas');
@@ -1004,67 +1003,27 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             // Check current trimester
             const currentTrimester = usg.current_trimester || usg.trimester;
             
-            // Skrining Kongenital - Check for screening data (nested or flat structure)
-            let twinsPrinted = false; // the count and a checklist per fetus
-            if (currentTrimester === 'screening' || usg.trimester === 'screening') {
-                // Get screening data from nested object or flat structure
-                const scr = usg.screening || usg;
-
-                resume += 'Hasil Skrining Kelainan Kongenital:\n\n';
-
-                // Date and gender from screening object
-                if (scr.date) resume += `Tanggal Pemeriksaan: ${scr.date}\n`;
-                const twinChecklists = scr.fetus_count === 'multiple' && scr.fetuses
-                    ? ['a', 'b'].map(key => screeningChecklist(scr.fetuses[key] || {}))
-                    : [];
-                twinsPrinted = twinChecklists.some(Boolean);
-                if (twinsPrinted) {
-                    resume += 'Jumlah Janin: Kembar\n\n';
-                    twinChecklists.forEach((text, index) => {
-                        resume += `Skrining Janin ${index === 0 ? 'A' : 'B'}:\n${text || 'Belum dinilai\n\n'}`;
-                    });
-                } else {
-                    if (!scr.gender) resume += '\n';
-                    resume += screeningChecklist(scr);
-                }
-            }
-            
-            // Get data from current trimester
+            // The resume reads only the tab that was saved.
             let trimesterData = usg;
             if (currentTrimester === 'first' && usg.trimester_1) trimesterData = usg.trimester_1;
             if (currentTrimester === 'second' && usg.trimester_2) trimesterData = usg.trimester_2;
             if (currentTrimester === 'third' && usg.trimester_3) trimesterData = usg.trimester_3;
-            if (currentTrimester === 'screening' && usg.screening) {
-                trimesterData = { ...usg.screening };
-                // The screening tab has no measurements; staff enter them on the trimester 2 tab of the same scan.
-                const t2 = usg.trimester_2 || {};
-                const sameScan = !t2.date || !usg.screening.date || t2.date === usg.screening.date;
-                const checklists = trimesterData.fetus_count === 'multiple' && trimesterData.fetuses;
-                // The form pre-selects "Tunggal"; only twins are worth printing.
-                if (!checklists) delete trimesterData.fetus_count;
-                delete trimesterData.fetuses;
-                if (sameScan) {
-                    for (const field of ['chorionicity', 'amnionicity', 'placenta', 'placenta_previa', 'amniotic_fluid', 'afi']) {
-                        if (t2[field]) trimesterData[field] = t2[field];
-                    }
-                }
-                if (sameScan && t2.fetus_count === 'multiple') {
-                    trimesterData.fetus_count = 'multiple';
-                    trimesterData.fetuses = {};
-                    for (const key of ['a', 'b']) {
-                        trimesterData.fetuses[key] = { ...t2.fetuses?.[key] };
-                        if (checklists?.[key]?.gender) delete trimesterData.fetuses[key].gender;
-                    }
-                } else if (sameScan) {
-                    for (const field of ['bpd', 'ac', 'fl', 'hc', 'heart_rate', 'efw']) {
-                        if (!trimesterData[field] && t2[field]) trimesterData[field] = t2[field];
-                    }
-                }
+            if (currentTrimester === 'screening' && usg.screening) trimesterData = screeningTab(usg);
+
+            // Congenital screening: printed after the measurements, as on the form
+            let checklistText = '';
+            if (currentTrimester === 'screening' || usg.trimester === 'screening') {
+                const scr = usg.screening || usg; // nested or old flat structure
+                const perFetus = scr.fetus_count === 'multiple' && scr.fetuses
+                    ? ['a', 'b'].map(key => screeningChecklist(scr.fetuses[key] || {}))
+                    : [];
+                checklistText = 'Hasil Skrining Kelainan Kongenital:\n\n' + (perFetus.some(Boolean)
+                    ? perFetus.map((text, index) => `Skrining Janin ${index === 0 ? 'A' : 'B'}:\n${text || 'Belum dinilai\n\n'}`).join('')
+                    : screeningChecklist(scr));
             }
 
             const twins = twinLines(trimesterData);
-            const isMultiple = twinsPrinted || [trimesterData.embryo_count, trimesterData.fetus_count].includes('multiple');
-            if (twinsPrinted) delete trimesterData.fetus_count;
+            const isMultiple = [trimesterData.embryo_count, trimesterData.fetus_count].includes('multiple');
             if (twins.length > 0) {
                 // The form hides these single-fetus fields for twins; they can hold old values.
                 trimesterData = { ...trimesterData };
@@ -1073,7 +1032,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 }
             }
 
-            if (trimesterData.date && currentTrimester !== 'screening') resume += `Tanggal Pemeriksaan: ${trimesterData.date}\n`;
+            if (trimesterData.date) resume += `Tanggal Pemeriksaan: ${trimesterData.date}\n`;
 
             // Trimester 1 specific fields: Jumlah Embrio, Implantasi
             if (trimesterData.embryo_count) {
@@ -1132,7 +1091,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             }
 
             // Gender
-            if (trimesterData.gender && currentTrimester !== 'screening') {
+            if (trimesterData.gender) {
                 resume += `Jenis Kelamin: ${FETAL_GENDER[trimesterData.gender] || trimesterData.gender}\n`;
             }
 
@@ -1167,6 +1126,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 resume += `\nCatatan Tambahan:\n${usg.notes}\n`;
             }
             resume += '\n';
+            if (checklistText) resume += `${checklistText}\n`;
             } // End of else (obstetri USG)
         }
     }
