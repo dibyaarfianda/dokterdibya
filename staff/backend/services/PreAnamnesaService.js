@@ -336,4 +336,4 @@ function createPreAnamnesaService({ db, env = process.env, now = () => new Date(
     };
 }
 
-module.exports = { createPreAnamnesaService, PreAnamnesaError };
+module.exports = { createPreAnamnesaService, PreAnamnesaError, ACTIVE_STATUSES };

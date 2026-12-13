@@ -319,6 +319,146 @@ test('open locks scrolling; a throw during render removes the overlay and restor
     expect(await broken.ctx.PregnancyReportPrompt.check()).toBe(true);
 });
 
+const HPL_TEXT = 'Perkiraan lahir (HPL) di catatan kami sudah lewat. Jawaban Ibu membantu dokter menjaga catatan Ibu tetap terbaru.';
+
+test.each([['hpl'], [undefined]])('reason %s keeps the HPL sentence', async reason => {
+    const env = await openPrompt(setup({ status: { success: true, ask: true, hpht: '2026-01-10', reason } }));
+    expect(env.text()).toContain(HPL_TEXT);
+    expect(env.q('later')).toBeNull();
+});
+
+test('reason sc says the planned operation date has passed', async () => {
+    const env = await openPrompt(setup({ status: { success: true, ask: true, hpht: '2026-01-10', reason: 'sc' } }));
+    const sub = env.all().find(n => n.className === 'ppr-sub').textContent;
+    expect(sub.startsWith('Tanggal rencana operasi di catatan kami sudah lewat.')).toBe(true);
+    expect(sub).not.toContain('HPL');
+});
+
+describe('openFor', () => {
+    function openFor(env, over = {}) {
+        const onDone = jest.fn();
+        const onLater = jest.fn();
+        const opened = env.ctx.PregnancyReportPrompt.openFor({ hpht: '2026-01-10', answer: 'lahir_sehat', onDone, onLater, ...over });
+        return { opened, onDone, onLater };
+    }
+    function toSummary(env) {
+        env.q('place').value = 'RSIA Melinda';
+        env.q('ended_on').value = '2026-11-01';
+        env.q('delivery-sc').click();
+        env.q('weight-0').value = '3100';
+        env.q('next').click();
+    }
+
+    test('opens at the birth form without a status call; Kembali reaches the other answers', () => {
+        const env = setup();
+        expect(openFor(env).opened).toBe(true);
+        expect(env.fetch).not.toHaveBeenCalled();
+        expect(env.q('weight-0')).not.toBeNull();
+        expect(env.q('ended_on').getAttribute('min')).toBe('2026-01-10');
+        env.q('back').click();
+        expect(env.q('answer-keguguran')).not.toBeNull();
+        expect(env.q('answer-masih_hamil')).not.toBeNull();
+        expect(env.text()).not.toContain('HPL'); // nothing says her HPL has passed here
+    });
+
+    test('an unknown answer opens the choices', () => {
+        const env = setup();
+        openFor(env, { answer: 'toString' });
+        expect(env.q('answer-lahir_sehat')).not.toBeNull();
+    });
+
+    test('Nanti saja on every step closes, calls onLater only, and the prompt can be opened again', () => {
+        const env = setup();
+        const steps = [() => {}, () => env.q('back').click(), () => toSummary(env)];
+        steps.forEach(go => {
+            const { opened, onDone, onLater } = openFor(env);
+            expect(opened).toBe(true);
+            go();
+            expect(env.q('later').textContent).toBe('Nanti saja');
+            env.q('later').click();
+            expect(onLater).toHaveBeenCalledTimes(1);
+            expect(onDone).not.toHaveBeenCalled();
+            expect(env.body.children).toHaveLength(0);
+            expect(env.body.style.overflow).toBe('auto');
+        });
+        expect(env.ctx.location.reload).not.toHaveBeenCalled();
+    });
+
+    test('never opens a second overlay, next to itself or next to check()', async () => {
+        const env = setup();
+        openFor(env);
+        expect(openFor(env).opened).toBe(false);
+        expect(await env.ctx.PregnancyReportPrompt.check()).toBe(false);
+        expect(env.all().filter(n => n.getAttribute('data-ppr') === 'card')).toHaveLength(1);
+        const other = await openPrompt(setup());
+        expect(openFor(other).opened).toBe(false);
+    });
+
+    test('a status answer arriving after openFor does not open a second overlay', async () => {
+        const env = setup();
+        const pending = env.ctx.PregnancyReportPrompt.check();
+        openFor(env);
+        expect(await pending).toBe(false);
+        expect(env.all().filter(n => n.getAttribute('data-ppr') === 'card')).toHaveLength(1);
+    });
+
+    test('success calls onDone closed once, after closing, without a reload', async () => {
+        const env = setup();
+        const open = jest.fn();
+        const { onDone, onLater } = openFor(env, { onDone: state => open(state, env.body.children.length) });
+        toSummary(env);
+        env.respondPost(200, { success: true });
+        env.q('confirm').click();
+        await env.flush();
+        expect(env.q('done').textContent).toContain('Terima kasih');
+        expect(env.q('later')).toBeNull();
+        env.q('close').click();
+        expect(open.mock.calls).toEqual([['closed', 0]]);
+        expect(onDone).not.toHaveBeenCalled();
+        expect(onLater).not.toHaveBeenCalled();
+        expect(env.ctx.location.reload).not.toHaveBeenCalled();
+    });
+
+    test('Masih hamil calls onDone snoozed', async () => {
+        const env = setup();
+        const { onDone } = openFor(env);
+        env.q('back').click();
+        env.respondPost(200, { success: true });
+        env.q('answer-masih_hamil').click();
+        await env.flush();
+        env.q('close').click();
+        expect(onDone.mock.calls).toEqual([['snoozed']]);
+        expect(env.ctx.location.reload).not.toHaveBeenCalled();
+    });
+
+    test('409 keeps the prompt open with the server message, no reload, no onDone', async () => {
+        const env = setup();
+        const { onDone } = openFor(env);
+        toSummary(env);
+        env.respondPost(409, { success: false, message: 'Data kehamilan sudah berubah. Muat ulang halaman.' });
+        env.q('confirm').click();
+        await env.flush();
+        expect(env.q('error').textContent).toBe('Data kehamilan sudah berubah. Muat ulang halaman.');
+        expect(env.q('later').disabled).toBe(false);
+        expect(onDone).not.toHaveBeenCalled();
+        expect(env.ctx.location.reload).not.toHaveBeenCalled();
+    });
+
+    test('after openFor, check() keeps its own behaviour, reload included', async () => {
+        const env = setup();
+        openFor(env);
+        env.q('later').click();
+        await openPrompt(env);
+        expect(env.q('later')).toBeNull();
+        env.q('answer-lahir_sehat').click();
+        toSummary(env);
+        env.respondPost(409, { success: false });
+        env.q('confirm').click();
+        await env.flush();
+        expect(env.ctx.location.reload).toHaveBeenCalledTimes(1);
+    });
+});
+
 test('script has no vh units and no innerHTML; both pages include it and call check()', () => {
     const source = fs.readFileSync(scriptPath, 'utf8');
     expect(source).not.toMatch(/\d\s*vh\b/);

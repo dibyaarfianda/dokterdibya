@@ -28,6 +28,8 @@
 
 const CATALOG_VERSION = 1;
 const STORY_MAX = 10000;
+// Complaint code "Kontrol setelah melahirkan": a birth sign for staff, and it opens the patient report.
+const POSTNATAL_COMPLAINT = 'pasca_salin';
 const CATEGORIES = ['obstetri', 'gyn_repro', 'gyn_special'];
 const DANGER_ADVISORY = 'Keluhan ini sebaiknya tidak menunggu jadwal. Segera ke IGD rumah sakit terdekat atau hubungi klinik.';
 
@@ -592,4 +594,4 @@ const COMPLAINTS = {
     ]
 };
 
-module.exports = { CATALOG_VERSION, CATEGORIES, BASELINE, COMPLAINTS, DANGER_ADVISORY, STORY_MAX };
+module.exports = { CATALOG_VERSION, CATEGORIES, BASELINE, COMPLAINTS, DANGER_ADVISORY, STORY_MAX, POSTNATAL_COMPLAINT };

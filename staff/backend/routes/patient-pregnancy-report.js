@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * A patient whose pregnancy is past its HPL tells the portal how it ended.
+ * A patient whose pregnancy is past its HPL or planned SC tells the portal how it ended.
  *
- * GET  /api/patient/pregnancy-report/status   { ask, hpht }
+ * GET  /api/patient/pregnancy-report/status   { ask, hpht, reason: 'sc' | 'hpl' | null }
  * POST /api/patient/pregnancy-report          { answer, ended_on, place, delivery, babies }
  *
  * The patient id comes only from the session (req.patient.id). Responses never name the
@@ -48,8 +48,8 @@ function createPatientPregnancyReportRouter({
 
     router.get('/status', verifyPatientToken, noStore, async (req, res) => {
         try {
-            const { ask, hpht } = await reports().status(req.patient.id);
-            res.json({ success: true, ask, hpht });
+            const { ask, hpht, reason } = await reports().status(req.patient.id);
+            res.json({ success: true, ask, hpht, reason });
         } catch (error) {
             fail(res, error);
         }

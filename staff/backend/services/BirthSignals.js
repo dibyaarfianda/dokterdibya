@@ -6,6 +6,7 @@
 const { datingOf, dayNumber, fromDayNumber } = require('./CurrentPregnancy');
 const { toDateString } = require('./PregnancyEnd');
 const { VISIT_LOCATION_CONFIG } = require('../constants/visitLocations');
+const { POSTNATAL_COMPLAINT } = require('../constants/preAnamnesaCatalog');
 
 const MIN_DAYS_SINCE_HPHT = 140; // 20 weeks
 const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus',
@@ -42,7 +43,7 @@ function matchesPostnatalText(text) {
 /** The pre-anamnesa form says "after delivery": complaint pasca_salin, or pasca_operasi of an SC up to 6 weeks ago. */
 function isPostnatalForm({ complaints, answers } = {}) {
     const list = Array.isArray(complaints) ? complaints : [];
-    if (list.includes('pasca_salin')) return true;
+    if (list.includes(POSTNATAL_COMPLAINT)) return true;
     if (!list.includes('pasca_operasi')) return false;
     const a = answers || {};
     return a.jenis_operasi === 'sesar' && SC_FORM_TIMES.has(a.waktu_operasi);
@@ -123,4 +124,4 @@ function birthPrefill({ pregnancy, today, schedules } = {}) {
     };
 }
 
-module.exports = { matchesPostnatalText, isPostnatalForm, computeBirthSignals, birthPrefill };
+module.exports = { MIN_DAYS_SINCE_HPHT, matchesPostnatalText, isPostnatalForm, computeBirthSignals, birthPrefill };

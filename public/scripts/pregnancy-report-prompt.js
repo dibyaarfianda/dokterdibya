@@ -1,5 +1,9 @@
-/* Asks a patient whose pregnancy is past its HPL how it ended.
-   GET  /api/patient/pregnancy-report/status -> { ask, hpht }
+/* Asks a patient whose pregnancy is past its HPL or planned SC how it ended.
+   check()   asks the server first and reloads the page after a closing answer.
+   openFor() opens at one answer for another page: no status call, never reloads, reports through
+             onDone('closed' | 'snoozed') after the prompt is closed, or onLater() for "Nanti saja".
+             Returns false when a prompt is already open.
+   GET  /api/patient/pregnancy-report/status -> { ask, hpht, reason }
    POST /api/patient/pregnancy-report        -> closes (or snoozes) the pregnancy; the server is authoritative.
    All text goes through textContent; sizes are fixed px (no vh, WebView-safe). */
 (function (global) {
@@ -14,6 +18,11 @@
         lahir_sehat: 'Lahir sehat',
         keguguran: 'Keguguran',
         ektopik: 'Hamil di luar kandungan'
+    };
+    var SUBTITLE = 'Jawaban Ibu membantu dokter menjaga catatan Ibu tetap terbaru.';
+    var REASONS = {
+        hpl: 'Perkiraan lahir (HPL) di catatan kami sudah lewat. ',
+        sc: 'Tanggal rencana operasi di catatan kami sudah lewat. '
     };
     var DELIVERY = { normal: 'Normal', sc: 'SC (Caesar)' };
     var CSS = [
@@ -120,6 +129,16 @@
         if (reload && global.location && typeof global.location.reload === 'function') global.location.reload();
     }
 
+    /** Only with openFor: closes without answering. */
+    function laterButton() {
+        return button('ppr-quiet', 'Nanti saja', 'later', function () {
+            if (ui.busy) return;
+            var onLater = ui.embed.onLater;
+            close(false);
+            if (typeof onLater === 'function') onLater();
+        });
+    }
+
     function setBusy(busy) {
         if (!ui) return;
         ui.busy = busy;
@@ -172,12 +191,14 @@
             submitStillPregnant();
         }));
         ui.chooseError = tagged(el('p', 'ppr-error'), 'error');
-        render([
+        var nodes = [
             el('h2', 'ppr-title', 'Bagaimana kabar kehamilan Ibu?'),
-            el('p', 'ppr-sub', 'Perkiraan lahir (HPL) di catatan kami sudah lewat. Jawaban Ibu membantu dokter menjaga catatan Ibu tetap terbaru.'),
+            el('p', 'ppr-sub', ui.reasonText + SUBTITLE),
             ui.chooseError,
             list
-        ]);
+        ];
+        if (ui.embed) nodes.push(laterButton());
+        render(nodes);
     }
 
     function blankForm(answer) {
@@ -275,6 +296,7 @@
             showSummary();
         }));
         nodes.push(actions);
+        if (ui.embed) nodes.push(laterButton());
         render(nodes);
     }
 
@@ -332,12 +354,14 @@
             if (ui.busy) return;
             submitAnswer();
         }));
-        render([
+        var nodes = [
             el('h2', 'ppr-title', 'Apakah data ini sudah benar?'),
             box,
             ui.summaryError,
             actions
-        ]);
+        ];
+        if (ui.embed) nodes.push(laterButton());
+        render(nodes);
     }
 
     // ---- Sending --------------------------------------------------------------------------
@@ -365,11 +389,12 @@
     }
 
     function handleFailure(result, onMessage) {
-        if (result && result.status === 409) {
+        var stale = result && result.status === 409;
+        if (stale && !ui.embed) {
             close(true);
             return;
         }
-        var message = result && result.status === 400 && result.data && typeof result.data.message === 'string'
+        var message = result && (stale || result.status === 400) && result.data && typeof result.data.message === 'string'
             ? result.data.message
             : 'Gagal menyimpan. Coba lagi.';
         onMessage(message);
@@ -422,16 +447,21 @@
 
     // ---- Step 4: done ---------------------------------------------------------------------
 
-    function showDone(text, reloadOnClose) {
+    function showDone(text, closed) {
+        var embed = ui.embed;
         ui.form = blankForm('');
         var actions = el('div', 'ppr-actions');
-        actions.appendChild(button('ppr-btn ppr-primary', 'Tutup', 'close', function () { close(reloadOnClose); }));
+        actions.appendChild(button('ppr-btn ppr-primary', 'Tutup', 'close', function () {
+            close(closed && !embed);
+            if (embed && typeof embed.onDone === 'function') embed.onDone(closed ? 'closed' : 'snoozed');
+        }));
         render([tagged(el('p', 'ppr-done', text), 'done'), actions]);
     }
 
     // ---- Entry ----------------------------------------------------------------------------
 
-    function open(hpht) {
+    /** embed: the openFor options, or null for check(). */
+    function open(hpht, reasonText, embed) {
         ensureStyle();
         var body = global.document.body;
         var overlay = el('div', 'ppr-overlay');
@@ -442,6 +472,8 @@
             overlay: overlay,
             card: card,
             hpht: isDateString(hpht) ? hpht : null,
+            reasonText: reasonText,
+            embed: embed,
             form: blankForm(''),
             buttons: [],
             busy: false,
@@ -451,7 +483,12 @@
         body.appendChild(card);
         if (body.style) body.style.overflow = 'hidden';
         try {
-            showChoose();
+            if (embed && Object.prototype.hasOwnProperty.call(ANSWERS, embed.answer)) {
+                ui.form = blankForm(embed.answer);
+                showForm();
+            } else {
+                showChoose();
+            }
         } catch (error) {
             // Never leave a locked page behind an empty overlay.
             close(false);
@@ -474,7 +511,7 @@
             .then(function (data) {
                 checking = false;
                 if (!data || !data.success || data.ask !== true || ui) return false;
-                open(data.hpht);
+                open(data.hpht, data.reason === 'sc' ? REASONS.sc : REASONS.hpl, null);
                 return true;
             })
             .catch(function () {
@@ -483,5 +520,12 @@
             });
     }
 
-    global.PregnancyReportPrompt = { check: check };
+    function openFor(options) {
+        if (ui) return false;
+        var embed = options || {};
+        open(embed.hpht, '', embed); // no reason: the patient opened this herself
+        return true;
+    }
+
+    global.PregnancyReportPrompt = { check: check, openFor: openFor };
 })(typeof window !== 'undefined' ? window : this);

@@ -9,8 +9,14 @@
  * PregnancyEpisodeService, whose PregnancyEpisodeError(403) propagates unchanged.
  */
 
-const { datingOf } = require('./CurrentPregnancy');
+const defaultLogger = require('../utils/logger');
+const { datingOf, dayNumber } = require('./CurrentPregnancy');
+const { toDateString } = require('./PregnancyEnd');
 const { assertCanClose } = require('./PregnancyEpisodeService');
+const { MIN_DAYS_SINCE_HPHT } = require('./BirthSignals');
+const { createBirthSignalService } = require('./BirthSignalService');
+const { ACTIVE_STATUSES } = require('./PreAnamnesaService');
+const { POSTNATAL_COMPLAINT } = require('../constants/preAnamnesaCatalog');
 const rules = require('./PatientPregnancyReportRules');
 
 const { PatientReportError, isPastHpl, shouldAsk, snoozeUntil, normalizePatientReport } = rules;
@@ -49,8 +55,53 @@ function newestOngoing(rows) {
     return ongoing[0] || null;
 }
 
-function createPatientPregnancyReportService({ db, now = () => new Date() }) {
+/** JSON column (parsed, text or null) -> array. */
+function complaintList(value) {
+    if (Array.isArray(value)) return value;
+    try {
+        const list = JSON.parse(value);
+        return Array.isArray(list) ? list : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function createPatientPregnancyReportService({ db, now = () => new Date(), logger = defaultLogger }) {
     const today = () => localDateString(now());
+    const signals = createBirthSignalService({ db, now });
+
+    /** A failing check counts as "no", so the HPL rule alone decides, as before these checks existed. */
+    async function safely(check, row, work) {
+        try {
+            return await work();
+        } catch (error) {
+            logger.warn('[PatientPregnancyReport] check failed, using the HPL rule', { check, pregnancyId: row.id, code: error.code || error.name });
+            return false;
+        }
+    }
+
+    /** At 20 weeks or later, her pre-visit form (draft or sent) for an active booking says "after delivery". */
+    async function hasPostnatalForm(conn, patientId, row, todayStr) {
+        const dating = datingOf(row);
+        if (!dating || dayNumber(todayStr) - dayNumber(dating.hpht) < MIN_DAYS_SINCE_HPHT) return false;
+        const [forms] = await conn.query(
+            `SELECT f.complaints, a.status AS appointment_status, a.appointment_date
+               FROM patient_pre_anamnesa f
+               JOIN sunday_appointments a ON a.id = f.appointment_id
+              WHERE f.patient_id = ? AND a.patient_id = ?`,
+            [patientId, patientId]
+        );
+        return (forms || []).some(f => ACTIVE_STATUSES.includes(f.appointment_status)
+            && (toDateString(f.appointment_date) || '') >= todayStr
+            && complaintList(f.complaints).includes(POSTNATAL_COMPLAINT));
+    }
+
+    /** May she report now? Decided from stored data only, never from the request. A snooze never blocks (R1). */
+    async function canReport(conn, patientId, row, todayStr) {
+        if (isPastHpl(row, todayStr)) return true;
+        return await safely('sc_passed', row, () => signals.scPassed(conn, { ...row, report_snoozed_until: null }))
+            || safely('postnatal_form', row, () => hasPostnatalForm(conn, patientId, row, todayStr));
+    }
 
     async function withTransaction(work) {
         const conn = await db.getConnection();
@@ -71,9 +122,16 @@ function createPatientPregnancyReportService({ db, now = () => new Date() }) {
     async function status(patientId) {
         const [rows] = await db.query(SELECT_ALL, [patientId]);
         const row = newestOngoing(rows || []);
-        if (!row) return { ask: false, hpht: null };
+        if (!row) return { ask: false, hpht: null, reason: null };
+        const todayStr = today();
+        let reason = null;
+        if (isPastHpl(row, todayStr)) {
+            if (shouldAsk(row, todayStr)) reason = 'hpl';
+        } else if (await safely('sc_passed', row, () => signals.scPassed(db, row))) {
+            reason = 'sc';
+        }
         const dating = datingOf(row);
-        return { ask: shouldAsk(row, today()), hpht: dating ? dating.hpht : null };
+        return { ask: reason !== null, hpht: dating ? dating.hpht : null, reason };
     }
 
     async function submit(patientId, body) {
@@ -81,8 +139,7 @@ function createPatientPregnancyReportService({ db, now = () => new Date() }) {
             const [rows] = await conn.query(`${SELECT_ALL} FOR UPDATE`, [patientId]);
             const row = newestOngoing(rows || []);
             const todayStr = today();
-            // Ruling R1: only past-HPL is re-checked here; a snooze never blocks an answer.
-            if (!row || !isPastHpl(row, todayStr)) throw new PatientReportError(409, STALE_MESSAGE);
+            if (!row || !(await canReport(conn, patientId, row, todayStr))) throw new PatientReportError(409, STALE_MESSAGE);
 
             if (body && body.answer === 'masih_hamil') {
                 await conn.query('UPDATE pregnancies SET report_snoozed_until = ? WHERE id = ?', [snoozeUntil(todayStr), row.id]);

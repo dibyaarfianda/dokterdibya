@@ -38,10 +38,10 @@ describe('patient pregnancy report routes', () => {
     });
 
     test('status uses the session patient and is never cached', async () => {
-        const service = { status: jest.fn().mockResolvedValue({ ask: true, hpht: '2026-02-01' }) };
+        const service = { status: jest.fn().mockResolvedValue({ ask: true, hpht: '2026-02-01', reason: 'sc' }) };
         const res = await request(buildApp(service)).get('/api/patient/pregnancy-report/status?patient_id=P9999').set('x-test-patient', 'P0001');
         expect(res.status).toBe(200);
-        expect(res.body).toEqual({ success: true, ask: true, hpht: '2026-02-01' });
+        expect(res.body).toEqual({ success: true, ask: true, hpht: '2026-02-01', reason: 'sc' });
         expect(service.status).toHaveBeenCalledWith('P0001');
         expect(res.headers['cache-control']).toMatch(/no-store/);
         expect(res.headers.pragma).toBe('no-cache');
