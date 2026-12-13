@@ -314,6 +314,10 @@ const COMPLAINTS = {
     obstetri: [
         { code: 'kontrol_rutin', label: 'Kontrol rutin, tidak ada keluhan', questions: [],
             sentence: 'Kontrol rutin, tidak ada keluhan', erm_target: 'riwayat_kehamilan_saat_ini' },
+        // The sentence must keep the word "skrining": the live queue reads it from the
+        // booking complaint to add the scan's extra minutes (QueueCallEstimate.isScreeningLikely).
+        { code: 'usg_skrining', label: 'Ingin USG skrining kelainan janin', questions: [],
+            sentence: 'Ingin USG skrining kelainan janin', erm_target: 'riwayat_kehamilan_saat_ini' },
         {
             code: 'mual_muntah', label: 'Mual / muntah',
             questions: [

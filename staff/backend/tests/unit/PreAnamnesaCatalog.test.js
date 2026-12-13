@@ -145,13 +145,22 @@ describe('PreAnamnesaCatalog', () => {
 
     describe('COMPLAINTS', () => {
         const CODES = {
-            obstetri: ['kontrol_rutin', 'mual_muntah', 'perdarahan', 'nyeri_perut', 'cairan', 'gerakan_janin',
+            obstetri: ['kontrol_rutin', 'usg_skrining', 'mual_muntah', 'perdarahan', 'nyeri_perut', 'cairan', 'gerakan_janin',
                 'pusing_bengkak', 'keputihan', 'lainnya', 'cerita'],
             gyn_repro: ['belum_pernah_hamil', 'ingin_hamil_lagi', 'haid_tidak_teratur', 'riwayat_keguguran',
                 'konsultasi_hasil', 'lainnya', 'cerita'],
             gyn_special: ['perdarahan', 'haid_tidak_teratur', 'nyeri', 'keputihan', 'benjolan', 'pasca_operasi', 'konsultasi_kb',
                 'skrining', 'menopause', 'lainnya', 'cerita']
         };
+
+        test('the fetal anomaly scan complaint is read by the live queue estimate', () => {
+            const { isScreeningLikely } = require('../../services/QueueCallEstimate');
+            const scan = COMPLAINTS.obstetri.find(c => c.code === 'usg_skrining');
+            expect(scan).toMatchObject({ label: 'Ingin USG skrining kelainan janin', questions: [] });
+            expect(isScreeningLikely({ chiefComplaint: scan.sentence })).toBe(true);
+            const pap = COMPLAINTS.gyn_special.find(c => c.code === 'skrining');
+            expect(isScreeningLikely({ chiefComplaint: pap.sentence })).toBe(false);
+        });
 
         test.each(CATEGORIES)('%s has exactly the ruled complaint codes', cat => {
             expect(COMPLAINTS[cat].map(c => c.code)).toEqual(CODES[cat]);
