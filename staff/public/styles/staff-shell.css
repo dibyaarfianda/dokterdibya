@@ -1920,3 +1920,50 @@ body.sidebar-collapse:not(.sidebar-open) .main-sidebar:not(:hover) .nav-sidebar 
     background: #dc3545 !important;
     box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85) !important;
 }
+
+/* Antrian Online: the patient portal page in a frame. */
+#antrian-online-preview {
+    display: block;
+    width: 100%;
+    max-width: 430px;
+    height: 780px;
+    margin: 0 auto;
+    border: 1px solid #ced4da;
+    border-radius: 24px;
+    background: #fff;
+}
+/* Desktop: the frame fills the work area below the navbar (71px). */
+@media (min-width: 992px) {
+    .antrian-online-card {
+        display: flex;
+        flex-direction: column;
+        height: calc(100vh - 71px);
+        min-height: 480px;
+        margin-bottom: 0 !important;
+    }
+    /* 100vh is also scaled by the 80% page zoom, so it must be divided by 0.8. */
+    html.browser-zoom-80:not(.mobile-app-mode) .antrian-online-card {
+        height: calc(125vh - 71px);
+    }
+    .antrian-online-card > .card-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        padding: 0 !important;
+    }
+    .antrian-online-caption {
+        display: none;
+    }
+    #antrian-online-preview {
+        max-width: none;
+        height: 100%;
+        border: 0;
+        border-radius: 0;
+    }
+    body:has(#antrian-online-page:not(.d-none)) .main-footer {
+        display: none !important;
+    }
+    body:has(#antrian-online-page:not(.d-none)) .content-wrapper,
+    body:has(#antrian-online-page:not(.d-none)) .content-wrapper > .content {
+        padding-bottom: 0 !important;
+    }
+}

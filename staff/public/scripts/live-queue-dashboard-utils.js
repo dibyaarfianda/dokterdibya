@@ -114,15 +114,15 @@ export function renderOnlineQueueControlsHtml(options = {}) {
 }
 
 // The preview is the patient portal page itself, so it never differs from what patients see.
+// Size: staff-shell.css (phone-sized frame on small screens, whole work area on desktop).
 // The frame is created once; its data follows by postMessage (public/scripts/queue-staff-preview.js).
 export function renderOnlineQueuePageHtml(options = {}) {
   return `
-    <div class="card card-success card-outline">
+    <div class="card card-success card-outline antrian-online-card">
       <div id="antrian-online-controls">${renderOnlineQueueControlsHtml(options)}</div>
       <div class="card-body">
-        <p class="text-center text-muted small mb-2">Tampilan halaman antrian di portal pasien</p>
-        <iframe id="antrian-online-preview" src="/antrian.html?staff_preview=1" title="Halaman antrian di portal pasien"
-          style="display:block;width:100%;max-width:430px;height:780px;margin:0 auto;border:1px solid #ced4da;border-radius:24px;background:#fff;"></iframe>
+        <p class="antrian-online-caption text-center text-muted small mb-2">Tampilan halaman antrian di portal pasien</p>
+        <iframe id="antrian-online-preview" src="/antrian.html?staff_preview=1" title="Halaman antrian di portal pasien"></iframe>
       </div>
     </div>
   `;

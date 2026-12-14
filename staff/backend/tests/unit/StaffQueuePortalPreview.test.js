@@ -70,4 +70,13 @@ describe('staff preview of the patient queue page', () => {
         expect(html.match(/<script src="([^"?]+)/)[1]).toBe('/scripts/queue-staff-preview.js');
         expect(html).toContain('Tunggu dengan nyaman, tidak perlu datang terlalu awal');
     });
+
+    test('on desktop the frame fills the work area, on small screens it keeps the phone size', () => {
+        const utils = read('staff/public/scripts/live-queue-dashboard-utils.js');
+        expect(utils.match(/<iframe[^>]*>/)[0]).not.toContain('style=');
+        const css = read('staff/public/styles/staff-shell.css').replace(/\r\n/g, '\n');
+        const [small, desktop] = css.slice(css.indexOf('/* Antrian Online:')).split('@media (min-width: 992px)');
+        expect(small).toContain('max-width: 430px');
+        expect(desktop).toMatch(/#antrian-online-preview \{\s+max-width: none;\s+height: 100%;/);
+    });
 });
