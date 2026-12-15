@@ -1,5 +1,6 @@
 import { auth, initAuth, getIdToken, signOut } from './vps-auth-v2.js';
 import './socket-credentials.js';
+import { mountWhatsAppOption, confirmText, countsLabel } from './announcement-whatsapp.js';
 
 const API_URL = window.location.hostname === 'localhost' 
     ? 'http://localhost:3000/api' 
@@ -8,6 +9,16 @@ const API_URL = window.location.hostname === 'localhost'
 let socket = null;
 let currentUser = null;
 let userPermissions = []; // Store user permissions
+let whatsappOption = null;
+
+async function fetchWhatsAppEstimate() {
+    const token = window.getIdTokenOverride ? await window.getIdTokenOverride() : await getIdToken();
+    const response = await fetch(`${API_URL}/announcements/whatsapp-estimate`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (!response.ok) throw new Error('Estimate unavailable');
+    return response.json();
+}
 
 // Initialize on page load
 document.addEventListener('DOMContentLoaded', async () => {
@@ -260,6 +271,7 @@ function displayAnnouncements(announcements) {
                                 <small class="text-muted d-block mt-2">
                                     <i class="far fa-clock"></i> ${formatDate(announcement.created_at)}
                                 </small>
+                                ${announcement.whatsapp ? `<small class="text-muted d-block mt-1"><i class="fab fa-whatsapp"></i> ${escapeHtml(countsLabel(announcement.whatsapp))}</small>` : ''}
                             </div>
                         </div>
                     </div>
@@ -484,6 +496,9 @@ window.openModal = function(announcement = null) {
         }
     }
 
+    if (!whatsappOption) whatsappOption = mountWhatsAppOption(form, { fetchEstimate: fetchWhatsAppEstimate });
+    whatsappOption.refresh(!announcement);
+
     modal.modal('show');
 }
 
@@ -498,6 +513,11 @@ async function saveAnnouncement() {
 
     if (!title || !message) {
         showAlert('warning', 'Mohon isi semua field yang wajib');
+        return;
+    }
+
+    const sendWhatsapp = !id && !!whatsappOption && whatsappOption.isChecked();
+    if (sendWhatsapp && !window.confirm(confirmText(whatsappOption.getEstimate()))) {
         return;
     }
 
@@ -522,6 +542,7 @@ async function saveAnnouncement() {
             created_by: user.uid,
             created_by_name: 'dr. Dibya Arfianda, SpOG, M.Ked.Klin.'
         };
+        if (sendWhatsapp) payload.send_whatsapp = true;
 
         const url = id ? `${API_URL}/announcements/${id}` : `${API_URL}/announcements`;
         const method = id ? 'PUT' : 'POST';
@@ -547,6 +568,9 @@ async function saveAnnouncement() {
         }
 
         showAlert('success', id ? 'Pengumuman berhasil diupdate' : 'Pengumuman berhasil dibuat');
+        if (sendWhatsapp && result.whatsapp && result.whatsapp.queued === false) {
+            showAlert('warning', 'Pengumuman tersimpan, tetapi tidak dikirim ke WhatsApp.');
+        }
         $('#announcementModal').modal('hide');
         await loadAnnouncements();
     } catch (error) {
