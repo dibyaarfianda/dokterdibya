@@ -145,8 +145,8 @@ Rules:
 - Daily limit: env `WA_DAILY_RECIPIENT_LIMIT` (default 250), counted as
   distinct recipients in the last 24 hours. `WA_DAILY_PERSONAL_RESERVE`
   (default 100) is kept for personal notices: an announcement send stops for
-  the day at limit minus reserve and continues the next day at 09:00 WIB until
-  done. A personal notice that meets the full limit is not sent and is
+  the day at limit minus reserve and continues, inside the allowed hours, as
+  soon as the 24-hour count allows, until done. A personal notice that meets the full limit is not sent and is
   recorded as `skipped` with reason `daily_limit` (the portal notification
   still exists). No announcement message is sent between
   20:00 and 08:00 WIB.
@@ -241,7 +241,7 @@ used for attendance confirmation.
 | Env | Meaning |
 |---|---|
 | `WA_NOTIFY_LIVE=true` | personal notices on |
-| `WA_NOTIFY_PATIENTS` | comma-separated patient ids for the pilot; empty = everyone who agreed |
+| `WA_NOTIFY_PATIENTS` | comma-separated patient ids for the pilot; empty = everyone who agreed. It limits announcements too |
 | `WA_NOTIFY_PURPOSES` | optional comma list to limit which of the three are on (a template not yet approved stays off) |
 | `WA_ANNOUNCE_LIVE=true` | the announcement tick is shown and works |
 | `WA_DAILY_RECIPIENT_LIMIT` | default 250 |
