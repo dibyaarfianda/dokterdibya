@@ -21,8 +21,10 @@ const formatPhone = (p) => {
     return d;
 };
 
-function build(db = fakeDb()) {
-    return { db, svc: createWhatsAppWebhookService({ db, logger: quiet, formatPhone }) };
+const REPLY_TEXT = 'Nomor ini hanya untuk pemberitahuan otomatis dan tidak dipantau. Silakan gunakan portal Sisiwanita.';
+
+function build(db = fakeDb(), sendText = jest.fn(async () => ({ success: true }))) {
+    return { db, sendText, svc: createWhatsAppWebhookService({ db, logger: quiet, formatPhone, sendText }) };
 }
 
 function statusPayload(...statuses) {
@@ -62,7 +64,7 @@ describe('WhatsAppWebhookService.handlePayload', () => {
             { id: 'wamid.A', status: 'read' },
             { id: 'wamid.A', status: 'delivered' }
         ));
-        expect(res).toEqual({ statuses: 3, inbound: 0, optOuts: 0 });
+        expect(res).toEqual({ statuses: 3, inbound: 0, optOuts: 0, autoReplies: 0 });
         const updates = db.find(/UPDATE wa_messages/);
         expect(updates).toHaveLength(3);
         const second = updates[2];
@@ -89,12 +91,12 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         expect(db.calls).toHaveLength(0);
     });
 
-    test.each(['STOP', ' berhenti ', 'Stop', 'Stop.', 'STOP!', 'Berhenti 🙏', '"stop"'])('inbound %j opts out', async (text) => {
+    test.each(['STOP', ' berhenti ', 'Stop', 'Stop.', 'STOP!', 'Berhenti 🙏', '"stop"', 'unsubscribe', 'Unsubscribe.'])('inbound %j opts out', async (text) => {
         const { svc, db } = build();
         const res = await svc.handlePayload(messagePayload(
             { id: 'wamid.in1', from: '6281234567890', type: 'text', text: { body: text } }
         ));
-        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 1 });
+        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 1, autoReplies: 0 });
         const [o] = db.find(/INSERT IGNORE INTO wa_opt_outs/);
         expect(o.params).toEqual(['6281234567890', 'inbound_stop']);
     });
@@ -104,7 +106,7 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         const res = await svc.handlePayload(messagePayload(
             { id: 'wamid.in2', from: '6281234567890', type: 'text', text: { body: 'stop dulu ya' } }
         ));
-        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 0 });
+        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 0, autoReplies: 1 });
         expect(db.find(/wa_opt_outs/)).toHaveLength(0);
     });
 
@@ -116,7 +118,7 @@ describe('WhatsAppWebhookService.handlePayload', () => {
             return [{ affectedRows: 1 }];
         });
         const logger = { warn: jest.fn(), error: jest.fn(), info: jest.fn() };
-        const svc = createWhatsAppWebhookService({ db, logger, formatPhone });
+        const svc = createWhatsAppWebhookService({ db, logger, formatPhone, sendText: jest.fn(async () => ({ success: true })) });
         const res = await svc.handlePayload(messagePayload(
             { id: 'wamid.in9', from: '6281234567890', type: 'text', text: { body: 'STOP' } }
         ));
@@ -128,23 +130,110 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         expect(JSON.stringify(logger.warn.mock.calls)).toMatch(/ER_X/);
     });
 
-    test('inbound text stored once, body truncated to 1000', async () => {
+    test('inbound row is stored with body_text null for any text', async () => {
         const { svc, db } = build();
         await svc.handlePayload(messagePayload(
-            { id: 'wamid.in3', from: '081234567890', type: 'text', text: { body: 'x'.repeat(1500) } }
+            { id: 'wamid.in3', from: '081234567890', type: 'text', text: { body: 'x'.repeat(1500) } },
+            { id: 'wamid.in4', from: '081234567890', type: 'text', text: { body: 'STOP' } }
         ));
-        const [ins] = db.find(/INSERT IGNORE INTO wa_messages/);
-        expect(ins.sql).toMatch(/'inbound'/);
-        expect(ins.sql).toMatch(/'received'/);
-        expect(ins.params).toContain('6281234567890');
-        expect(ins.params).toContain('wamid.in3');
-        const body = ins.params.find(p => typeof p === 'string' && p.startsWith('xxx'));
-        expect(body).toHaveLength(1000);
+        const ins = db.find(/INSERT IGNORE INTO wa_messages/);
+        expect(ins).toHaveLength(2);
+        for (const c of ins) {
+            expect(c.sql).toMatch(/'inbound'/);
+            expect(c.sql).toMatch(/'received'/);
+            expect(c.params).toContain('6281234567890');
+            expect(c.params).toContain(null);
+            expect(c.params.some(p => typeof p === 'string' && p.startsWith('xxx'))).toBe(false);
+        }
+        expect(ins[0].params).toEqual(['6281234567890', 'wamid.in3', null]);
+    });
+
+    test('STOP clears portal consent for all three number forms (shared numbers covered by one UPDATE)', async () => {
+        const { svc, db } = build();
+        await svc.handlePayload(messagePayload(
+            { id: 'wamid.s1', from: '6281234567890', type: 'text', text: { body: 'stop' } }
+        ));
+        const ups = db.find(/UPDATE patients/);
+        expect(ups).toHaveLength(1);
+        expect(ups[0].sql).toMatch(/wa_consent = 0/);
+        expect(ups[0].sql).toMatch(/wa_consent_source = 'stop'/);
+        expect(ups[0].sql).toMatch(/WHERE wa_consent = 1/);
+        const forms = ['6281234567890', '081234567890', '81234567890'];
+        expect(ups[0].params).toEqual([forms, forms]);
+    });
+
+    test('first non-stop text gets exactly one automatic reply with the fixed text', async () => {
+        const { svc, db, sendText } = build();
+        const res = await svc.handlePayload(messagePayload(
+            { id: 'wamid.h1', from: '6281234567890', type: 'text', text: { body: 'halo' } }
+        ));
+        const [r] = db.find(/wa_auto_replies/);
+        expect(r.sql).toMatch(/ON DUPLICATE KEY UPDATE replied_at = IF\(replied_at < NOW\(\) - INTERVAL 24 HOUR, NOW\(\), replied_at\)/);
+        expect(r.params).toEqual(['6281234567890']);
+        expect(sendText).toHaveBeenCalledTimes(1);
+        expect(sendText).toHaveBeenCalledWith('6281234567890', REPLY_TEXT);
+        expect(res.autoReplies).toBe(1);
+        expect(db.find(/UPDATE patients/)).toHaveLength(0);
+    });
+
+    test('affectedRows 2 (window elapsed) sends; 0 (within 24 h) does not', async () => {
+        for (const [rows, expected] of [[2, 1], [0, 0]]) {
+            const db = fakeDb();
+            db.query.mockImplementation(async (sql, params) => {
+                db.calls.push({ sql, params });
+                return [{ affectedRows: /wa_auto_replies/.test(sql) ? rows : 1 }];
+            });
+            const { svc, sendText } = build(db);
+            const res = await svc.handlePayload(messagePayload(
+                { id: 'wamid.h2', from: '6281234567890', type: 'text', text: { body: 'halo lagi' } }
+            ));
+            expect(sendText).toHaveBeenCalledTimes(expected);
+            expect(res.autoReplies).toBe(expected);
+        }
+    });
+
+    test('STOP gets no automatic reply and no reservation', async () => {
+        const { svc, db, sendText } = build();
+        await svc.handlePayload(messagePayload(
+            { id: 'wamid.s2', from: '6281234567890', type: 'text', text: { body: 'STOP' } }
+        ));
+        expect(sendText).not.toHaveBeenCalled();
+        expect(db.find(/wa_auto_replies/)).toHaveLength(0);
+    });
+
+    test('duplicate delivery (insert ignored) triggers no reply attempt', async () => {
+        const db = fakeDb();
+        db.query.mockImplementation(async (sql, params) => {
+            db.calls.push({ sql, params });
+            return [{ affectedRows: /INSERT IGNORE INTO wa_messages/.test(sql) ? 0 : 1 }];
+        });
+        const { svc, sendText } = build(db);
+        await svc.handlePayload(messagePayload(
+            { id: 'wamid.dup', from: '6281234567890', type: 'text', text: { body: 'halo' } }
+        ));
+        expect(sendText).not.toHaveBeenCalled();
+        expect(db.find(/wa_auto_replies/)).toHaveLength(0);
+    });
+
+    test('a rejecting or failing sendText does not reject handlePayload and logs the code only', async () => {
+        for (const sendText of [
+            jest.fn(async () => { throw Object.assign(new Error('x 6281234567890 halo'), { code: 'E_NET' }); }),
+            jest.fn(async () => ({ success: false, errorCode: 131047, error: 'text 6281234567890' }))
+        ]) {
+            const logger = { warn: jest.fn(), error: jest.fn(), info: jest.fn() };
+            const svc = createWhatsAppWebhookService({ db: fakeDb(), logger, formatPhone, sendText });
+            await expect(svc.handlePayload(messagePayload(
+                { id: 'wamid.f', from: '6281234567890', type: 'text', text: { body: 'halo' } }
+            ))).resolves.toEqual(expect.objectContaining({ inbound: 1, autoReplies: 0 }));
+            const logged = JSON.stringify(logger.warn.mock.calls);
+            expect(logged).toMatch(/E_NET|131047/);
+            expect(logged).not.toMatch(/6281|halo/);
+        }
     });
 
     test('ignores non-text messages and empty entries', async () => {
         const { svc, db } = build();
-        const zero = { statuses: 0, inbound: 0, optOuts: 0 };
+        const zero = { statuses: 0, inbound: 0, optOuts: 0, autoReplies: 0 };
         await expect(svc.handlePayload({ entry: [] })).resolves.toEqual(zero);
         await expect(svc.handlePayload(messagePayload({ type: 'image' }))).resolves.toEqual(zero);
         await expect(svc.handlePayload({})).resolves.toEqual(zero);
@@ -159,7 +248,7 @@ describe('WhatsAppWebhookService.handlePayload', () => {
             return [{ affectedRows: 1 }];
         });
         const logger = { warn: jest.fn(), error: jest.fn(), info: jest.fn() };
-        const svc = createWhatsAppWebhookService({ db, logger, formatPhone });
+        const svc = createWhatsAppWebhookService({ db, logger, formatPhone, sendText: jest.fn(async () => ({ success: true })) });
         const res = await svc.handlePayload(statusPayload(
             { id: 'wamid.D', status: 'sent' },
             { id: 'wamid.E', status: 'read' }

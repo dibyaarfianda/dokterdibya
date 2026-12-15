@@ -2,8 +2,14 @@ const crypto = require('crypto');
 
 const RANK_LIST = "'claimed','sent','delivered','read'";
 const TRACKED_STATUSES = new Set(['sent', 'delivered', 'read', 'failed']);
-const OPT_OUT_WORDS = new Set(['STOP', 'BERHENTI']);
-const BODY_MAX = 1000;
+const OPT_OUT_WORDS = new Set(['STOP', 'BERHENTI', 'UNSUBSCRIBE']);
+const AUTO_REPLY_TEXT = 'Nomor ini hanya untuk pemberitahuan otomatis dan tidak dipantau. Silakan gunakan portal Sisiwanita.';
+
+// 62812... -> ['62812...', '0812...', '812...'] (patients store either form).
+function numberForms(phone) {
+    const national = String(phone).replace(/\D/g, '').replace(/^62/, '');
+    return [`62${national}`, `0${national}`, national];
+}
 
 // Trim, uppercase and strip leading/trailing non-letters (punctuation, emoji), then exact-match.
 function isOptOutText(text) {
@@ -23,7 +29,8 @@ function verifySignature(rawBody, header, appSecret) {
 function createWhatsAppWebhookService({
     db = require('../db'),
     logger = require('../utils/logger'),
-    formatPhone = (p) => require('./whatsappService').formatPhoneNumber(p)
+    formatPhone = (p) => require('./whatsappService').formatPhoneNumber(p),
+    sendText = (phone, text) => require('./whatsappService').sendViaMetaCloud(phone, text)
 } = {}) {
     async function applyStatus(st) {
         if (!st || !st.id || !TRACKED_STATUSES.has(st.status)) return false;
@@ -51,8 +58,9 @@ function createWhatsAppWebhookService({
         const phone = formatPhone(msg.from);
         if (!phone) return;
         const text = msg.text.body;
+        const isStop = isOptOutText(text);
         // Opt-out first, in its own try/catch: a failing inbound insert must not lose a STOP.
-        if (isOptOutText(text)) {
+        if (isStop) {
             try {
                 await db.query(
                     'INSERT IGNORE INTO wa_opt_outs (phone, source) VALUES (?, ?)',
@@ -62,18 +70,49 @@ function createWhatsAppWebhookService({
             } catch (err) {
                 logger.warn(`[WhatsAppWebhook] opt-out insert failed code=${(err && err.code) || 'unknown'}`);
             }
+            try {
+                const forms = numberForms(phone);
+                await db.query(
+                    `UPDATE patients SET wa_consent = 0, wa_consent_at = NOW(), wa_consent_source = 'stop'
+                     WHERE wa_consent = 1 AND (whatsapp IN (?) OR phone IN (?))`,
+                    [forms, forms]
+                );
+            } catch (err) {
+                logger.warn(`[WhatsAppWebhook] consent clear failed code=${(err && err.code) || 'unknown'}`);
+            }
         }
-        await db.query(
+        // The text of a patient reply is never stored.
+        const [insert] = await db.query(
             `INSERT IGNORE INTO wa_messages
                 (direction, phone, wa_message_id, status, body_text)
              VALUES ('inbound', ?, ?, 'received', ?)`,
-            [phone, msg.id, text.slice(0, BODY_MAX)]
+            [phone, msg.id, null]
         );
         counts.inbound++;
+        if (isStop) return;
+        // A duplicate delivery (row ignored) never triggers a reply.
+        if (insert && insert.affectedRows === 0) return;
+        const [reservation] = await db.query(
+            `INSERT INTO wa_auto_replies (phone, replied_at) VALUES (?, NOW())
+             ON DUPLICATE KEY UPDATE replied_at = IF(replied_at < NOW() - INTERVAL 24 HOUR, NOW(), replied_at)`,
+            [phone]
+        );
+        const rows = reservation && reservation.affectedRows;
+        if (rows !== 1 && rows !== 2) return;
+        try {
+            const result = await sendText(phone, AUTO_REPLY_TEXT);
+            if (result && result.success === false) {
+                logger.warn(`[WhatsAppWebhook] auto-reply failed code=${result.errorCode || 'unknown'}`);
+            } else {
+                counts.autoReplies++;
+            }
+        } catch (err) {
+            logger.warn(`[WhatsAppWebhook] auto-reply failed code=${(err && err.code) || 'unknown'}`);
+        }
     }
 
     async function handlePayload(payload) {
-        const counts = { statuses: 0, inbound: 0, optOuts: 0 };
+        const counts = { statuses: 0, inbound: 0, optOuts: 0, autoReplies: 0 };
         const entries = payload && Array.isArray(payload.entry) ? payload.entry : [];
         for (const entry of entries) {
             const changes = entry && Array.isArray(entry.changes) ? entry.changes : [];
