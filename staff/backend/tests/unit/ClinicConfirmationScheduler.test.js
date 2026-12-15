@@ -17,8 +17,6 @@ jest.mock('../../realtime-sync', () => ({
 
 const cron = require('node-cron');
 const db = require('../../db');
-const { createPatientNotification } = require('../../routes/patient-notifications');
-const realtimeSync = require('../../realtime-sync');
 const fs = require('fs');
 const path = require('path');
 const { initSchedulers, runPracticeConfirmationExpiry, NO_CONFIRMATION_REASON } = require('../../services/appointmentScheduler');
@@ -120,6 +118,28 @@ describe('runPracticeConfirmationExpiry', () => {
         expect(result.cancelled).toBe(2);
         expect(f.updates()).toHaveLength(2);
         expect(f.notify).toHaveBeenCalledTimes(2);
+    });
+
+    test('a throwing clinicStart for one date does not lose the other date', async () => {
+        const f = expiryFixture([row(1), row(2, { appointment_date: '2026-10-10' })]);
+        const clinicStart = jest.fn(async (date) => { if (date === '2026-10-10') throw new Error('settings down'); return '09:00'; });
+        const result = await runPracticeConfirmationExpiry({ now: wib('09:00'), db: f.db, clinicStart, notify: f.notify, logger: f.logger });
+        expect(result.cancelled).toBe(1);
+        expect(f.notify).toHaveBeenCalledTimes(1);
+        expect(f.logger.warn).toHaveBeenCalled();
+    });
+
+    test('a throwing UPDATE for one row does not lose the others', async () => {
+        const f = expiryFixture([row(1), row(2), row(3)]);
+        const base = f.db.query.getMockImplementation();
+        f.db.query.mockImplementation(async (sql, params) => {
+            if (/UPDATE sunday_appointments/.test(sql) && params[1] === 2) throw new Error('deadlock');
+            return base(sql, params);
+        });
+        const result = await runPracticeConfirmationExpiry({ now: wib('09:00'), db: f.db, clinicStart: async () => '09:00', notify: f.notify, logger: f.logger });
+        expect(result.cancelled).toBe(2);
+        expect(f.notify).toHaveBeenCalledTimes(2);
+        expect(f.logger.warn).toHaveBeenCalled();
     });
 
     test('a row that is no longer pending at update time is not counted or notified', async () => {

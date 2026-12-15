@@ -479,22 +479,27 @@ async function runPracticeConfirmationExpiry({
     const startByDate = new Map();
     const cancelledAppointments = [];
     for (const appointment of pending) {
-        const date = appointment.appointment_date;
-        if (!startByDate.has(date)) startByDate.set(date, await startOf(date));
-        const start = startByDate.get(date);
-        if (!hasClinicStarted(date, start, now)) continue;
+        try {
+            const date = appointment.appointment_date;
+            if (!startByDate.has(date)) startByDate.set(date, await startOf(date));
+            const start = startByDate.get(date);
+            if (!hasClinicStarted(date, start, now)) continue;
 
-        const [result] = await database.query(
-            `UPDATE sunday_appointments
-             SET status = 'cancelled',
-                 cancelled_by = 'system',
-                 cancellation_reason = ?,
-                 cancelled_at = NOW()
-             WHERE id = ?
-               AND status = 'pending_confirmation'`,
-            [NO_CONFIRMATION_REASON, appointment.id]
-        );
-        if (result.affectedRows === 1) cancelledAppointments.push({ ...appointment, start });
+            const [result] = await database.query(
+                `UPDATE sunday_appointments
+                 SET status = 'cancelled',
+                     cancelled_by = 'system',
+                     cancellation_reason = ?,
+                     cancelled_at = NOW()
+                 WHERE id = ?
+                   AND status = 'pending_confirmation'`,
+                [NO_CONFIRMATION_REASON, appointment.id]
+            );
+            if (result.affectedRows === 1) cancelledAppointments.push({ ...appointment, start });
+        } catch (e) {
+            // One bad row or date must not lose the notices of rows already cancelled; the next run retries this one.
+            log.warn(`[Scheduler] Expiry skipped appointment ${appointment.id}: ${e.message}`);
+        }
     }
 
     if (!cancelledAppointments.length) return { cancelled: 0 };
