@@ -29,7 +29,11 @@ function makeFake({ patients = [], optOuts = [], announcements = {} } = {}) {
             if (/SELECT id FROM wa_broadcasts WHERE announcement_id/.test(sql)) {
                 return [state.broadcasts.filter(b => b.announcement_id === params[0]).map(b => ({ id: b.id }))];
             }
+            if (/SELECT COUNT\(\*\) AS n FROM wa_messages/.test(sql)) {
+                return [[{ n: state.messages.filter(m => m.status === 'queued' && likeMatch(m.ref_id, params[1])).length }]];
+            }
             if (/INSERT INTO wa_broadcasts/.test(sql)) {
+                if (state.failBroadcastInsert) { state.failBroadcastInsert = false; throw new Error('crash'); }
                 state.broadcasts.push({
                     id: state.broadcasts.length + 1, announcement_id: params[0], status: params[1],
                     total: params[2], created_by: params[3]
@@ -349,6 +353,136 @@ describe('tick', () => {
         const ctx = await queued(2);
         ctx.sender.send.mockResolvedValueOnce({ status: 'failed', reason: 'x' });
         expect((await ctx.service.tick()).sent).toBe(1);
+    });
+});
+
+describe('fix round 1', () => {
+    async function queued(n, opts = {}) {
+        const ctx = build({ patients: Array.from({ length: n }, (_, i) => patient(i + 1)), ...opts });
+        await ctx.service.enqueue({ id: 35, title: 'Libur Natal' }, 'u');
+        return ctx;
+    }
+
+    test('enqueue writes rows before the broadcast row; a tick in the gap sends nothing and marks nothing done', async () => {
+        const ctx = build({ patients: [patient(1), patient(2)] });
+        const orig = ctx.db.query.getMockImplementation();
+        let tickResult;
+        ctx.db.query.mockImplementation(async (sql, params) => {
+            if (/INSERT INTO wa_broadcasts/.test(sql)) {
+                tickResult = await ctx.service.tick();
+            }
+            return orig(sql, params);
+        });
+        expect(await ctx.service.enqueue({ id: 35, title: 'x' }, 'u')).toEqual({ queued: 2 });
+        expect(tickResult).toEqual({ sent: 0 });
+        expect(ctx.sender.send).not.toHaveBeenCalled();
+        expect(ctx.state.broadcasts).toHaveLength(1);
+        expect(ctx.state.broadcasts[0].status).toBe('sending');
+    });
+
+    test('a retried enqueue after a crash before the broadcast row completes the queue without duplicates', async () => {
+        const ctx = build({ patients: [patient(1), patient(2)] });
+        ctx.state.failBroadcastInsert = true;
+        await expect(ctx.service.enqueue({ id: 35, title: 'x' }, 'u')).rejects.toThrow('crash');
+        expect(ctx.state.broadcasts).toHaveLength(0);
+        expect(ctx.state.messages).toHaveLength(2);
+        expect(await ctx.service.enqueue({ id: 35, title: 'x' }, 'u')).toEqual({ queued: 2 });
+        expect(ctx.state.messages).toHaveLength(2);
+        expect(ctx.state.broadcasts).toHaveLength(1);
+    });
+
+    test('deleted announcement (null title): rows skipped no_title, broadcast done, a later broadcast still sends', async () => {
+        const ctx = await queued(2, { announcements: { 36: { title: 'Lain' } } });
+        ctx.state.announcements = { 36: { title: 'Lain' } };
+        await ctx.service.enqueue({ id: 36, title: 'Lain' }, 'u');
+        await ctx.service.tick();
+        const first = ctx.state.messages.filter(m => m.ref_id.startsWith('35:'));
+        expect(first.map(m => [m.status, m.error_message])).toEqual([['skipped', 'no_title'], ['skipped', 'no_title']]);
+        expect(ctx.state.broadcasts.find(b => b.announcement_id === 35).status).toBe('done');
+        expect(ctx.state.messages.filter(m => m.ref_id.startsWith('36:') && m.status === 'sent')).toHaveLength(2);
+        expect(ctx.sender.send).toHaveBeenCalledTimes(2);
+    });
+
+    test('a number too short after queueing is skipped and not retried next tick', async () => {
+        const ctx = await queued(2);
+        ctx.state.patients[0].phone = '0812345';
+        await ctx.service.tick();
+        expect(ctx.state.messages[0]).toMatchObject({ status: 'skipped', error_message: 'no_phone' });
+        await ctx.service.tick();
+        expect(ctx.sender.send).toHaveBeenCalledTimes(1);
+    });
+
+    test('a permanent sender rejection that left the row queued parks the row', async () => {
+        const ctx = await queued(2);
+        ctx.sender.send.mockResolvedValueOnce({ status: 'skipped', reason: 'invalid_phone' });
+        await ctx.service.tick();
+        expect(ctx.state.messages[0]).toMatchObject({ status: 'skipped', error_message: 'invalid_phone' });
+        expect(ctx.state.messages[1].status).toBe('sent');
+    });
+
+    test('meta_not_configured stops the loop and leaves rows queued', async () => {
+        const ctx = await queued(3);
+        ctx.sender.send.mockResolvedValue({ status: 'failed', reason: 'meta_not_configured' });
+        await ctx.service.tick();
+        expect(ctx.sender.send).toHaveBeenCalledTimes(1);
+        expect(ctx.state.messages.every(m => m.status === 'queued')).toBe(true);
+    });
+
+    test('a retryable failure stops the loop for this tick', async () => {
+        const ctx = await queued(3);
+        ctx.sender.send.mockResolvedValue({ status: 'failed', reason: 'rate', errorCode: '130429', httpStatus: 429 });
+        await ctx.service.tick();
+        expect(ctx.sender.send).toHaveBeenCalledTimes(1);
+    });
+
+    test('the hour is re-checked before each send', async () => {
+        const ctx = await queued(5);
+        const times = ['19:59', '19:59', '20:00'];
+        let i = 0;
+        const svc = createWhatsAppBroadcast({
+            db: ctx.db, sender: ctx.sender, notifier: { recipientsLast24h: async () => 0 }, whatsapp, logger,
+            env: { WA_ANNOUNCE_LIVE: 'true' }, now: () => wib(times[Math.min(i++, times.length - 1)]), sleep: async () => {}
+        });
+        // call 1: tick hour check, call 2: first row, call 3+: 20:00
+        expect((await svc.tick()).sent).toBe(1);
+    });
+
+    test('daily count includes a row queued 30 hours ago and sent now (claim refreshes created_at and phone)', async () => {
+        const { createWhatsAppTemplateSender } = require('../../services/WhatsAppTemplateSender');
+        const { createPatientWhatsAppNotifier } = require('../../services/PatientWhatsAppNotifier');
+        const clock = { now: 1000 * 3600 * 100 };
+        const HOUR = 3600 * 1000;
+        const rows = [{ id: 1, direction: 'outbound', purpose: 'pengumuman_klinik', ref_id: '35:P1', phone: '6280000000000', status: 'queued', created_at: clock.now - 30 * HOUR }];
+        const db = {
+            query: jest.fn(async (sql, params) => {
+                if (/SELECT 1 FROM wa_opt_outs/.test(sql)) return [[]];
+                if (/SET status = 'claimed', created_at = NOW\(\), phone = \?/.test(sql)) {
+                    const r = rows.find(x => x.purpose === params[1] && x.ref_id === params[2] && x.status === 'queued');
+                    if (!r) return [{ affectedRows: 0 }];
+                    r.status = 'claimed'; r.created_at = clock.now; r.phone = params[0];
+                    return [{ affectedRows: 1 }];
+                }
+                if (/SET status = 'sent'/.test(sql)) { rows[0].status = 'sent'; return [{ affectedRows: 1 }]; }
+                if (/COUNT\(DISTINCT phone\)/.test(sql)) {
+                    const set = new Set(rows.filter(r => ['claimed', 'sent', 'delivered', 'read'].includes(r.status)
+                        && r.created_at >= clock.now - 24 * HOUR).map(r => r.phone));
+                    return [[{ n: set.size }]];
+                }
+                throw new Error(`Unexpected SQL: ${sql}`);
+            })
+        };
+        const wa = { ...whatsapp, meta: { enabled: true }, sendViaMetaCloud: jest.fn(async () => ({ success: true, messageId: 'wamid.1' })) };
+        const realSender = createWhatsAppTemplateSender({ db, whatsapp: wa, logger });
+        const notifier = createPatientWhatsAppNotifier({ db, sender: realSender, env: {}, logger, whatsapp: wa });
+        expect(await notifier.recipientsLast24h()).toBe(0);
+        const res = await realSender.send({
+            purpose: 'pengumuman_klinik', refType: 'announcement', refId: '35:P1', patientId: 'P1',
+            phone: '081234567890', values: { nama: 'Ani', judul: 'Libur' }, fromQueue: true
+        });
+        expect(res.status).toBe('sent');
+        expect(rows[0].created_at).toBe(clock.now);
+        expect(rows[0].phone).toBe('6281234567890');
+        expect(await notifier.recipientsLast24h()).toBe(1);
     });
 });
 

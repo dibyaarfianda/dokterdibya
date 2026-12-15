@@ -154,7 +154,9 @@ describe('queued rows and retry', () => {
         const claim = db.updates()[0];
         expect(claim.sql).toMatch(/status\s*=\s*'claimed'/);
         expect(claim.sql).toMatch(/status = 'queued'/);
-        expect(claim.params).toEqual(['janji_h1', '42']);
+        expect(claim.sql).toMatch(/created_at = NOW\(\)/);
+        expect(claim.sql).toMatch(/phone = \?/);
+        expect(claim.params).toEqual(['6281234567890', 'janji_h1', '42']);
         expect(whatsapp.sendViaMetaCloud).toHaveBeenCalledTimes(1);
     });
 

@@ -1,5 +1,8 @@
 const { sanitizeParam } = require('../config/whatsapp-templates');
 const { wibMinutes } = require('./ClinicStartTime');
+const { MIN_PHONE_DIGITS } = require('./WhatsAppTemplateSender');
+
+const TRANSIENT_REASONS = new Set(['meta_not_configured', 'already_claimed', 'opted_out']);
 
 const PURPOSE = 'pengumuman_klinik';
 const DEFAULT_DAILY_LIMIT = 250;
@@ -10,7 +13,6 @@ const MAX_PER_TICK = 30;
 const INSERT_BATCH = 100;
 const FIRST_HOUR = 8;
 const LAST_HOUR_EXCLUSIVE = 20;
-const MIN_PHONE_DIGITS = 10;
 const SEND_GAP_MS = 1000;
 
 function csv(value) {
@@ -93,16 +95,8 @@ function createWhatsAppBroadcast({
         if (existing && existing.length > 0) return { queued: 0, reason: 'already_queued' };
 
         const recipients = await loadRecipients();
-        try {
-            await database.query(
-                'INSERT INTO wa_broadcasts (announcement_id, status, total, created_by) VALUES (?, ?, ?, ?)',
-                [announcementId, recipients.length > 0 ? 'sending' : 'done', recipients.length, createdBy || null]
-            );
-        } catch (err) {
-            if (err && err.code === 'ER_DUP_ENTRY') return { queued: 0, reason: 'already_queued' };
-            throw err;
-        }
-
+        // Message rows first: tick only sends rows whose broadcast row exists and is
+        // 'sending', so a half-written queue stays invisible and a retry completes it.
         for (let i = 0; i < recipients.length; i += INSERT_BATCH) {
             const values = recipients.slice(i, i + INSERT_BATCH).map(r => [
                 'outbound', PURPOSE, 'announcement', `${announcementId}:${r.id}`, r.id, r.phone, PURPOSE, 'queued'
@@ -114,7 +108,22 @@ function createWhatsAppBroadcast({
                 [values]
             );
         }
-        return { queued: recipients.length };
+
+        const [countRows] = await database.query(
+            "SELECT COUNT(*) AS n FROM wa_messages WHERE purpose = ? AND status = 'queued' AND ref_id LIKE ?",
+            [PURPOSE, `${announcementId}:%`]
+        );
+        const queued = Number(countRows && countRows[0] && countRows[0].n) || 0;
+        try {
+            await database.query(
+                'INSERT INTO wa_broadcasts (announcement_id, status, total, created_by) VALUES (?, ?, ?, ?)',
+                [announcementId, queued > 0 ? 'sending' : 'done', queued, createdBy || null]
+            );
+        } catch (err) {
+            if (err && err.code === 'ER_DUP_ENTRY') return { queued: 0, reason: 'already_queued' };
+            throw err;
+        }
+        return { queued };
     }
 
     async function stop(announcementId) {
@@ -177,12 +186,16 @@ function createWhatsAppBroadcast({
         );
     }
 
+    function insideHours() {
+        const hour = Math.floor(wibMinutes(now()) / 60);
+        return hour >= FIRST_HOUR && hour < LAST_HOUR_EXCLUSIVE;
+    }
+
     async function tick() {
         let sent = 0;
         try {
             if (!isLive()) return { sent };
-            const hour = Math.floor(wibMinutes(now()) / 60);
-            if (hour < FIRST_HOUR || hour >= LAST_HOUR_EXCLUSIVE) return { sent };
+            if (!insideHours()) return { sent };
 
             const { limit, reserve } = budgetNumbers();
             const budget = limit - reserve - (await getNotifier().recipientsLast24h());
@@ -205,10 +218,18 @@ function createWhatsAppBroadcast({
 
             let attempted = 0;
             for (const row of rows || []) {
+                if (!insideHours()) break;
                 try {
                     if (!row.found_patient) { await skipRow(row.id, 'no_patient'); continue; }
                     if (Number(row.wa_consent) !== 1) { await skipRow(row.id, 'no_consent'); continue; }
                     if (!row.phone || !String(row.phone).trim()) { await skipRow(row.id, 'no_phone'); continue; }
+                    const normalized = wa().formatPhoneNumber(String(row.phone));
+                    if (!normalized || String(normalized).replace(/\D/g, '').length < MIN_PHONE_DIGITS) {
+                        await skipRow(row.id, 'no_phone');
+                        continue;
+                    }
+                    const judul = sanitizeParam(row.title, 100);
+                    if (!judul) { await skipRow(row.id, 'no_title'); continue; }
 
                     if (attempted > 0) await sleep(SEND_GAP_MS);
                     attempted += 1;
@@ -221,11 +242,21 @@ function createWhatsAppBroadcast({
                         phone: row.phone,
                         values: {
                             nama: sanitizeParam(row.full_name, 100).split(' ')[0] || 'Ibu',
-                            judul: sanitizeParam(row.title, 100)
+                            judul
                         },
                         fromQueue: true
                     });
-                    if (result && result.status === 'sent') sent += 1;
+                    const status = result && result.status;
+                    if (status === 'sent') {
+                        sent += 1;
+                        continue;
+                    }
+                    const reason = String((result && result.reason) || status || 'send_failed').slice(0, 500);
+                    if (reason === 'meta_not_configured') break;
+                    // The sender may have returned before touching the row: park it so it cannot block the queue.
+                    if (!TRANSIENT_REASONS.has(reason)) await skipRow(row.id, reason);
+                    const http = result && result.httpStatus;
+                    if (status === 'failed' && (http === 429 || (typeof http === 'number' && http >= 500))) break;
                 } catch (err) {
                     log.warn(`[WhatsAppBroadcast] row ${row && row.id} failed: ${err && err.message}`);
                 }

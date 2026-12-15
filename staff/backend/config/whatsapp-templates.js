@@ -43,7 +43,8 @@ function sanitizeParam(text, max) {
     const clean = (text === undefined || text === null ? '' : String(text))
         .replace(/\s+/g, ' ')
         .trim();
-    return clean.length > max ? clean.slice(0, max) : clean;
+    const chars = Array.from(clean);
+    return chars.length > max ? chars.slice(0, max).join('') : clean;
 }
 
 // "test_" prefix is stripped so test sends use the same template but a distinct

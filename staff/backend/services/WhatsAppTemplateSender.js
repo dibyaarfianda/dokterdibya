@@ -78,9 +78,9 @@ function createWhatsAppTemplateSender({
         let claimedRows;
         if (fromQueue) {
             [claimedRows] = await database.query(
-                `UPDATE wa_messages SET status = 'claimed'
+                `UPDATE wa_messages SET status = 'claimed', created_at = NOW(), phone = ?
                  WHERE purpose = ? AND ref_id <=> ? AND status = 'queued'`,
-                [purpose, refKey]
+                [normalized, purpose, refKey]
             );
         } else {
             [claimedRows] = await database.query(
@@ -117,10 +117,10 @@ function createWhatsAppTemplateSender({
             [errorMessage, errorCode, purpose, refKey]
         );
         log.warn(`[WhatsAppTemplateSender] ${purpose} ref=${refKey} failed: ${errorMessage}`);
-        return { status: 'failed', reason: errorMessage, errorCode };
+        return { status: 'failed', reason: errorMessage, errorCode, httpStatus: (result && result.httpStatus) || null };
     }
 
     return { isConfigured, send };
 }
 
-module.exports = { createWhatsAppTemplateSender };
+module.exports = { createWhatsAppTemplateSender, MIN_PHONE_DIGITS };

@@ -28,6 +28,13 @@ describe('WhatsApp template registry', () => {
         expect(sanitizeParam('x'.repeat(300), 100)).toHaveLength(100);
     });
 
+    test('sanitizeParam never splits an emoji at the cut', () => {
+        const out = sanitizeParam('a'.repeat(99) + '\u{1F600}\u{1F600}', 100);
+        expect(Array.from(out)).toHaveLength(100);
+        expect(out.endsWith('\u{1F600}')).toBe(true);
+        expect(/[\uD800-\uDBFF]$/.test(out)).toBe(false);
+    });
+
     test('sanitizeParam handles null and undefined', () => {
         expect(sanitizeParam(null, 10)).toBe('');
         expect(sanitizeParam(undefined, 10)).toBe('');
