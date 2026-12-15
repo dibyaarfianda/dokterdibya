@@ -304,6 +304,44 @@ describe('mountHomeConsentPrompt', () => {
         expect(host.hidden).toBe(true);
     });
 
+    test('the card never feeds its own observer: records drain, one write, no re-sync', async () => {
+        const host = makeEl('section');
+        const queue = [];
+        const writes = [];
+        let value = false;
+        Object.defineProperty(host, 'hidden', {
+            get: () => value,
+            set: (v) => { value = v; writes.push(v); queue.push({ type: 'attributes', target: host }); }
+        });
+        host.contains = (n) => n === host || host.children.includes(n);
+        const doc = fakeDoc({ 'home-wa-consent': host, 'attendance-confirm-overlay': makeEl('div') });
+        let cb = null;
+        let lookups = 0;
+        const realGet = doc.getElementById;
+        doc.getElementById = (id) => { if (id === 'attendance-confirm-overlay') lookups += 1; return realGet(id); };
+        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl: async () => nullReply(), observe: (d, f) => { cb = f; return () => {}; } });
+        expect(value).toBe(true);
+        expect(writes).toEqual([true]);
+        const lookupsAfterMount = lookups;
+        let rounds = 0;
+        while (queue.length && rounds < 50) {
+            cb(queue.splice(0));
+            rounds += 1;
+        }
+        expect(queue).toHaveLength(0);
+        expect(rounds).toBeLessThan(50);
+        expect(writes).toEqual([true]);
+        expect(lookups).toBe(lookupsAfterMount);
+        // A record from elsewhere in the page still re-evaluates, and an unchanged value is not rewritten.
+        cb([{ type: 'childList', target: makeEl('body') }]);
+        expect(lookups).toBeGreaterThan(lookupsAfterMount);
+        expect(writes).toEqual([true]);
+    });
+
+    test('only class changes are observed by the default observer', () => {
+        expect(read('public/scripts/wa-consent.js')).toMatch(/attributeFilter: \['class'\]/);
+    });
+
     test('a modal-overlay without .active does not hide the card', async () => {
         const { host, doc } = homeDoc();
         const obs = observed();

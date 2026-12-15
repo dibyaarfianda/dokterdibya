@@ -167,11 +167,13 @@ function overlayOpen(doc) {
     return false;
 }
 
+// Overlays open either by being inserted/removed (attendance, pregnancy report: childList) or by
+// a class toggle (#modal-overlay / #sheet-overlay .active: attributes, class only).
 function watchDom(doc, onChange, opts) {
     if (typeof opts.observe === 'function') return opts.observe(doc, onChange);
     if (typeof MutationObserver !== 'function' || !doc.body) return () => {};
     const observer = new MutationObserver(onChange);
-    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     return () => observer.disconnect();
 }
 
@@ -185,7 +187,14 @@ export async function mountHomeConsentPrompt(opts = {}) {
 
         let stop = () => {};
         let removed = false;
-        const sync = () => { if (!removed) host.hidden = overlayOpen(doc); };
+        const inside = (node) => node === host || (typeof host.contains === 'function' && host.contains(node));
+        // The card's own changes never re-run the check (no feedback loop); only write on change.
+        const sync = (records) => {
+            if (removed) return;
+            if (Array.isArray(records) && records.length && records.every((r) => inside(r.target))) return;
+            const next = overlayOpen(doc);
+            if (host.hidden !== next) host.hidden = next;
+        };
         const close = () => {
             removed = true;
             stop();
