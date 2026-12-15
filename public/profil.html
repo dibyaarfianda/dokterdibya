@@ -1096,6 +1096,7 @@
         </div>
         <div class="edit-modal-body">
             <div style="display: flex; flex-direction: column; gap: 10px;">
+                <div id="wa-consent-profile-host"></div>
                 <div class="notif-option">
                     <span>Jadwal Kontrol</span>
                     <input type="checkbox" id="notif-jadwal">
@@ -1159,6 +1160,7 @@
 
     <script type="module">
         import { getToken, checkAuth, apiRequest, showToast, formatDate, logout as utilLogout, escapeHtml } from '/scripts/patient-utils.js';
+        import { mountProfileConsent } from '/scripts/wa-consent.js?v=20261214ketuban1';
 
         // State
         let profileData = null;
@@ -1502,6 +1504,8 @@
             document.getElementById('notif-obat').checked = settings.obat !== false;
             document.getElementById('notif-sound').value = settings.sound || 'default';
             document.getElementById('notif-modal').style.display = 'block';
+            // WhatsApp consent row: built by the module, saves at once (not part of "Simpan").
+            mountProfileConsent(document.getElementById('wa-consent-profile-host'), { token: getToken(), toast: showToast });
         }
 
         function closeNotifModal() {

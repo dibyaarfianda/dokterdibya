@@ -1269,6 +1269,12 @@
         /* Full pregnancy tracker above The Portal while a pregnancy is ongoing; it takes the
            first-screen gap the portal menu normally has, and replaces the small tracker panel. */
         #pregnancy-home-section[hidden] { display: none !important; }
+        #home-wa-consent[hidden] { display: none !important; }
+        .home-wa-consent-card { padding: 14px 16px; border-radius: 16px; background: rgba(255,255,255,0.72); font-size: 13px; line-height: 1.5; }
+        .home-wa-consent-card p { margin: 0 0 10px; }
+        .home-wa-consent-actions { display: flex; gap: 8px; }
+        .home-wa-consent-actions button { min-height: 40px; padding: 0 18px; border-radius: 12px; border: 1px solid rgba(17,17,17,0.18); background: transparent; font: inherit; font-weight: 600; cursor: pointer; }
+        .home-wa-consent-actions .home-wa-consent-yes { background: #111; color: #fff; border-color: #111; }
         body.pregnancy-home-rich #pregnancy-home-section { margin-top: var(--home-action-gap, clamp(36px, 16svh, 132px)); }
         body.pregnancy-home-rich #primary-actions-section { margin-top: 18px; }
         body.pregnancy-home-rich #tracker-panel { display: none; }
@@ -3144,6 +3150,8 @@
                 <div id="booking-confirmation-reminder" hidden></div>
             </section>
 
+            <section class="section" id="home-wa-consent" hidden></section>
+
             <section class="section" id="home-visit-section">
                 <div class="status-panel" id="home-visit-panel">
                     <div class="status-icon"><i class="fa-solid fa-stethoscope"></i></div>
@@ -3442,8 +3450,10 @@
         // Pre-visit anamnesa: Beranda line + portal lock (the lock waits for the identity-form gate).
         import { runPreAnamnesaLock, intakeGatePassed } from '/scripts/patient-shell/pre-anamnesa-lock.js?v=20261214ketuban1';
         import { mountHomePreAnamnesa } from '/scripts/patient-shell/home-pre-anamnesa.js?v=20261214ketuban1';
+        import { mountHomeConsentPrompt } from '/scripts/wa-consent.js?v=20261214ketuban1';
         intakeGatePassed().then(function (passed) { if (passed) runPreAnamnesaLock(); });
         mountHomePreAnamnesa();
+        mountHomeConsentPrompt();
         // "Datang" makes the form mandatory: open it right away.
         window.addEventListener('attendance-confirmed', function () { runPreAnamnesaLock(); });
         window.addEventListener('pageshow', function (event) { if (event.persisted) mountHomePreAnamnesa(); });

@@ -1178,6 +1178,7 @@
                 <input type="checkbox" id="booking-policy-acknowledgement" required style="margin-top:4px;min-width:18px;min-height:18px;">
                 <span>Saya memahami jadwal dan batas konfirmasi kehadiran, serta pembatalan otomatis jika tidak mengonfirmasi.</span>
             </label>
+            <div id="wa-consent-booking-host"></div>
             <p style="font-size:12px;margin-top:12px;">Mohon datang berdasarkan antrian online: datanglah saat tersisa 2 antrian sebelum giliran Anda.</p>
         </div>
 
@@ -1212,6 +1213,7 @@
         })();
 
         import { getToken, checkAuth, showToast } from '/scripts/patient-utils.js';
+        import { mountBookingConsent } from '/scripts/wa-consent.js?v=20261214ketuban1';
 
         // Check auth
         if (!checkAuth()) {
@@ -1223,6 +1225,8 @@
         const bookingPolicy = window.ClinicBookingPolicy;
         const policyCheckbox = document.getElementById('booking-policy-acknowledgement');
         policyCheckbox.checked = false;
+        // Optional WhatsApp consent: independent of the policy checkbox, never required to book.
+        const waConsent = mountBookingConsent(document.getElementById('wa-consent-booking-host'), { token });
         document.getElementById('booking-policy-notice').innerHTML = bookingPolicy.noticeHtml();
 
         // Booking state
@@ -2070,7 +2074,8 @@
                     throw new Error(data.message || 'Gagal membuat janji temu');
                 }
 
-                // Success
+                // Success. The optional WhatsApp consent is saved on its own; a failure never blocks the booking.
+                waConsent.submit().catch(() => {});
                 const successHtml = `
                     <strong><i class="fa-solid fa-circle-check"></i> Booking Berhasil!</strong><br>
                     Tanggal: ${data.details.date}<br>
