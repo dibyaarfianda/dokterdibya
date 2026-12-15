@@ -82,39 +82,44 @@ a patient who does not follow or save anything.
 
 ### 5.1 Personal notices
 
-User decision 15 Dec 2026: only these three. Bill issued, practice date
-cancelled by the clinic and the attendance-confirmation request are NOT sent
-to WhatsApp (portal only). The old template `janji_belum_konfirmasi` and its
-job stay off.
+User decision 15 Dec 2026: only these three. "Antrian sudah dekat", new
+document and expired booking are NOT sent to WhatsApp (portal only).
 
 Each is sent together with the existing portal notification, from the same
 place in the code, after the database change is committed.
 
 | Purpose key | When | Existing trigger | Idempotency ref |
 |---|---|---|---|
-| `antrian_dekat` | "Antrian Anda Sudah Dekat" | `services/sunday-clinic/queue.js` (`processQueueReminderNotifications`) | date + session + slot + patient (same key as the portal reminder) |
-| `dokumen_baru` | a document is published to the patient (USG, lab, resume) | document publish notify sites | patient + WIB date (at most one per day, see below) |
-| `booking_hangus` | booking expired at 14:00 | `appointmentScheduler.js` expiry cron | appointment id |
+| `tagihan_terbit` | a main or additional bill is sent to the portal (confirm, or first print for old bills) | billing confirm / first-print notify | bill kind + bill id |
+| `jadwal_batal` | the clinic cancels a whole practice date (`cancel-date` only) | `routes/booking-settings.js` cancel-date | appointment id |
+| `konfirmasi_hadir` | she has not confirmed attendance on the practice day (07:00 WIB) | the selection query of the existing job `runJanjiBelumKonfirmasi`, sent through the new notifier | appointment id |
 
 Rules:
 
-- `dokumen_baru` is limited to one WhatsApp message per patient per day. Several
-  USG photos of one visit must not produce several messages.
-- `dokumen_baru` covers documents of every visit location, hospital visits
-  included, so its text does not name Klinik Privat.
-- Walk-in bookings get `dokumen_baru` only (they have no queue reminder or
-  expiry today).
-- A patient who turned off the queue reminder in the portal gets no
-  `antrian_dekat` on WhatsApp either.
+- `konfirmasi_hadir` is a NEW template sent through the notifier, so it
+  follows consent, the pilot list, the daily limit and the section 6 number.
+  The old template `janji_belum_konfirmasi` (full name, time, booking phone
+  snapshot, no consent check) is not used; its job no longer sends it. The
+  flag `WA_REMINDER_JANJI_ENABLED` stays off and keeps controlling `janji_h1`
+  only. The user approved this notice on 15 Dec 2026; it replaces, for this
+  one notice, the 12 Dec 2026 decision against WhatsApp booking reminders.
+- Cancelling ONE booking (`force-cancel`, staff cancels in
+  `routes/sunday-appointments.js`) sends no WhatsApp template: the reason
+  differs per case and the portal notification already carries it. The old
+  free-form send inside `force-cancel` (`WA_API_URL`) is left as it is.
+- `tagihan_terbit` is sent once per bill. A later re-notification of the same
+  bill (approved changes) stays portal-only.
+- Walk-in bookings get `tagihan_terbit` only (they have no confirmation, and
+  `cancel-date` is portal bookings only).
 
 ### 5.2 Template texts (Indonesian, to submit as Utility)
 
 `{{1}}` is always the patient's first name. Every template has one URL button
 "Buka Portal" to `https://sisiwanita.id/`. Footer: "Balas STOP untuk berhenti."
 
-- `antrian_dekat`: "Halo {{1}}, giliran Anda di Klinik Privat dr. Dibya sudah dekat. Mohon bersiap menuju klinik. Lihat antrian di portal SISIwanita."
-- `dokumen_baru`: "Halo {{1}}, ada dokumen baru untuk Anda dari dr. Dibya. Silakan buka portal SISIwanita untuk melihatnya."
-- `booking_hangus`: "Halo {{1}}, booking Anda pada {{2}} hangus karena kehadiran belum dikonfirmasi sampai pukul 14.00. Silakan booking ulang di portal SISIwanita."
+- `tagihan_terbit`: "Halo {{1}}, tagihan kunjungan Anda di Klinik Privat dr. Dibya sudah tersedia. Silakan buka portal SISIwanita untuk melihat dan membayar."
+- `jadwal_batal`: "Halo {{1}}, mohon maaf, jadwal praktik Klinik Privat dr. Dibya pada {{2}} dibatalkan, sehingga booking Anda ikut batal. Silakan booking ulang di portal SISIwanita."
+- `konfirmasi_hadir`: "Halo {{1}}, mohon konfirmasi kehadiran Anda hari ini di Klinik Privat dr. Dibya sebelum pukul 14.00 melalui portal SISIwanita. Booking yang belum dikonfirmasi akan hangus."
 
 ### 5.3 Announcements
 
@@ -228,7 +233,7 @@ switch is on, so that patients have answered by the time sending starts.
 ## 10. Testing
 
 - Unit tests: notifier gates, consent, opt-out, daily limit and priority,
-  one-per-day rule of `dokumen_baru`, idempotency, never-throws, queue resume
+  one WhatsApp per bill, idempotency, never-throws, queue resume
   after restart, quiet hours, cost estimate, STOP handling, auto-reply limit.
 - `patientRouteAccess.test.js` covers the new consent route.
 - Full unit suite on base and head before deploy.
