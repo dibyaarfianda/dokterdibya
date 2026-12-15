@@ -34,9 +34,9 @@ const SESSION_ROWS = [
     { session_number: 2, session_name: 'Weekend Clinic', day_of_week: 6, start_time: '13:00', end_time: '18:00', slot_duration: 15, max_slots: 20, is_active: 1 },
     { session_number: 3, session_name: 'Klinik Rabu', day_of_week: 3, start_time: '16:00', end_time: '18:00', slot_duration: 15, max_slots: 8, is_active: 1 }
 ];
-const ACKNOWLEDGEMENT = { booking_policy_acknowledged: true, booking_policy_version: '20261017-confirmation-v1' };
+const ACKNOWLEDGEMENT = { booking_policy_acknowledged: true, booking_policy_version: '20261215-confirmation-v2' };
 
-function installBookingDatabaseFixture({ insertAffectedRows = 1 } = {}) {
+function installBookingDatabaseFixture() {
     let insertedStatus = null;
     let insertCall = null;
 
@@ -52,7 +52,7 @@ function installBookingDatabaseFixture({ insertAffectedRows = 1 } = {}) {
         if (sql.includes('INSERT INTO sunday_appointments')) {
             insertedStatus = params[8];
             insertCall = { sql, params };
-            return [{ insertId: insertAffectedRows ? 901 : 0, affectedRows: insertAffectedRows }];
+            return [{ insertId: 901, affectedRows: 1 }];
         }
         throw new Error(`Unexpected SQL in booking fixture: ${sql}`);
     });
@@ -119,13 +119,13 @@ describe('private clinic booking confirmation policy', () => {
 
         expect(fixture.getInsertCall().sql).toContain('confirmation_popup_enabled_at');
         expect(fixture.getInsertCall().params[10]).toBe(true);
-        expect(fixture.getInsertCall().params.slice(-2)).toEqual([true, true]);
+        expect(fixture.getInsertCall().sql).not.toContain('CURTIME');
     });
 
     test.each([
         ['09:00', '2026-10-17T02:00:00Z'],
-        ['13:59:59', '2026-10-17T06:59:59Z']
-    ])('same-day Weekend Clinic booking at %s WIB still requires confirmation and enables its popup', async (_time, now) => {
+        ['12:59:59', '2026-10-17T05:59:59Z']
+    ])('same-day Weekend Clinic booking at %s WIB (before its 13:00 start) still requires confirmation and enables its popup', async (_time, now) => {
         jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
         jest.setSystemTime(new Date(now));
         const fixture = installBookingDatabaseFixture();
@@ -135,30 +135,30 @@ describe('private clinic booking confirmation policy', () => {
             .send({ ...ACKNOWLEDGEMENT, appointment_date: '2026-10-17', session: 2, slot_number: 1, chief_complaint: 'Keluhan simulasi' })
             .expect(201);
         expect(response.body).toMatchObject({ status: 'pending_confirmation', requiresConfirmation: true });
-        expect(response.body.message).toContain('14:00 WIB');
+        expect(response.body.message).toContain('pukul 13.00 WIB');
+        expect(response.body.message).not.toContain('14:00');
         expect(fixture.getInsertCall().params[10]).toBe(true);
     });
 
-    test('same-day confirmation booking is rejected at the 14:00 WIB cutoff', async () => {
+    test.each([
+        ['Sunday Clinic at its 09:00 start', '2026-10-11T02:00:00Z', '2026-10-11', 1],
+        ['Sunday Clinic after the old 14:00 cutoff', '2026-10-11T07:30:00Z', '2026-10-11', 1],
+        ['Weekend Clinic at its 13:00 start', '2026-10-17T06:00:00Z', '2026-10-17', 2]
+    ])('same-day booking at or after the clinic start is confirmed directly: %s', async (_label, now, date, session) => {
         jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
-        jest.setSystemTime(new Date('2026-10-11T07:00:00Z')); // 14:00 WIB
+        jest.setSystemTime(new Date(now));
         const fixture = installBookingDatabaseFixture();
 
         const response = await request(app)
             .post('/api/sunday-appointments/book')
             .set('Authorization', 'patient')
-            .send({
-                ...ACKNOWLEDGEMENT,
-                appointment_date: '2026-10-11',
-                session: 1,
-                slot_number: 1,
-                chief_complaint: 'Keluhan simulasi',
-                consultation_category: 'obstetri'
-            })
-            .expect(400);
+            .send({ ...ACKNOWLEDGEMENT, appointment_date: date, session, slot_number: 1, chief_complaint: 'Keluhan simulasi' })
+            .expect(201);
 
-        expect(response.body.message).toContain('14:00 WIB');
-        expect(fixture.getInsertedStatus()).toBeNull();
+        expect(response.body.status).toBe('confirmed');
+        expect(response.body.message).toBe('Booking berhasil! Kehadiran Anda sudah tercatat.');
+        expect(fixture.getInsertedStatus()).toBe('confirmed');
+        expect(fixture.getInsertCall().params[10]).toBe(false);
     });
 
     test('the daily cutoff does not block booking a future clinic date', async () => {
@@ -168,29 +168,18 @@ describe('private clinic booking confirmation policy', () => {
             .send({ ...ACKNOWLEDGEMENT, appointment_date: '2026-10-18', session: 1, slot_number: 1, chief_complaint: 'Keluhan simulasi' })
             .expect(201);
         expect(fixture.getInsertedStatus()).toBe('pending_confirmation');
-        expect(fixture.getInsertCall().params.slice(-2)).toEqual([true, false]);
+        expect(fixture.getInsertCall().params).toHaveLength(13);
     });
 
-    test('database cutoff rejects a same-day booking that crosses 14:00 during processing', async () => {
+    test('the insert carries no clock guard of its own, so a slow request is never refused at the start time', async () => {
         jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
-        jest.setSystemTime(new Date('2026-10-11T06:59:00Z')); // 13:59 WIB at request validation
-        const fixture = installBookingDatabaseFixture({ insertAffectedRows: 0 });
-
-        const response = await request(app)
-            .post('/api/sunday-appointments/book')
-            .set('Authorization', 'patient')
-            .send({
-                ...ACKNOWLEDGEMENT,
-                appointment_date: '2026-10-11',
-                session: 1,
-                slot_number: 1,
-                chief_complaint: 'Keluhan simulasi',
-                consultation_category: 'obstetri'
-            })
-            .expect(400);
-
-        expect(fixture.getInsertCall().sql).toContain("CURTIME() < '14:00:00'");
-        expect(response.body.message).toContain('14:00 WIB');
+        jest.setSystemTime(new Date('2026-10-11T00:30:00Z'));
+        const fixture = installBookingDatabaseFixture();
+        await request(app).post('/api/sunday-appointments/book').set('Authorization', 'patient')
+            .send({ ...ACKNOWLEDGEMENT, appointment_date: '2026-10-11', session: 1, slot_number: 1, chief_complaint: 'Keluhan simulasi' })
+            .expect(201);
+        expect(fixture.getInsertCall().sql).not.toContain('CURTIME');
+        expect(fixture.getInsertCall().sql).not.toContain('WHERE (');
     });
 
     test.each([undefined, false, 'true', 1])('booking rejects missing or non-boolean acknowledgement %s before accessing the database', async (acknowledged) => {
@@ -220,7 +209,7 @@ describe('private clinic booking confirmation policy', () => {
         expect(inserted.sql).toContain('booking_policy_version');
         expect(inserted.sql).toMatch(/IF\(\?, NOW\(\), NULL\), IF\(\?, NOW\(\), NULL\), \?/);
         expect(inserted.params[11]).toBe(true);
-        expect(inserted.params[12]).toBe('20261017-confirmation-v1');
+        expect(inserted.params[12]).toBe('20261215-confirmation-v2');
         expect(inserted.params).not.toContain('1900-01-01');
     });
 
@@ -263,7 +252,7 @@ describe('private clinic booking confirmation policy', () => {
     ])('%s confirmation cannot resurrect a booking changed at the cutoff', async (_label, path, authorization) => {
         db.query.mockImplementation(async (sql) => {
             if (sql.includes('FROM sunday_appointments')) {
-                return [[{ id: 501, patient_id: 'PATIENT-1', patient_name: 'Pasien Simulasi', session: 1, slot_number: 1, status: 'pending_confirmation' }]];
+                return [[{ id: 501, patient_id: 'PATIENT-1', patient_name: 'Pasien Simulasi', appointment_date_str: '2026-10-11', session: 1, slot_number: 1, status: 'pending_confirmation' }]];
             }
             if (sql.includes('FROM booking_settings')) return [SESSION_ROWS];
             if (sql.includes('UPDATE sunday_appointments')) return [{ affectedRows: 0 }];
@@ -277,25 +266,27 @@ describe('private clinic booking confirmation policy', () => {
         expect(response.body.message).toContain('tidak dapat dikonfirmasi');
         const confirmationUpdate = db.query.mock.calls.find(([sql]) => sql.includes('UPDATE sunday_appointments'));
         expect(confirmationUpdate[0]).toContain("status = 'pending_confirmation'");
-        expect(confirmationUpdate[0]).toContain("CURTIME() < '14:00:00'");
+        expect(confirmationUpdate[0]).toContain('CURTIME() < ?');
+        expect(confirmationUpdate[0]).not.toContain('14:00:00');
+        expect(confirmationUpdate[1].slice(-1)).toEqual(['09:00:00']);
     });
 
     test.each([
         ['patient portal', '/api/sunday-appointments/501/confirm-attendance', 'patient'],
         ['confirmation token', `/api/sunday-appointments/by-token/${'a'.repeat(64)}/confirm`, null]
-    ])('%s can confirm at 13:59 WIB and rejects confirmation at 14:00 WIB', async (_label, path, authorization) => {
+    ])('%s can confirm at 12:59 WIB and rejects confirmation at the 13:00 WIB clinic start', async (_label, path, authorization) => {
         jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
-        db.query.mockImplementation(async (sql) => {
+        db.query.mockImplementation(async (sql, params = []) => {
             if (sql.includes('FROM booking_settings')) return [SESSION_ROWS];
-            if (sql.includes('FROM sunday_appointments')) return [[{ id: 501, patient_id: 'PATIENT-1', session: 2, slot_number: 1, status: 'pending_confirmation' }]];
+            if (sql.includes('FROM sunday_appointments')) return [[{ id: 501, patient_id: 'PATIENT-1', appointment_date_str: '2026-10-17', session: 2, slot_number: 1, status: 'pending_confirmation' }]];
             if (sql.includes('UPDATE sunday_appointments')) {
-                const cutoff = sql.match(/CURTIME\(\) < '(\d\d):00:00'/);
+                const cutoff = String(params[params.length - 1]).match(/^(\d\d):00:00$/);
                 const wibHour = (new Date().getUTCHours() + 7) % 24;
                 return [{ affectedRows: cutoff && wibHour < Number(cutoff[1]) ? 1 : 0 }];
             }
             throw new Error(`Unexpected SQL: ${sql}`);
         });
-        for (const [now, status] of [['2026-10-17T06:59:00Z', 200], ['2026-10-17T07:00:00Z', 409]]) {
+        for (const [now, status] of [['2026-10-17T05:59:00Z', 200], ['2026-10-17T06:00:00Z', 409]]) {
             jest.setSystemTime(new Date(now));
             const call = request(app).post(path);
             if (authorization) call.set('Authorization', authorization);

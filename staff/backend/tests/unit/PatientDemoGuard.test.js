@@ -134,12 +134,12 @@ describe('patientDemoGuard', () => {
         service.updateState.mockImplementation(async (_sessionId, _action, update) => update({ bookings: [] }));
         const req = request('/api/sunday-appointments/book', 'POST', demoToken(), {
             appointment_date: '2026-10-18', session: 1,
-            booking_policy_acknowledged: true, booking_policy_version: '20261017-confirmation-v1'
+            booking_policy_acknowledged: true, booking_policy_version: '20261215-confirmation-v2'
         });
         const res = response();
         await guard(req, res, jest.fn());
         expect(res.statusCode).toBe(201);
-        expect(res.body.details.booking_policy_version).toBe('20261017-confirmation-v1');
+        expect(res.body.details.booking_policy_version).toBe('20261215-confirmation-v2');
         expect(res.body.details.booking_policy_acknowledged_at).toBeTruthy();
     });
 

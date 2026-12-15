@@ -47,6 +47,8 @@ const AUTO_NO_CONFIRMATION_REASONS = [
     'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB'
 ];
 const bookingPolicy = require('../../../public/scripts/clinic-booking-policy');
+const { clinicStartFromSettings, getClinicStart, displayStart } = require('../services/ClinicStartTime');
+const { resolveBookingConfirmation } = require('../services/ClinicStartBookingRules');
 const ACTIVE_BOOKING_STATUSES = ['pending', 'pending_confirmation', 'confirmed'];
 const REACTIVATABLE_STATUSES = ['cancelled', 'no_show'];
 const ACTIVE_BOOKING_CONFLICT_MESSAGE = 'Pasien sudah memiliki booking aktif pada tanggal tersebut.';
@@ -441,20 +443,12 @@ router.post('/book', verifyPatientToken, async (req, res) => {
         // Every configured private-clinic session requires attendance
         // confirmation, regardless of its name or practice day.
         const requiresConfirmation = requiresAttendanceConfirmation(sessionSetting);
-        const nowWib = getGMT7Date();
-        const currentWibMinutes = (nowWib.getHours() * 60) + nowWib.getMinutes();
-        const isSameDayBooking = appointment_date === formatDateLocal(new Date());
-
-        if (requiresConfirmation && isSameDayBooking && currentWibMinutes >= (14 * 60)) {
-            return res.status(400).json({
-                message: 'Booking klinik yang memerlukan konfirmasi hanya dapat dibuat sebelum pukul 14:00 WIB pada hari praktik. Silakan pilih tanggal berikutnya.'
-            });
-        }
-
-        // New bookings must not miss an activation batch that already ran.
-        const isNextDayBooking = appointment_date === formatDateLocal(new Date(Date.now() + 86400000));
-        const enableConfirmationPopupNow = requiresConfirmation
-            && (isSameDayBooking || (isNextDayBooking && currentWibMinutes >= (18 * 60)));
+        const clinicStart = clinicStartFromSettings(sessionSettings, appointment_date);
+        const { status: bookingStatus, enablePopupNow: enableConfirmationPopupNow } = resolveBookingConfirmation({
+            requiresConfirmation,
+            appointmentDate: appointment_date,
+            clinicStart
+        });
 
         // Check if date is disabled
         const [disabledCheck] = await db.query(
@@ -539,14 +533,11 @@ router.post('/book', verifyPatientToken, async (req, res) => {
         const crypto = require('crypto');
         const confirmationToken = crypto.randomBytes(32).toString('hex');
 
-        const bookingStatus = requiresConfirmation ? 'pending_confirmation' : 'confirmed';
-
         // Create appointment
         const [result] = await db.query(
             `INSERT INTO sunday_appointments
              (patient_id, patient_name, patient_phone, appointment_date, session, slot_number, chief_complaint, consultation_category, status, confirmation_token, confirmation_popup_enabled_at, booking_policy_acknowledged_at, booking_policy_version)
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(?, NOW(), NULL), IF(?, NOW(), NULL), ?
-             WHERE (? = 0 OR ? = 0 OR CURTIME() < '14:00:00')`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, IF(?, NOW(), NULL), IF(?, NOW(), NULL), ?)`,
             [
                 patient.id,
                 patient.full_name,
@@ -560,17 +551,9 @@ router.post('/book', verifyPatientToken, async (req, res) => {
                 confirmationToken,
                 enableConfirmationPopupNow,
                 acknowledgement.accepted,
-                acknowledgement.version,
-                requiresConfirmation,
-                isSameDayBooking
+                acknowledgement.version
             ]
         );
-
-        if (result.affectedRows !== 1) {
-            return res.status(400).json({
-                message: 'Booking hari ini sudah melewati batas konfirmasi pukul 14:00 WIB. Silakan pilih jadwal praktik berikutnya.'
-            });
-        }
 
         // Broadcast new booking to all connected staff
         realtimeSync.broadcastNewBooking({
@@ -586,7 +569,9 @@ router.post('/book', verifyPatientToken, async (req, res) => {
         // Track booking activity (fire-and-forget)
         patientActivityLogger.logActivity(req.user.id, patientActivityLogger.EVENTS.BOOKING, { detail: 'Booking ' + appointment_date + ' Sesi ' + session }, req);
 
-        const responseMessage = 'Booking berhasil! Konfirmasi kehadiran Anda di hari-H sebelum jam 14:00 WIB agar nama Anda muncul di antrian.';
+        const responseMessage = bookingStatus === 'pending_confirmation'
+            ? `Booking berhasil! Konfirmasi kehadiran Anda sebelum klinik mulai pukul ${displayStart(clinicStart)} WIB pada hari praktik agar nama Anda muncul di antrian.`
+            : 'Booking berhasil! Kehadiran Anda sudah tercatat.';
 
         res.status(201).json({
             message: responseMessage,
@@ -1022,7 +1007,7 @@ router.post('/:id/confirm-attendance', verifyPatientToken, async (req, res) => {
         const { id } = req.params;
 
         const [rows] = await db.query(
-            `SELECT id, patient_id, patient_name, session, slot_number, status
+            `SELECT id, patient_id, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS appointment_date_str, patient_name, session, slot_number, status
              FROM sunday_appointments
              WHERE id = ? AND patient_id = ? AND status = 'pending_confirmation'`,
             [id, req.user.id]
@@ -1032,13 +1017,14 @@ router.post('/:id/confirm-attendance', verifyPatientToken, async (req, res) => {
             return res.status(404).json({ success: false, message: 'Jadwal tidak ditemukan atau sudah dikonfirmasi' });
         }
 
+        const clinicStart = await getClinicStart(rows[0].appointment_date_str);
         const [confirmationResult] = await db.query(
             `UPDATE sunday_appointments
              SET status = 'confirmed', confirmed_at = NOW(), updated_at = NOW()
              WHERE id = ? AND patient_id = ? AND status = 'pending_confirmation'
                AND (appointment_date > CURDATE()
-                    OR (appointment_date = CURDATE() AND CURTIME() < '14:00:00'))`,
-            [id, req.user.id]
+                    OR (appointment_date = CURDATE() AND CURTIME() < ?))`,
+            [id, req.user.id, `${clinicStart}:00`]
         );
 
         if (confirmationResult.affectedRows !== 1) {
@@ -1195,7 +1181,7 @@ router.post('/by-token/:token/confirm', async (req, res) => {
         const { token } = req.params;
 
         const [rows] = await db.query(
-            `SELECT id, patient_id, patient_name, session, slot_number, status
+            `SELECT id, patient_id, DATE_FORMAT(appointment_date, '%Y-%m-%d') AS appointment_date_str, patient_name, session, slot_number, status
              FROM sunday_appointments
              WHERE confirmation_token = ? AND status = 'pending_confirmation'`,
             [token]
@@ -1208,13 +1194,14 @@ router.post('/by-token/:token/confirm', async (req, res) => {
         const apt = rows[0];
         const sessionSettings = await getSessionSettings();
 
+        const clinicStart = await getClinicStart(apt.appointment_date_str);
         const [confirmationResult] = await db.query(
             `UPDATE sunday_appointments
              SET status = 'confirmed', confirmed_at = NOW(), updated_at = NOW()
              WHERE id = ? AND status = 'pending_confirmation'
                AND (appointment_date > CURDATE()
-                    OR (appointment_date = CURDATE() AND CURTIME() < '14:00:00'))`,
-            [apt.id]
+                    OR (appointment_date = CURDATE() AND CURTIME() < ?))`,
+            [apt.id, `${clinicStart}:00`]
         );
 
         if (confirmationResult.affectedRows !== 1) {
