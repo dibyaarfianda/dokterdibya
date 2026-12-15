@@ -1,7 +1,7 @@
 const { createWhatsAppTemplateSender } = require('../../services/WhatsAppTemplateSender');
 const { resolveTemplate } = require('../../config/whatsapp-templates');
 
-function fakeDb({ optedOut = [], claimAffected = 1 } = {}) {
+function fakeDb({ optedOut = [], claimAffected = 1, queuedAffected = 1 } = {}) {
     const calls = [];
     const query = jest.fn(async (sql, params) => {
         calls.push({ sql, params });
@@ -9,6 +9,7 @@ function fakeDb({ optedOut = [], claimAffected = 1 } = {}) {
             return [optedOut.includes(params[0]) ? [{ 1: 1 }] : []];
         }
         if (/INSERT IGNORE INTO wa_messages/.test(sql)) return [{ affectedRows: claimAffected }];
+        if (/UPDATE wa_messages/.test(sql) && /status = 'queued'/.test(sql)) return [{ affectedRows: queuedAffected }];
         if (/UPDATE wa_messages/.test(sql)) return [{ affectedRows: 1 }];
         return [[]];
     });
@@ -132,4 +133,79 @@ test('unknown purpose fails without a log row', async () => {
 test('test purpose uses base template', () => {
     expect(resolveTemplate('test_kontrol_h3').name).toBe('kontrol_h3');
     expect(resolveTemplate('unknown')).toBeNull();
+});
+
+describe('queued rows and retry', () => {
+    function makeRetry(dbOpts, results) {
+        const db = fakeDb(dbOpts);
+        const whatsapp = fakeWhatsapp();
+        const queue = [...results];
+        whatsapp.sendViaMetaCloud = jest.fn(async () => queue.length > 1 ? queue.shift() : queue[0]);
+        const sleep = jest.fn(async () => {});
+        const sender = createWhatsAppTemplateSender({ db, whatsapp, logger: quiet, sleep });
+        return { db, whatsapp, sleep, sender };
+    }
+    const OK = { success: true, method: 'meta', messageId: 'wamid.Q' };
+
+    test('fromQueue claims the queued row by UPDATE without INSERT and sends', async () => {
+        const { db, whatsapp, sender } = makeRetry({}, [OK]);
+        expect(await sender.send({ ...INPUT, fromQueue: true })).toEqual({ status: 'sent', messageId: 'wamid.Q' });
+        expect(db.inserts()).toHaveLength(0);
+        const claim = db.updates()[0];
+        expect(claim.sql).toMatch(/status\s*=\s*'claimed'/);
+        expect(claim.sql).toMatch(/status = 'queued'/);
+        expect(claim.params).toEqual(['janji_h1', '42']);
+        expect(whatsapp.sendViaMetaCloud).toHaveBeenCalledTimes(1);
+    });
+
+    test('fromQueue row already taken is skipped', async () => {
+        const { whatsapp, sender } = makeRetry({ queuedAffected: 0 }, [OK]);
+        expect(await sender.send({ ...INPUT, fromQueue: true })).toEqual({ status: 'skipped', reason: 'already_claimed' });
+        expect(whatsapp.sendViaMetaCloud).not.toHaveBeenCalled();
+    });
+
+    test('fromQueue opted-out number marks the queued row skipped, no INSERT', async () => {
+        const { db, whatsapp, sender } = makeRetry({ optedOut: ['6281234567890'] }, [OK]);
+        expect(await sender.send({ ...INPUT, fromQueue: true })).toEqual({ status: 'skipped', reason: 'opted_out' });
+        expect(db.inserts()).toHaveLength(0);
+        const upd = db.updates()[0];
+        expect(upd.sql).toMatch(/status = 'skipped'/);
+        expect(upd.sql).toMatch(/error_message = 'opted_out'/);
+        expect(upd.sql).toMatch(/status = 'queued'/);
+        expect(upd.params).toEqual(['janji_h1', '42']);
+        expect(whatsapp.sendViaMetaCloud).not.toHaveBeenCalled();
+    });
+
+    test('429 then success retries once after the delay', async () => {
+        const { whatsapp, sleep, sender } = makeRetry({}, [{ success: false, error: 'rate', httpStatus: 429, errorCode: '130429' }, OK]);
+        expect(await sender.send(INPUT)).toEqual({ status: 'sent', messageId: 'wamid.Q' });
+        expect(whatsapp.sendViaMetaCloud).toHaveBeenCalledTimes(2);
+        expect(sleep).toHaveBeenCalledTimes(1);
+        expect(sleep).toHaveBeenCalledWith(60000);
+    });
+
+    test('500 twice fails after exactly two calls', async () => {
+        const { db, whatsapp, sender } = makeRetry({}, [{ success: false, error: 'boom', httpStatus: 500, errorCode: null }]);
+        const res = await sender.send(INPUT);
+        expect(res.status).toBe('failed');
+        expect(whatsapp.sendViaMetaCloud).toHaveBeenCalledTimes(2);
+        expect(db.updates().some(u => /status = 'failed'/.test(u.sql))).toBe(true);
+    });
+
+    test('non-retryable error code fails at once and stores the code', async () => {
+        const { db, whatsapp, sleep, sender } = makeRetry({}, [{ success: false, error: 'blocked', httpStatus: 400, errorCode: '131049' }]);
+        const res = await sender.send(INPUT);
+        expect(res).toMatchObject({ status: 'failed', errorCode: '131049' });
+        expect(whatsapp.sendViaMetaCloud).toHaveBeenCalledTimes(1);
+        expect(sleep).not.toHaveBeenCalled();
+        const upd = db.updates().find(u => /status = 'failed'/.test(u.sql));
+        expect(upd.sql).toMatch(/error_code = \?/);
+        expect(upd.params).toContain('131049');
+    });
+
+    test('fromQueue also retries on 429', async () => {
+        const { whatsapp, sender } = makeRetry({}, [{ success: false, error: 'rate', httpStatus: 429 }, OK]);
+        expect((await sender.send({ ...INPUT, fromQueue: true })).status).toBe('sent');
+        expect(whatsapp.sendViaMetaCloud).toHaveBeenCalledTimes(2);
+    });
 });
