@@ -3,7 +3,7 @@
 
 /**
  * Send one approved WhatsApp template to one phone number (operator smoke test).
- * Usage: node scripts/whatsapp-send-test-template.js <nomor> <janji_h1|janji_belum_konfirmasi|kontrol_h3>
+ * Usage: node scripts/whatsapp-send-test-template.js <nomor> <nama-template>
  * Exit codes: 0 sent, 1 skipped/failed, 2 usage error. Never prints tokens.
  */
 
@@ -21,7 +21,8 @@ function buildSampleValues(template) {
     const sample = {
         nama: 'Uji Coba',
         tanggal: DibyaDateTime.date(tomorrow, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
-        jam: '09:00'
+        jam: '09:00',
+        judul: 'Uji coba pengumuman'
     };
     const values = {};
     for (const key of template.params) values[key] = sample[key];

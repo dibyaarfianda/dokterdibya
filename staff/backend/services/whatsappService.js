@@ -101,7 +101,7 @@ ${this.clinicName}`;
     async sendViaMetaCloud(phone, message, options = {}) {
         if (!this.meta.enabled) {
             logger.warn('Meta WhatsApp Cloud API not configured');
-            return { success: false, method: 'meta', error: 'Meta WhatsApp Cloud API not configured' };
+            return { success: false, method: 'meta', errorCode: null, httpStatus: null, error: 'Meta WhatsApp Cloud API not configured' };
         }
 
         try {
@@ -148,10 +148,17 @@ ${this.clinicName}`;
 
             const errorMessage = result?.error?.message || 'Meta WhatsApp Cloud API error';
             logger.warn('Meta WhatsApp Cloud API returned error', { phone: formattedPhone, error: errorMessage });
-            return { success: false, method: 'meta', error: errorMessage };
+            const rawCode = result?.error?.code;
+            return {
+                success: false,
+                method: 'meta',
+                errorCode: rawCode === undefined || rawCode === null ? null : String(rawCode),
+                httpStatus: response.status,
+                error: errorMessage
+            };
         } catch (error) {
             logger.error('Meta Cloud API send failed', { phone, error: error.message });
-            return { success: false, method: 'meta', error: error.message };
+            return { success: false, method: 'meta', errorCode: null, httpStatus: null, error: error.message };
         }
     }
 

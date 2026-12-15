@@ -54,6 +54,12 @@ describe('whatsapp-send-test-template CLI', () => {
         expect(Object.keys(sender.send.mock.calls[0][0].values).sort()).toEqual(['nama', 'tanggal']);
     });
 
+    test('pengumuman_klinik sample includes judul', async () => {
+        const sender = { send: jest.fn().mockResolvedValue({ status: 'sent', messageId: 'w' }) };
+        await main(['628123', 'pengumuman_klinik'], { sender, out: makeOut() });
+        expect(sender.send.mock.calls[0][0].values).toEqual({ nama: 'Uji Coba', judul: 'Uji coba pengumuman' });
+    });
+
     test('failed -> exit 1; skipped -> exit 1', async () => {
         const out = makeOut();
         const failed = { send: jest.fn().mockResolvedValue({ status: 'failed', reason: 'meta_error' }) };
