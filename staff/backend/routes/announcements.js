@@ -22,6 +22,15 @@ const upload = multer({
     }
 });
 
+// WhatsApp broadcast service (lazy; tests inject a fake)
+let broadcast = null;
+function getBroadcast() {
+    if (!broadcast) {
+        broadcast = require('../services/WhatsAppBroadcast').getWhatsAppBroadcast();
+    }
+    return broadcast;
+}
+
 function extractUserField(value) {
     if (value === undefined || value === null) {
         return null;
@@ -231,6 +240,24 @@ router.post('/:id/like', verifyPatientToken, async (req, res) => {
     }
 });
 
+// WhatsApp estimate (staff only). Must stay before GET /:id (that route has no auth).
+router.get('/whatsapp-estimate', verifyStaffToken, requirePermission('announcements.create'), async (req, res) => {
+    try {
+        const wa = getBroadcast();
+        const estimate = await wa.estimate();
+        res.json({
+            success: true,
+            live: Boolean(wa.isLive()),
+            recipients: estimate.recipients,
+            cost_idr: estimate.cost_idr,
+            days: estimate.days
+        });
+    } catch (error) {
+        logger.error('Error estimating WhatsApp announcement broadcast', { code: error && error.code });
+        res.status(500).json({ success: false, message: 'Perkiraan WhatsApp belum dapat dihitung.' });
+    }
+});
+
 // Get all announcements (staff only)
 router.get('/', verifyStaffToken, requirePermission('announcements.view'), async (req, res) => {
     try {
@@ -238,6 +265,16 @@ router.get('/', verifyStaffToken, requirePermission('announcements.view'), async
             `SELECT * FROM announcements 
              ORDER BY created_at DESC`
         );
+
+        let waCounts = null;
+        try {
+            waCounts = await getBroadcast().counts(announcements.map(a => a.id));
+        } catch (waError) {
+            logger.warn('Could not load WhatsApp counts for announcements', { message: waError && waError.message });
+        }
+        announcements.forEach(a => {
+            a.whatsapp = (waCounts && waCounts.get(a.id)) || null;
+        });
         
         res.json({ success: true, data: announcements });
     } catch (error) {
@@ -269,6 +306,7 @@ router.get('/:id', async (req, res) => {
 router.post('/', verifyStaffToken, requirePermission('announcements.create'), async (req, res) => {
     try {
         const { title, message, image_url, formatted_content, content_type, priority, status } = req.body;
+        const whatsappRequested = req.body.send_whatsapp === true;
         const userId = resolveUserId(req.user)
             || extractUserField(req.body?.created_by)
             || extractUserField(req.body?.createdBy);
@@ -367,10 +405,36 @@ router.post('/', verifyStaffToken, requirePermission('announcements.create'), as
             });
         }
 
+        // Optional WhatsApp broadcast: never awaited, never fails the create
+        let whatsappQueued = false;
+        if (whatsappRequested && newAnnouncement.status === 'active') {
+            try {
+                const wa = getBroadcast();
+                if (wa.isLive()) {
+                    whatsappQueued = true;
+                    Promise.resolve()
+                        .then(() => wa.enqueue({ id: newAnnouncement.id, title: newAnnouncement.title }, userId))
+                        .catch(err => {
+                            logger.error('WhatsApp announcement enqueue failed', {
+                                announcementId: newAnnouncement.id,
+                                message: err && err.message
+                            });
+                        });
+                }
+            } catch (waError) {
+                whatsappQueued = false;
+                logger.error('WhatsApp announcement enqueue failed', {
+                    announcementId: newAnnouncement.id,
+                    message: waError && waError.message
+                });
+            }
+        }
+
         res.json({
             success: true,
             message: 'Announcement created successfully',
-            data: newAnnouncement
+            data: newAnnouncement,
+            whatsapp: { requested: whatsappRequested, queued: whatsappQueued }
         });
     } catch (error) {
         console.error('Error creating announcement:', error);
@@ -414,6 +478,20 @@ router.put('/:id', verifyStaffToken, requirePermission('announcements.edit'), as
             console.log('Could not check columns, assuming basic schema:', e.message);
         }
 
+        // Read the row first: a changed title or a non-active status stops the WhatsApp broadcast
+        let stopWhatsApp = false;
+        try {
+            const [existingRows] = await db.query('SELECT * FROM announcements WHERE id = ?', [id]);
+            const existing = existingRows && existingRows[0];
+            if (existing) {
+                const titleChanged = title !== undefined && title !== null
+                    && String(title).trim() !== String(existing.title || '').trim();
+                stopWhatsApp = titleChanged || status !== 'active';
+            }
+        } catch (readError) {
+            logger.warn('Could not read announcement before update', { id, message: readError && readError.message });
+        }
+
         let result;
 
         if (hasNewColumns) {
@@ -451,6 +529,14 @@ router.put('/:id', verifyStaffToken, requirePermission('announcements.edit'), as
 
         const updatedAnnouncement = updated[0];
 
+        if (stopWhatsApp) {
+            try {
+                await getBroadcast().stop(updatedAnnouncement.id);
+            } catch (stopError) {
+                logger.warn('Could not stop WhatsApp broadcast on update', { id, message: stopError && stopError.message });
+            }
+        }
+
         // Emit Socket.IO event if announcement is active
         if (updatedAnnouncement.status === 'active' && req.app.get('io')) {
             req.app.get('io').to('authenticated').emit('announcement:updated', updatedAnnouncement);
@@ -471,6 +557,12 @@ router.put('/:id', verifyStaffToken, requirePermission('announcements.edit'), as
 // Delete announcement (staff only)
 router.delete('/:id', verifyStaffToken, requirePermission('announcements.delete'), async (req, res) => {
     try {
+        try {
+            await getBroadcast().stop(req.params.id);
+        } catch (stopError) {
+            logger.warn('Could not stop WhatsApp broadcast on delete', { id: req.params.id, message: stopError && stopError.message });
+        }
+
         const [result] = await db.query(
             'DELETE FROM announcements WHERE id = ?',
             [req.params.id]
@@ -577,5 +669,8 @@ async function sendAnnouncementToAllPatients(announcement) {
         throw error;
     }
 }
+
+// Test seam: inject a fake WhatsApp broadcast (null restores the real singleton)
+router.__setWhatsAppBroadcastForTest = (fake) => { broadcast = fake || null; };
 
 module.exports = router;
