@@ -787,6 +787,8 @@ const { createPatientPregnancyTrackerRouter } = require('./routes/patient-pregna
 app.use('/api/patient/pregnancy-tracker', createPatientPregnancyTrackerRouter());
 const { createPatientPreAnamnesaRouter } = require('./routes/patient-pre-anamnesa');
 app.use('/api/patient/pre-anamnesa', createPatientPreAnamnesaRouter());
+const { createPatientWhatsAppConsentRouter } = require('./routes/patient-whatsapp-consent');
+app.use('/api/patient/whatsapp-consent', createPatientWhatsAppConsentRouter());
 const { createPatientBookingCategoryRouter } = require('./routes/patient-booking-category');
 app.use('/api/patient/booking-category', createPatientBookingCategoryRouter());
 

@@ -58,6 +58,8 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/pregnancy-report'],
         ['GET', '/api/patient/pregnancy-tracker/details'],
         ['PUT', '/api/patient/pregnancy-tracker/pre-weight'],
+        ['GET', '/api/patient/whatsapp-consent'],
+        ['PUT', '/api/patient/whatsapp-consent'],
         ['POST', '/api/patient-billing/bill-7/create-payment'],
         ['GET', '/api/announcements/active'],
         ['POST', '/api/announcements/9/like'],
@@ -155,6 +157,8 @@ describe('patient route access policy', () => {
         ['DELETE', '/api/patient/pregnancy-report'],
         ['GET', '/api/patient/pregnancy-tracker/other'],
         ['POST', '/api/patient/pregnancy-tracker/details'],
+        ['DELETE', '/api/patient/whatsapp-consent'],
+        ['POST', '/api/patient/whatsapp-consent'],
         ['GET', '/api/patient/pregnancy-tracker/pre-weight'],
         ['POST', '/api/webhooks/duitku/callback'],
         ['GET', '/api/polls/staff/list']
