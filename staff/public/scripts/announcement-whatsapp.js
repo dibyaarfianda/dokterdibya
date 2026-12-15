@@ -59,6 +59,7 @@ export function mountWhatsAppOption(formEl, { fetchEstimate } = {}) {
     input.addEventListener('change', syncDetail);
 
     function hide() {
+        token += 1; // invalidates any estimate request still in flight
         estimate = null;
         input.checked = false;
         input.disabled = false;

@@ -58,3 +58,49 @@ describe('Announcement WhatsApp UI wiring', () => {
         expect(moduleSrc()).not.toContain('localStorage.getItem');
     });
 });
+
+// Behaviour tests with a minimal stub DOM.
+function stubEl() {
+    const el = { style: {}, children: [], checked: false, disabled: false, textContent: '', className: '', listeners: {} };
+    el.append = (...c) => { el.children.push(...c); };
+    el.appendChild = (c) => { el.children.push(c); };
+    el.addEventListener = (n, f) => { el.listeners[n] = f; };
+    return el;
+}
+function mountStub(fetchEstimate) {
+    const boxes = [];
+    const document = { createElement: () => { const e = stubEl(); boxes.push(e); return e; } };
+    const src = moduleSrc().replace(/^export /gm, '');
+    // eslint-disable-next-line no-new-func
+    const { mountWhatsAppOption } = new Function('document', `${src}\nreturn { mountWhatsAppOption };`)(document);
+    const form = stubEl();
+    const option = mountWhatsAppOption(form, { fetchEstimate });
+    return { option, box: form.children[0], input: boxes.find((e) => e.type === 'checkbox') || boxes[2] };
+}
+
+describe('mountWhatsAppOption behaviour', () => {
+    test('a late create-mode estimate never shows the tick after switching to edit', async () => {
+        let resolve;
+        const { option, box } = mountStub(() => new Promise((r) => { resolve = r; }));
+        const pending = option.refresh(true);
+        await option.refresh(false);
+        resolve({ live: true, recipients: 5, cost_idr: 1000, days: 1 });
+        await pending;
+        expect(box.style.display).toBe('none');
+        expect(option.isChecked()).toBe(false);
+        expect(option.getEstimate()).toBeNull();
+    });
+
+    test('resolved live estimate shows an unchecked option; reset hides and unchecks it', async () => {
+        const { option, box, input } = mountStub(async () => ({ live: true, recipients: 5, cost_idr: 1000, days: 1 }));
+        await option.refresh(true);
+        expect(box.style.display).toBe('block');
+        expect(option.isChecked()).toBe(false);
+        input.checked = true;
+        expect(option.isChecked()).toBe(true);
+        option.reset();
+        expect(box.style.display).toBe('none');
+        expect(input.checked).toBe(false);
+        expect(option.isChecked()).toBe(false);
+    });
+});
