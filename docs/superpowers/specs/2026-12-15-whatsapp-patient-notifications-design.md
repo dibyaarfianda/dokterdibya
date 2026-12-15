@@ -22,6 +22,8 @@ WhatsApp is **not** a chat channel. Nobody at the clinic reads replies.
 - Staff can choose, per announcement, to send it to WhatsApp too, and see the
   estimated cost before publishing.
 - Only patients who agreed receive messages; a patient can stop at any time.
+- An unconfirmed booking expires at the clinic start time of its practice
+  date instead of the fixed 14:00 (section 5.4).
 - Everything is off at deploy and opened by env switches, pilot list first.
 
 **Non-goals**
@@ -123,7 +125,7 @@ Rules:
 - `tagihan_terbit`: "Halo {{1}}, tagihan kunjungan Anda di Klinik Privat dr. Dibya sudah tersedia. Silakan buka portal Sisiwanita untuk melihat dan membayar."
 - `jadwal_batal`: "Halo {{1}}, mohon maaf, jadwal praktik Klinik Privat dr. Dibya pada {{2}} dibatalkan, sehingga booking Anda ikut batal. Silakan booking ulang di portal Sisiwanita."
 - `konfirmasi_hadir` (text given by the user, 15 Dec 2026): "Halo {{1}}, mohon konfirmasi kehadiran Anda besok di Klinik Privat dr. Dibya sebelum {{2}} melalui portal Sisiwanita. Booking yang belum dikonfirmasi akan hangus."
-  `{{2}}` = "pukul HH.MM": the start time of her session, but never later than 14.00, because the expiry job cancels unconfirmed bookings at 14:00 on the practice day. The expiry rule itself is not changed.
+  `{{2}}` = "pukul HH.MM": the clinic start time of that practice date (section 5.4), the same moment the booking expires.
 - The portal is written "Sisiwanita" in every WhatsApp text (user decision 15 Dec 2026).
 
 ### 5.3 Announcements
@@ -153,6 +155,36 @@ Rules:
   notifies patients). An announcement that is deactivated or deleted, or
   whose title is changed, before its send finished stops sending the rest.
   Other edits do not stop it.
+
+### 5.4 Expiry at clinic start (changes existing behaviour)
+
+User decision 15 Dec 2026. This replaces the fixed 14:00 WIB everywhere it is
+used for attendance confirmation.
+
+- **Clinic start time of a date** = the earliest start time among the booking
+  sessions configured for that date, read from the session settings at the
+  moment it is needed (never cached, never stored on the booking). Example:
+  Saturday first session 13.00 → 13.00; Sunday 09.00 → 09.00; if staff change
+  the start to 08.00, the same day's bookings expire at 08.00. If no start
+  time can be read for a date, 14:00 is used.
+- **Expiry:** a `pending_confirmation` booking of today is cancelled by the
+  system once the clinic start time has passed. The job runs every minute
+  instead of once at 14:00. A patient in a later session of the same day
+  follows the same moment (start of the first session).
+- **"Datang" in the portal** (both confirm routes) is accepted only before the
+  clinic start time of the booking's date.
+- **Same-day booking:** before the clinic start time it is created
+  `pending_confirmation` with the pop up enabled at once, as today. At or after
+  the clinic start time it is accepted and created `confirmed` directly (user
+  decision: no confirmation step, no expiry). It is no longer refused.
+- **Texts:** every patient-facing "14:00" / "14.00" about confirmation shows
+  the clinic start time of that date instead: booking success message, the
+  policy line in `public/scripts/clinic-booking-policy.js`, the expiry
+  notification, the cancellation reason. The new cancellation reason is
+  "Tidak konfirmasi kehadiran sebelum klinik mulai"; the two old reason
+  strings stay recognised (staff list, re-activation of an expired booking).
+- Staff re-activation of an expired booking and the walk-in rules do not change.
+- The pop up still opens at 18:00 the day before and at 07:00 on the day.
 
 ## 6. Consent and stopping
 
@@ -240,6 +272,9 @@ switch is on, so that patients have answered by the time sending starts.
 - Unit tests: notifier gates, consent, opt-out, daily limit and priority,
   one WhatsApp per bill, idempotency, never-throws, queue resume
   after restart, quiet hours, cost estimate, STOP handling, auto-reply limit.
+- Expiry at clinic start: start time per weekday, changed start time, missing
+  settings (14:00), confirm refused after start, same-day booking before and
+  after start, later-session patient, disabled practice date not expired.
 - `patientRouteAccess.test.js` covers the new consent route.
 - Full unit suite on base and head before deploy.
 - Live pilot: `WA_NOTIFY_PATIENTS=P2026669` with the user's own number on the
