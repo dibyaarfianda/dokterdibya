@@ -643,3 +643,44 @@ describe('ClinicBillAutoPay.payWithSaldo (patient pays from saldo in the portal)
         expect(billingUpdates(realtime)).toHaveLength(1);
     });
 });
+
+describe('ClinicBillAutoPay WhatsApp notice', () => {
+    function waSetup({ rows, whatsappNotify = jest.fn() } = {}) {
+        const db = { query: jest.fn(async () => [rows]) };
+        const createPatientNotification = jest.fn(async () => 1);
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+        const autoPay = createClinicBillAutoPay({ db, createPatientNotification, logger, whatsappNotify, realtime: { broadcast: jest.fn() } });
+        return { autoPay, whatsappNotify, db };
+    }
+
+    test('main bill: whatsappNotify with refId main:<id>', async () => {
+        const { autoPay, whatsappNotify, db } = waSetup({ rows: [{ id: 7, patient_id: 'P1' }] });
+        await autoPay.notifyBillConfirmed('DRD1');
+        expect(whatsappNotify).toHaveBeenCalledWith({
+            patientId: 'P1', purpose: 'tagihan_terbit', refType: 'sc_billing', refId: 'main:7'
+        });
+        expect(db.query.mock.calls[0][0]).toMatch(/SELECT id, patient_id/);
+    });
+
+    test('additional bill: refId additional:<id>', async () => {
+        const { autoPay, whatsappNotify } = waSetup({ rows: [{ id: 9, patient_id: 'P1' }] });
+        await autoPay.notifyAdditionalBillConfirmed('DRD1', 9);
+        expect(whatsappNotify).toHaveBeenCalledWith({
+            patientId: 'P1', purpose: 'tagihan_terbit', refType: 'sc_additional_billing', refId: 'additional:9'
+        });
+    });
+
+    test('a bill not shown never calls whatsappNotify', async () => {
+        const { autoPay, whatsappNotify } = waSetup({ rows: [] });
+        await autoPay.notifyBillConfirmed('DRD1');
+        await autoPay.notifyAdditionalBillConfirmed('DRD1', 9);
+        expect(whatsappNotify).not.toHaveBeenCalled();
+    });
+
+    test('a throwing whatsappNotify does not change the result', async () => {
+        const whatsappNotify = jest.fn(() => { throw new Error('wa down'); });
+        const { autoPay } = waSetup({ rows: [{ id: 7, patient_id: 'P1' }], whatsappNotify });
+        await expect(autoPay.notifyBillConfirmed('DRD1')).resolves.toEqual({ sent: true });
+        await expect(autoPay.notifyAdditionalBillConfirmed('DRD1', 9)).resolves.toEqual({ sent: true });
+    });
+});

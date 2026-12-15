@@ -571,6 +571,17 @@ router.post('/cancel-date', verifyToken, requireSuperadminOrAccountPermission('b
         });
         if (result && result.success) notified++;
         else failed++;
+        try {
+            require('../services/PatientWhatsAppNotifier').getPatientWhatsAppNotifier().notifySafely({
+                patientId: booking.patient_id,
+                purpose: 'jadwal_batal',
+                refType: 'sunday_appointment',
+                refId: booking.id,
+                values: { tanggal: formattedDate }
+            });
+        } catch (_whatsappError) {
+            // WhatsApp never affects the cancellation
+        }
     }
 
     clearBookingSettingCaches();

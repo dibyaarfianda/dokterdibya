@@ -410,6 +410,7 @@ const NOT_DISABLED_PRACTICE_DATE_SQL = `NOT EXISTS (
                        SELECT 1 FROM disabled_practice_dates dpd
                        WHERE dpd.disabled_date = sunday_appointments.appointment_date
                          AND (dpd.location IS NULL OR dpd.location = 'klinik_privat'))`;
+const { runKonfirmasiHadir } = require('./WhatsAppConfirmationNotice');
 
 /**
  * Daily at 18:00 WIB for tomorrow and 07:00 WIB for today — enable the
@@ -436,6 +437,20 @@ function startPracticeConfirmationSender() {
 
     cron.schedule('0 18 * * *', async () => {
         await enablePracticeConfirmationPopup('DATE_ADD(CURDATE(), INTERVAL 1 DAY)', 'previous day 18:00');
+        try {
+            const { getClinicStart } = require('./ClinicStartTime');
+            const { getPatientWhatsAppNotifier } = require('./PatientWhatsAppNotifier');
+            const summary = await runKonfirmasiHadir({
+                db,
+                notifier: getPatientWhatsAppNotifier(),
+                clinicStart: getClinicStart,
+                notDisabledSql: NOT_DISABLED_PRACTICE_DATE_SQL,
+                logger
+            });
+            if (summary.total) logger.info(`[Scheduler] WhatsApp attendance notices: ${JSON.stringify(summary)}`);
+        } catch (error) {
+            logger.error('[Scheduler] WhatsApp attendance notices failed:', error);
+        }
     }, { timezone: 'Asia/Jakarta' });
 
     cron.schedule('0 7 * * *', async () => {
@@ -760,6 +775,7 @@ function initSchedulers() {
 }
 
 module.exports = {
+    NOT_DISABLED_PRACTICE_DATE_SQL,
     initSchedulers,
     autoCompleteOnPayment,
     findAndCompleteAppointmentByBilling,

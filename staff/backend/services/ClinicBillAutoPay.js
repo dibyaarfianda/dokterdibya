@@ -100,8 +100,18 @@ function createClinicBillAutoPay({
     readAdditionalPaidTimes = defaultReadAdditionalPaidTimes,
     normalizeMrId = require('./SundayClinicRouteHelpers').normalizeMrId,
     db = null,
-    createPatientNotification = (...args) => require('../routes/patient-notifications').createPatientNotification(...args)
+    createPatientNotification = (...args) => require('../routes/patient-notifications').createPatientNotification(...args),
+    whatsappNotify = args => require('./PatientWhatsAppNotifier').getPatientWhatsAppNotifier().notifySafely(args)
 } = {}) {
+    // Fire and forget; a failure here never changes what the portal notification returned.
+    function whatsappBillNotice(args) {
+        try {
+            whatsappNotify({ purpose: 'tagihan_terbit', ...args });
+        } catch (_error) {
+            // ignore
+        }
+    }
+
     function safeBroadcast(event) {
         try {
             realtime.broadcast(event);
@@ -335,17 +345,19 @@ function createClinicBillAutoPay({
         try {
             const database = db || require('../db');
             const [rows] = await database.query(
-                `SELECT patient_id FROM sunday_clinic_billings
+                `SELECT id, patient_id FROM sunday_clinic_billings
                   WHERE mr_id = ? AND status = 'confirmed' AND portal_shown_at IS NOT NULL LIMIT 1`,
                 [mrId]
             );
             const bill = rows && rows[0];
             if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_shown' };
-            return await sendBillNotification({
+            const sentResult = await sendBillNotification({
                 patientId: bill.patient_id,
                 title: TITLE_MAIN,
                 link: `/riwayat-kunjungan.html?tagihan=${mrId}`
             });
+            whatsappBillNotice({ patientId: bill.patient_id, refType: 'sc_billing', refId: `main:${bill.id}` });
+            return sentResult;
         } catch (error) {
             try {
                 logger.warn('[clinic-bill-autopay] bill notification failed', { mr_id: mrId, error: error && error.message });
@@ -360,17 +372,19 @@ function createClinicBillAutoPay({
         try {
             const database = db || require('../db');
             const [rows] = await database.query(
-                `SELECT patient_id FROM sunday_clinic_additional_billings
+                `SELECT id, patient_id FROM sunday_clinic_additional_billings
                   WHERE id = ? AND mr_id = ? AND status = 'confirmed' AND portal_shown_at IS NOT NULL LIMIT 1`,
                 [additionalId, mrId]
             );
             const bill = rows && rows[0];
             if (!bill || !bill.patient_id) return { sent: false, reason: 'bill_not_shown' };
-            return await sendBillNotification({
+            const sentResult = await sendBillNotification({
                 patientId: bill.patient_id,
                 title: TITLE_ADDITIONAL,
                 link: `/riwayat-kunjungan.html?tagihan=${mrId}&tambahan=${additionalId}`
             });
+            whatsappBillNotice({ patientId: bill.patient_id, refType: 'sc_additional_billing', refId: `additional:${bill.id}` });
+            return sentResult;
         } catch (error) {
             try {
                 logger.warn('[clinic-bill-autopay] additional bill notification failed', {
