@@ -18,7 +18,7 @@ WhatsApp is **not** a chat channel. Nobody at the clinic reads replies.
 
 **Goals**
 
-- Six personal notices go to WhatsApp as well as to the portal (section 5).
+- Three personal notices go to WhatsApp as well as to the portal (section 5).
 - Staff can choose, per announcement, to send it to WhatsApp too, and see the
   estimated cost before publishing.
 - Only patients who agreed receive messages; a patient can stop at any time.
@@ -82,38 +82,28 @@ a patient who does not follow or save anything.
 
 ### 5.1 Personal notices
 
+User decision 15 Dec 2026: only these three. Bill issued, practice date
+cancelled by the clinic and the attendance-confirmation request are NOT sent
+to WhatsApp (portal only). The old template `janji_belum_konfirmasi` and its
+job stay off.
+
 Each is sent together with the existing portal notification, from the same
 place in the code, after the database change is committed.
 
 | Purpose key | When | Existing trigger | Idempotency ref |
 |---|---|---|---|
 | `antrian_dekat` | "Antrian Anda Sudah Dekat" | `services/sunday-clinic/queue.js` (`processQueueReminderNotifications`) | date + session + slot + patient (same key as the portal reminder) |
-| `tagihan_terbit` | a main or additional bill is sent to the portal (confirm, or first print for old bills) | billing confirm / first-print notify | bill kind + bill id |
 | `dokumen_baru` | a document is published to the patient (USG, lab, resume) | document publish notify sites | patient + WIB date (at most one per day, see below) |
-| `jadwal_batal` | the clinic cancels a whole practice date (`cancel-date` only) | `routes/booking-settings.js` cancel-date | appointment id |
-| `konfirmasi_hadir` | she has not confirmed attendance on the practice day (07:00 WIB) | the selection query of the existing job `runJanjiBelumKonfirmasi`, sent through the new notifier | appointment id |
 | `booking_hangus` | booking expired at 14:00 | `appointmentScheduler.js` expiry cron | appointment id |
 
 Rules:
 
 - `dokumen_baru` is limited to one WhatsApp message per patient per day. Several
   USG photos of one visit must not produce several messages.
-- `konfirmasi_hadir` is a NEW template sent through the notifier, so it
-  follows consent, the pilot list, the daily limit and the section 6 number.
-  The old template `janji_belum_konfirmasi` (full name, time, booking phone
-  snapshot, no consent check) is not used; its job no longer sends it. The
-  flag `WA_REMINDER_JANJI_ENABLED` stays off and keeps controlling `janji_h1`
-  only. **Open point for the user, see section 11.**
-- Cancelling ONE booking (`force-cancel`, staff cancels in
-  `routes/sunday-appointments.js`) sends no WhatsApp template: the reason
-  differs per case and the portal notification already carries it. The old
-  free-form send inside `force-cancel` (`WA_API_URL`) is left as it is.
-- `tagihan_terbit` is sent once per bill. A later re-notification of the same
-  bill (approved changes) stays portal-only.
 - `dokumen_baru` covers documents of every visit location, hospital visits
   included, so its text does not name Klinik Privat.
-- Walk-in bookings get `tagihan_terbit` and `dokumen_baru` only (they have no
-  queue reminder, confirmation or expiry today).
+- Walk-in bookings get `dokumen_baru` only (they have no queue reminder or
+  expiry today).
 - A patient who turned off the queue reminder in the portal gets no
   `antrian_dekat` on WhatsApp either.
 
@@ -123,11 +113,8 @@ Rules:
 "Buka Portal" to `https://sisiwanita.id/`. Footer: "Balas STOP untuk berhenti."
 
 - `antrian_dekat`: "Halo {{1}}, giliran Anda di Klinik Privat dr. Dibya sudah dekat. Mohon bersiap menuju klinik. Lihat antrian di portal SISIwanita."
-- `tagihan_terbit`: "Halo {{1}}, tagihan kunjungan Anda di Klinik Privat dr. Dibya sudah tersedia. Silakan buka portal SISIwanita untuk melihat dan membayar."
 - `dokumen_baru`: "Halo {{1}}, ada dokumen baru untuk Anda dari dr. Dibya. Silakan buka portal SISIwanita untuk melihatnya."
-- `jadwal_batal`: "Halo {{1}}, mohon maaf, jadwal praktik Klinik Privat dr. Dibya pada {{2}} dibatalkan, sehingga booking Anda ikut batal. Silakan booking ulang di portal SISIwanita."
 - `booking_hangus`: "Halo {{1}}, booking Anda pada {{2}} hangus karena kehadiran belum dikonfirmasi sampai pukul 14.00. Silakan booking ulang di portal SISIwanita."
-- `konfirmasi_hadir`: "Halo {{1}}, mohon konfirmasi kehadiran Anda hari ini di Klinik Privat dr. Dibya sebelum pukul 14.00 melalui portal SISIwanita. Booking yang belum dikonfirmasi akan hangus."
 
 ### 5.3 Announcements
 
@@ -194,7 +181,7 @@ Rules:
   `notify({ patientId, purpose, refId, values })`. It checks the gates
   (section 8), consent, the daily limit, then calls the template sender. It
   never throws and is never awaited inside a transaction or a payment callback.
-- The six call sites call the notifier explicitly next to their existing
+- The call sites of the three notices call the notifier explicitly next to their existing
   `createPatientNotification` call. `createPatientNotification` itself is not
   changed (it has about 25 callers, most must stay portal-only).
 - **Announcement queue:** new table `wa_broadcasts` (announcement id, status,
@@ -213,7 +200,7 @@ Rules:
 |---|---|
 | `WA_NOTIFY_LIVE=true` | personal notices on |
 | `WA_NOTIFY_PATIENTS` | comma-separated patient ids for the pilot; empty = everyone who agreed |
-| `WA_NOTIFY_PURPOSES` | optional comma list to limit which of the six are on (a template not yet approved stays off) |
+| `WA_NOTIFY_PURPOSES` | optional comma list to limit which of the three are on (a template not yet approved stays off) |
 | `WA_ANNOUNCE_LIVE=true` | the announcement tick is shown and works |
 | `WA_DAILY_RECIPIENT_LIMIT` | default 250 |
 | `WA_DAILY_PERSONAL_RESERVE` | default 100 |
@@ -233,7 +220,7 @@ switch is on, so that patients have answered by the time sending starts.
    variables above), plus the app secret and a verify token of her choosing.
 2. In Meta: set the webhook URL to the existing webhook route and subscribe to
    `messages`.
-3. Submit the seven new templates (six personal, one announcement; texts in section 5) and wait for approval.
+3. Submit the four new templates (three personal, one announcement; texts in section 5) and wait for approval.
 4. Finish business verification to lift the 250-recipient limit.
 5. Send the existing smoke test to her own number:
    `node scripts/whatsapp-send-test-template.js <nomor> <template>`.
@@ -246,19 +233,15 @@ switch is on, so that patients have answered by the time sending starts.
 - `patientRouteAccess.test.js` covers the new consent route.
 - Full unit suite on base and head before deploy.
 - Live pilot: `WA_NOTIFY_PATIENTS=P2026669` with the user's own number on the
-  test patient; each of the six notices triggered once and checked on the
+  test patient; each of the three notices triggered once and checked on the
   phone and in `wa_messages`; then one test announcement to the pilot list.
 
 ## 11. Open points
 
-1. **`konfirmasi_hadir`:** it is close to the booking reminders the user
-   removed on 12 Dec 2026. It is included because an unconfirmed booking
-   expires at 14:00 and push reaches few patients. If the user says no, it and
-   `booking_hangus` are dropped together or `booking_hangus` stays alone.
-2. Whether Meta keeps the five personal templates as Utility is known only
+1. Whether Meta keeps the three personal templates as Utility is known only
    after submission. A template re-labelled Marketing stays off
    (`WA_NOTIFY_PURPOSES`) until the user decides.
-3. Real prices and the current daily limit must be read in WhatsApp Manager.
+2. Real prices and the current daily limit must be read in WhatsApp Manager.
 
 ## 12. Left to the builder
 
