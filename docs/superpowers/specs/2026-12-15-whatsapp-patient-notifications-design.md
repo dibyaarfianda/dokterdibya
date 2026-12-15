@@ -92,10 +92,13 @@ place in the code, after the database change is committed.
 |---|---|---|---|
 | `tagihan_terbit` | a main or additional bill is sent to the portal (confirm, or first print for old bills) | billing confirm / first-print notify | bill kind + bill id |
 | `jadwal_batal` | the clinic cancels a whole practice date (`cancel-date` only) | `routes/booking-settings.js` cancel-date | appointment id |
-| `konfirmasi_hadir` | she has not confirmed attendance on the practice day (07:00 WIB) | the selection query of the existing job `runJanjiBelumKonfirmasi`, sent through the new notifier | appointment id |
+| `konfirmasi_hadir` | 18:00 WIB the day before practice, when the confirmation pop up opens, for every booking still `pending_confirmation` | next to `enablePracticeConfirmationPopup` (previous day 18:00) in `appointmentScheduler.js`, sent through the new notifier | appointment id |
 
 Rules:
 
+- `konfirmasi_hadir` is sent once, the evening before; there is no second
+  message on the practice day. It is not sent for a practice date that is
+  disabled.
 - `konfirmasi_hadir` is a NEW template sent through the notifier, so it
   follows consent, the pilot list, the daily limit and the section 6 number.
   The old template `janji_belum_konfirmasi` (full name, time, booking phone
@@ -117,9 +120,11 @@ Rules:
 `{{1}}` is always the patient's first name. Every template has one URL button
 "Buka Portal" to `https://sisiwanita.id/`. Footer: "Balas STOP untuk berhenti."
 
-- `tagihan_terbit`: "Halo {{1}}, tagihan kunjungan Anda di Klinik Privat dr. Dibya sudah tersedia. Silakan buka portal SISIwanita untuk melihat dan membayar."
-- `jadwal_batal`: "Halo {{1}}, mohon maaf, jadwal praktik Klinik Privat dr. Dibya pada {{2}} dibatalkan, sehingga booking Anda ikut batal. Silakan booking ulang di portal SISIwanita."
-- `konfirmasi_hadir`: "Halo {{1}}, mohon konfirmasi kehadiran Anda hari ini di Klinik Privat dr. Dibya sebelum pukul 14.00 melalui portal SISIwanita. Booking yang belum dikonfirmasi akan hangus."
+- `tagihan_terbit`: "Halo {{1}}, tagihan kunjungan Anda di Klinik Privat dr. Dibya sudah tersedia. Silakan buka portal Sisiwanita untuk melihat dan membayar."
+- `jadwal_batal`: "Halo {{1}}, mohon maaf, jadwal praktik Klinik Privat dr. Dibya pada {{2}} dibatalkan, sehingga booking Anda ikut batal. Silakan booking ulang di portal Sisiwanita."
+- `konfirmasi_hadir` (text given by the user, 15 Dec 2026): "Halo {{1}}, mohon konfirmasi kehadiran Anda besok di Klinik Privat dr. Dibya sebelum {{2}} melalui portal Sisiwanita. Booking yang belum dikonfirmasi akan hangus."
+  `{{2}}` = "pukul HH.MM": the start time of her session, but never later than 14.00, because the expiry job cancels unconfirmed bookings at 14:00 on the practice day. The expiry rule itself is not changed.
+- The portal is written "Sisiwanita" in every WhatsApp text (user decision 15 Dec 2026).
 
 ### 5.3 Announcements
 
@@ -130,7 +135,7 @@ Rules:
   takes under the daily limit. Publishing asks for one confirmation that
   repeats those three numbers.
 - Template `pengumuman_klinik` (expected category: Marketing):
-  "Halo {{1}}, ada pengumuman baru dari Klinik Privat dr. Dibya: {{2}}. Baca selengkapnya di portal SISIwanita."
+  "Halo {{1}}, ada pengumuman baru dari Klinik Privat dr. Dibya: {{2}}. Baca selengkapnya di portal Sisiwanita."
   `{{2}}` is the announcement title, single line, at most 100 characters. The
   body of the announcement is never sent.
 - Sending runs in the background, one message per second, in order of patient
@@ -168,7 +173,7 @@ Rules:
   sets `wa_consent = 0` for patients with that number. She can turn it on
   again only from the profile switch, which also removes the `wa_opt_outs` row.
 - Any other reply gets one automatic text, at most once per number per 24
-  hours: "Nomor ini hanya untuk pemberitahuan otomatis dan tidak dipantau. Silakan gunakan portal SISIwanita."
+  hours: "Nomor ini hanya untuk pemberitahuan otomatis dan tidak dipantau. Silakan gunakan portal Sisiwanita."
   The reply text is not stored: the webhook service, which stores it today,
   is changed. `UNSUBSCRIBE` is added to its stop words.
 
