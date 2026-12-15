@@ -1,8 +1,12 @@
 // Kelola Appointment Script
 (function() {
 const API_BASE = '/api/sunday-appointments';
-const AUTO_NO_CONFIRMATION_REASON = 'Tidak konfirmasi kehadiran sebelum jam 09.00 WIB';
-const AUTO_NO_CONFIRMATION_REASONS = [AUTO_NO_CONFIRMATION_REASON, 'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB'];
+const AUTO_NO_CONFIRMATION_REASON = 'Tidak konfirmasi kehadiran sebelum klinik mulai';
+const AUTO_NO_CONFIRMATION_REASONS = [
+    AUTO_NO_CONFIRMATION_REASON,
+    'Tidak konfirmasi kehadiran sebelum jam 09.00 WIB',
+    'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB'
+];
 let appointmentsTable;
 let allAppointments = [];
 

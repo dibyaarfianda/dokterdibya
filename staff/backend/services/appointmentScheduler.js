@@ -445,93 +445,110 @@ function startPracticeConfirmationSender() {
     logger.info('[Scheduler] Practice confirmation popup scheduler started (runs daily at 18:00 and 07:00 WIB)');
 }
 
+const NO_CONFIRMATION_REASON = 'Tidak konfirmasi kehadiran sebelum klinik mulai';
+let practiceExpiryRunning = false;
+
 /**
- * Daily at 14:00 WIB — expire all unconfirmed pending_confirmation appointments.
+ * Expire unconfirmed (pending_confirmation) bookings once the clinic start time
+ * of their date has been reached. Past dates still pending expire too.
+ */
+async function runPracticeConfirmationExpiry({
+    now = new Date(),
+    db: database = db,
+    clinicStart,
+    notify,
+    logger: log = logger
+} = {}) {
+    const { getClinicStart, hasClinicStarted, displayStart } = require('./ClinicStartTime');
+    const startOf = clinicStart || getClinicStart;
+    const sendNotification = notify || require('../routes/patient-notifications').createPatientNotification;
+
+    const [pending] = await database.query(
+        `SELECT id, patient_id, patient_name, session, slot_number,
+                DATE_FORMAT(appointment_date, '%Y-%m-%d') AS appointment_date
+         FROM sunday_appointments
+         WHERE status = 'pending_confirmation'
+           AND appointment_date <= CURDATE()
+           AND ${NOT_DISABLED_PRACTICE_DATE_SQL}`
+    );
+    if (!pending.length) {
+        log.info('[Scheduler] No appointments to expire');
+        return { cancelled: 0 };
+    }
+
+    const startByDate = new Map();
+    const cancelledAppointments = [];
+    for (const appointment of pending) {
+        const date = appointment.appointment_date;
+        if (!startByDate.has(date)) startByDate.set(date, await startOf(date));
+        const start = startByDate.get(date);
+        if (!hasClinicStarted(date, start, now)) continue;
+
+        const [result] = await database.query(
+            `UPDATE sunday_appointments
+             SET status = 'cancelled',
+                 cancelled_by = 'system',
+                 cancellation_reason = ?,
+                 cancelled_at = NOW()
+             WHERE id = ?
+               AND status = 'pending_confirmation'`,
+            [NO_CONFIRMATION_REASON, appointment.id]
+        );
+        if (result.affectedRows === 1) cancelledAppointments.push({ ...appointment, start });
+    }
+
+    if (!cancelledAppointments.length) return { cancelled: 0 };
+
+    for (const apt of cancelledAppointments) {
+        try {
+            const sessionLabel = apt.session === 1 ? 'Pagi' :
+                                apt.session === 2 ? 'Siang' :
+                                apt.session === 3 ? 'Sore' : `Sesi ${apt.session}`;
+            await sendNotification({
+                patient_id: apt.patient_id,
+                type: 'appointment',
+                title: 'Jadwal Hangus — Tidak Ada Konfirmasi',
+                message: `Slot Anda (${sessionLabel}, nomor ${apt.slot_number}) hangus karena tidak ada konfirmasi kehadiran sebelum klinik mulai pukul ${displayStart(apt.start)} WIB. Silakan hubungi staff klinik jika memerlukan bantuan.`,
+                link: '/riwayat-kunjungan.html',
+                icon: 'fa fa-times-circle',
+                icon_color: 'text-danger'
+            });
+        } catch (e) {
+            log.warn('[Scheduler] Failed to notify expired patient:', e.message);
+        }
+    }
+
+    try {
+        const realtimeSync = require('../realtime-sync');
+        realtimeSync.broadcastToStaff('booking:slots_released', {
+            count: cancelledAppointments.length,
+            reason: 'Practice confirmation expiry job'
+        });
+    } catch (rtErr) {
+        log.warn('[Scheduler] Failed to broadcast slot release:', rtErr.message);
+    }
+
+    log.info(`[Scheduler] Practice confirmation expiry job: ${cancelledAppointments.length} appointments cancelled`);
+    return { cancelled: cancelledAppointments.length };
+}
+
+/**
+ * Every minute (WIB) — expire unconfirmed bookings whose clinic start has passed.
  */
 function startPracticeConfirmationExpiryJob() {
-    cron.schedule('0 14 * * *', async () => {
+    cron.schedule('* * * * *', async () => {
+        if (practiceExpiryRunning) return;
+        practiceExpiryRunning = true;
         try {
-            logger.info('[Scheduler] Running practice confirmation expiry job...');
-
-            const [expiring] = await db.query(
-                `SELECT id, patient_id, patient_name, session, slot_number
-                 FROM sunday_appointments
-                 WHERE status = 'pending_confirmation'
-                   AND appointment_date = CURDATE()
-                   AND ${NOT_DISABLED_PRACTICE_DATE_SQL}`
-            );
-
-            if (expiring.length === 0) {
-                logger.info('[Scheduler] No appointments to expire');
-                return;
-            }
-
-            const cancelledAppointments = [];
-            for (const appointment of expiring) {
-                const [result] = await db.query(
-                    `UPDATE sunday_appointments
-                     SET status = 'cancelled',
-                         cancelled_by = 'system',
-                         cancellation_reason = 'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB',
-                         cancelled_at = NOW()
-                     WHERE id = ?
-                       AND status = 'pending_confirmation'
-                       AND appointment_date = CURDATE()`,
-                    [appointment.id]
-                );
-                if (result.affectedRows === 1) cancelledAppointments.push(appointment);
-            }
-
-            if (cancelledAppointments.length === 0) {
-                logger.info('[Scheduler] No appointments remained pending at expiry update time');
-                return;
-            }
-
-            const ids = cancelledAppointments.map(a => a.id);
-
-            // Notify each patient
-            try {
-                const { createPatientNotification } = require('../routes/patient-notifications');
-                for (const apt of cancelledAppointments) {
-                    try {
-                        const sessionLabel = apt.session === 1 ? 'Pagi' :
-                                            apt.session === 2 ? 'Siang' :
-                                            apt.session === 3 ? 'Sore' : `Sesi ${apt.session}`;
-                        await createPatientNotification({
-                            patient_id: apt.patient_id,
-                            type: 'appointment',
-                            title: 'Jadwal Hangus — Tidak Ada Konfirmasi',
-                            message: `Slot Anda (${sessionLabel}, nomor ${apt.slot_number}) hangus karena tidak ada konfirmasi kehadiran sebelum jam 14:00 WIB. Silakan hubungi staff klinik jika memerlukan bantuan.`,
-                            link: '/riwayat-kunjungan.html',
-                            icon: 'fa fa-times-circle',
-                            icon_color: 'text-danger'
-                        });
-                    } catch (e) {
-                        logger.warn('[Scheduler] Failed to notify expired patient:', e.message);
-                    }
-                }
-            } catch (notifErr) {
-                logger.warn('[Scheduler] Failed to load notification module:', notifErr.message);
-            }
-
-            // Broadcast to staff that slots are now open
-            try {
-                const realtimeSync = require('../realtime-sync');
-                realtimeSync.broadcastToStaff('booking:slots_released', {
-                    count: ids.length,
-                    reason: 'Practice confirmation expiry job'
-                });
-            } catch (rtErr) {
-                logger.warn('[Scheduler] Failed to broadcast slot release:', rtErr.message);
-            }
-
-            logger.info(`[Scheduler] Practice confirmation expiry job: ${ids.length} appointments cancelled`);
+            await runPracticeConfirmationExpiry();
         } catch (error) {
             logger.error('[Scheduler] Error in practice confirmation expiry job:', error);
+        } finally {
+            practiceExpiryRunning = false;
         }
     }, { timezone: 'Asia/Jakarta' });
 
-    logger.info('[Scheduler] Practice confirmation expiry job started (runs daily at 14:00 WIB)');
+    logger.info('[Scheduler] Practice confirmation expiry job started (runs every minute, expires at the clinic start time)');
 }
 
 /**
@@ -744,5 +761,7 @@ module.exports = {
     generatePublicCodeNow,
     markPastBookingsNoShow,
     sendPreAnamnesaReminders,
+    runPracticeConfirmationExpiry,
+    NO_CONFIRMATION_REASON,
     AUTO_CONFIRM_LOCATIONS
 };

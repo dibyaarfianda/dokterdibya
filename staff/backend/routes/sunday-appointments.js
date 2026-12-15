@@ -40,8 +40,12 @@ const {
     getSlotTimeFromBookingRow
 } = require('../services/booking-session-settings');
 
-const AUTO_NO_CONFIRMATION_REASON = 'Tidak konfirmasi kehadiran sebelum jam 09.00 WIB';
-const AUTO_NO_CONFIRMATION_REASONS = [AUTO_NO_CONFIRMATION_REASON, 'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB'];
+const AUTO_NO_CONFIRMATION_REASON = 'Tidak konfirmasi kehadiran sebelum klinik mulai';
+const AUTO_NO_CONFIRMATION_REASONS = [
+    AUTO_NO_CONFIRMATION_REASON,
+    'Tidak konfirmasi kehadiran sebelum jam 09.00 WIB',
+    'Tidak konfirmasi kehadiran sebelum jam 14.00 WIB'
+];
 const bookingPolicy = require('../../../public/scripts/clinic-booking-policy');
 const ACTIVE_BOOKING_STATUSES = ['pending', 'pending_confirmation', 'confirmed'];
 const REACTIVATABLE_STATUSES = ['cancelled', 'no_show'];
