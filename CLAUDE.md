@@ -1980,5 +1980,11 @@ Spec: `docs/superpowers/specs/2026-12-15-whatsapp-patient-notifications-design.m
 - **Deploy order:** stage staff release `v574` -> run `20261215_whatsapp_patient_notifications.sql` (scratch DB first, twice) BEFORE the ff-merge -> ff-merge -> reload backend. The four templates must be approved in WhatsApp Manager and the webhook subscribed to `messages` before `WA_NOTIFY_LIVE`. The expiry part is live at once.
 - **Before turning on:** check how many backend processes run (the per-minute announcement budget is per process); run the broadcast queue SQL once on a scratch DB; pilot with `WA_NOTIFY_PATIENTS=P2026669`, trigger each notice once, check the phone and `wa_messages`, then one test announcement.
 - **Rollback note:** before rolling code back past this change, `SELECT COUNT(*) FROM wa_messages WHERE status = 'queued'` must be 0 (older code does not know the status). Bookings created `confirmed` after the clinic start stay valid.
+- **Replaces section 64 for one notice only:** `konfirmasi_hadir` is the one WhatsApp booking notice; every other "no WhatsApp reminders" rule of section 64 stays. Keep `WA_REMINDER_*` flags off (`janji_h1`, `kontrol_h3` have no consent check); the old 07:00 `janji_belum_konfirmasi` job is removed.
+- **Old unconfirmed bookings:** rows of a past date (WIB) are cancelled with the same reason but without a notice (the first run after deploy closes all old ones silently; one info line with the count). Only today's rows get "Jadwal Hangus". If the clinic start cannot be read, today's rows wait for the next minute.
+- **Brake for a running announcement send:** `WA_ANNOUNCE_LIVE=false` or deactivating the announcement. The pilot list is checked at queue time only.
+- **Account-level failures** (HTTP 401/403/429/5xx, no answer, listed Meta codes in `ACCOUNT_LEVEL_META_ERROR_CODES`, list unverified against Meta's reference) put the row back to `queued` and pause the tick; a per-recipient failure stays `failed`.
+- **Crash during a send:** a row left `claimed` is never re-sent (the notice is lost, not doubled).
+- **Stopped broadcasts:** leftover `queued` rows make the rollback check non-zero; set them to `failed` by hand if needed.
 - **Not verified yet:** the staff and portal UI were not exercised in a browser; nothing was sent to Meta.
 - **Versions:** staff `v574`, patient `20261215wa1`.
