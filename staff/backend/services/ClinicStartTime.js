@@ -43,9 +43,10 @@ function clinicStartFromSettings(settings, dateStr) {
     return starts.length ? starts[0] : FALLBACK_START;
 }
 
-async function getClinicStart(dateStr, { settingsApi } = {}) {
+// strict: a settings read error throws instead of returning the legacy defaults.
+async function getClinicStart(dateStr, { settingsApi, strict = false } = {}) {
     const api = settingsApi || require('./booking-session-settings');
-    const settings = await api.getSessionSettings();
+    const settings = await api.getSessionSettings({ strict });
     return clinicStartFromSettings(settings, dateStr);
 }
 

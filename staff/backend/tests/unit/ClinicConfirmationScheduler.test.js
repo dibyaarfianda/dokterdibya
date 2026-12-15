@@ -97,18 +97,58 @@ describe('runPracticeConfirmationExpiry', () => {
         expect(result.cancelled).toBe(1);
     });
 
-    test('a past date still pending is cancelled', async () => {
+    test('a past date still pending is cancelled with the same reason, without a notice', async () => {
         const f = expiryFixture([row(1, { appointment_date: '2026-10-10' })]);
         const result = await runPracticeConfirmationExpiry({ now: wib('00:05'), db: f.db, clinicStart: async () => '09:00', notify: f.notify, logger: f.logger });
         expect(result.cancelled).toBe(1);
         expect(f.updates()[0][0]).not.toContain('appointment_date = CURDATE()');
+        expect(f.updates()[0][1]).toContain(NO_CONFIRMATION_REASON);
+        expect(f.notify).not.toHaveBeenCalled();
+        const infos = f.logger.info.mock.calls.map(c => String(c[0])).join('\n');
+        expect(infos).toMatch(/1 old/);
+        expect(infos).not.toMatch(/P-1|Pasien 1/);
     });
 
-    test('reads the clinic start once per distinct date', async () => {
+    test('old rows are closed silently while a row of today still gets its notice', async () => {
+        const f = expiryFixture([row(1, { appointment_date: '2026-06-07' }), row(2, { appointment_date: '2026-10-04' }), row(3)]);
+        const result = await runPracticeConfirmationExpiry({ now: wib('09:00'), db: f.db, clinicStart: async () => '09:00', notify: f.notify, logger: f.logger });
+        expect(result.cancelled).toBe(3);
+        expect(f.notify).toHaveBeenCalledTimes(1);
+        expect(f.notify.mock.calls[0][0].patient_id).toBe('P-3');
+        expect(f.logger.info.mock.calls.map(c => String(c[0])).join('\n')).toMatch(/2 old/);
+    });
+
+    test('reads the clinic start once for today and never for past dates', async () => {
         const f = expiryFixture([row(1), row(2), row(3, { appointment_date: '2026-10-10' })]);
         const clinicStart = jest.fn(async () => '09:00');
         await runPracticeConfirmationExpiry({ now: wib('09:00'), db: f.db, clinicStart, notify: f.notify, logger: f.logger });
-        expect(clinicStart).toHaveBeenCalledTimes(2);
+        expect(clinicStart).toHaveBeenCalledTimes(1);
+        expect(clinicStart).toHaveBeenCalledWith('2026-10-11');
+    });
+
+    test('nothing to expire logs no info line', async () => {
+        const f = expiryFixture([]);
+        const result = await runPracticeConfirmationExpiry({ now: wib('09:00'), db: f.db, clinicStart: async () => '09:00', notify: f.notify, logger: f.logger });
+        expect(result).toEqual({ cancelled: 0 });
+        expect(f.logger.info).not.toHaveBeenCalled();
+    });
+
+    test('a clinic start that cannot be read skips today for this run, warns once, past rows still close', async () => {
+        const f = expiryFixture([row(1), row(2), row(3, { appointment_date: '2026-10-10' })]);
+        const clinicStart = jest.fn(async () => { const e = new Error('settings down'); e.code = 'ECONNREFUSED'; throw e; });
+        const result = await runPracticeConfirmationExpiry({ now: wib('09:00'), db: f.db, clinicStart, notify: f.notify, logger: f.logger });
+        expect(result.cancelled).toBe(1);
+        expect(clinicStart).toHaveBeenCalledTimes(1);
+        expect(f.updates()).toHaveLength(1);
+        expect(f.updates()[0][1][1]).toBe(3);
+        expect(f.notify).not.toHaveBeenCalled();
+        expect(f.logger.warn).toHaveBeenCalledTimes(1);
+    });
+
+    test('the default clinic start is read strictly (a settings error never means default times)', () => {
+        const scheduler = fs.readFileSync(path.join(__dirname, '../../services/appointmentScheduler.js'), 'utf8');
+        const fn = scheduler.slice(scheduler.indexOf('async function runPracticeConfirmationExpiry'));
+        expect(fn.slice(0, 1500)).toMatch(/getClinicStart\(date, \{ strict: true \}\)/);
     });
 
     test('a failing notification does not stop the others', async () => {
@@ -118,15 +158,6 @@ describe('runPracticeConfirmationExpiry', () => {
         expect(result.cancelled).toBe(2);
         expect(f.updates()).toHaveLength(2);
         expect(f.notify).toHaveBeenCalledTimes(2);
-    });
-
-    test('a throwing clinicStart for one date does not lose the other date', async () => {
-        const f = expiryFixture([row(1), row(2, { appointment_date: '2026-10-10' })]);
-        const clinicStart = jest.fn(async (date) => { if (date === '2026-10-10') throw new Error('settings down'); return '09:00'; });
-        const result = await runPracticeConfirmationExpiry({ now: wib('09:00'), db: f.db, clinicStart, notify: f.notify, logger: f.logger });
-        expect(result.cancelled).toBe(1);
-        expect(f.notify).toHaveBeenCalledTimes(1);
-        expect(f.logger.warn).toHaveBeenCalled();
     });
 
     test('a throwing UPDATE for one row does not lose the others', async () => {
@@ -172,4 +203,18 @@ test('source no longer has the fixed 14:00 cron and both reason lists know the n
         expect(src).toContain('Tidak konfirmasi kehadiran sebelum jam 09.00 WIB');
         expect(src).toContain('Tidak konfirmasi kehadiran sebelum jam 14.00 WIB');
     }
+});
+
+test('the seeded attendance announcement names the clinic start, never 14:00; title and insert-once rule unchanged', async () => {
+    initSchedulers();
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    const insert = db.query.mock.calls.find(([sql]) => /INSERT INTO announcements/.test(sql));
+    expect(insert).toBeTruthy();
+    const [title, message] = insert[1];
+    expect(title).toBe('Konfirmasi Kehadiran Wajib untuk Jadwal Minggu');
+    expect(message).not.toMatch(/14[:.]00|pukul 14/);
+    expect(message).toContain('sebelum klinik mulai');
+    expect(message).not.toMatch(/<[a-z]/i);
+    expect(db.query.mock.calls.some(([sql, p]) => /SELECT id FROM announcements WHERE title = \?/.test(sql) && p[0] === title)).toBe(true);
 });

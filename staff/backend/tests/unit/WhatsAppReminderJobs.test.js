@@ -100,16 +100,10 @@ describe('WhatsAppReminderJobs', () => {
         expect(sender.send.mock.calls[0][0].values.jam).toBe('-');
     });
 
-    test('belum konfirmasi targets today pending only', async () => {
-        const { jobs, db, sender } = build({ db: makeDb({ rows: [apptRow()] }) });
-        await jobs.runJanjiBelumKonfirmasi();
-        const q = db.recipientCall();
-        expect(q.params).toContain('2026-11-07');
-        expect(q.sql).toMatch(/status = 'pending_confirmation'/);
-        expect(q.sql).not.toMatch(/'confirmed'/);
-        expect(sender.send).toHaveBeenCalledWith(expect.objectContaining({
-            purpose: 'janji_belum_konfirmasi', values: { nama: 'Ani', jam: '09:30' }
-        }));
+    test('the old janji belum konfirmasi job is gone (konfirmasi_hadir replaces it)', () => {
+        const { jobs } = build();
+        expect(jobs.runJanjiBelumKonfirmasi).toBeUndefined();
+        expect(Object.keys(jobs).sort()).toEqual(['runJanjiH1', 'runKontrolH3']);
     });
 
     test('kontrol H-3 targets today plus 3 and sends kontrol template', async () => {
@@ -198,14 +192,10 @@ describe('WhatsAppReminderJobs', () => {
         expect(a.sent + b.sent).toBe(1);
     });
     describe('walk-in bookings are never reminder candidates', () => {
-        test('janji H-1 and belum-konfirmasi queries are limited to portal bookings', async () => {
+        test('janji H-1 query is limited to portal bookings', async () => {
             const h1 = build();
             await h1.jobs.runJanjiH1();
             expect(h1.db.recipientCall().sql).toContain("booking_source = 'portal'");
-
-            const belum = build();
-            await belum.jobs.runJanjiBelumKonfirmasi();
-            expect(belum.db.recipientCall().sql).toContain("booking_source = 'portal'");
         });
 
         test('kontrol H-3 still counts any upcoming booking (walk-in included) as blocking the reminder', async () => {

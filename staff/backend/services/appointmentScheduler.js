@@ -465,7 +465,8 @@ let practiceExpiryRunning = false;
 
 /**
  * Expire unconfirmed (pending_confirmation) bookings once the clinic start time
- * of their date has been reached. Past dates still pending expire too.
+ * of their date has been reached. Rows of an earlier date (WIB) are closed with
+ * the same reason but without a patient notice: such a booking may be months old.
  */
 async function runPracticeConfirmationExpiry({
     now = new Date(),
@@ -474,8 +475,9 @@ async function runPracticeConfirmationExpiry({
     notify,
     logger: log = logger
 } = {}) {
-    const { getClinicStart, hasClinicStarted, displayStart } = require('./ClinicStartTime');
-    const startOf = clinicStart || getClinicStart;
+    const { getClinicStart, hasClinicStarted, displayStart, todayWib } = require('./ClinicStartTime');
+    // Strict: a settings read error skips this run instead of expiring by default times.
+    const startOf = clinicStart || ((date) => getClinicStart(date, { strict: true }));
     const sendNotification = notify || require('../routes/patient-notifications').createPatientNotification;
 
     const [pending] = await database.query(
@@ -486,19 +488,29 @@ async function runPracticeConfirmationExpiry({
            AND appointment_date <= CURDATE()
            AND ${NOT_DISABLED_PRACTICE_DATE_SQL}`
     );
-    if (!pending.length) {
-        log.info('[Scheduler] No appointments to expire');
-        return { cancelled: 0 };
-    }
+    if (!pending.length) return { cancelled: 0 };
 
+    const today = todayWib(now);
     const startByDate = new Map();
     const cancelledAppointments = [];
+    let silentlyClosed = 0;
     for (const appointment of pending) {
         try {
             const date = appointment.appointment_date;
-            if (!startByDate.has(date)) startByDate.set(date, await startOf(date));
-            const start = startByDate.get(date);
-            if (!hasClinicStarted(date, start, now)) continue;
+            const isPastDate = date < today;
+            let start = null;
+            if (!isPastDate) {
+                if (!startByDate.has(date)) {
+                    try {
+                        startByDate.set(date, await startOf(date));
+                    } catch (e) {
+                        startByDate.set(date, null);
+                        log.warn(`[Scheduler] Expiry skipped ${date} this run: clinic start unavailable (${(e && e.code) || 'error'})`);
+                    }
+                }
+                start = startByDate.get(date);
+                if (!start || !hasClinicStarted(date, start, now)) continue;
+            }
 
             const [result] = await database.query(
                 `UPDATE sunday_appointments
@@ -510,14 +522,20 @@ async function runPracticeConfirmationExpiry({
                    AND status = 'pending_confirmation'`,
                 [NO_CONFIRMATION_REASON, appointment.id]
             );
-            if (result.affectedRows === 1) cancelledAppointments.push({ ...appointment, start });
+            if (result.affectedRows !== 1) continue;
+            if (isPastDate) silentlyClosed += 1;
+            else cancelledAppointments.push({ ...appointment, start });
         } catch (e) {
             // One bad row or date must not lose the notices of rows already cancelled; the next run retries this one.
-            log.warn(`[Scheduler] Expiry skipped appointment ${appointment.id}: ${e.message}`);
+            log.warn(`[Scheduler] Expiry skipped appointment ${appointment.id}: ${(e && e.code) || 'error'}`);
         }
     }
 
-    if (!cancelledAppointments.length) return { cancelled: 0 };
+    if (silentlyClosed > 0) {
+        log.info(`[Scheduler] Practice confirmation expiry: ${silentlyClosed} old unconfirmed booking(s) of past dates closed without a notice`);
+    }
+    const total = cancelledAppointments.length + silentlyClosed;
+    if (!total) return { cancelled: 0 };
 
     for (const apt of cancelledAppointments) {
         try {
@@ -541,15 +559,17 @@ async function runPracticeConfirmationExpiry({
     try {
         const realtimeSync = require('../realtime-sync');
         realtimeSync.broadcastToStaff('booking:slots_released', {
-            count: cancelledAppointments.length,
+            count: total,
             reason: 'Practice confirmation expiry job'
         });
     } catch (rtErr) {
         log.warn('[Scheduler] Failed to broadcast slot release:', rtErr.message);
     }
 
-    log.info(`[Scheduler] Practice confirmation expiry job: ${cancelledAppointments.length} appointments cancelled`);
-    return { cancelled: cancelledAppointments.length };
+    if (cancelledAppointments.length) {
+        log.info(`[Scheduler] Practice confirmation expiry job: ${cancelledAppointments.length} appointments cancelled`);
+    }
+    return { cancelled: total };
 }
 
 /**
@@ -689,7 +709,7 @@ async function ensureAttendanceAnnouncementSeeded() {
              VALUES (?, ?, ?, ?, ?, ?)`,
             [
                 TITLE,
-                'Mulai sekarang, dikarenakan sering terjadi blocking jadwal namun pasien tidak dapat hadir, setiap jadwal praktek hari Minggu memerlukan konfirmasi kehadiran melalui popup di aplikasi.\n\nCara konfirmasi:\n- Buka aplikasi setelah popup konfirmasi aktif\n- Popup diaktifkan Sabtu pukul 18:00 WIB dan diperbarui lagi Minggu pukul 07:00 WIB\n- Pilih "Datang" jika akan hadir\n- Pilih "Batal" jika tidak dapat hadir\n\nBatas waktu konfirmasi: pukul 14:00 WIB hari Minggu.\n\nJika belum konfirmasi hingga pukul 14:00, jadwal akan dibatalkan otomatis. Silakan hubungi staff klinik jika memerlukan bantuan.\n\nTerima kasih atas pengertiannya.',
+                'Mulai sekarang, dikarenakan sering terjadi blocking jadwal namun pasien tidak dapat hadir, setiap jadwal praktek hari Minggu memerlukan konfirmasi kehadiran melalui popup di aplikasi.\n\nCara konfirmasi:\n- Buka aplikasi setelah popup konfirmasi aktif\n- Popup diaktifkan Sabtu pukul 18:00 WIB dan diperbarui lagi Minggu pukul 07:00 WIB\n- Pilih "Datang" jika akan hadir\n- Pilih "Batal" jika tidak dapat hadir\n\nBatas waktu konfirmasi: sebelum klinik mulai (jam mulai sesi pertama) pada hari praktik.\n\nJika belum konfirmasi sebelum klinik mulai, jadwal akan dibatalkan otomatis. Silakan hubungi staff klinik jika memerlukan bantuan.\n\nTerima kasih atas pengertiannya.',
                 'system',
                 'dr. Dibya Arfianda, SpOG, M.Ked.Klin.',
                 'important',
@@ -715,13 +735,12 @@ function getWhatsAppReminderJobs() {
 
 /**
  * WhatsApp patient reminders (Meta Cloud API), each gated by an env flag
- * that is read at run time: janji H-1 (18:00), janji belum konfirmasi (07:00),
- * kontrol H-3 (09:00).
+ * that is read at run time: janji H-1 (18:00), kontrol H-3 (09:00).
+ * The old 07:00 janji belum konfirmasi job is gone: konfirmasi_hadir replaces it.
  */
 function startWhatsAppReminderScheduler() {
     const defs = [
         { name: 'janjiH1', expression: '0 18 * * *', flag: 'WA_REMINDER_JANJI_ENABLED', run: 'runJanjiH1' },
-        { name: 'janjiBelumKonfirmasi', expression: '0 7 * * *', flag: 'WA_REMINDER_JANJI_ENABLED', run: 'runJanjiBelumKonfirmasi' },
         { name: 'kontrolH3', expression: '0 9 * * *', flag: 'WA_REMINDER_KONTROL_ENABLED', run: 'runKontrolH3' }
     ];
 
@@ -741,7 +760,7 @@ function startWhatsAppReminderScheduler() {
         }, { timezone: 'Asia/Jakarta' });
     });
 
-    logger.info('[Scheduler] WhatsApp reminder scheduler started (18:00 janji H-1, 07:00 janji belum konfirmasi, 09:00 kontrol H-3 WIB; env-flag gated)');
+    logger.info('[Scheduler] WhatsApp reminder scheduler started (18:00 janji H-1, 09:00 kontrol H-3 WIB; env-flag gated)');
 }
 
 let whatsAppBroadcastRunning = false;

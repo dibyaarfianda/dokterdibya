@@ -22,7 +22,6 @@ function janjiSql(statusClause) {
 }
 
 const JANJI_H1_SQL = janjiSql(`status IN ('pending_confirmation','confirmed')`);
-const JANJI_BELUM_KONFIRMASI_SQL = janjiSql(`status = 'pending_confirmation'`);
 
 const KONTROL_SQL = `SELECT mr.id AS record_id, scr.patient_id, p.full_name,
        COALESCE(NULLIF(p.whatsapp, ''), p.phone) AS phone,
@@ -121,13 +120,13 @@ function createWhatsAppReminderJobs({
         return stats;
     }
 
-    async function runJanji(jobName, purpose, sql, targetDate, includeTanggal) {
+    async function runJanji(jobName, purpose, sql, targetDate) {
         const blocked = await preflight(jobName);
         if (blocked) return blocked;
 
         const [rows] = await database.query(sql, [targetDate]);
         const settings = await settingsApi.getSessionSettings({ strict: true });
-        const tanggal = includeTanggal ? formatTanggal(targetDate) : null;
+        const tanggal = formatTanggal(targetDate);
 
         const items = (rows || []).map(row => {
             // Only a real, active session setting yields a time; never fall back to legacy hours.
@@ -137,9 +136,7 @@ function createWhatsAppReminderJobs({
                     || settingsApi.getSessionLabelFromSettings(settings, row.session)
                     || '-')
                 : '-';
-            const values = includeTanggal
-                ? { nama: row.patient_name, tanggal, jam }
-                : { nama: row.patient_name, jam };
+            const values = { nama: row.patient_name, tanggal, jam };
             return {
                 message: {
                     purpose,
@@ -155,11 +152,7 @@ function createWhatsAppReminderJobs({
     }
 
     function runJanjiH1() {
-        return runJanji('runJanjiH1', 'janji_h1', JANJI_H1_SQL, dayOffset(1), true);
-    }
-
-    function runJanjiBelumKonfirmasi() {
-        return runJanji('runJanjiBelumKonfirmasi', 'janji_belum_konfirmasi', JANJI_BELUM_KONFIRMASI_SQL, dayOffset(0), false);
+        return runJanji('runJanjiH1', 'janji_h1', JANJI_H1_SQL, dayOffset(1));
     }
 
     async function runKontrolH3() {
@@ -187,7 +180,7 @@ function createWhatsAppReminderJobs({
         return deliver(jobName, items);
     }
 
-    return { runJanjiH1, runJanjiBelumKonfirmasi, runKontrolH3 };
+    return { runJanjiH1, runKontrolH3 };
 }
 
 module.exports = { createWhatsAppReminderJobs };

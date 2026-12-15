@@ -52,30 +52,34 @@ afterEach(() => {
     });
 });
 
-test('registers three WhatsApp jobs in Asia/Jakarta', () => {
+test('registers two WhatsApp reminder jobs in Asia/Jakarta (no 07:00 janji belum konfirmasi)', () => {
     initSchedulers();
     const calls = cron.schedule.mock.calls;
     const count = (expr) => calls.filter(([e, , o]) => e === expr && o?.timezone === 'Asia/Jakarta').length;
     expect(count('0 18 * * *')).toBe(2);
-    expect(count('0 7 * * *')).toBe(2);
+    // Only the practice-day confirmation popup runs at 07:00.
+    expect(count('0 7 * * *')).toBe(1);
     expect(count('0 9 * * *')).toBe(1);
 });
 
-test('janji jobs do nothing unless WA_REMINDER_JANJI_ENABLED is true', async () => {
+test('janji jobs do nothing unless WA_REMINDER_JANJI_ENABLED is true; the old belum-konfirmasi job is never run', async () => {
     initSchedulers();
     const h1 = callbacksFor('0 18 * * *').pop();
-    const belum = callbacksFor('0 7 * * *').pop();
+    const seven = callbacksFor('0 7 * * *');
 
     await h1();
-    await belum();
     expect(jobs.runJanjiH1).not.toHaveBeenCalled();
-    expect(jobs.runJanjiBelumKonfirmasi).not.toHaveBeenCalled();
 
     process.env.WA_REMINDER_JANJI_ENABLED = 'true';
     await h1();
-    await belum();
+    for (const cb of seven) await cb();
     expect(jobs.runJanjiH1).toHaveBeenCalledTimes(1);
-    expect(jobs.runJanjiBelumKonfirmasi).toHaveBeenCalledTimes(1);
+    expect(jobs.runJanjiBelumKonfirmasi).not.toHaveBeenCalled();
+});
+
+test('scheduler source no longer wires runJanjiBelumKonfirmasi', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '../../services/appointmentScheduler.js'), 'utf8');
+    expect(src).not.toMatch(/runJanjiBelumKonfirmasi|janjiBelumKonfirmasi/);
 });
 
 test('kontrol job respects WA_REMINDER_KONTROL_ENABLED', async () => {

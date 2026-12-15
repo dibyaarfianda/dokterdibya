@@ -25,6 +25,16 @@ test('a changed start time is used at once', async () => {
   expect(await C.getClinicStart('2026-12-20', { settingsApi: api })).toBe('08:00');
 });
 
+test('strict passes through to the settings read; default stays lenient', async () => {
+  const api = { getSessionSettings: jest.fn().mockResolvedValue(S) };
+  await C.getClinicStart('2026-12-20', { settingsApi: api, strict: true });
+  expect(api.getSessionSettings).toHaveBeenLastCalledWith({ strict: true });
+  await C.getClinicStart('2026-12-20', { settingsApi: api });
+  expect(api.getSessionSettings).toHaveBeenLastCalledWith({ strict: false });
+  const failing = { getSessionSettings: jest.fn().mockRejectedValue(new Error('db down')) };
+  await expect(C.getClinicStart('2026-12-20', { settingsApi: failing, strict: true })).rejects.toThrow('db down');
+});
+
 test('hasClinicStarted compares in WIB', () => {
   const at = (iso) => new Date(iso);
   expect(C.hasClinicStarted('2026-12-20', '09:00', at('2026-12-20T01:59:00Z'))).toBe(false);

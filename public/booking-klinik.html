@@ -2024,6 +2024,16 @@
             document.getElementById('summary-complaint').textContent = bookingData.chiefComplaint;
         }
 
+        // Status line of the success screen. A booking the server created 'confirmed' (same day after the
+        // clinic start, or a session without confirmation) already counts as attendance: no "Datang" step.
+        function bookingStatusHtml(data, policy) {
+            if (data && data.status === 'confirmed') {
+                return 'Status: <strong>Terkonfirmasi</strong><br>Kehadiran Anda sudah tercatat.<br>';
+            }
+            return `Status: <strong>Menunggu Konfirmasi</strong><br>
+                    ${policy.noticeHtml()}<br>`;
+        }
+
         async function submitBooking() {
             if (!policyCheckbox.checked) {
                 showAlert('Harap baca ketentuan dan centang pemahaman jadwal serta batas konfirmasi kehadiran.', 'warning');
@@ -2080,8 +2090,7 @@
                     <strong><i class="fa-solid fa-circle-check"></i> Booking Berhasil!</strong><br>
                     Tanggal: ${data.details.date}<br>
                     Waktu: ${data.details.time}<br><br>
-                    Status: <strong>Menunggu Konfirmasi</strong><br>
-                    ${bookingPolicy.noticeHtml()}<br>`;
+                    ${bookingStatusHtml(data, bookingPolicy)}`;
                 let prepayChoice = null;
                 try {
                     prepayChoice = await buildPrepayChoice();
