@@ -30,7 +30,7 @@ function fakeDoc(extra = {}) {
         hosts,
         createElement: makeEl,
         getElementById: (id) => hosts[id] || null,
-        querySelector: () => null
+        querySelector: (sel) => hosts[sel] || null
     };
 }
 
@@ -86,6 +86,40 @@ describe('QUESTION and request helpers', () => {
     test('saveConsent is false on an error answer or a rejected fetch', async () => {
         expect(await mod.saveConsent(true, 'profile', { token: 't', fetchImpl: async () => reply({ success: false, code: 'NO_PHONE' }, false, 400) })).toBe(false);
         expect(await mod.saveConsent(true, 'profile', { token: 't', fetchImpl: async () => { throw new Error('x'); } })).toBe(false);
+    });
+});
+
+describe('demo sessions', () => {
+    const mod = loadModule();
+    const isDemo = () => true;
+
+    test('loadConsent and saveConsent make no request even with an explicit token', async () => {
+        const fetchImpl = jest.fn();
+        expect(await mod.loadConsent({ token: 'real.jwt', fetchImpl, isDemo })).toBeNull();
+        expect(await mod.saveConsent(true, 'booking', { token: 'real.jwt', fetchImpl, isDemo })).toBe(false);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    test('default reads PatientSession.isDemoMode lazily', async () => {
+        const fetchImpl = jest.fn();
+        global.window = { PatientSession: { isDemoMode: () => true, getToken: () => 'real.jwt' } };
+        try {
+            expect(await mod.loadConsent({ token: 'real.jwt', fetchImpl })).toBeNull();
+        } finally { delete global.window; }
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    test('nothing is mounted on booking, profile or Beranda in a demo session', async () => {
+        const fetchImpl = jest.fn();
+        const host = makeEl('div');
+        const home = makeEl('section');
+        home.hidden = true;
+        await mod.mountBookingConsent(host, { doc: fakeDoc(), token: 't', fetchImpl, isDemo }).ready;
+        await mod.mountProfileConsent(host, { doc: fakeDoc(), token: 't', fetchImpl, isDemo });
+        await mod.mountHomeConsentPrompt({ doc: fakeDoc({ 'home-wa-consent': home }), token: 't', fetchImpl, isDemo });
+        expect(host.children).toHaveLength(0);
+        expect(home.children).toHaveLength(0);
+        expect(fetchImpl).not.toHaveBeenCalled();
     });
 });
 
@@ -222,12 +256,85 @@ describe('mountHomeConsentPrompt', () => {
         }
     });
 
-    test('not mounted while a pop up is open', async () => {
+    function observed() {
+        const state = { cb: null, disconnected: false };
+        return { state, observe: (doc, cb) => { state.cb = cb; return () => { state.disconnected = true; }; } };
+    }
+
+    test('card is built hidden when a pop up is already open and shows when it closes', async () => {
         const { host, doc } = homeDoc();
-        doc.getElementById = (id) => (id === 'home-wa-consent' ? host : id === 'attendance-confirm-overlay' ? makeEl('div') : null);
-        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl: async () => nullReply(), wait: async () => {}, attempts: 2 });
-        expect(host.children).toHaveLength(0);
+        const obs = observed();
+        doc.hosts['attendance-confirm-overlay'] = makeEl('div');
+        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl: async () => nullReply(), observe: obs.observe });
+        expect(host.children).toHaveLength(1);
         expect(host.hidden).toBe(true);
+        delete doc.hosts['attendance-confirm-overlay'];
+        obs.state.cb();
+        expect(host.hidden).toBe(false);
+    });
+
+    test('card hides when a pop up opens after mount and returns when it goes', async () => {
+        const { host, doc } = homeDoc();
+        const obs = observed();
+        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl: async () => nullReply(), observe: obs.observe });
+        expect(host.hidden).toBe(false);
+        doc.hosts['attendance-confirm-overlay'] = makeEl('div');
+        obs.state.cb();
+        expect(host.hidden).toBe(true);
+        delete doc.hosts['attendance-confirm-overlay'];
+        obs.state.cb();
+        expect(host.hidden).toBe(false);
+    });
+
+    test.each([
+        ['#attendance-confirm-overlay (patient-menu-shell.js)', 'attendance-confirm-overlay', null],
+        ['.ppr-overlay (pregnancy-report-prompt.js)', '.ppr-overlay', null],
+        ['#modal-overlay.active (notification pop up, birth-data modal, other modals)', 'modal-overlay', 'active'],
+        ['#sheet-overlay.active (bottom sheets)', 'sheet-overlay', 'active']
+    ])('marker %s hides the card', async (label, key, needsClass) => {
+        const { host, doc } = homeDoc();
+        const obs = observed();
+        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl: async () => nullReply(), observe: obs.observe });
+        const marker = makeEl('div');
+        if (needsClass) {
+            marker.classList = { contains: (c) => c === needsClass };
+        }
+        doc.hosts[key] = marker;
+        obs.state.cb();
+        expect(host.hidden).toBe(true);
+    });
+
+    test('a modal-overlay without .active does not hide the card', async () => {
+        const { host, doc } = homeDoc();
+        const obs = observed();
+        doc.hosts['modal-overlay'] = makeEl('div');
+        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl: async () => nullReply(), observe: obs.observe });
+        expect(host.hidden).toBe(false);
+    });
+
+    test('the observer is disconnected when the card is removed', async () => {
+        const { host, doc } = homeDoc();
+        const obs = observed();
+        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl: async (u, init) => (init.method === 'PUT' ? reply({ success: true }) : nullReply()), observe: obs.observe });
+        await walk(host).find((n) => n.tag === 'button' && n.textContent === 'Tidak').listeners.click();
+        expect(obs.state.disconnected).toBe(true);
+    });
+
+    test('the first click disables both buttons; a quick second answer sends nothing', async () => {
+        const { host, doc } = homeDoc();
+        const puts = [];
+        const fetchImpl = async (url, init) => {
+            if (init.method === 'PUT') { puts.push(JSON.parse(init.body)); return reply({ success: true }); }
+            return nullReply();
+        };
+        await mod.mountHomeConsentPrompt({ doc, token: 't', fetchImpl, observe: observed().observe });
+        const [yes, no] = walk(host).filter((n) => n.tag === 'button');
+        const first = yes.listeners.click();
+        expect(yes.disabled).toBe(true);
+        expect(no.disabled).toBe(true);
+        const second = no.listeners.click();
+        await Promise.all([first, second]);
+        expect(puts).toEqual([{ consent: true, source: 'prompt' }]);
     });
 
     test('shows Ya / Tidak; Tidak saves false with source prompt and removes the card', async () => {

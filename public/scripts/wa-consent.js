@@ -33,11 +33,19 @@ function resolveDoc(opts) {
     return typeof document !== 'undefined' ? document : null;
 }
 
+// Demo sessions carry a real JWT, so the flag (not the token) decides. Applies to every call.
+function demoSession(opts) {
+    if (opts && typeof opts.isDemo === 'function') return !!opts.isDemo();
+    if (typeof window === 'undefined' || !window.PatientSession) return false;
+    return !!(window.PatientSession.isDemoMode && window.PatientSession.isDemoMode());
+}
+
 function usableToken(token) {
     return !!token && String(token).indexOf('mock-') !== 0;
 }
 
 async function call(method, body, opts) {
+    if (demoSession(opts)) return null;
     const token = resolveToken(opts);
     const fetchImpl = resolveFetch(opts);
     if (!fetchImpl || !usableToken(token)) return null;
@@ -142,21 +150,29 @@ export async function mountProfileConsent(hostEl, opts = {}) {
     } catch (error) { /* fail quiet */ }
 }
 
-// ---- Beranda: a small card, at most once per page load.
-const BLOCKING_IDS = ['attendance-confirm-overlay', 'pre-anamnesa-popup'];
-const ACTIVE_IDS = ['modal-overlay', 'sheet-overlay'];
-
-function popupOpen(doc) {
-    for (const id of BLOCKING_IDS) if (doc.getElementById(id)) return true;
-    for (const id of ACTIVE_IDS) {
+// ---- Beranda: a small inline card, at most once per page load. It is hidden while any pop up
+// is open and shown again when none is. Markers that really exist in the portal:
+//   #attendance-confirm-overlay  patient-menu-shell.js (attendance confirmation)
+//   .ppr-overlay                 pregnancy-report-prompt.js (pregnancy report)
+//   #modal-overlay.active        shell modals: notification pop up, birth-data modal, cancel, menu
+//   #sheet-overlay.active        shell bottom sheets
+// The pre-anamnesa lock navigates away (loc.replace) and renders no overlay, so it has no marker.
+function overlayOpen(doc) {
+    if (doc.getElementById('attendance-confirm-overlay')) return true;
+    if (doc.querySelector && doc.querySelector('.ppr-overlay')) return true;
+    for (const id of ['modal-overlay', 'sheet-overlay']) {
         const node = doc.getElementById(id);
         if (node && node.classList && node.classList.contains('active')) return true;
     }
-    return !!(doc.querySelector && doc.querySelector('.ppr-overlay'));
+    return false;
 }
 
-function pause(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+function watchDom(doc, onChange, opts) {
+    if (typeof opts.observe === 'function') return opts.observe(doc, onChange);
+    if (typeof MutationObserver !== 'function' || !doc.body) return () => {};
+    const observer = new MutationObserver(onChange);
+    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    return () => observer.disconnect();
 }
 
 export async function mountHomeConsentPrompt(opts = {}) {
@@ -167,35 +183,37 @@ export async function mountHomeConsentPrompt(opts = {}) {
         const state = await loadConsent(opts);
         if (!state || state.consent !== null || !state.phone_masked) return;
 
-        const wait = opts.wait || (() => pause(1500));
-        const attempts = opts.attempts || 8;
-        let clear = !popupOpen(doc);
-        for (let i = 0; !clear && i < attempts; i += 1) {
-            await wait();
-            clear = !popupOpen(doc);
-        }
-        if (!clear) return;
+        let stop = () => {};
+        let removed = false;
+        const sync = () => { if (!removed) host.hidden = overlayOpen(doc); };
+        const close = () => {
+            removed = true;
+            stop();
+            host.replaceChildren();
+            host.hidden = true;
+        };
 
         const card = make(doc, 'div', null, { class: 'home-wa-consent-card', role: 'group' });
         card.appendChild(make(doc, 'p', questionFor(state.phone_masked)));
         const actions = make(doc, 'div', null, { class: 'home-wa-consent-actions' });
-        const close = () => {
-            host.replaceChildren();
-            host.hidden = true;
-        };
+        const yes = make(doc, 'button', 'Ya', { type: 'button', class: 'home-wa-consent-yes' });
+        const no = make(doc, 'button', 'Tidak', { type: 'button', class: 'home-wa-consent-no' });
+        let answered = false;
         const answer = async (value) => {
-            actions.setAttribute('aria-busy', 'true');
+            if (answered) return;
+            answered = true;
+            yes.disabled = true;
+            no.disabled = true;
             try { await saveConsent(value, 'prompt', opts); } catch (error) { /* asked again later */ }
             close();
         };
-        const yes = make(doc, 'button', 'Ya', { type: 'button', class: 'home-wa-consent-yes' });
-        const no = make(doc, 'button', 'Tidak', { type: 'button', class: 'home-wa-consent-no' });
         yes.addEventListener('click', () => answer(true));
         no.addEventListener('click', () => answer(false));
         actions.appendChild(yes);
         actions.appendChild(no);
         card.appendChild(actions);
         host.replaceChildren(card);
-        host.hidden = false;
+        sync();
+        stop = watchDom(doc, sync, opts);
     } catch (error) { /* fail quiet */ }
 }
