@@ -211,3 +211,56 @@ describe('queued rows and retry', () => {
         expect(whatsapp.sendViaMetaCloud).toHaveBeenCalledTimes(2);
     });
 });
+
+describe('account-level failures of queued rows', () => {
+    const { isAccountLevelFailure, ACCOUNT_LEVEL_META_ERROR_CODES } = require('../../services/WhatsAppTemplateSender');
+
+    function makeOne(dbOpts, result) {
+        const db = fakeDb(dbOpts);
+        const whatsapp = fakeWhatsapp({ result });
+        const sender = createWhatsAppTemplateSender({ db, whatsapp, logger: quiet, sleep: async () => {} });
+        return { db, whatsapp, sender };
+    }
+
+    test('classification: 401/403/429/5xx, no HTTP status and listed codes are account-level; recipient codes are not', () => {
+        expect(isAccountLevelFailure({ httpStatus: 401 })).toBe(true);
+        expect(isAccountLevelFailure({ httpStatus: 403 })).toBe(true);
+        expect(isAccountLevelFailure({ httpStatus: 429 })).toBe(true);
+        expect(isAccountLevelFailure({ httpStatus: 503 })).toBe(true);
+        expect(isAccountLevelFailure({ httpStatus: null })).toBe(true);
+        expect(isAccountLevelFailure({ httpStatus: 400, errorCode: '132015' })).toBe(true);
+        expect(isAccountLevelFailure({ httpStatus: 400, errorCode: 190 })).toBe(true);
+        expect(isAccountLevelFailure({ httpStatus: 400, errorCode: '131026' })).toBe(false);
+        expect(isAccountLevelFailure({ httpStatus: 400, errorCode: '131049' })).toBe(false);
+        expect(isAccountLevelFailure({ httpStatus: 400, errorCode: null })).toBe(false);
+        expect(ACCOUNT_LEVEL_META_ERROR_CODES).not.toContain('131026');
+        expect(ACCOUNT_LEVEL_META_ERROR_CODES).not.toContain('131049');
+    });
+
+    test('fromQueue + 401: the claimed row goes back to queued (status only), never failed', async () => {
+        const { db, sender } = makeOne({}, { success: false, error: 'expired', errorCode: '190', httpStatus: 401 });
+        const res = await sender.send({ ...INPUT, fromQueue: true });
+        expect(res).toMatchObject({ status: 'failed', requeued: true, errorCode: '190', httpStatus: 401 });
+        const updates = db.updates();
+        expect(updates.some(u => /status = 'failed'/.test(u.sql))).toBe(false);
+        const back = updates.find(u => /SET status = 'queued'/.test(u.sql));
+        expect(back.sql).toMatch(/status = 'claimed'/);
+        expect(back.sql).not.toMatch(/error_message|error_code|created_at/);
+        expect(back.params).toEqual(['janji_h1', '42']);
+    });
+
+    test('a personal notice (not from the queue) with 401 is still recorded as failed', async () => {
+        const { db, sender } = makeOne({}, { success: false, error: 'expired', errorCode: '190', httpStatus: 401 });
+        const res = await sender.send(INPUT);
+        expect(res.status).toBe('failed');
+        expect(res.requeued).toBeUndefined();
+        expect(db.updates().some(u => /status = 'failed'/.test(u.sql))).toBe(true);
+    });
+
+    test('fromQueue + per-recipient code stays failed', async () => {
+        const { db, sender } = makeOne({}, { success: false, error: 'undeliverable', errorCode: '131026', httpStatus: 400 });
+        const res = await sender.send({ ...INPUT, fromQueue: true });
+        expect(res.requeued).toBeUndefined();
+        expect(db.updates().some(u => /status = 'failed'/.test(u.sql))).toBe(true);
+    });
+});

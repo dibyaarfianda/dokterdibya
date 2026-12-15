@@ -51,7 +51,9 @@ function makeFake({ patients = [], optOuts = [], announcements = {} } = {}) {
                 return [{ affectedRows: params[0].length }];
             }
             if (/UPDATE wa_broadcasts SET status = 'stopped'/.test(sql)) {
-                state.broadcasts.filter(b => b.announcement_id === params[0]).forEach(b => { b.status = 'stopped'; });
+                const onlySending = /AND status = 'sending'/.test(sql);
+                state.broadcasts.filter(b => b.announcement_id === params[0] && (!onlySending || b.status === 'sending'))
+                    .forEach(b => { b.status = 'stopped'; });
                 return [{ affectedRows: 1 }];
             }
             if (/UPDATE wa_messages SET status = 'skipped', error_message = 'stopped'/.test(sql)) {
@@ -62,7 +64,10 @@ function makeFake({ patients = [], optOuts = [], announcements = {} } = {}) {
             if (/FROM wa_messages m\s+JOIN wa_broadcasts b/.test(sql)) {
                 const limit = params[1];
                 const out = [];
+                const activeOnly = /a\.status = 'active'/.test(sql);
                 for (const b of state.broadcasts.filter(x => x.status === 'sending')) {
+                    const ann = state.announcements[b.announcement_id];
+                    if (activeOnly && ann && (ann.status || 'active') !== 'active') continue;
                     const rows = state.messages
                         .filter(m => m.status === 'queued' && likeMatch(m.ref_id, `${b.announcement_id}:`))
                         .sort((x, y) => String(x.patient_id).localeCompare(String(y.patient_id)));
@@ -89,6 +94,29 @@ function makeFake({ patients = [], optOuts = [], announcements = {} } = {}) {
                     if (!open) b.status = 'done';
                 }
                 return [{ affectedRows: 1 }];
+            }
+            if (/SELECT 1 FROM wa_opt_outs WHERE phone = \?/.test(sql)) {
+                return [state.optOuts.includes(params[0]) ? [{ 1: 1 }] : []];
+            }
+            if (/SET status = 'claimed', created_at = NOW\(\), phone = \?/.test(sql)) {
+                const m = state.messages.find(x => x.purpose === params[1] && x.ref_id === params[2] && x.status === 'queued');
+                if (m) { m.status = 'claimed'; m.phone = params[0]; }
+                return [{ affectedRows: m ? 1 : 0 }];
+            }
+            if (/UPDATE wa_messages SET status = 'sent', wa_message_id = \?/.test(sql)) {
+                const m = state.messages.find(x => x.purpose === params[1] && x.ref_id === params[2]);
+                if (m) { m.status = 'sent'; m.wa_message_id = params[0]; }
+                return [{ affectedRows: m ? 1 : 0 }];
+            }
+            if (/UPDATE wa_messages SET status = 'failed', error_message = \?, error_code = \?/.test(sql)) {
+                const m = state.messages.find(x => x.purpose === params[2] && x.ref_id === params[3]);
+                if (m) { m.status = 'failed'; m.error_message = params[0]; m.error_code = params[1]; }
+                return [{ affectedRows: m ? 1 : 0 }];
+            }
+            if (/UPDATE wa_messages SET status = 'queued'\s+WHERE purpose = \? AND ref_id <=> \? AND status = 'claimed'/.test(sql)) {
+                const m = state.messages.find(x => x.purpose === params[0] && x.ref_id === params[1] && x.status === 'claimed');
+                if (m) m.status = 'queued';
+                return [{ affectedRows: m ? 1 : 0 }];
             }
             if (/SELECT announcement_id, status FROM wa_broadcasts/.test(sql)) {
                 return [state.broadcasts.filter(b => params[0].includes(String(b.announcement_id)))
@@ -342,7 +370,8 @@ describe('tick', () => {
         const result = await ctx.service.tick();
         expect(result).toEqual({ sent: 1 });
         const logged = logger.warn.mock.calls.map(c => c[0]).join('\n');
-        expect(logged).toMatch(/boom/);
+        expect(logged).toMatch(/row \d+ failed/);
+        expect(logged).not.toMatch(/boom/);
         expect(logged).not.toMatch(/62812|0812/);
 
         ctx.db.query.mockRejectedValue(new Error('db down'));
@@ -496,5 +525,117 @@ describe('counts', () => {
         expect(map.get('35')).toEqual({ queued: 1, sent: 3, failed: 1, status: 'sending' });
         expect(map.get('36')).toEqual({ queued: 0, sent: 0, failed: 0, status: null });
         expect((await ctx.service.counts([])).size).toBe(0);
+    });
+});
+
+describe('final review fixes', () => {
+    async function queued(n, opts = {}) {
+        const ctx = build({ patients: Array.from({ length: n }, (_, i) => patient(i + 1)), ...opts });
+        await ctx.service.enqueue({ id: 35, title: 'Libur Natal' }, 'u');
+        return ctx;
+    }
+
+    // Real template sender over the same fake tables; Meta answers from `answers` in order.
+    function withRealSender(ctx, answers) {
+        const { createWhatsAppTemplateSender } = require('../../services/WhatsAppTemplateSender');
+        const queue = [...answers];
+        const wa = {
+            ...whatsapp,
+            meta: { enabled: true },
+            sendViaMetaCloud: jest.fn(async () => (queue.length > 1 ? queue.shift() : queue[0]))
+        };
+        const realSender = createWhatsAppTemplateSender({ db: ctx.db, whatsapp: wa, logger, sleep: async () => {} });
+        const send = jest.spyOn(realSender, 'send');
+        const service = createWhatsAppBroadcast({
+            db: ctx.db, sender: realSender, notifier: { recipientsLast24h: async () => 0 }, whatsapp, logger,
+            env: { WA_ANNOUNCE_LIVE: 'true' }, now: () => wib('09:00'), sleep: async () => {}
+        });
+        return { service, wa, send };
+    }
+    const OK = { success: true, method: 'meta', messageId: 'wamid.OK' };
+
+    test('HTTP 401 (expired token): row goes back to queued, loop stops after one send, warning carries the code only', async () => {
+        const ctx = await queued(3);
+        const { service, wa } = withRealSender(ctx, [{ success: false, error: 'token expired', errorCode: '190', httpStatus: 401 }]);
+        logger.warn.mockClear();
+        expect(await service.tick()).toEqual({ sent: 0 });
+        expect(wa.sendViaMetaCloud).toHaveBeenCalledTimes(1);
+        expect(ctx.state.messages.map(m => m.status)).toEqual(['queued', 'queued', 'queued']);
+        expect(ctx.state.broadcasts[0].status).toBe('sending');
+        const logged = logger.warn.mock.calls.map(c => String(c[0])).join('\n');
+        expect(logged).toMatch(/190/);
+        expect(logged).not.toMatch(/62812|0812/);
+    });
+
+    test('account-level Meta code with HTTP 400 (template paused) also requeues and stops', async () => {
+        const ctx = await queued(3);
+        const { service, wa } = withRealSender(ctx, [{ success: false, error: 'template paused', errorCode: '132015', httpStatus: 400 }]);
+        await service.tick();
+        expect(wa.sendViaMetaCloud).toHaveBeenCalledTimes(1);
+        expect(ctx.state.messages.every(m => m.status === 'queued')).toBe(true);
+    });
+
+    test('network error (no HTTP status) requeues and stops', async () => {
+        const ctx = await queued(2);
+        const { service, wa } = withRealSender(ctx, [{ success: false, error: 'fetch failed', errorCode: null, httpStatus: null }]);
+        await service.tick();
+        expect(wa.sendViaMetaCloud).toHaveBeenCalledTimes(1);
+        expect(ctx.state.messages.every(m => m.status === 'queued')).toBe(true);
+    });
+
+    test('a per-recipient 400 (131026 undeliverable) stays failed and the loop continues', async () => {
+        const ctx = await queued(3);
+        const { service, wa } = withRealSender(ctx, [{ success: false, error: 'undeliverable', errorCode: '131026', httpStatus: 400 }, OK]);
+        expect(await service.tick()).toEqual({ sent: 2 });
+        expect(wa.sendViaMetaCloud).toHaveBeenCalledTimes(3);
+        expect(ctx.state.messages.map(m => m.status)).toEqual(['failed', 'sent', 'sent']);
+        expect(ctx.state.messages[0].error_code).toBe('131026');
+        expect(ctx.state.broadcasts[0].status).toBe('done');
+    });
+
+    test('two patients with the same number: estimate counts one, enqueue queues the lowest patient id only', async () => {
+        const patients = [
+            patient(1, { phone: '081200009999' }),
+            patient(2),
+            patient(3, { phone: '+62 812-0000-9999' })
+        ];
+        const est = build({ patients });
+        expect((await est.service.estimate()).recipients).toBe(2);
+
+        const enq = build({ patients });
+        expect(await enq.service.enqueue({ id: 35, title: 'x' }, 'u')).toEqual({ queued: 2 });
+        expect(enq.state.messages.map(m => m.ref_id)).toEqual(['35:P2026001', '35:P2026002']);
+    });
+
+    test('a broadcast of an announcement that is no longer active sends nothing', async () => {
+        const ctx = await queued(2, { announcements: { 35: { title: 'Libur Natal', status: 'inactive' } } });
+        expect(await ctx.service.tick()).toEqual({ sent: 0 });
+        expect(ctx.sender.send).not.toHaveBeenCalled();
+        const pick = ctx.db.query.mock.calls.find(([sql]) => /FROM wa_messages m\s+JOIN wa_broadcasts b/.test(sql));
+        expect(pick[0]).toMatch(/a\.status = 'active'/);
+    });
+
+    test('stop() turns only a sending broadcast into stopped; a finished one stays done', async () => {
+        const ctx = await queued(1);
+        await ctx.service.tick();
+        expect(ctx.state.broadcasts[0].status).toBe('done');
+        await ctx.service.stop(35);
+        expect(ctx.state.broadcasts[0].status).toBe('done');
+
+        const running = await queued(2);
+        await running.service.stop(35);
+        expect(running.state.broadcasts[0].status).toBe('stopped');
+    });
+
+    test('a caught row error logs its code, never the raw message', async () => {
+        const ctx = await queued(2);
+        const err = new Error("Duplicate entry '6281200000001' for key 'x'");
+        err.code = 'ER_DUP_ENTRY';
+        ctx.sender.send.mockRejectedValueOnce(err);
+        logger.warn.mockClear();
+        await ctx.service.tick();
+        const logged = logger.warn.mock.calls.map(c => String(c[0])).join('\n');
+        expect(logged).toMatch(/ER_DUP_ENTRY/);
+        expect(logged).not.toMatch(/6281|Duplicate entry/);
     });
 });

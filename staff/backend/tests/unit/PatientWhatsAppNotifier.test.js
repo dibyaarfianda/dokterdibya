@@ -142,3 +142,15 @@ test('recipientsLast24h counts distinct phones and isLive reads the env at call 
     expect(db.calls[0].sql).toMatch(/status IN \('claimed','sent','delivered','read'\)/);
     expect(db.calls[0].sql).toMatch(/INTERVAL 24 HOUR/);
 });
+
+test('a caught error is logged by its code, never by its raw message (a duplicate-entry text can hold a phone)', async () => {
+    const warn = jest.fn();
+    const err = new Error("Duplicate entry '6281234567890-tagihan_terbit' for key 'uniq'");
+    err.code = 'ER_DUP_ENTRY';
+    const sender = { send: jest.fn(async () => { throw err; }) };
+    const notifier = createPatientWhatsAppNotifier({ db: fakeDb(), sender, env: LIVE, logger: { warn }, whatsapp });
+    expect(await notifier.notify(ARGS)).toEqual({ status: 'failed', reason: 'error' });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toMatch(/ER_DUP_ENTRY/);
+    expect(logged).not.toMatch(/6281|Duplicate entry/);
+});

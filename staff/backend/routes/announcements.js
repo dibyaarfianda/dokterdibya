@@ -270,10 +270,13 @@ router.get('/', verifyStaffToken, requirePermission('announcements.view'), async
         try {
             waCounts = await getBroadcast().counts(announcements.map(a => a.id));
         } catch (waError) {
-            logger.warn('Could not load WhatsApp counts for announcements', { message: waError && waError.message });
+            logger.warn('Could not load WhatsApp counts for announcements', { code: (waError && waError.code) || 'error' });
         }
         announcements.forEach(a => {
-            a.whatsapp = (waCounts && waCounts.get(a.id)) || null;
+            // counts() keys by String(id). No broadcast row and no messages = never sent to WhatsApp.
+            const entry = waCounts && waCounts.get(String(a.id));
+            const untouched = !entry || (!entry.status && !entry.queued && !entry.sent && !entry.failed);
+            a.whatsapp = untouched ? null : entry;
         });
         
         res.json({ success: true, data: announcements });

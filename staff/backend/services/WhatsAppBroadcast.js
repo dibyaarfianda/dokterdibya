@@ -45,6 +45,7 @@ function createWhatsAppBroadcast({
     }
 
     // Consenting, not deleted, usable number, not opted out, inside the pilot list when set.
+    // One row per number: two patient records with the same number keep the lowest patient id.
     async function loadRecipients() {
         const pilot = csv(env.WA_NOTIFY_PATIENTS);
         const params = [];
@@ -63,15 +64,17 @@ function createWhatsAppBroadcast({
         const [optRows] = await database.query('SELECT phone FROM wa_opt_outs');
         const optedOut = new Set((optRows || []).map(r => String(r.phone)));
 
-        const result = [];
+        const byPhone = new Map();
         for (const patient of patients || []) {
             if (!patient.phone || !String(patient.phone).trim()) continue;
             const normalized = wa().formatPhoneNumber(String(patient.phone));
             if (!normalized || String(normalized).replace(/\D/g, '').length < MIN_PHONE_DIGITS) continue;
             if (optedOut.has(String(normalized))) continue;
-            result.push({ id: patient.id, phone: normalized });
+            const key = String(normalized);
+            const kept = byPhone.get(key);
+            if (!kept || String(patient.id) < String(kept.id)) byPhone.set(key, { id: patient.id, phone: normalized });
         }
-        return result;
+        return [...byPhone.values()].sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
     }
 
     async function estimate() {
@@ -128,7 +131,7 @@ function createWhatsAppBroadcast({
 
     async function stop(announcementId) {
         await database.query(
-            "UPDATE wa_broadcasts SET status = 'stopped' WHERE announcement_id = ?", [announcementId]
+            "UPDATE wa_broadcasts SET status = 'stopped' WHERE announcement_id = ? AND status = 'sending'", [announcementId]
         );
         await database.query(
             `UPDATE wa_messages SET status = 'skipped', error_message = 'stopped'
@@ -211,6 +214,7 @@ function createWhatsAppBroadcast({
                  LEFT JOIN announcements a ON a.id = b.announcement_id
                  LEFT JOIN patients p ON p.id = m.patient_id
                  WHERE m.purpose = ? AND m.status = 'queued'
+                   AND (a.id IS NULL OR a.status = 'active')
                  ORDER BY b.created_at, b.id, m.patient_id
                  LIMIT ?`,
                 [PURPOSE, take]
@@ -251,6 +255,11 @@ function createWhatsAppBroadcast({
                         sent += 1;
                         continue;
                     }
+                    if (result && result.requeued) {
+                        // Account, token, template or rate problem: the row is queued again; stop until the next tick.
+                        log.warn(`[WhatsAppBroadcast] send paused: account-level failure (code ${result.errorCode || '-'}, http ${result.httpStatus || '-'})`);
+                        break;
+                    }
                     const reason = String((result && result.reason) || status || 'send_failed').slice(0, 500);
                     if (reason === 'meta_not_configured') break;
                     // The sender may have returned before touching the row: park it so it cannot block the queue.
@@ -258,13 +267,13 @@ function createWhatsAppBroadcast({
                     const http = result && result.httpStatus;
                     if (status === 'failed' && (http === 429 || (typeof http === 'number' && http >= 500))) break;
                 } catch (err) {
-                    log.warn(`[WhatsAppBroadcast] row ${row && row.id} failed: ${err && err.message}`);
+                    log.warn(`[WhatsAppBroadcast] row ${row && row.id} failed: ${(err && err.code) || 'error'}`);
                 }
             }
 
             await markFinishedBroadcasts();
         } catch (err) {
-            log.warn(`[WhatsAppBroadcast] tick failed: ${err && err.message}`);
+            log.warn(`[WhatsAppBroadcast] tick failed: ${(err && err.code) || 'error'}`);
         }
         return { sent };
     }

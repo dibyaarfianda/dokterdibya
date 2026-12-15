@@ -10,6 +10,12 @@ const DibyaDateTime = require('../../../public/scripts/date-time-format.js');
 
 const logger = require('../utils/logger');
 
+// Logs carry only the last 4 digits of a number.
+function maskPhone(phone) {
+    const digits = String(phone || '').replace(/\D/g, '');
+    return digits ? `***${digits.slice(-4)}` : null;
+}
+
 class WhatsAppService {
     constructor() {
         this.provider = (process.env.WA_PROVIDER || 'fonnte').toLowerCase();
@@ -142,12 +148,12 @@ ${this.clinicName}`;
 
             if (response.ok && result.messages && result.messages.length > 0) {
                 const messageId = result.messages[0].id;
-                logger.info('WhatsApp sent via Meta Cloud API successfully', { phone: formattedPhone, messageId });
+                logger.info('WhatsApp sent via Meta Cloud API successfully', { phone: maskPhone(formattedPhone), messageId });
                 return { success: true, method: 'meta', messageId };
             }
 
             const errorMessage = result?.error?.message || 'Meta WhatsApp Cloud API error';
-            logger.warn('Meta WhatsApp Cloud API returned error', { phone: formattedPhone, error: errorMessage });
+            logger.warn('Meta WhatsApp Cloud API returned error', { phone: maskPhone(formattedPhone), error: errorMessage });
             const rawCode = result?.error?.code;
             return {
                 success: false,
@@ -157,7 +163,7 @@ ${this.clinicName}`;
                 error: errorMessage
             };
         } catch (error) {
-            logger.error('Meta Cloud API send failed', { phone, error: error.message });
+            logger.error('Meta Cloud API send failed', { phone: maskPhone(phone), error: error.message });
             return { success: false, method: 'meta', errorCode: null, httpStatus: null, error: error.message };
         }
     }

@@ -90,7 +90,7 @@ function createPatientWhatsAppNotifier({ db, sender, env = process.env, logger, 
         try {
             return await run(args);
         } catch (err) {
-            log.warn(`[PatientWhatsAppNotifier] ${args.purpose} patient=${args.patientId} failed: ${err && err.message}`);
+            log.warn(`[PatientWhatsAppNotifier] ${args.purpose} patient=${args.patientId} failed: ${(err && err.code) || 'error'}`);
             return { status: 'failed', reason: 'error' };
         }
     }
@@ -98,10 +98,10 @@ function createPatientWhatsAppNotifier({ db, sender, env = process.env, logger, 
     function notifySafely(args) {
         try {
             notify(args).catch((err) => {
-                log.warn(`[PatientWhatsAppNotifier] notifySafely ${args && args.purpose}: ${err && err.message}`);
+                log.warn(`[PatientWhatsAppNotifier] notifySafely ${args && args.purpose}: ${(err && err.code) || 'error'}`);
             });
         } catch (err) {
-            log.warn(`[PatientWhatsAppNotifier] notifySafely ${args && args.purpose}: ${err && err.message}`);
+            log.warn(`[PatientWhatsAppNotifier] notifySafely ${args && args.purpose}: ${(err && err.code) || 'error'}`);
         }
     }
 

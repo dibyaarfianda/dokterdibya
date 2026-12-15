@@ -148,7 +148,7 @@ describe('POST /', () => {
 describe('GET / (staff list)', () => {
     test('adds whatsapp counts per row, null when none', async () => {
         db.query.mockResolvedValue([[{ id: 1 }, { id: 2 }]]);
-        fake.counts.mockResolvedValue(new Map([[1, { queued: 1, sent: 2, failed: 3, status: 'sending' }]]));
+        fake.counts.mockResolvedValue(new Map([['1', { queued: 1, sent: 2, failed: 3, status: 'sending' }]]));
         const res = makeRes();
         await handlerOf('get', '/')({}, res);
         expect(fake.counts).toHaveBeenCalledTimes(1);
@@ -156,6 +156,31 @@ describe('GET / (staff list)', () => {
         expect(res.body.data[0].whatsapp).toEqual({ queued: 1, sent: 2, failed: 3, status: 'sending' });
         expect(res.body.data[1].whatsapp).toBeNull();
     });
+    test('real counts() keyed by string reach the numeric announcement ids; no broadcast and no messages = null', async () => {
+        const { createWhatsAppBroadcast } = require('../../services/WhatsAppBroadcast');
+        // Rows as MySQL returns them: numeric announcement_id from wa_broadcasts, string from SUBSTRING_INDEX.
+        const waDb = {
+            query: jest.fn(async (sql) => {
+                if (/FROM wa_broadcasts WHERE announcement_id IN/.test(sql)) return [[{ announcement_id: 1, status: 'sending' }]];
+                if (/GROUP BY announcement_id, status/.test(sql)) {
+                    return [[
+                        { announcement_id: '1', status: 'sent', n: 4 },
+                        { announcement_id: '1', status: 'queued', n: 2 },
+                        { announcement_id: '1', status: 'failed', n: 1 }
+                    ]];
+                }
+                throw new Error(`Unexpected SQL: ${sql}`);
+            })
+        };
+        const real = createWhatsAppBroadcast({ db: waDb, logger: { warn: jest.fn(), info: jest.fn(), error: jest.fn() }, env: {} });
+        router.__setWhatsAppBroadcastForTest(real);
+        db.query.mockResolvedValue([[{ id: 1 }, { id: 2 }]]);
+        const res = makeRes();
+        await handlerOf('get', '/')({}, res);
+        expect(res.body.data[0].whatsapp).toEqual({ queued: 2, sent: 4, failed: 1, status: 'sending' });
+        expect(res.body.data[1].whatsapp).toBeNull();
+    });
+
     test('counts failure does not break the list', async () => {
         db.query.mockResolvedValue([[{ id: 1 }]]);
         fake.counts.mockRejectedValue(new Error('x'));

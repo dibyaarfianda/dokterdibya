@@ -3,6 +3,34 @@ const { resolveTemplate, buildBodyComponents } = require('../config/whatsapp-tem
 const MIN_PHONE_DIGITS = 10;
 const MAX_ERROR_LENGTH = 500;
 
+// Meta error codes that mean the problem is the account, token, template, payment or a rate/spam
+// limit, not this one number: a queued announcement row that hits one goes back to 'queued'.
+// UNVERIFIED: the list comes from a code review, not from Meta's current Cloud API error code
+// reference. It needs verification there before it is relied on. Per-recipient codes such as
+// 131026 (undeliverable) and 131049 stay final and must not be added here.
+const ACCOUNT_LEVEL_META_ERROR_CODES = Object.freeze([
+    '190',      // access token expired or invalid
+    '80007',    // rate limit
+    '130429',   // throughput rate limit
+    '131031',   // business account locked
+    '131042',   // payment problem
+    '131048',   // spam rate limit
+    '131056',   // pair rate limit
+    '132000',   // template parameter count mismatch
+    '132001',   // template missing or not approved in this language
+    '132007',   // template format policy
+    '132015',   // template paused
+    '132016'    // template disabled
+]);
+
+// A failed send (after the one retry) whose cause is not this recipient: HTTP 401/403/429/5xx,
+// no HTTP status at all (network error or a non-JSON answer), or a listed Meta code.
+function isAccountLevelFailure({ httpStatus, errorCode } = {}) {
+    if (httpStatus === null || httpStatus === undefined) return true;
+    if (httpStatus === 401 || httpStatus === 403 || httpStatus === 429 || httpStatus >= 500) return true;
+    return errorCode !== null && errorCode !== undefined && ACCOUNT_LEVEL_META_ERROR_CODES.includes(String(errorCode));
+}
+
 function createWhatsAppTemplateSender({
     db, whatsapp, logger,
     sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)),
@@ -110,6 +138,17 @@ function createWhatsAppTemplateSender({
         }
 
         const errorCode = (result && result.errorCode) ? String(result.errorCode).slice(0, 20) : null;
+        const httpStatus = (result && result.httpStatus) || null;
+        if (fromQueue && isAccountLevelFailure({ httpStatus, errorCode })) {
+            // Not this number's fault: put the row back so a later tick sends it (status only;
+            // 'queued' is not counted as a recipient of the last 24 hours).
+            await database.query(
+                `UPDATE wa_messages SET status = 'queued'
+                 WHERE purpose = ? AND ref_id <=> ? AND status = 'claimed'`,
+                [purpose, refKey]
+            );
+            return { status: 'failed', reason: 'account_level', requeued: true, errorCode, httpStatus };
+        }
         const errorMessage = String((result && result.error) || 'send_failed').slice(0, MAX_ERROR_LENGTH);
         await database.query(
             `UPDATE wa_messages SET status = 'failed', error_message = ?, error_code = ?
@@ -117,10 +156,10 @@ function createWhatsAppTemplateSender({
             [errorMessage, errorCode, purpose, refKey]
         );
         log.warn(`[WhatsAppTemplateSender] ${purpose} ref=${refKey} failed: ${errorMessage}`);
-        return { status: 'failed', reason: errorMessage, errorCode, httpStatus: (result && result.httpStatus) || null };
+        return { status: 'failed', reason: errorMessage, errorCode, httpStatus };
     }
 
     return { isConfigured, send };
 }
 
-module.exports = { createWhatsAppTemplateSender, MIN_PHONE_DIGITS };
+module.exports = { createWhatsAppTemplateSender, MIN_PHONE_DIGITS, ACCOUNT_LEVEL_META_ERROR_CODES, isAccountLevelFailure };
