@@ -92,23 +92,33 @@ function createWhatsAppWebhookService({
         if (isStop) return;
         // A duplicate delivery (row ignored) never triggers a reply.
         if (insert && insert.affectedRows === 0) return;
-        const [reservation] = await db.query(
-            `INSERT INTO wa_auto_replies (phone, replied_at) VALUES (?, NOW())
-             ON DUPLICATE KEY UPDATE replied_at = IF(replied_at < NOW() - INTERVAL 24 HOUR, NOW(), replied_at)`,
+        // Two unambiguous steps (same result with or without the FOUND_ROWS flag).
+        const [fresh] = await db.query(
+            'INSERT IGNORE INTO wa_auto_replies (phone, replied_at) VALUES (?, NOW())',
             [phone]
         );
-        const rows = reservation && reservation.affectedRows;
-        if (rows !== 1 && rows !== 2) return;
-        try {
-            const result = await sendText(phone, AUTO_REPLY_TEXT);
-            if (result && result.success === false) {
-                logger.warn(`[WhatsAppWebhook] auto-reply failed code=${result.errorCode || 'unknown'}`);
-            } else {
-                counts.autoReplies++;
-            }
-        } catch (err) {
-            logger.warn(`[WhatsAppWebhook] auto-reply failed code=${(err && err.code) || 'unknown'}`);
+        let reserved = !!fresh && fresh.affectedRows === 1;
+        if (!reserved) {
+            const [renewed] = await db.query(
+                `UPDATE wa_auto_replies SET replied_at = NOW()
+                 WHERE phone = ? AND replied_at < NOW() - INTERVAL 24 HOUR`,
+                [phone]
+            );
+            reserved = !!renewed && renewed.affectedRows === 1;
         }
+        if (!reserved) return;
+        counts.autoReplies++;
+        // Fire and forget: a slow Graph API call must not delay the 200 to Meta.
+        Promise.resolve()
+            .then(() => sendText(phone, AUTO_REPLY_TEXT))
+            .then((result) => {
+                if (result && result.success === false) {
+                    logger.warn(`[WhatsAppWebhook] auto-reply failed code=${result.errorCode || 'unknown'}`);
+                }
+            })
+            .catch((err) => {
+                logger.warn(`[WhatsAppWebhook] auto-reply failed code=${(err && err.code) || 'unknown'}`);
+            });
     }
 
     async function handlePayload(payload) {

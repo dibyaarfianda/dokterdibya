@@ -168,28 +168,53 @@ describe('WhatsAppWebhookService.handlePayload', () => {
             { id: 'wamid.h1', from: '6281234567890', type: 'text', text: { body: 'halo' } }
         ));
         const [r] = db.find(/wa_auto_replies/);
-        expect(r.sql).toMatch(/ON DUPLICATE KEY UPDATE replied_at = IF\(replied_at < NOW\(\) - INTERVAL 24 HOUR, NOW\(\), replied_at\)/);
+        expect(r.sql).toMatch(/INSERT IGNORE INTO wa_auto_replies/);
         expect(r.params).toEqual(['6281234567890']);
+        expect(db.find(/UPDATE wa_auto_replies/)).toHaveLength(0);
         expect(sendText).toHaveBeenCalledTimes(1);
         expect(sendText).toHaveBeenCalledWith('6281234567890', REPLY_TEXT);
         expect(res.autoReplies).toBe(1);
         expect(db.find(/UPDATE patients/)).toHaveLength(0);
     });
 
-    test('affectedRows 2 (window elapsed) sends; 0 (within 24 h) does not', async () => {
-        for (const [rows, expected] of [[2, 1], [0, 0]]) {
+    test('known number: UPDATE after 24 h sends, inside the window does not', async () => {
+        for (const [upd, expected] of [[1, 1], [0, 0]]) {
             const db = fakeDb();
             db.query.mockImplementation(async (sql, params) => {
                 db.calls.push({ sql, params });
-                return [{ affectedRows: /wa_auto_replies/.test(sql) ? rows : 1 }];
+                if (/INSERT IGNORE INTO wa_auto_replies/.test(sql)) return [{ affectedRows: 0 }];
+                if (/UPDATE wa_auto_replies/.test(sql)) return [{ affectedRows: upd }];
+                return [{ affectedRows: 1 }];
             });
             const { svc, sendText } = build(db);
             const res = await svc.handlePayload(messagePayload(
                 { id: 'wamid.h2', from: '6281234567890', type: 'text', text: { body: 'halo lagi' } }
             ));
+            const [u] = db.find(/UPDATE wa_auto_replies/);
+            expect(u.sql).toMatch(/replied_at < NOW\(\) - INTERVAL 24 HOUR/);
+            expect(u.params).toEqual(['6281234567890']);
+            await Promise.resolve();
             expect(sendText).toHaveBeenCalledTimes(expected);
             expect(res.autoReplies).toBe(expected);
         }
+    });
+
+    test('handlePayload resolves while the send is still pending; sync throw does not escape', async () => {
+        const never = jest.fn(() => new Promise(() => {}));
+        const { svc } = build(fakeDb(), never);
+        const res = await svc.handlePayload(messagePayload(
+            { id: 'wamid.p', from: '6281234567890', type: 'text', text: { body: 'halo' } }
+        ));
+        expect(res.autoReplies).toBe(1);
+        expect(never).toHaveBeenCalledTimes(1);
+        const thrower = jest.fn(() => { throw Object.assign(new Error('x'), { code: 'E_SYNC' }); });
+        const logger = { warn: jest.fn(), error: jest.fn(), info: jest.fn() };
+        const svc2 = createWhatsAppWebhookService({ db: fakeDb(), logger, formatPhone, sendText: thrower });
+        await expect(svc2.handlePayload(messagePayload(
+            { id: 'wamid.q', from: '6281234567890', type: 'text', text: { body: 'halo' } }
+        ))).resolves.toEqual(expect.objectContaining({ inbound: 1 }));
+        await new Promise(r => setImmediate(r));
+        expect(JSON.stringify(logger.warn.mock.calls)).toMatch(/E_SYNC/);
     });
 
     test('STOP gets no automatic reply and no reservation', async () => {
@@ -224,7 +249,8 @@ describe('WhatsAppWebhookService.handlePayload', () => {
             const svc = createWhatsAppWebhookService({ db: fakeDb(), logger, formatPhone, sendText });
             await expect(svc.handlePayload(messagePayload(
                 { id: 'wamid.f', from: '6281234567890', type: 'text', text: { body: 'halo' } }
-            ))).resolves.toEqual(expect.objectContaining({ inbound: 1, autoReplies: 0 }));
+            ))).resolves.toEqual(expect.objectContaining({ inbound: 1 }));
+            await new Promise(r => setImmediate(r));
             const logged = JSON.stringify(logger.warn.mock.calls);
             expect(logged).toMatch(/E_NET|131047/);
             expect(logged).not.toMatch(/6281|halo/);
