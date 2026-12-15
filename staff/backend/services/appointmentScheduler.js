@@ -744,6 +744,27 @@ function startWhatsAppReminderScheduler() {
     logger.info('[Scheduler] WhatsApp reminder scheduler started (18:00 janji H-1, 07:00 janji belum konfirmasi, 09:00 kontrol H-3 WIB; env-flag gated)');
 }
 
+let whatsAppBroadcastRunning = false;
+
+/**
+ * WhatsApp announcement broadcast: sends queued rows inside the daily budget and
+ * 08:00-20:00 WIB. tick() returns at once while WA_ANNOUNCE_LIVE is not 'true'.
+ */
+function startWhatsAppBroadcastJob() {
+    cron.schedule('* * * * *', async () => {
+        if (whatsAppBroadcastRunning) return;
+        whatsAppBroadcastRunning = true;
+        try {
+            const { getWhatsAppBroadcast } = require('./WhatsAppBroadcast');
+            await getWhatsAppBroadcast().tick();
+        } catch (err) {
+            logger.error('[Scheduler] WhatsApp broadcast tick failed:', err.message);
+        } finally {
+            whatsAppBroadcastRunning = false;
+        }
+    }, { timezone: 'Asia/Jakarta' });
+}
+
 /**
  * Initialize all schedulers
  */
@@ -762,6 +783,7 @@ function initSchedulers() {
     startNoShowJob();
     startPreAnamnesaReminderJob();
     startWhatsAppReminderScheduler();
+    startWhatsAppBroadcastJob();
 
     // Run async migrations + seed (non-blocking)
     ensureSundayConfirmationSchema().catch(err =>
