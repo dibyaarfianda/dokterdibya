@@ -1,6 +1,6 @@
 # Prosedur Stok Opname Obat Mingguan
 
-Berlaku mulai 21 Desember 2026. Petugas hitung: Urfi, Desi, Mila, Lusi. Pemesanan obat: hanya Urfi. Persetujuan selisih: hanya dr. Dibya.
+Berlaku mulai 21 Desember 2026. Staff stok opname: Urfianita M., Lusi C., Desi, Mila. Purchasing order: Urfianita M. dan Lusi C. Finance Manager: Feby Kumalasari, menyetujui semua pengeluaran klinik. Operational Manager: dr. Dibya, menyetujui selisih stok.
 
 ## 1. Giliran
 
@@ -51,13 +51,13 @@ Bila dokter meminta hitung ulang, petugas giliran minggu itu menghitung dan memf
 
 Foto hanya bisa dibuka oleh staf yang login dan dihapus otomatis setelah 6 bulan.
 
-## 6. Pemesanan (hanya Urfi)
+## 6. Purchasing order (Urfi dan Lusi)
 
-1. Senin dan Kamis, Urfi membuka **Order Obat** dan melihat rekomendasi.
+1. Senin dan Kamis, Urfi atau Lusi membuka **Order Obat** dan melihat rekomendasi.
 2. Obat berlabel "Segera" dan "Perlu order" dimasukkan ke draft order per supplier. Obat bertanda "Data perlu dicek" dilihat dulu fisiknya di rak.
-3. Draft ditunjukkan ke dokter. Setelah disetujui, pesanan dikirim ke supplier, lalu di draft ditekan **Tandai sudah dipesan**.
+3. Draft diajukan ke Finance Manager (Feby Kumalasari). Semua pengeluaran klinik, termasuk order obat, harus disetujui Finance Manager lebih dulu. Setelah disetujui, pesanan dikirim ke supplier, lalu di draft ditekan **Tandai sudah dipesan**.
 4. Barang datang: cocokkan dengan faktur (nama, jumlah, nomor batch, kedaluwarsa), catat di halaman pembelian pada hari yang sama, lalu di draft tekan **Barang sudah diterima**.
-5. Desi, Mila, dan Lusi tidak memesan. Bila melihat obat hampir habis, beri tahu Urfi.
+5. Desi dan Mila tidak memesan. Bila melihat obat hampir habis, beri tahu Urfi atau Lusi.
 
 ## 7. Hitung penuh
 
