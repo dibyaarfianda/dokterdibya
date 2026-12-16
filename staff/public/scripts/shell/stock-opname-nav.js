@@ -13,6 +13,11 @@ const MAX_USER_RETRIES = 10;
 
 let started = false;
 let retries = 0;
+// The injected <li>. compact-sidebar.js rebuilds the nav from the nodes it captured at load
+// (attach/detach), which drops this item; it is put back (same element: keeps dot and state).
+let navItem = null;
+let navObserver = null;
+let resyncTimer = null;
 
 function currentUser() {
     return window.currentStaffUser || window.auth?.currentUser || null;
@@ -44,15 +49,18 @@ function ensureNavItem() {
     if (document.getElementById(NAV_ID)) return true;
     const anchor = document.getElementById('management-nav-kelola-obat');
     if (!anchor) return false;
-    const item = document.createElement('li');
-    item.className = 'nav-item';
-    item.id = NAV_ID;
-    item.innerHTML = `
+    if (!navItem) {
+        navItem = document.createElement('li');
+        navItem.className = 'nav-item';
+        navItem.id = NAV_ID;
+        navItem.innerHTML = `
         <a href="#" class="nav-link" data-staff-call="showStockOpnamePage">
             <i class="nav-icon fas fa-capsules"></i>
             <p>Stok Opname</p>
         </a>`;
-    anchor.insertAdjacentElement('afterend', item);
+    }
+    anchor.insertAdjacentElement('afterend', navItem);
+    window.staffCompactSidebar?.refresh?.();
     return true;
 }
 
@@ -74,6 +82,31 @@ function sync() {
     } else {
         removeNavItem();
     }
+}
+
+// Debounced: compact-sidebar moves many nodes at once.
+function scheduleNavResync() {
+    if (resyncTimer) return;
+    resyncTimer = setTimeout(() => {
+        resyncTimer = null;
+        if (canCount()) ensureNavItem();
+    }, 50);
+}
+
+function onSidebarMutation(records) {
+    // Records made only by inserting/removing our own item are ignored (no mutation loop).
+    const foreign = records.some((record) => ![...record.addedNodes, ...record.removedNodes]
+        .every((node) => node === navItem));
+    if (!foreign || document.getElementById(NAV_ID)) return;
+    scheduleNavResync();
+}
+
+function observeSidebar() {
+    if (navObserver) return;
+    const nav = document.querySelector('.main-sidebar .nav-sidebar');
+    if (!nav) return;
+    navObserver = new MutationObserver(onSidebarMutation);
+    navObserver.observe(nav, { childList: true, subtree: true });
 }
 
 function hideWhenLeaving(event) {
@@ -101,6 +134,8 @@ export function initStockOpnameNav() {
     started = true;
     window.showStockOpnamePage = showStockOpnamePage;
     document.addEventListener('page:changed', hideWhenLeaving);
+    document.addEventListener('page:changed', () => sync());
     window.addEventListener('staff:access-changed', () => sync());
+    observeSidebar();
     sync();
 }

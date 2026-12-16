@@ -86,6 +86,22 @@ describe('Stok Opname staff page shell', () => {
         expect(nav).toContain('export function initStockOpnameNav');
     });
 
+    test('nav item survives the compact sidebar rebuilding the nav (attach/detach)', () => {
+        const nav = navSource();
+        expect(nav).toContain('new MutationObserver(');
+        expect(nav).toMatch(/\.observe\([^)]*\{\s*childList: true, subtree: true\s*\}\)/);
+        expect(nav).toContain(".main-sidebar .nav-sidebar");
+        // debounced re-sync, guarded against the observer's own insert of the item
+        expect(nav).toMatch(/setTimeout\(/);
+        expect(nav).toMatch(/every\(\(node\) => node === navItem\)/);
+        // the same element is put back (keeps its dot and active state)
+        const ensure = nav.slice(nav.indexOf('function ensureNavItem'), nav.indexOf('function removeNavItem'));
+        expect(ensure).toMatch(/if \(!navItem\)/);
+        expect(nav).toMatch(/addEventListener\('page:changed', \(\) => sync\(\)\)/);
+        // compact-sidebar.js is not edited for this
+        expect(read('staff', 'public', 'scripts', 'shell', 'compact-sidebar.js')).not.toContain('stock-opname');
+    });
+
     test('shell wiring: bootstrap, descriptor, feature loader', () => {
         const bootstrap = read('staff', 'public', 'scripts', 'shell', 'bootstrap.js');
         expect(bootstrap).toContain("import('./stock-opname-nav.js').then(module => module.initStockOpnameNav())");
