@@ -134,6 +134,7 @@ function saveHandlers({ obat = { id: 7, stock: 10, default_cost_price: 1000 } } 
         [/FROM obat_sale_items/, [[{ qty: 0 }]]],
         [/FROM obat WHERE id = \? FOR UPDATE/, obat ? [[obat]] : [[]]],
         [/MAX\(id\)[\s\S]*FROM stock_movements/, [[{ anchor_movement_id: 555 }]]],
+        [/FROM stock_opname_item_photos WHERE item_id = \? LIMIT 1 LOCK IN SHARE MODE/, [[{ id: 31 }]]],
         [ITEM_UPDATE, OK],
         [SPLIT_DELETE, OK],
         [SPLIT_INSERT, OK]
@@ -222,6 +223,7 @@ describe('getSessionForCounter with expiry splits', () => {
                 { item_id: 100, quantity: 3, expiry_date: null, batch_number: null },
                 { item_id: 102, quantity: 3, expiry_date: '2028-02-29', batch_number: null }
             ]]],
+            [/FROM stock_opname_item_photos/, [[{ id: 31, item_id: 100, uploaded_at: '2026-12-17 09:30:00' }]]],
             [/FROM obat o[\s\S]*obat_batches/, [[
                 { obat_id: 7, needs_split: 1 },
                 { obat_id: 8, needs_split: 0 },
@@ -233,7 +235,7 @@ describe('getSessionForCounter with expiry splits', () => {
     test('items carry their split and the needs flag and nothing else new', async () => {
         const { calls } = setup(viewHandlers());
         const view = await Service.getSessionForCounter(12, { doctor: false });
-        const allowed = ['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'unit'];
+        const allowed = ['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'photos', 'unit'];
         for (const item of view.items) expect(Object.keys(item).sort()).toEqual(allowed);
 
         expect(view.items[0].expiry_split).toEqual([

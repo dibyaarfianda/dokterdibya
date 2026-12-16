@@ -1,7 +1,9 @@
 // Stok Opname (bagian 1) - explicit opt-in check on real MariaDB (run on the VPS as root).
 // Copies table STRUCTURES only (CREATE TABLE ... LIKE dibyaklinik.*), writes synthetic data
-// exclusively to a unique stock_opname_qa_* database, runs migrations 20261216 and 20261217 inside it, calls
-// the real services, then drops that database (also on failure). Never writes to dibyaklinik.
+// exclusively to a unique stock_opname_qa_* database, runs migrations 20261216 and 20261217 (batch repair,
+// shelf photos) inside it, calls the real services, then drops that database (also on failure). Never writes
+// to dibyaklinik. Shelf photos go to an in-memory storage injected into StockOpnamePhotoService; the real R2
+// module is wrapped and the script fails if it is ever called.
 const fs = require('fs');
 const path = require('path');
 const Module = require('module');
@@ -132,7 +134,9 @@ async function main() {
         await pool.query(fs.readFileSync(path.join(root, 'migrations/20261216_stock_opname.sql'), 'utf8'));
         // Rapikan Batch: split rows per count, repair status columns, repair log (same scratch pool).
         await pool.query(fs.readFileSync(path.join(root, 'migrations/20261217_batch_repair.sql'), 'utf8'));
-        console.log(`scratch database ${qaName} ready (stock_adjustment_requests ${sarFromProduction ? 'LIKE dibyaklinik' : 'from 20261106'}, 20261216 + 20261217 applied)`);
+        // Shelf photos: every count needs one (table of 20261217_stock_opname_photos.sql).
+        await pool.query(fs.readFileSync(path.join(root, 'migrations/20261217_stock_opname_photos.sql'), 'utf8'));
+        console.log(`scratch database ${qaName} ready (stock_adjustment_requests ${sarFromProduction ? 'LIKE dibyaklinik' : 'from 20261106'}, 20261216 + 20261217 x2 applied)`);
         const [refColumns] = await pool.query('SHOW COLUMNS FROM `' + qaName + "`.stock_movements LIKE 'reference_type'");
         const refType = refColumns && refColumns[0] ? refColumns[0].Type : null;
         const SALE_REF = saleReferenceType(refType);
@@ -147,6 +151,39 @@ async function main() {
         const requests = req('./services/StockAdjustmentRequestService');
         const reconciliation = req('./services/DrugAuditReconciliationService');
         const batchRepair = req('./services/BatchRepairService');
+        const photos = req('./services/StockOpnamePhotoService');
+        const sharp = req('sharp');
+
+        // In-memory storage with the r2Storage-shaped calls the photo service makes. The real R2
+        // module is wrapped so any call to it is counted (and answered with an error): the script
+        // must never reach R2.
+        const memoryObjects = new Map();
+        const memoryStorage = {
+            isR2Configured: () => true,
+            uploadBuffer: async (key, buffer, mimeType) => { memoryObjects.set(key, { buffer, mimeType }); return { success: true, key }; },
+            getFileBuffer: async (key) => {
+                if (!memoryObjects.has(key)) throw new Error('NoSuchKey');
+                return memoryObjects.get(key).buffer;
+            },
+            deleteFile: async (key) => { memoryObjects.delete(key); return { success: true }; }
+        };
+        let realStorageCalls = 0;
+        try {
+            const realStorage = req('./services/r2Storage');
+            for (const name of ['isR2Configured', 'uploadBuffer', 'getFileBuffer', 'deleteFile', 'getSignedDownloadUrl', 'uploadFile']) {
+                if (typeof realStorage[name] !== 'function') continue;
+                realStorage[name] = () => { realStorageCalls += 1; throw new Error('real R2 storage must not be used by this script'); };
+            }
+        } catch (_e) {
+            // the real module cannot even load here: it cannot be called either
+        }
+        photos.setStorage(memoryStorage);
+
+        // One phone-sized original (2000x1500 noise JPEG), so compression and resizing are exercised.
+        const ORIGINAL_W = 2000;
+        const ORIGINAL_H = 1500;
+        const originalJpeg = await sharp(require('crypto').randomBytes(ORIGINAL_W * ORIGINAL_H * 3),
+            { raw: { width: ORIGINAL_W, height: ORIGINAL_H, channels: 3 } }).jpeg({ quality: 80 }).toBuffer();
 
         // ---- helpers (direct SQL only for synthetic seeding and assertions) ----
         async function insert(table, values) {
@@ -194,6 +231,24 @@ async function main() {
             return row;
         };
 
+        // A count needs a shelf photo: add one (real addPhoto) when the item has none yet, so an item
+        // never gets a second photo on a re-save.
+        const photoCountOf = async (itemId) => Number((await one('SELECT COUNT(*) AS n FROM stock_opname_item_photos WHERE item_id = ?', [itemId])).n);
+        const photoRowsOf = async (itemId) => (await pool.query(
+            'SELECT id, r2_key, bytes, width, height, uploaded_by FROM stock_opname_item_photos WHERE item_id = ? ORDER BY id', [itemId]
+        ))[0];
+        async function addShelfPhoto(sessionId, itemId, actor, doctor) {
+            return photos.addPhoto({ sessionId, itemId, buffer: originalJpeg, actor, doctor: Boolean(doctor) });
+        }
+        async function ensurePhoto(sessionId, itemId, actor, doctor) {
+            if ((await photoCountOf(itemId)) === 0) await addShelfPhoto(sessionId, itemId, actor, doctor);
+        }
+        // Same signature as counts.saveItemCount; used by every count below except the photo checks.
+        async function saveCount(sessionId, itemId, body, actor, opts) {
+            await ensurePhoto(sessionId, itemId, actor, Boolean(opts && opts.doctor));
+            return counts.saveItemCount(sessionId, itemId, body, actor, opts);
+        }
+
         // ---- seed: three active obat, stock only through the real purchase path ----
         const A = await insert('obat', { code: 'QAOP-A', name: 'QA Opname A', price: 5000, stock: 0, default_cost_price: 0, is_active: 1 });
         const B = await insert('obat', { code: 'QAOP-B', name: 'QA Opname B', price: 3000, stock: 0, default_cost_price: 0, is_active: 1 });
@@ -234,7 +289,7 @@ async function main() {
 
         await check('malformed counted_qty rejected 400 without UPDATE', async () => {
             for (const bad of ['2.5', '-1', '', null, 'abc', 1000001]) {
-                await expectError(counts.saveItemCount(S1, s1Items.get(A).id, { counted_qty: bad }, STAFF), 400);
+                await expectError(saveCount(S1, s1Items.get(A).id, { counted_qty: bad }, STAFF), 400);
             }
             const row = await one('SELECT counted_qty, counted_at FROM stock_opname_items WHERE id = ?', [s1Items.get(A).id]);
             assert.equal(row.counted_qty, null, 'item was written by a malformed count');
@@ -244,9 +299,9 @@ async function main() {
         let reqA;
         let reqB;
         await check('(a) full count A=8 B=23 C=5 -> submit -> 2 delta requests', async () => {
-            await counts.saveItemCount(S1, s1Items.get(A).id, { counted_qty: 8 }, STAFF);
-            await counts.saveItemCount(S1, s1Items.get(B).id, { counted_qty: '23' }, STAFF);
-            await counts.saveItemCount(S1, s1Items.get(C).id, { counted_qty: 5 }, STAFF);
+            await saveCount(S1, s1Items.get(A).id, { counted_qty: 8 }, STAFF);
+            await saveCount(S1, s1Items.get(B).id, { counted_qty: '23' }, STAFF);
+            await saveCount(S1, s1Items.get(C).id, { counted_qty: 5 }, STAFF);
             const result = await counts.submitSession(S1, STAFF);
             assert.equal(result.status, 'submitted');
             assert.equal(result.requestIds.length, 2, 'expected 2 requests, got ' + result.requestIds.length);
@@ -301,7 +356,7 @@ async function main() {
         });
         await check('(i) approve with a newer unsubmitted count -> NEWER_COUNT_PENDING, nothing written', async () => {
             const d1Items = await itemsByObat(D1);
-            await counts.saveItemCount(D1, d1Items.get(B).id, { counted_qty: 22 }, DOCTOR, { doctor: true });
+            await saveCount(D1, d1Items.get(B).id, { counted_qty: 22 }, DOCTOR, { doctor: true });
             const stockBefore = await stockOf(B);
             const batchesBefore = await batchesOf(B);
             const mvBefore = await movementState(B);
@@ -419,9 +474,9 @@ async function main() {
         });
 
         await check('(e) confirmed bill of today in pending_bill_qty, 20-day-old bill not', async () => {
-            await counts.saveItemCount(S3, s3Items.get(A).id, { counted_qty: 5 }, STAFF);
-            await counts.saveItemCount(S3, s3Items.get(B).id, { counted_qty: 21 }, STAFF);
-            await counts.saveItemCount(S3, s3Items.get(C).id, { counted_qty: 5 }, STAFF);
+            await saveCount(S3, s3Items.get(A).id, { counted_qty: 5 }, STAFF);
+            await saveCount(S3, s3Items.get(B).id, { counted_qty: 21 }, STAFF);
+            await saveCount(S3, s3Items.get(C).id, { counted_qty: 5 }, STAFF);
             const rowB = await one(
                 'SELECT pending_bill_qty, pending_bill_count, draft_sale_qty, system_qty_at_count FROM stock_opname_items WHERE id = ?',
                 [s3Items.get(B).id]
@@ -462,7 +517,7 @@ async function main() {
         await check('doctor count below a recent zero-difference staff count is flagged', async () => {
             await sleep(1100); // counted_at has second precision; the staff count must be strictly earlier
             const d2Items = await itemsByObat(D2);
-            await counts.saveItemCount(D2, d2Items.get(C).id, { counted_qty: 3 }, DOCTOR, { doctor: true });
+            await saveCount(D2, d2Items.get(C).id, { counted_qty: 3 }, DOCTOR, { doctor: true });
             const result = await counts.submitSession(D2, DOCTOR, { doctor: true });
             reqC = result.requestIds[0];
             const flags = await baselineSvc.getDoctorMismatches();
@@ -510,12 +565,12 @@ async function main() {
         await check('(b) earlier count sent after a later approved one: no request, session closed', async () => {
             const E = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
             const eItem = (await itemsByObat(E)).get(C).id;
-            await counts.saveItemCount(E, eItem, { counted_qty: 4 }, DOCTOR, { doctor: true });
+            await saveCount(E, eItem, { counted_qty: 4 }, DOCTOR, { doctor: true });
             // F is counted after E (same second -> higher item id is later).
             const F = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
             const fItem = (await itemsByObat(F)).get(C).id;
             assert.ok(fItem > eItem, 'F item must have the higher id');
-            await counts.saveItemCount(F, fItem, { counted_qty: 6 }, DOCTOR, { doctor: true });
+            await saveCount(F, fItem, { counted_qty: 6 }, DOCTOR, { doctor: true });
             const fResult = await counts.submitSession(F, DOCTOR, { doctor: true });
             assert.equal(fResult.requestIds.length, 1);
             const reqF = fResult.requestIds[0];
@@ -542,11 +597,11 @@ async function main() {
             const stockC = await stockOf(C);
             const G = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
             const gItem = (await itemsByObat(G)).get(C).id;
-            await counts.saveItemCount(G, gItem, { counted_qty: stockC + 3 }, DOCTOR, { doctor: true });
+            await saveCount(G, gItem, { counted_qty: stockC + 3 }, DOCTOR, { doctor: true });
             const H = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
             const hItem = (await itemsByObat(H)).get(C).id;
             assert.ok(hItem > gItem, 'H item must have the higher id');
-            await counts.saveItemCount(H, hItem, { counted_qty: stockC }, DOCTOR, { doctor: true });
+            await saveCount(H, hItem, { counted_qty: stockC }, DOCTOR, { doctor: true });
             assert.deepEqual(await counts.submitSession(H, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
 
             const sarBefore = await tableCount('stock_adjustment_requests');
@@ -562,16 +617,16 @@ async function main() {
             const S9 = (await sessions.createFullSession({ deadlineAt: new Date(Date.now() + 86400000) }, DOCTOR, new Date())).id;
             const s9Items = await itemsByObat(S9);
             // The full session counts C first (earlier than the recount below).
-            await counts.saveItemCount(S9, s9Items.get(C).id, { counted_qty: stockC + 4 }, STAFF);
+            await saveCount(S9, s9Items.get(C).id, { counted_qty: stockC + 4 }, STAFF);
 
             const K = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
-            await counts.saveItemCount(K, (await itemsByObat(K)).get(C).id, { counted_qty: stockC + 1 }, DOCTOR, { doctor: true });
+            await saveCount(K, (await itemsByObat(K)).get(C).id, { counted_qty: stockC + 1 }, DOCTOR, { doctor: true });
             const reqK = (await counts.submitSession(K, DOCTOR, { doctor: true })).requestIds[0];
             assert.ok(reqK, 'K must create a request');
             const recount = await counts.requestRecount(reqK, { byDoctor: false }, DOCTOR);
             const rItem = (await itemsByObat(recount.sessionId)).get(C).id;
             assert.ok(rItem > s9Items.get(C).id, 'the recount item must be counted later');
-            await counts.saveItemCount(recount.sessionId, rItem, { counted_qty: stockC + 2 }, STAFF);
+            await saveCount(recount.sessionId, rItem, { counted_qty: stockC + 2 }, STAFF);
             const rResult = await counts.submitSession(recount.sessionId, STAFF);
             assert.equal(rResult.requestIds.length, 1);
             const reqR = rResult.requestIds[0];
@@ -579,7 +634,7 @@ async function main() {
             // The rest of the full session matches the system: only C could create a request.
             for (const [obatId, item] of s9Items) {
                 if (obatId === C) continue;
-                await counts.saveItemCount(S9, item.id, { counted_qty: await stockOf(obatId) }, STAFF);
+                await saveCount(S9, item.id, { counted_qty: await stockOf(obatId) }, STAFF);
             }
             const sarBefore = await tableCount('stock_adjustment_requests');
             const s9Result = await counts.submitSession(S9, STAFF);
@@ -654,7 +709,7 @@ async function main() {
         const countOne = async (obatId, body) => {
             const sessionId = (await sessions.createDoctorSession({ obatIds: [obatId] }, DOCTOR, new Date())).id;
             const itemId = (await itemsByObat(sessionId)).get(obatId).id;
-            if (body) await counts.saveItemCount(sessionId, itemId, body, DOCTOR, { doctor: true });
+            if (body) await saveCount(sessionId, itemId, body, DOCTOR, { doctor: true });
             return { sessionId, itemId };
         };
         const STALE_TEXT = 'Rincian ini sudah tidak berlaku. Muat ulang.';
@@ -670,19 +725,19 @@ async function main() {
         const dCount = await countOne(D, null);
         let reqD;
         await check('split: a sum other than the count is refused 400 and nothing is stored', async () => {
-            const error = await expectError(counts.saveItemCount(dCount.sessionId, dCount.itemId,
+            const error = await expectError(saveCount(dCount.sessionId, dCount.itemId,
                 { counted_qty: 40, expiry_split: [{ quantity: 30, expiry_month: '2027-03' }] }, DOCTOR, { doctor: true }), 400);
             assert.equal(error.message, 'Jumlah rincian harus sama dengan jumlah hitungan.');
-            await expectError(counts.saveItemCount(dCount.sessionId, dCount.itemId,
+            await expectError(saveCount(dCount.sessionId, dCount.itemId,
                 { not_found: true, expiry_split: [{ quantity: 1, expiry_month: null }] }, DOCTOR, { doctor: true }), 400);
             assert.equal((await itemRow(dCount.itemId)).counted_qty, null);
             assert.equal(Number((await one('SELECT COUNT(*) AS n FROM stock_opname_item_batches WHERE item_id = ?', [dCount.itemId])).n), 0);
         });
 
         await check('split: a re-save replaces the rows; months are stored as the last day; the view has only a yes/no flag', async () => {
-            await counts.saveItemCount(dCount.sessionId, dCount.itemId,
+            await saveCount(dCount.sessionId, dCount.itemId,
                 { counted_qty: 40, expiry_split: [{ quantity: 40, expiry_month: '2027-03' }] }, DOCTOR, { doctor: true });
-            await counts.saveItemCount(dCount.sessionId, dCount.itemId,
+            await saveCount(dCount.sessionId, dCount.itemId,
                 { counted_qty: '40', expiry_split: [{ quantity: 25, expiry_month: '2027-03', batch_number: 'QA-D-25' }, { quantity: 15, expiry_month: '2028-01' }] },
                 DOCTOR, { doctor: true });
             const [rows] = await pool.query(
@@ -694,7 +749,7 @@ async function main() {
             const view = await counts.getSessionForCounter(dCount.sessionId, { doctor: true });
             const item = view.items.find((i) => Number(i.obat_id) === D);
             assertNoHiddenKeys(item, 'item view with split');
-            assert.deepEqual(Object.keys(item).sort(), ['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'unit']);
+            assert.deepEqual(Object.keys(item).sort(), ['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'photos', 'unit']);
             assert.equal(item.needs_expiry_split, true);
             assert.deepEqual(item.expiry_split, [
                 { quantity: 25, expiry_month: '2027-03', batch_number: 'QA-D-25' },
@@ -903,6 +958,129 @@ async function main() {
             const result = await batchRepair.applyRepair(jCount.itemId, DOCTOR);
             assert.deepEqual([result.kept, result.created, result.zeroed], [1, 0, 0]);
             assert.deepEqual((await repairBatches(J)).map((b) => [b.id, b.qty, b.expiry]), [[j1.id, 0, '2027-05-10'], [j2.id, 8, '2027-05-20']]);
+        });
+
+        // ---- Shelf photos (spec 2026-12-17): required for a count, server WebP, max 3, retention ----
+        // J (stock 8 = batches 8): a count of 8 creates no request, so the session closes on submit.
+        const photoSession = await countOne(J, null);
+        const PHOTO_REQUIRED_TEXT = 'Foto rak wajib sebelum menyimpan hitungan.';
+        let photoIds = [];
+        await check('photo: a count without a shelf photo is refused 400, nothing stored', async () => {
+            const error = await expectError(counts.saveItemCount(photoSession.sessionId, photoSession.itemId,
+                { counted_qty: 8 }, DOCTOR, { doctor: true }), 400);
+            assert.equal(error.message, PHOTO_REQUIRED_TEXT);
+            const row = await itemRow(photoSession.itemId);
+            assert.equal(row.counted_qty, null, 'count stored without a photo');
+            assert.equal(row.counted_at, null);
+            assert.equal(await photoCountOf(photoSession.itemId), 0);
+            assert.equal(memoryObjects.size > 0, true, 'earlier counts should have stored photos');
+        });
+
+        await check('photo: stored file is WebP, long side <= 1280, smaller than the original, row has bytes/width/height', async () => {
+            const before = memoryObjects.size;
+            const added = await addShelfPhoto(photoSession.sessionId, photoSession.itemId, DOCTOR, true);
+            photoIds.push(added.id);
+            assert.equal(memoryObjects.size, before + 1);
+            const [row] = await photoRowsOf(photoSession.itemId);
+            assert.match(row.r2_key, new RegExp('^stock-opname-photos/' + photoSession.sessionId + '/' + photoSession.itemId + '-[0-9a-f]{16}\\.webp$'));
+            const object = memoryObjects.get(row.r2_key);
+            assert.ok(object, 'object missing from memory storage');
+            assert.equal(object.mimeType, 'image/webp');
+            const meta = await sharp(object.buffer).metadata();
+            assert.equal(meta.format, 'webp');
+            assert.ok(Math.max(meta.width, meta.height) <= 1280, `long side ${meta.width}x${meta.height}`);
+            assert.ok(object.buffer.length < originalJpeg.length, `webp ${object.buffer.length} not smaller than original ${originalJpeg.length}`);
+            assert.equal(Number(row.bytes), object.buffer.length);
+            assert.equal(Number(row.width), meta.width);
+            assert.equal(Number(row.height), meta.height);
+            assert.ok(Number(row.bytes) > 0 && Number(row.width) > 0 && Number(row.height) > 0);
+            assert.equal(row.uploaded_by, DOCTOR.name);
+        });
+
+        await check('photo: a 4th photo is refused 400 and stores nothing', async () => {
+            photoIds.push((await addShelfPhoto(photoSession.sessionId, photoSession.itemId, DOCTOR, true)).id);
+            photoIds.push((await addShelfPhoto(photoSession.sessionId, photoSession.itemId, DOCTOR, true)).id);
+            assert.equal(await photoCountOf(photoSession.itemId), 3);
+            const objectsBefore = memoryObjects.size;
+            const error = await expectError(addShelfPhoto(photoSession.sessionId, photoSession.itemId, DOCTOR, true), 400);
+            assert.equal(error.message, 'Maksimal 3 foto per obat.');
+            assert.equal(await photoCountOf(photoSession.itemId), 3);
+            assert.equal(memoryObjects.size, objectsBefore, 'a refused 4th photo left an object behind');
+        });
+
+        await check('photo: the last photo of a counted item stays; others can be removed and leave the storage', async () => {
+            await counts.saveItemCount(photoSession.sessionId, photoSession.itemId, { counted_qty: 8 }, DOCTOR, { doctor: true });
+            assert.equal(Number((await itemRow(photoSession.itemId)).counted_qty), 8);
+            const keyOf = async (photoId) => (await one('SELECT r2_key FROM stock_opname_item_photos WHERE id = ?', [photoId])).r2_key;
+            const removeArgs = (photoId) => ({ sessionId: photoSession.sessionId, itemId: photoSession.itemId, photoId, doctor: true });
+            for (const photoId of [photoIds[2], photoIds[1]]) {
+                const key = await keyOf(photoId);
+                assert.ok(memoryObjects.has(key));
+                assert.deepEqual(await photos.removePhoto(removeArgs(photoId)), { success: true });
+                assert.equal(memoryObjects.has(key), false, 'removed photo object still in storage');
+                assert.equal(await one('SELECT id FROM stock_opname_item_photos WHERE id = ?', [photoId]), undefined);
+            }
+            assert.equal(await photoCountOf(photoSession.itemId), 1);
+            const lastKey = await keyOf(photoIds[0]);
+            const error = await expectError(photos.removePhoto(removeArgs(photoIds[0])), 400);
+            assert.equal(error.message, 'Minimal satu foto untuk hitungan ini.');
+            assert.equal(await photoCountOf(photoSession.itemId), 1);
+            assert.ok(memoryObjects.has(lastKey), 'last photo object was deleted');
+        });
+
+        await check('photo: upload after the session was sent is refused, nothing stored', async () => {
+            assert.deepEqual(await counts.submitSession(photoSession.sessionId, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
+            const objectsBefore = memoryObjects.size;
+            const error = await expectError(addShelfPhoto(photoSession.sessionId, photoSession.itemId, DOCTOR, true), 409);
+            assert.equal(error.message, 'Sesi sudah dikirim');
+            assert.equal(await photoCountOf(photoSession.itemId), 1);
+            assert.equal(memoryObjects.size, objectsBefore);
+        });
+
+        // A full session is visible to staff: photos on two uncounted items (no count is saved).
+        const photoFull = (await sessions.createFullSession({ deadlineAt: new Date(Date.now() + 86400000) }, DOCTOR, new Date())).id;
+        const photoFullItems = await itemsByObat(photoFull);
+        let oldPhotoId;
+        let freshPhotoId;
+        await check('photo: staff session view has photos with only id and uploaded_at, still no hidden keys', async () => {
+            oldPhotoId = (await addShelfPhoto(photoFull, photoFullItems.get(A).id, STAFF, false)).id;
+            freshPhotoId = (await addShelfPhoto(photoFull, photoFullItems.get(B).id, STAFF, false)).id;
+            const view = await counts.getSessionForCounter(photoFull);
+            assertNoHiddenKeys(view, 'photo session view');
+            const byObat = new Map(view.items.map((i) => [Number(i.obat_id), i]));
+            for (const item of view.items) {
+                assertNoHiddenKeys(item, 'photo item view');
+                assert.ok(Array.isArray(item.photos), 'item has no photos array');
+            }
+            assert.deepEqual(byObat.get(A).photos.map((p) => Object.keys(p).sort()), [['id', 'uploaded_at']]);
+            assert.equal(byObat.get(A).photos[0].id, oldPhotoId);
+            assert.deepEqual(byObat.get(B).photos.map((p) => Object.keys(p).sort()), [['id', 'uploaded_at']]);
+            assert.deepEqual(byObat.get(C).photos, []);
+            assert.ok(!JSON.stringify(view).includes('stock-opname-photos'), 'view leaks a storage key');
+        });
+
+        await check('photo: purge removes a 7-month-old photo (and its object), keeps a 5-month-old one', async () => {
+            const oldKey = (await one('SELECT r2_key FROM stock_opname_item_photos WHERE id = ?', [oldPhotoId])).r2_key;
+            const freshKey = (await one('SELECT r2_key FROM stock_opname_item_photos WHERE id = ?', [freshPhotoId])).r2_key;
+            await pool.query('UPDATE stock_opname_item_photos SET uploaded_at = NOW() - INTERVAL 7 MONTH WHERE id = ?', [oldPhotoId]);
+            await pool.query('UPDATE stock_opname_item_photos SET uploaded_at = NOW() - INTERVAL 5 MONTH WHERE id = ?', [freshPhotoId]);
+            assert.ok(memoryObjects.has(oldKey) && memoryObjects.has(freshKey));
+            const result = await photos.purgeExpiredPhotos(new Date());
+            assert.deepEqual(result, { deleted: 1, failed: 0 });
+            assert.equal(await one('SELECT id FROM stock_opname_item_photos WHERE id = ?', [oldPhotoId]), undefined);
+            assert.equal(memoryObjects.has(oldKey), false, 'expired object still in storage');
+            assert.ok(await one('SELECT id FROM stock_opname_item_photos WHERE id = ?', [freshPhotoId]), 'recent photo was purged');
+            assert.ok(memoryObjects.has(freshKey), 'recent object was deleted');
+            // Clean up the uncounted full session the way staff would: drop the photo, cancel.
+            await photos.removePhoto({ sessionId: photoFull, itemId: photoFullItems.get(B).id, photoId: freshPhotoId, doctor: true });
+            await sessions.cancelSession(photoFull, DOCTOR);
+            assert.equal((await sessionRow(photoFull)).status, 'cancelled');
+        });
+
+        await check('photo: the script never touched real R2; every stored object has a row', async () => {
+            assert.equal(realStorageCalls, 0, `real R2 storage was called ${realStorageCalls} time(s)`);
+            const [rows] = await pool.query('SELECT r2_key FROM stock_opname_item_photos');
+            assert.deepEqual([...memoryObjects.keys()].sort(), rows.map((r) => r.r2_key).sort());
         });
 
         await check('final ledger: stock = movement sum = batch total for every obat', async () => {

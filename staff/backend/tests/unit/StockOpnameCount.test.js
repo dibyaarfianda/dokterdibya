@@ -46,11 +46,12 @@ function expectError(promise, statusCode, message) {
 const SESSION_LOCK = /FROM stock_opname_sessions WHERE id = \? FOR UPDATE/;
 const OBAT_LOCK = /FROM obat WHERE id = \? FOR UPDATE/;
 const ITEM_UPDATE = /UPDATE stock_opname_items/;
+const PHOTO_CHECK = /FROM stock_opname_item_photos WHERE item_id = \? LIMIT 1 LOCK IN SHARE MODE/;
 const WRITE = /^\s*(INSERT|UPDATE)\b/;
 const idx = (calls, re) => calls.findIndex((c) => re.test(c.sql));
 
 function saveHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, obat = { id: 7, stock: 10, default_cost_price: 1000 },
-    main = { qty: 0, bills: 0 }, additional = { qty: 0, bills: 0 }, draft = { qty: 0 }, anchor = 555 } = {}) {
+    main = { qty: 0, bills: 0 }, additional = { qty: 0, bills: 0 }, draft = { qty: 0 }, anchor = 555, photo = true } = {}) {
     return [
         [SESSION_LOCK, [[session]]],
         [/FROM stock_opname_items WHERE id = \? AND session_id = \?/, [[{ id: 100, obat_id: 7 }]]],
@@ -59,6 +60,7 @@ function saveHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, ob
         [/FROM obat_sale_items/, [[draft]]],
         [OBAT_LOCK, obat ? [[obat]] : [[]]],
         [/MAX\(id\)[\s\S]*FROM stock_movements/, [[{ anchor_movement_id: anchor }]]],
+        [PHOTO_CHECK, photo ? [[{ id: 31 }]] : [[]]],
         [ITEM_UPDATE, OK],
         [/stock_opname_item_batches/, OK]
     ];
@@ -203,6 +205,32 @@ describe('saveItemCount', () => {
         expect(calls.some((c) => ITEM_UPDATE.test(c.sql))).toBe(true);
     });
 
+    test('a count without a shelf photo is refused, also for not found and for the doctor', async () => {
+        for (const [body, actor, doctor] of [
+            [{ counted_qty: 8 }, STAFF, false],
+            [{ not_found: true }, STAFF, false],
+            [{ counted_qty: 3 }, DOCTOR, true]
+        ]) {
+            const { calls, connection } = setup(saveHandlers({ photo: false }));
+            await expectError(
+                Service.saveItemCount(12, 100, body, actor, { doctor }),
+                400, 'Foto rak wajib sebelum menyimpan hitungan.'
+            );
+            expect(calls.some((c) => OBAT_LOCK.test(c.sql) || ITEM_UPDATE.test(c.sql) || WRITE.test(c.sql))).toBe(false);
+            expect(connection.rollback).toHaveBeenCalled();
+        }
+    });
+
+    test('the photo check is a locking read after the item lock and before the obat lock', async () => {
+        const { calls } = setup(saveHandlers());
+        await Service.saveItemCount(12, 100, { counted_qty: 8 }, STAFF, { doctor: false });
+        const itemLock = idx(calls, /FROM stock_opname_items WHERE id = \? AND session_id = \? FOR UPDATE/);
+        const photo = idx(calls, PHOTO_CHECK);
+        expect(photo).toBeGreaterThan(itemLock);
+        expect(photo).toBeLessThan(idx(calls, OBAT_LOCK));
+        expect(calls[photo].params).toEqual([100]);
+    });
+
     test('an item from another session is 404', async () => {
         const handlers = saveHandlers();
         handlers[1] = [/FROM stock_opname_items WHERE id = \? AND session_id = \?/, [[]]];
@@ -226,6 +254,9 @@ describe('getSessionForCounter', () => {
             [/FROM stock_opname_sessions WHERE id = \?/, [[session]]],
             [/FROM stock_opname_items i/, [[leakyItem]]],
             [/FROM stock_opname_item_batches/, [[]]],
+            [/FROM stock_opname_item_photos/, [[
+                { id: 31, item_id: 100, uploaded_at: '2026-12-17 09:30:00', r2_key: 'stock-opname-photos/12/100-a.webp', bytes: 1, width: 1, height: 1, uploaded_by: 'x' }
+            ]]],
             [/FROM obat o[\s\S]*obat_batches/, [[{ obat_id: 7, needs_split: 0 }]]]
         ];
     }
@@ -237,10 +268,13 @@ describe('getSessionForCounter', () => {
         const view = await Service.getSessionForCounter(12, { doctor: false });
         expect(Object.keys(view).sort()).toEqual(['deadline_at', 'id', 'items', 'kind', 'status']);
         // Rapikan Batch adds exactly two keys: the counter's own split and a yes/no flag.
-        expect(Object.keys(view.items[0]).sort()).toEqual(['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'unit']);
+        // Shelf photos add one: photos with id and upload time only.
+        expect(Object.keys(view.items[0]).sort()).toEqual(['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'photos', 'unit']);
         expect(view.items[0]).toMatchObject({ counted_qty: 4, not_found: false, name: 'Asam Mefenamat' });
+        expect(view.items[0].photos).toEqual([{ id: 31, uploaded_at: '2026-12-17 09:30:00' }]);
         const text = JSON.stringify(view);
         for (const key of SYSTEM_KEYS) expect(text).not.toContain(key);
+        for (const key of ['r2_key', 'stock-opname-photos', 'uploaded_by', 'bytes']) expect(text).not.toContain(key);
 
         const itemSql = calls.find((c) => /FROM stock_opname_items i/.test(c.sql)).sql;
         expect(itemSql).toMatch(/ORDER BY o\.name/);

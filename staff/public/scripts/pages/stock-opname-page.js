@@ -1,6 +1,7 @@
 // Stok Opname (staff): blind counting. The server never sends system stock or differences, and
 // this page never shows or implies whether a count matched. Routes: /api/stock-opname/*.
 import { isSuperadminUser } from '../role-constants.js';
+import { createImageCache } from '../protected-media.js';
 
 const MAX_QTY = 1000000;
 const KIND_LABELS = { spot: 'Cek acak mingguan', full: 'Hitung penuh', doctor: 'Cek dokter' };
@@ -41,6 +42,27 @@ const SPLIT_ROWS_MESSAGE = 'Rincian maksimal 10 baris';
 const splitDrafts = new Map();
 const splitOpen = new Set();
 const splitErrors = new Map();
+// Shelf photos: every count needs at least one. The server compresses them; this page only uploads,
+// shows the thumbnails (protected images) and never learns anything about the count from them.
+const PHOTO_MAX_PER_ITEM = 3;
+const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const PHOTO_REQUIRED_MESSAGE = 'Foto rak wajib sebelum menyimpan hitungan.';
+const PHOTO_UNREADABLE_MESSAGE = 'Foto tidak dapat dibaca. Ambil ulang fotonya.';
+const PHOTO_SIZE_MESSAGE = 'Ukuran foto maksimal 15 MB.';
+const PHOTO_LIMIT_MESSAGE = 'Maksimal 3 foto per obat.';
+const PHOTO_FAILED_MESSAGE = 'Foto belum terunggah.';
+const UPLOADING_MESSAGE = 'Tunggu sampai foto selesai diunggah, lalu kirim lagi.';
+// Upload per item: { percent, error, file (kept only for "Coba lagi"), active }.
+const photoUploads = new Map();
+const photoMessages = new Map();
+// Uploads still running for the session on screen. "Kirim" is blocked while any runs.
+const pendingUploads = new Set();
+// "Tidak ditemukan" pressed before the card had a photo: saved once the photo is uploaded.
+const notFoundWaiting = new Set();
+// Fetched thumbnails, kept per photo file address so a redraw (search, saves) downloads nothing.
+// Freed when another session opens, a photo is removed or the counting view is left.
+const photoThumbs = createImageCache();
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -323,6 +345,150 @@ function updateSplitField(node) {
     return item;
 }
 
+function itemPhotos(item) {
+    return Array.isArray(item.photos) ? item.photos : [];
+}
+
+function hasPhoto(item) {
+    return itemPhotos(item).length > 0;
+}
+
+// File route of the active API base (staff page or the doctor count modal): <apiBase>/photos/:id/file.
+function photoUrl(photoId) {
+    return ctx.apiBase + `/photos/${encodeURIComponent(photoId)}/file`;
+}
+
+function photoFileProblem(file) {
+    if (!file || !file.size) return PHOTO_UNREADABLE_MESSAGE;
+    if (file.type && !PHOTO_TYPES.includes(file.type)) return PHOTO_UNREADABLE_MESSAGE;
+    if (file.size > PHOTO_MAX_BYTES) return PHOTO_SIZE_MESSAGE;
+    return '';
+}
+
+function photosHtml(item) {
+    const id = escapeHtml(item.id);
+    const photos = itemPhotos(item);
+    const upload = photoUploads.get(item.id);
+    const busy = Boolean(upload && upload.active);
+    const thumbs = photos.map((photo) => `<div class="so-photo">
+            <img ${photoThumbs.imageAttributes(photoUrl(photo.id))} alt="Foto rak" loading="lazy">
+            <button type="button" class="so-photo-remove" data-so-photo-remove="${id}" data-so-photo-id="${escapeHtml(photo.id)}" aria-label="Hapus foto">&times;</button>
+        </div>`).join('');
+    const progress = busy
+        ? `<div class="so-photo so-photo-busy" data-so-photo-progress="${id}">Mengunggah ${escapeHtml(upload.percent || 0)}%</div>`
+        : '';
+    const add = !busy && photos.length < PHOTO_MAX_PER_ITEM
+        ? `<label class="btn btn-outline-primary so-btn so-photo-add">Foto rak<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" class="so-photo-file" data-so-photo-input="${id}"></label>`
+        : '';
+    const failed = upload && !busy && upload.error
+        ? `<div class="so-photo-failed">${escapeHtml(upload.error)}${upload.file ? ` <button type="button" class="btn btn-sm btn-outline-danger so-btn" data-so-photo-retry="${id}">Coba lagi</button>` : ''}</div>`
+        : '';
+    return `<div class="so-photo-list">${thumbs}${progress}${add}</div>
+        ${failed}
+        <div class="so-status is-error" data-so-photo-msg="${id}">${escapeHtml(photoMessages.get(item.id) || '')}</div>`;
+}
+
+function renderPhotos(item) {
+    const box = document.querySelector(`${rootSel()} [data-so-photos="${CSS.escape(String(item.id))}"]`);
+    if (box) box.innerHTML = photosHtml(item);
+}
+
+function setPhotoMessage(itemId, text) {
+    const item = findItem(itemId);
+    if (item) {
+        if (text) photoMessages.set(item.id, text); else photoMessages.delete(item.id);
+    }
+    const node = document.querySelector(`${rootSel()} [data-so-photo-msg="${CSS.escape(String(itemId))}"]`);
+    if (node) node.textContent = text || '';
+}
+
+// Multipart upload with progress. Resolves { ok, status, data }; never rejects.
+function sendPhoto(sessionId, itemId, file, onProgress) {
+    return new Promise((resolve) => {
+        const token = typeof window.getAuthToken === 'function' ? window.getAuthToken() : null;
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', ctx.apiBase + `/sessions/${encodeURIComponent(sessionId)}/items/${encodeURIComponent(itemId)}/photos`);
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        // A stalled upload ends as a retryable failure ("Coba lagi") instead of blocking "Kirim".
+        xhr.timeout = 120000;
+        xhr.upload.onprogress = (event) => {
+            if (event.lengthComputable && event.total > 0) onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
+        };
+        xhr.onload = () => {
+            let data = null;
+            try { data = JSON.parse(xhr.responseText); } catch (_e) { data = null; }
+            resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data });
+        };
+        xhr.onerror = () => resolve({ ok: false, status: 0, data: null });
+        xhr.onabort = xhr.onerror;
+        xhr.ontimeout = xhr.onerror;
+        const form = new FormData();
+        form.append('photo', file, file.name || 'foto-rak.jpg');
+        xhr.send(form);
+    });
+}
+
+function uploadPhoto(itemId, file) {
+    const item = findItem(itemId);
+    if (!item || !session) return;
+    const owner = session;
+    const current = photoUploads.get(item.id);
+    if (current && current.active) return;
+    if (itemPhotos(item).length >= PHOTO_MAX_PER_ITEM) { setPhotoMessage(item.id, PHOTO_LIMIT_MESSAGE); return; }
+    const problem = photoFileProblem(file);
+    if (problem) {
+        photoUploads.delete(item.id);
+        photoMessages.set(item.id, problem);
+        renderPhotos(item);
+        return;
+    }
+    const state = { percent: 0, error: '', file, active: true };
+    photoUploads.set(item.id, state);
+    photoMessages.delete(item.id);
+    renderPhotos(item);
+    const run = sendPhoto(owner.id, item.id, file, (percent) => {
+        state.percent = percent;
+        const node = document.querySelector(`${rootSel()} [data-so-photo-progress="${CSS.escape(String(item.id))}"]`);
+        if (node && session === owner) node.textContent = `Mengunggah ${percent}%`;
+    });
+    pendingUploads.add(run);
+    updateProgress();
+    run.then((res) => {
+        pendingUploads.delete(run);
+        state.active = false;
+        if (session !== owner) return;
+        if (res.ok && res.data && res.data.data) {
+            const saved = res.data.data;
+            item.photos = [...itemPhotos(item), { id: saved.id, uploaded_at: saved.uploaded_at }];
+            photoUploads.delete(item.id);
+            renderPhotos(item);
+            updateProgress();
+            // A count or a "Tidak ditemukan" that waited for its photo is saved now.
+            if (cardValue(item.id, 'data-so-qty').trim() !== '' && unsavedItemIds().includes(Number(item.id))) {
+                notFoundWaiting.delete(item.id);
+                saveStockOpnameItem(item.id);
+            } else if (notFoundWaiting.has(item.id)) {
+                notFoundWaiting.delete(item.id);
+                markStockOpnameNotFound(item.id);
+            }
+            return;
+        }
+        // Network or server trouble can be retried with the same file; a refused file needs a new photo.
+        const retry = res.status === 0 || res.status >= 500;
+        state.error = errorText(res, retry ? PHOTO_FAILED_MESSAGE : PHOTO_UNREADABLE_MESSAGE);
+        if (!retry) state.file = null;
+        renderPhotos(item);
+        updateProgress();
+    });
+}
+
+function retryPhoto(itemId) {
+    const item = findItem(itemId);
+    const upload = item && photoUploads.get(item.id);
+    if (!upload || upload.active || !upload.file) return;
+    uploadPhoto(item.id, upload.file);
+}
+
 function cardHtml(item) {
     const counted = isCounted(item);
     const savedValue = counted && !item.not_found ? String(item.counted_qty) : '';
@@ -341,6 +507,7 @@ function cardHtml(item) {
             <span class="so-status ${statusClass}" data-so-status="${escapeHtml(item.id)}">${escapeHtml(statusText)}</span>
         </div>
         <div class="so-status is-error" data-so-error="${escapeHtml(item.id)}"></div>
+        <div class="so-photos" data-so-photos="${escapeHtml(item.id)}">${photosHtml(item)}</div>
         <input type="text" class="form-control so-note" data-so-note="${escapeHtml(item.id)}" maxlength="1000" value="${escapeHtml(noteValue)}" placeholder="Catatan (opsional)" aria-label="Catatan ${escapeHtml(item.name || '')}">
         ${splitHtml(item)}
     </div>`;
@@ -366,7 +533,7 @@ function updateProgress() {
     const progress = so('progress');
     if (progress) progress.textContent = `${counted} dari ${total} terisi`;
     const submit = so('submit');
-    if (submit) submit.disabled = submitting || total === 0 || counted !== total;
+    if (submit) submit.disabled = submitting || total === 0 || counted !== total || pendingUploads.size > 0;
 }
 
 // After a save only that card changes (a full re-render would drop the focus of the next card).
@@ -483,6 +650,12 @@ export async function saveStockOpnameItem(itemId) {
         setStatus(itemId, 'Belum tersimpan', 'is-error');
         return;
     }
+    if (!hasPhoto(item)) {
+        // Not sent: a count needs a shelf photo first. The typed value stays a draft (unsaved).
+        setPhotoMessage(itemId, PHOTO_REQUIRED_MESSAGE);
+        setStatus(itemId, 'Belum tersimpan', 'is-error');
+        return;
+    }
     await putItem(itemId, { counted_qty: raw, note, expiry_split: splitPayload(rows) });
 }
 
@@ -491,6 +664,12 @@ export async function markStockOpnameNotFound(itemId) {
     // Not found = 0, so a split cannot add up to it: the rows must be removed first.
     if (item && filledSplitRows(splitRows(item)).length > 0) {
         setSplitError(itemId, SPLIT_SUM_MESSAGE);
+        setStatus(itemId, 'Belum tersimpan', 'is-error');
+        return;
+    }
+    if (item && !hasPhoto(item)) {
+        notFoundWaiting.add(item.id);
+        setPhotoMessage(itemId, PHOTO_REQUIRED_MESSAGE);
         setStatus(itemId, 'Belum tersimpan', 'is-error');
         return;
     }
@@ -513,6 +692,12 @@ export async function openStockOpnameSession(id) {
     splitDrafts.clear();
     splitOpen.clear();
     splitErrors.clear();
+    photoUploads.clear();
+    photoMessages.clear();
+    // Uploads of the session shown before belong to it: they no longer block "Kirim" here.
+    pendingUploads.clear();
+    notFoundWaiting.clear();
+    photoThumbs.clear();
     const search = so('search');
     if (search) search.value = '';
     const title = so('count-title');
@@ -567,6 +752,7 @@ function markUnsaved(ids) {
                 ? SPLIT_SUM_MESSAGE
                 : splitProblem(splitRows(item), qtyText);
             if (problem) setSplitError(id, problem);
+            if (!hasPhoto(item)) setPhotoMessage(id, PHOTO_REQUIRED_MESSAGE);
         }
         if (!(rowState.get(id) || {}).error) setStatus(id, 'Belum tersimpan', 'is-error');
     }
@@ -577,6 +763,10 @@ function markUnsaved(ids) {
 
 export async function submitStockOpnameSession() {
     if (!session || submitting) return;
+    if (pendingUploads.size > 0) {
+        showMessage(UPLOADING_MESSAGE, 'warning');
+        return;
+    }
     if (!window.confirm('Kirim hitungan? Setelah dikirim tidak bisa diubah.')) return;
     submitting = true;
     renderItems();
@@ -589,6 +779,11 @@ export async function submitStockOpnameSession() {
             showMessage(UNSAVED_MESSAGE, 'danger');
             return;
         }
+        // A photo picked while the saves were finishing: wait for it instead of sending.
+        if (pendingUploads.size > 0) {
+            showMessage(UPLOADING_MESSAGE, 'warning');
+            return;
+        }
         const res = await opnameFetch(`/sessions/${encodeURIComponent(sessionId)}/submit`, { method: 'POST' });
         if (!res.ok) {
             showMessage(errorText(res, 'Gagal mengirim hitungan'), 'danger');
@@ -596,6 +791,7 @@ export async function submitStockOpnameSession() {
         }
         const done = ctx;
         session = null;
+        photoThumbs.clear();
         showView('list');
         if (done.onSubmitted) { done.onSubmitted(); return; }
         showMessage('Hitungan terkirim. Terima kasih.', 'success');
@@ -614,6 +810,30 @@ export async function submitStockOpnameSession() {
     }
 }
 
+async function removePhoto(itemId, photoId) {
+    const item = findItem(itemId);
+    if (!item || !session) return;
+    if (!window.confirm('Hapus foto ini?')) return;
+    const owner = session;
+    let res;
+    try {
+        res = await opnameFetch(`/sessions/${encodeURIComponent(owner.id)}/items/${encodeURIComponent(item.id)}/photos/${encodeURIComponent(photoId)}`, {
+            method: 'DELETE'
+        });
+    } catch (_e) {
+        res = { ok: false, status: 0, data: null };
+    }
+    if (session !== owner) return;
+    if (!res.ok) {
+        setPhotoMessage(item.id, errorText(res, 'Gagal menghapus foto'));
+        return;
+    }
+    item.photos = itemPhotos(item).filter((photo) => String(photo.id) !== String(photoId));
+    photoThumbs.forget(photoUrl(photoId));
+    photoMessages.delete(item.id);
+    renderPhotos(item);
+}
+
 function bind() {
     const root = el(ctx.rootId);
     if (!root || boundRoots.has(root)) return;
@@ -629,9 +849,14 @@ function bind() {
         if (splitAdd) { addSplitRow(splitAdd.dataset.soSplitAdd); return; }
         const splitRemove = event.target.closest('[data-so-split-remove]');
         if (splitRemove) { removeSplitRow(splitRemove.dataset.soSplitItem, Number(splitRemove.dataset.soSplitIdx)); return; }
+        const photoRemove = event.target.closest('[data-so-photo-remove]');
+        if (photoRemove) { removePhoto(photoRemove.dataset.soPhotoRemove, photoRemove.dataset.soPhotoId); return; }
+        const photoRetry = event.target.closest('[data-so-photo-retry]');
+        if (photoRetry) { retryPhoto(photoRetry.dataset.soPhotoRetry); return; }
         if (event.target.closest('#' + ctx.prefix + 'back')) {
             const current = ctx;
             session = null;
+            photoThumbs.clear();
             showView('list');
             if (!current.onBack) loadTasks();
             return;
@@ -642,6 +867,8 @@ function bind() {
         const qty = event.target.closest('[data-so-qty]');
         if (qty) {
             qtyDrafts.set(Number(qty.dataset.soQty), qty.value);
+            // A typed count replaces a "Tidak ditemukan" that was waiting for its photo.
+            if (qty.value.trim() !== '') notFoundWaiting.delete(Number(qty.dataset.soQty));
             setFieldError(qty.dataset.soQty, '');
             return;
         }
@@ -656,6 +883,14 @@ function bind() {
     });
     // "change" fires when the field is left, so each card saves as soon as the count is entered.
     root.addEventListener('change', (event) => {
+        const photoInput = event.target.closest('[data-so-photo-input]');
+        if (photoInput) {
+            const file = photoInput.files && photoInput.files[0];
+            const itemId = photoInput.dataset.soPhotoInput;
+            photoInput.value = '';
+            if (file) uploadPhoto(itemId, file);
+            return;
+        }
         const qty = event.target.closest('[data-so-qty]');
         if (qty) { saveStockOpnameItem(qty.dataset.soQty); return; }
         const splitField = event.target.closest('[data-so-split-field]');
@@ -694,6 +929,7 @@ export function initStockOpnamePage() {
     bind();
     showDoctorHint();
     session = null;
+    photoThumbs.clear();
     showMessage('');
     showView('list');
     return loadTasks();
@@ -713,6 +949,7 @@ export function endDoctorStockCount() {
     if (ctx === STAFF_CTX) return;
     ctx = STAFF_CTX;
     session = null;
+    photoThumbs.clear();
 }
 
 window.initStockOpnamePage = initStockOpnamePage;

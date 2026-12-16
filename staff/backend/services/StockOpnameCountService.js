@@ -1,6 +1,7 @@
 const db = require('../db');
 const { lockObatRow, stockLedgerError } = require('./StockLedgerService');
 const { createRecountSession } = require('./StockOpnameSessionService');
+const { listPhotosByItems, PHOTO_REQUIRED } = require('./StockOpnamePhotoService');
 const { PENDING_BILL_DAYS, MAX_COUNTED_QTY } = require('../constants/stockOpname');
 const { formatDateLocal } = require('../utils/date');
 const {
@@ -181,6 +182,7 @@ async function getSessionForCounter(sessionId, { doctor = false } = {}) {
     const list = items || [];
     const splitByItem = new Map();
     const needsByObat = new Map();
+    let photosByItem = new Map();
     if (list.length > 0) {
         const [splitRows] = await db.query(
             `SELECT item_id, quantity, expiry_date, batch_number
@@ -213,6 +215,9 @@ async function getSessionForCounter(sessionId, { doctor = false } = {}) {
             [obatIds]
         );
         for (const row of flagRows || []) needsByObat.set(Number(row.obat_id), Number(row.needs_split) === 1);
+
+        // Shelf photos: only id and upload time reach the counter.
+        photosByItem = await listPhotosByItems(list.map((item) => item.id), db);
     }
 
     return {
@@ -230,7 +235,8 @@ async function getSessionForCounter(sessionId, { doctor = false } = {}) {
             not_found: Number(item.not_found) === 1,
             note: item.note,
             expiry_split: splitByItem.get(Number(item.id)) || [],
-            needs_expiry_split: needsByObat.get(Number(item.obat_id)) === true
+            needs_expiry_split: needsByObat.get(Number(item.obat_id)) === true,
+            photos: photosByItem.get(Number(item.id)) || []
         }))
     };
 }
@@ -290,6 +296,14 @@ async function saveItemCount(sessionId, itemId, body, actor, { doctor = false } 
         );
         const item = itemRows && itemRows[0];
         if (!item) throw stockLedgerError('Item tidak ditemukan', 404);
+
+        // Every count needs a shelf photo. A locking read: photo add/remove lock the session row
+        // first, so they serialize with this save.
+        const [photoRows] = await connection.query(
+            'SELECT id FROM stock_opname_item_photos WHERE item_id = ? LIMIT 1 LOCK IN SHARE MODE',
+            [item.id]
+        );
+        if (!photoRows || photoRows.length === 0) throw stockLedgerError(PHOTO_REQUIRED, 400);
 
         // Stock and the last movement id are read while holding the obat row lock, so the
         // pair is consistent. An obat row that no longer exists can only be marked not found:
@@ -523,6 +537,8 @@ async function requestRecount(requestId, { byDoctor = false } = {}, actor) {
 }
 
 module.exports = {
+    assertVisible,
+    lockOpenSession,
     isCountedLater,
     normalizeExpirySplit,
     dateToExpiryMonth,

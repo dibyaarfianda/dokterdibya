@@ -7,10 +7,12 @@ jest.mock('../../services/StockOpnameSessionService', () => ({
     openDueSessions: jest.fn(),
     markMissedSessions: jest.fn()
 }));
+jest.mock('../../services/StockOpnamePhotoService', () => ({ purgeExpiredPhotos: jest.fn() }));
 
 const cron = require('node-cron');
 const logger = require('../../utils/logger');
 const sessions = require('../../services/StockOpnameSessionService');
+const photos = require('../../services/StockOpnamePhotoService');
 const scheduler = require('../../services/StockOpnameScheduler');
 
 beforeEach(() => {
@@ -18,10 +20,11 @@ beforeEach(() => {
     sessions.ensureWeeklySpotSession.mockResolvedValue({ created: false });
     sessions.openDueSessions.mockResolvedValue({ opened: 0 });
     sessions.markMissedSessions.mockResolvedValue({ missed: 0 });
+    photos.purgeExpiredPhotos.mockResolvedValue({ deleted: 0, failed: 0 });
 });
 
 describe('stock opname scheduler', () => {
-    test('registers the weekly and the quarter-hour job once, in Jakarta time', () => {
+    test('registers the weekly, the quarter-hour and the daily photo cleanup job once, in Jakarta time', () => {
         const env = process.env.NODE_ENV;
         process.env.NODE_ENV = 'production';
         try {
@@ -30,8 +33,8 @@ describe('stock opname scheduler', () => {
         } finally {
             process.env.NODE_ENV = env;
         }
-        expect(cron.schedule).toHaveBeenCalledTimes(2);
-        expect(cron.schedule.mock.calls.map(c => c[0])).toEqual(['5 0 * * 1', '*/15 * * * *']);
+        expect(cron.schedule).toHaveBeenCalledTimes(3);
+        expect(cron.schedule.mock.calls.map(c => c[0])).toEqual(['5 0 * * 1', '*/15 * * * *', '20 3 * * *']);
         for (const call of cron.schedule.mock.calls) expect(call[2]).toEqual({ timezone: 'Asia/Jakarta' });
     });
 
@@ -82,5 +85,27 @@ describe('stock opname scheduler', () => {
 
         sessions.ensureWeeklySpotSession.mockRejectedValueOnce(new Error('db down'));
         await expect(scheduler.runWeekly(new Date())).resolves.toBeDefined();
+    });
+
+    test('runPhotoPurge deletes expired photos with the given time and logs counts only', async () => {
+        photos.purgeExpiredPhotos.mockResolvedValue({ deleted: 4, failed: 1 });
+        const now = new Date('2026-12-21T03:20:00+07:00');
+        expect(await scheduler.runPhotoPurge(now)).toEqual({ result: { deleted: 4, failed: 1 } });
+        expect(photos.purgeExpiredPhotos).toHaveBeenCalledWith(now);
+        const logged = JSON.stringify([...logger.info.mock.calls, ...logger.warn.mock.calls]);
+        expect(logged).toMatch(/4/);
+        expect(logged).not.toMatch(/stock-opname-photos\//);
+    });
+
+    test('runPhotoPurge never runs twice at once and a failure is logged, not thrown', async () => {
+        let release;
+        photos.purgeExpiredPhotos.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+        const first = scheduler.runPhotoPurge(new Date());
+        expect(await scheduler.runPhotoPurge(new Date())).toEqual({ skipped: true });
+        release({ deleted: 0, failed: 0 });
+        await first;
+        photos.purgeExpiredPhotos.mockRejectedValueOnce(new Error('db down'));
+        await expect(scheduler.runPhotoPurge(new Date())).resolves.toEqual({ error: true });
+        expect(logger.error).toHaveBeenCalled();
     });
 });

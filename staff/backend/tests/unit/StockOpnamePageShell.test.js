@@ -292,3 +292,158 @@ describe('stock opname page: split by expiry (Rapikan Batch)', () => {
         }
     });
 });
+
+describe('stock opname page: shelf photos', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const base = path.join(__dirname, '../../../public');
+    const source = () => fs.readFileSync(path.join(base, 'scripts/pages/stock-opname-page.js'), 'utf8').replace(/\r\n/g, '\n');
+    const fragmentHtml = () => fs.readFileSync(path.join(base, 'fragments/pages/content-stock-opname.html'), 'utf8');
+    const auditFragment = () => fs.readFileSync(path.join(base, 'fragments/pages/content-drug-audit.html'), 'utf8');
+
+    test('the card carries the exact photo texts and a camera input for the three accepted types', () => {
+        const mod = source();
+        for (const text of ['Foto rak', 'Foto rak wajib sebelum menyimpan hitungan.', 'Coba lagi', 'Mengunggah ',
+            'Maksimal 3 foto per obat.', 'Ukuran foto maksimal 15 MB.', 'Foto tidak dapat dibaca. Ambil ulang fotonya.']) {
+            expect(mod).toContain(text);
+        }
+        expect(mod).toContain('accept="image/jpeg,image/png,image/webp"');
+        expect(mod).toContain('capture="environment"');
+        expect(mod).toMatch(/PHOTO_MAX_PER_ITEM = 3\b/);
+        expect(mod).toMatch(/15 \* 1024 \* 1024/);
+    });
+
+    test('a photo uploads at once with XMLHttpRequest, field "photo", progress and the token helper', () => {
+        const mod = source();
+        const upload = mod.slice(mod.indexOf('function sendPhoto('), mod.indexOf('function uploadPhoto('));
+        expect(upload.length).toBeGreaterThan(0);
+        expect(upload).toContain('new XMLHttpRequest()');
+        expect(upload).toMatch(/\.append\('photo', /);
+        expect(upload).toMatch(/xhr\.upload\.(onprogress|addEventListener\('progress')/);
+        expect(upload).toContain('getAuthToken()');
+        expect(upload).toMatch(/ctx\.apiBase \+/);
+        expect(upload).toMatch(/\/photos`/);
+        // no JSON Content-Type on the multipart request: the browser sets the boundary
+        expect(upload).not.toContain('Content-Type');
+    });
+
+    test('thumbnails go through protected-media, the file URL comes from the active API base', () => {
+        const mod = source();
+        expect(mod).toMatch(/import \{[^}]*createImageCache[^}]*\} from '\.\.\/protected-media\.js'/);
+        expect(mod).toMatch(/photoThumbs\.imageAttributes\(photoUrl\(/);
+        expect(mod).toMatch(/function photoUrl\([^)]*\) \{\s*return ctx\.apiBase \+ `\/photos\/\$\{encodeURIComponent\(/);
+        expect(mod).not.toMatch(/src="\$\{/);
+        expect(mod).not.toContain('/api/drug-audit');
+        expect(mod).not.toContain('r2_key');
+        expect(mod).not.toContain('stock-opname-photos');
+    });
+
+    test('fetched thumbnails are kept per photo and reused on re-render; freed on session change, remove and leave', () => {
+        const mod = source();
+        // one module-level cache, never created inside a render function
+        expect(mod).toMatch(/^const photoThumbs = createImageCache\(\);$/m);
+        const between = (start, end) => mod.slice(mod.indexOf(start), mod.indexOf(end, mod.indexOf(start)));
+        expect(between('export async function openStockOpnameSession', 'async function waitForPendingSaves')).toContain('photoThumbs.clear()');
+        expect(between('async function removePhoto(', 'function bind()')).toMatch(/photoThumbs\.forget\(photoUrl\(/);
+        // leaving the view: back button, a sent session, the doctor's count closed, the page opened again
+        expect(between("event.target.closest('#' + ctx.prefix + 'back')", 'return;')).toContain('photoThumbs.clear()');
+        expect(between('const done = ctx;', 'showView(\'list\')')).toContain('photoThumbs.clear()');
+        expect(between('export function endDoctorStockCount', '\n}\n')).toContain('photoThumbs.clear()');
+        expect(between('export function initStockOpnamePage', '\n}\n')).toContain('photoThumbs.clear()');
+    });
+
+    test('protected-media: the cache keeps its object URLs; the default images still free theirs after load', () => {
+        const pm = fs.readFileSync(path.join(base, 'scripts/protected-media.js'), 'utf8').replace(/\r\n/g, '\n');
+        const cache = pm.slice(pm.indexOf('export function createImageCache('), pm.indexOf('async function loadImage('));
+        expect(cache.length).toBeGreaterThan(0);
+        expect(cache).toContain('isProtected(url)');
+        expect(cache).toContain('fetchObjectUrl(url)');
+        expect(cache).not.toMatch(/addEventListener\('load'/);
+        expect(cache).toMatch(/forget\(url\)/);
+        expect(cache).toMatch(/clear\(\)/);
+        const loadImage = pm.slice(pm.indexOf('async function loadImage('), pm.indexOf('async function openFile('));
+        expect(loadImage).toMatch(/addEventListener\('load', release/);
+    });
+
+    test('an upload times out after 120 s and can be retried', () => {
+        const mod = source();
+        const upload = mod.slice(mod.indexOf('function sendPhoto('), mod.indexOf('function uploadPhoto('));
+        expect(upload).toMatch(/xhr\.timeout = 120000;/);
+        expect(upload).toMatch(/xhr\.ontimeout = /);
+        // status 0 = retryable ("Coba lagi")
+        expect(mod).toMatch(/const retry = res\.status === 0 \|\| res\.status >= 500;/);
+    });
+
+    test('opening a session forgets the uploads of the previous one; a stale upload result is ignored', () => {
+        const mod = source();
+        const open = mod.slice(mod.indexOf('export async function openStockOpnameSession'), mod.indexOf('async function waitForPendingSaves'));
+        expect(open).toContain('pendingUploads.clear()');
+        const upload = mod.slice(mod.indexOf('function uploadPhoto('), mod.indexOf('function retryPhoto('));
+        expect(upload).toMatch(/if \(session !== owner\) return;/);
+        expect(upload.indexOf('if (session !== owner) return;')).toBeLessThan(upload.indexOf('updateProgress();', upload.indexOf('run.then')));
+    });
+
+    test('a "Tidak ditemukan" refused for lack of a photo is saved after the upload succeeds', () => {
+        const mod = source();
+        const notFound = mod.slice(mod.indexOf('export async function markStockOpnameNotFound'), mod.indexOf('export async function openStockOpnameSession'));
+        const refusal = notFound.slice(notFound.indexOf('!hasPhoto('), notFound.indexOf('return;', notFound.indexOf('!hasPhoto(')));
+        expect(refusal).toContain('notFoundWaiting.add(');
+        const upload = mod.slice(mod.indexOf('function uploadPhoto('), mod.indexOf('function retryPhoto('));
+        expect(upload).toMatch(/notFoundWaiting\.has\(item\.id\)[\s\S]*markStockOpnameNotFound\(item\.id\)/);
+        const open = mod.slice(mod.indexOf('export async function openStockOpnameSession'), mod.indexOf('async function waitForPendingSaves'));
+        expect(open).toContain('notFoundWaiting.clear()');
+    });
+
+    test('photo values are escaped in markup', () => {
+        const mod = source();
+        const html = mod.slice(mod.indexOf('function photosHtml('), mod.indexOf('function renderPhotos('));
+        expect(html.length).toBeGreaterThan(0);
+        for (const line of html.split('\n').filter((l) => l.includes('${photo.'))) {
+            expect(line).toMatch(/escapeHtml\(photo\./);
+        }
+    });
+
+    test('a count or "Tidak ditemukan" without a photo is not sent and shows the photo text', () => {
+        const mod = source();
+        const save = mod.slice(mod.indexOf('export async function saveStockOpnameItem'), mod.indexOf('export async function markStockOpnameNotFound'));
+        const check = save.indexOf('hasPhoto(');
+        expect(check).toBeGreaterThan(-1);
+        expect(save.indexOf('putItem(')).toBeGreaterThan(check);
+        expect(save).toContain('PHOTO_REQUIRED_MESSAGE');
+        const notFound = mod.slice(mod.indexOf('export async function markStockOpnameNotFound'), mod.indexOf('export async function openStockOpnameSession'));
+        expect(notFound.indexOf('hasPhoto(')).toBeGreaterThan(-1);
+        expect(notFound.indexOf('putItem(')).toBeGreaterThan(notFound.indexOf('hasPhoto('));
+        // the typed value stays a draft, so the "Kirim" guard counts it as unsaved
+        expect(mod.slice(mod.indexOf('function unsavedItemIds('), mod.indexOf('function markUnsaved('))).toMatch(/qtyDrafts\.has\(/);
+    });
+
+    test('an upload in progress blocks "Kirim" before the POST, and the button is disabled meanwhile', () => {
+        const mod = source();
+        expect(mod).toContain('pendingUploads');
+        const submit = mod.slice(mod.indexOf('export async function submitStockOpnameSession'), mod.indexOf('function bind()'));
+        const guard = submit.search(/if \(pendingUploads\.size > 0\) \{[\s\S]*?UPLOADING_MESSAGE[\s\S]*?return;/);
+        expect(guard).toBeGreaterThan(-1);
+        expect(submit.indexOf("method: 'POST'")).toBeGreaterThan(guard);
+        const progress = mod.slice(mod.indexOf('function updateProgress('), mod.indexOf('function applyCardState('));
+        expect(progress).toMatch(/pendingUploads\.size > 0/);
+    });
+
+    test('remove asks first and uses DELETE on the photo; a failed upload can be retried', () => {
+        const mod = source();
+        const remove = mod.slice(mod.indexOf('async function removePhoto('), mod.indexOf('function bind()'));
+        expect(remove).toContain('window.confirm(');
+        expect(remove).toContain("method: 'DELETE'");
+        expect(mod).toContain('data-so-photo-retry');
+        expect(mod).toContain('data-so-photo-remove');
+        expect(mod).toContain('data-so-photo-input');
+    });
+
+    test('styles for the photos exist on the staff page and in the doctor count modal, no vh unit', () => {
+        expect(fragmentHtml()).toContain('#content-stock-opname .so-photos');
+        expect(auditFragment()).toContain('#drug-audit-count-modal .so-photos');
+        for (const f of [fragmentHtml(), auditFragment()]) {
+            const styles = (f.match(/<style[\s\S]*?<\/style>/g) || []).join('\n');
+            expect(styles).not.toMatch(/\d+vh\b/);
+        }
+    });
+});

@@ -2031,3 +2031,17 @@ Spec: `docs/superpowers/specs/2026-12-16-batch-repair-design.md`. Plan: `docs/su
 - **Increases fill the gap first:** an approved increase (any source) creates no batch for the part that only closes "batch total above stock"; that part is a movement with `batch_id NULL`. The gap uses the SUM of all batches, negative ones included.
 - **Migration** `20261217_batch_repair.sql` before the code. Older code ignores the new tables.
 - **Versions:** staff `v580`.
+
+### 80. Stok Opname Shelf Photos (17 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-17-stock-opname-photos-design.md`. Plan: `docs/superpowers/plans/2026-12-17-stock-opname-photos.md`. QA: `staff/backend/scripts/verify-stock-opname-isolated.js` (50 checks on a scratch DB).
+
+- **Rule:** a count of a drug cannot be saved without 1 to 3 shelf photos, in every session kind and also for "Tidak ditemukan" (400 "Foto rak wajib sebelum menyimpan hitungan."). Photos are locked once the session is sent; the last photo of a counted item cannot be removed.
+- **Server compresses (user decision):** the phone uploads the original (max 15 MB, JPEG/PNG/WebP, memory only). `StockOpnamePhotoService.compressPhoto` writes WebP, long side at most 1280 px, quality 70, no metadata. The original is never stored or logged. Do not add compression on the phone.
+- **Storage:** R2 folder `stock-opname-photos/`, rows in `stock_opname_item_photos` (migration `20261217_stock_opname_photos.sql`). File routes need a login: staff `GET /api/stock-opname/photos/:id/file` (only while the session is open and visible to staff), doctor under `/api/drug-audit`. Never add the folder to a public list. Responses are `private, max-age=86400, immutable`.
+- **Blind count:** staff get only `photos: [{id, uploaded_at}]`.
+- **Doctor:** thumbnails with upload time in Audit Obat (Persetujuan, session detail, Rapikan Batch).
+- **Retention 6 months, no exception** (user decision): daily job 03:20 WIB (`purgeExpiredPhotos`), file first, then row. A request still undecided after 6 months loses its photos.
+- **Removing a photo** deletes the R2 object before the row, so a storage failure leaves the row for the retention job.
+- **Before rolling code back past this change:** nothing to clean; older code ignores the table (photos stay in R2 until removed by hand).
+- **Versions:** staff `v581`.

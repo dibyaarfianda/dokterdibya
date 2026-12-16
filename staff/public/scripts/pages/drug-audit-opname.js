@@ -3,6 +3,12 @@
 // /api/drug-audit/batch-repair (Rapikan Batch tab).
 // The count cards (the Stok Opname page module) are never imported here: they are loaded through the
 // feature loader ('stockOpname'), the same URL the Stok Opname page uses, so there is one instance.
+import { createImageCache, linkAttributes } from '../protected-media.js';
+
+// Fetched shelf-photo thumbnails, kept per file address so the lists (approvals, sessions, Rapikan
+// Batch) redraw without downloading them again. Shared by all tabs, so freed only when the Audit Obat
+// page is opened again (resetOpnameState), never while another tab may still show them.
+const photoThumbs = createImageCache();
 
 const API_BASE = '/api/drug-audit';
 const COUNT_API_BASE = '/api/drug-audit/opname';
@@ -67,6 +73,16 @@ function formatWhen(value) {
 
 function el(id) { return document.getElementById(id); }
 
+// Shelf photos of a count: small protected thumbnails; a click opens the photo through protected media.
+function photoThumbsHtml(photos) {
+    const list = Array.isArray(photos) ? photos.filter((photo) => photo && photo.url) : [];
+    if (!list.length) return '';
+    return `<div class="drug-audit-photos">${list.map((photo) => `<a class="drug-audit-photo" ${linkAttributes(photo.url)} title="Buka foto rak">
+            <img ${photoThumbs.imageAttributes(photo.url)} alt="Foto rak" loading="lazy">
+            <span>${escapeHtml(formatWhen(photo.uploaded_at))}</span>
+        </a>`).join('')}</div>`;
+}
+
 function showMessage(text, type) {
     const box = el('drug-audit-message');
     if (!box) return;
@@ -124,6 +140,7 @@ export function renderOpnameRequestInfo(r) {
         const whenText = when && when !== '-' ? ` &middot; dihitung ${escapeHtml(when)}` : '';
         const counted = r.counted_qty === null || r.counted_qty === undefined ? '' : ` &middot; hitungan ${escapeHtml(r.counted_qty)}`;
         parts.push(`<div class="drug-audit-meta">Opname sesi #${escapeHtml(r.opname_session_id)}${whenText}${counted}</div>`);
+        parts.push(photoThumbsHtml(r.photos));
     }
     if (Number(r.pending_bill_count) > 0) {
         parts.push(`<div class="drug-audit-warning">Ada ${escapeHtml(r.pending_bill_count)} tagihan belum lunas berisi obat ini (${escapeHtml(r.pending_bill_qty)} pcs). Selisih bisa berasal dari sana.</div>`);
@@ -380,7 +397,8 @@ function detailRowHtml(item, session) {
     return `<tr>
         <td data-label="Obat">${escapeHtml(item.name || `Obat terhapus (#${item.obat_id})`)} <small class="text-muted">${escapeHtml(item.code)}</small>
             ${flagged ? '<br><span class="badge drug-audit-badge-flag">Hasil staf tidak sesuai</span>' : ''}
-            ${warning ? `<br><span class="drug-audit-warning">${escapeHtml(warning)}</span>` : ''}</td>
+            ${warning ? `<br><span class="drug-audit-warning">${escapeHtml(warning)}</span>` : ''}
+            ${photoThumbsHtml(item.photos)}</td>
         <td data-label="Hitungan">${escapeHtml(counted)} ${escapeHtml(item.unit || '')}</td>
         <td data-label="Stok sistem saat hitung">${escapeHtml(system)}</td>
         <td data-label="Selisih"><span class="drug-audit-delta ${diff > 0 ? 'is-plus' : (diff < 0 ? 'is-minus' : '')}">${escapeHtml(diffText)}</span></td>
@@ -690,6 +708,7 @@ function repairCardHtml(c) {
         <div class="drug-audit-card-title">${escapeHtml(repairLabel(c))} <small class="text-muted">${escapeHtml(c.code)}</small></div>
         <div class="drug-audit-meta">Hitungan ${escapeHtml(c.counted_qty)} ${escapeHtml(c.unit)} &middot; dihitung ${escapeHtml(formatWhen(c.counted_at))} &middot; sesi #${escapeHtml(c.session_id)} &middot; stok sekarang ${escapeHtml(c.stock)} ${escapeHtml(c.unit)}</div>
         ${blocked}
+        ${photoThumbsHtml(c.photos)}
         <div class="drug-audit-repair-grid">
             <div><h6 class="mt-2">Batch sekarang</h6>${repairCurrentHtml(c.current_batches || [])}</div>
             <div><h6 class="mt-2">Batch usulan</h6>${repairProposedHtml(c.proposed || [])}</div>
@@ -780,6 +799,7 @@ export function bindOpnameTabs() {
 }
 
 export function resetOpnameState() {
+    photoThumbs.clear();
     opnameLoaded = false;
     detail = null;
     currentCard = null;

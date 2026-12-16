@@ -50,6 +50,13 @@ jest.mock('../../services/BatchRepairService', () => ({
     applyRepair: jest.fn(),
     ignoreRepair: jest.fn()
 }));
+jest.mock('../../services/StockOpnamePhotoService', () => ({
+    ...jest.requireActual('../../services/StockOpnamePhotoService'),
+    addPhoto: jest.fn(),
+    removePhoto: jest.fn(),
+    getPhotoFile: jest.fn(),
+    listPhotosByItems: jest.fn(async () => new Map())
+}));
 
 const { getReconciliation } = require('../../services/DrugAuditReconciliationService');
 const {
@@ -198,6 +205,8 @@ describe('stock opname doctor routes', () => {
     const baselines = require('../../services/StockOpnameBaselineService');
     const activityLogger = require('../../services/activityLogger');
     const repairs = require('../../services/BatchRepairService');
+    const photoService = require('../../services/StockOpnamePhotoService');
+    const photoFns = [photoService.addPhoto, photoService.removePhoto, photoService.getPhotoFile, photoService.listPhotosByItems];
 
     beforeEach(() => jest.clearAllMocks());
 
@@ -217,7 +226,10 @@ describe('stock opname doctor routes', () => {
         ['get', '/stock-card/12'],
         ['get', '/batch-repair'],
         ['post', '/batch-repair/5/apply'],
-        ['post', '/batch-repair/5/ignore']
+        ['post', '/batch-repair/5/ignore'],
+        ['post', '/opname/sessions/3/items/5/photos'],
+        ['delete', '/opname/sessions/3/items/5/photos/8'],
+        ['get', '/opname/photos/8/file']
     ];
 
     test.each(routes)('%s %s rejects staff and a non-doctor superadmin', async (method, path) => {
@@ -228,6 +240,7 @@ describe('stock opname doctor routes', () => {
         for (const service of [sessions, counts, baselines, repairs]) {
             for (const fn of Object.values(service)) expect(fn).not.toHaveBeenCalled();
         }
+        for (const fn of photoFns) expect(fn).not.toHaveBeenCalled();
     });
 
     test('registry: GET routes need drug_audit.view, the others drug_audit.approve', () => {
@@ -324,7 +337,7 @@ describe('stock opname doctor routes', () => {
         repairs.ignoreRepair.mockResolvedValue({ item_id: 5, status: 'ignored' });
         const list = await request(app).get('/api/drug-audit/batch-repair').set(as(DOCTOR));
         expect(list.status).toBe(200);
-        expect(list.body).toEqual({ success: true, data: [{ item_id: 5, blocked_reason: null }] });
+        expect(list.body).toEqual({ success: true, data: [{ item_id: 5, blocked_reason: null, photos: [] }] });
         const apply = await request(app).post('/api/drug-audit/batch-repair/5/apply').set(as(DOCTOR));
         expect(apply.status).toBe(200);
         expect(apply.body.data).toEqual({ item_id: 5, obat_id: 7, kept: 1, created: 1, zeroed: 0 });
@@ -393,5 +406,83 @@ describe('stock opname doctor routes', () => {
         const res = await request(app).post('/api/drug-audit/opname/sessions/3/submit').set(as(DOCTOR));
         expect(res.status).toBe(409);
         expect(res.body).toEqual({ success: false, message: 'Sedang diproses, coba lagi' });
+    });
+
+    describe('shelf photos, doctor side', () => {
+        const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+        const URL = (id) => `/api/drug-audit/opname/photos/${id}/file`;
+
+        test('upload, remove and file call the photo service as the doctor', async () => {
+            photoService.addPhoto.mockResolvedValue({ id: 31, uploaded_at: '2026-12-17 09:30:00', r2_key: 'x' });
+            photoService.removePhoto.mockResolvedValue({ success: true });
+            photoService.getPhotoFile.mockResolvedValue({ buffer: Buffer.from('webp'), contentType: 'image/webp' });
+
+            const up = await request(app).post('/api/drug-audit/opname/sessions/3/items/5/photos').set(as(DOCTOR))
+                .attach('photo', PNG, { filename: 'rak.png', contentType: 'image/png' });
+            expect(up.status).toBe(200);
+            expect(up.body).toEqual({ success: true, data: { id: 31, uploaded_at: '2026-12-17 09:30:00' } });
+            expect(photoService.addPhoto).toHaveBeenCalledWith({ sessionId: 3, itemId: 5, buffer: expect.any(Buffer), actor: ACTOR, doctor: true });
+
+            const del = await request(app).delete('/api/drug-audit/opname/sessions/3/items/5/photos/8').set(as(DOCTOR));
+            expect(del.body).toEqual({ success: true });
+            expect(photoService.removePhoto).toHaveBeenCalledWith({ sessionId: 3, itemId: 5, photoId: 8, actor: ACTOR, doctor: true });
+
+            const file = await request(app).get('/api/drug-audit/opname/photos/8/file').set(as(DOCTOR));
+            expect(file.status).toBe(200);
+            expect(file.headers['content-type']).toMatch(/^image\/webp/);
+            expect(file.headers['cache-control']).toBe('private, max-age=86400, immutable');
+            expect(photoService.getPhotoFile).toHaveBeenCalledWith({ photoId: 8, doctor: true });
+        });
+
+        test('a 16 MB file answers 413 and a wrong type 400, without a service call', async () => {
+            const big = await request(app).post('/api/drug-audit/opname/sessions/3/items/5/photos').set(as(DOCTOR))
+                .attach('photo', Buffer.alloc(16 * 1024 * 1024, 1), { filename: 'big.jpg', contentType: 'image/jpeg' });
+            expect(big.status).toBe(413);
+            expect(big.body.message).toBe('Ukuran foto maksimal 15 MB.');
+            const gif = await request(app).post('/api/drug-audit/opname/sessions/3/items/5/photos').set(as(DOCTOR))
+                .attach('photo', PNG, { filename: 'a.gif', contentType: 'image/gif' });
+            expect(gif.status).toBe(400);
+            expect(gif.body.message).toBe('Foto tidak dapat dibaca. Ambil ulang fotonya.');
+            expect(photoService.addPhoto).not.toHaveBeenCalled();
+        });
+
+        test('session detail, requests and Rapikan Batch carry photos with the doctor file address', async () => {
+            photoService.listPhotosByItems.mockImplementation(async (ids) => new Map(
+                ids.filter((id) => id === 5).map((id) => [id, [{ id: 8, uploaded_at: '2026-12-17 09:30:00' }]])
+            ));
+            const withPhoto = [{ id: 8, uploaded_at: '2026-12-17 09:30:00', url: URL(8) }];
+
+            sessions.getSessionDetailForDoctor.mockResolvedValue({ id: 3, items: [{ id: 5, difference: -2 }, { id: 6, difference: null }] });
+            const detail = await request(app).get('/api/drug-audit/opname/sessions/3').set(as(DOCTOR));
+            expect(detail.body.data.items).toEqual([
+                { id: 5, difference: -2, photos: withPhoto },
+                { id: 6, difference: null, photos: [] }
+            ]);
+            expect(photoService.listPhotosByItems).toHaveBeenLastCalledWith([5, 6]);
+
+            listAdjustmentRequests.mockResolvedValue({
+                rows: [{ id: 41, opname_item_id: 5, quantity_delta: -2 }, { id: 42, opname_item_id: null, quantity_delta: 1 }],
+                total: 2
+            });
+            const list = await request(app).get('/api/drug-audit/adjustment-requests').set(as(DOCTOR));
+            expect(list.body.data.map((r) => r.photos)).toEqual([withPhoto, []]);
+            expect(photoService.listPhotosByItems).toHaveBeenLastCalledWith([5]);
+
+            repairs.listRepairCandidates.mockResolvedValue([{ item_id: 5, blocked_reason: null }]);
+            const repair = await request(app).get('/api/drug-audit/batch-repair').set(as(DOCTOR));
+            expect(repair.body.data[0].photos).toEqual(withPhoto);
+            expect(photoService.listPhotosByItems).toHaveBeenLastCalledWith([5]);
+        });
+
+        test.each(['abc', '0', '-3'])('a bad id %s answers 400 without a photo service call', async (bad) => {
+            const results = await Promise.all([
+                request(app).post(`/api/drug-audit/opname/sessions/${bad}/items/5/photos`).set(as(DOCTOR))
+                    .attach('photo', PNG, { filename: 'a.png', contentType: 'image/png' }),
+                request(app).delete(`/api/drug-audit/opname/sessions/3/items/5/photos/${bad}`).set(as(DOCTOR)),
+                request(app).get(`/api/drug-audit/opname/photos/${bad}/file`).set(as(DOCTOR))
+            ]);
+            expect(results.map((r) => r.status)).toEqual([400, 400, 400]);
+            for (const fn of photoFns) expect(fn).not.toHaveBeenCalled();
+        });
     });
 });
