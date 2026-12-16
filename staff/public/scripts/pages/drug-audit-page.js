@@ -1,6 +1,6 @@
 // Audit Obat (doctor-only): stock adjustment approvals + reconciliation. Opname and Kartu Stok live in drug-audit-opname.js.
 import {
-    renderOpnameRequestInfo, renderOpnameRequestActions, reconExpectedCell, bindOpnameTabs, resetOpnameState,
+    renderOpnameRequestInfo, renderOpnameRequestActions, reconExpectedCell, bindOpnameTabs, resetOpnameState, markOpnameStale,
     loadDrugAuditOpname, createDrugAuditSpot, openDrugAuditFullDialog, submitDrugAuditFull, openDrugAuditDoctorDialog, submitDrugAuditDoctor, cancelDrugAuditSession, openDrugAuditSession, setDrugAuditBaseline, countDrugAuditSession, recountDrugAuditRequest, submitDrugAuditRecount, loadDrugAuditStockCard
 } from './drug-audit-opname.js';
 const API_BASE = '/api/drug-audit';
@@ -141,10 +141,12 @@ async function loadDrugAuditRequests(status) {
 }
 
 async function postDecision(id, action, body) {
-    return drugAuditFetch(`/adjustment-requests/${encodeURIComponent(id)}/${action}`, {
+    const res = await drugAuditFetch(`/adjustment-requests/${encodeURIComponent(id)}/${action}`, {
         method: 'POST',
         body: JSON.stringify(body || {})
     });
+    if (res.ok) markOpnameStale();
+    return res;
 }
 
 async function approveDrugAuditRequest(id) {

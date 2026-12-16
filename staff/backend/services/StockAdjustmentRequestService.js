@@ -155,7 +155,7 @@ async function listAdjustmentRequests({ status = 'pending', limit = 50, offset =
                   ORDER BY ob.purchase_date DESC, ob.id DESC LIMIT 1) AS latest_batch_cost,
                 DATEDIFF(NOW(), sar.requested_at) AS age_days,
                 soi.pending_bill_qty, soi.pending_bill_count, soi.draft_sale_qty, soi.counted_qty,
-                soi.session_id AS opname_session_id,
+                soi.session_id AS opname_session_id, soi.counted_at,
                 (SELECT COUNT(*) FROM stock_adjustment_requests other
                   WHERE other.obat_id = sar.obat_id AND other.status = 'pending'
                     AND other.id <> sar.id) AS other_pending_count

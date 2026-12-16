@@ -1,6 +1,6 @@
 // Audit Obat (doctor-only): Opname and Kartu Stok tabs, plus the opname parts of the approvals list.
 // Routes: /api/drug-audit/opname/*, /api/drug-audit/stock-card/:obatId, /adjustment-requests/:id/recount.
-import { startDoctorStockCount } from './stock-opname-page.js';
+import { startDoctorStockCount, endDoctorStockCount } from './stock-opname-page.js';
 
 const API_BASE = '/api/drug-audit';
 const COUNT_API_BASE = '/api/drug-audit/opname';
@@ -34,7 +34,7 @@ let recountRequest = null;
 let obatCache = null;
 let currentCard = null;
 let pickedDoctorObat = [];
-let boundPickers = false;
+const boundElements = new WeakSet();
 let boundCountModal = false;
 
 function escapeHtml(value) {
@@ -114,9 +114,10 @@ function post(path, body) {
 export function renderOpnameRequestInfo(r) {
     const parts = [];
     if (r.source === 'opname') {
-        const when = formatWhen(r.counted_at || r.requested_at);
+        const when = r.counted_at ? formatWhen(r.counted_at) : '';
+        const whenText = when && when !== '-' ? ` &middot; dihitung ${escapeHtml(when)}` : '';
         const counted = r.counted_qty === null || r.counted_qty === undefined ? '' : ` &middot; hitungan ${escapeHtml(r.counted_qty)}`;
-        parts.push(`<div class="drug-audit-meta">Opname sesi #${escapeHtml(r.opname_session_id)} &middot; dihitung ${escapeHtml(when)}${counted}</div>`);
+        parts.push(`<div class="drug-audit-meta">Opname sesi #${escapeHtml(r.opname_session_id)}${whenText}${counted}</div>`);
     }
     if (Number(r.pending_bill_count) > 0) {
         parts.push(`<div class="drug-audit-warning">Ada ${escapeHtml(r.pending_bill_count)} tagihan belum lunas berisi obat ini (${escapeHtml(r.pending_bill_qty)} pcs). Selisih bisa berasal dari sana.</div>`);
@@ -158,6 +159,7 @@ async function submitDrugAuditRecount(byDoctor) {
         closeModal('drug-audit-recount-modal');
         const sessionId = res.data && res.data.data && res.data.data.sessionId;
         recountRequest = null;
+        markOpnameStale();
         if (typeof window.loadDrugAuditRequests === 'function') await window.loadDrugAuditRequests();
         opnameLoaded = false;
         if (byDoctor && sessionId) {
@@ -270,6 +272,11 @@ function openDrugAuditFullDialog() {
 async function submitDrugAuditFull() {
     const value = (el('drug-audit-full-deadline')?.value || '').trim();
     if (!value) { showModalError('drug-audit-full-error', 'Batas waktu wajib diisi'); return; }
+    const deadline = new Date(value);
+    if (Number.isNaN(deadline.getTime()) || deadline.getTime() <= Date.now()) {
+        showModalError('drug-audit-full-error', 'Batas waktu harus setelah sekarang');
+        return;
+    }
     if (!window.confirm('Mulai hitung penuh? Semua obat aktif akan dihitung staf sebelum batas waktu.')) return;
     showModalError('drug-audit-full-error', '');
     try {
@@ -465,7 +472,7 @@ async function countDrugAuditSession(id) {
         messageId: 'da-so-message',
         onView: (name) => {
             if (name === 'count') openModal('drug-audit-count-modal');
-            else closeModal('drug-audit-count-modal');
+            else { closeModal('drug-audit-count-modal'); endDoctorStockCount(); }
         },
         onBack: () => {},
         onSubmitted: () => { showMessage('Hitungan terkirim. Selisih menjadi pengajuan di tab Persetujuan.', 'success'); },
@@ -474,6 +481,7 @@ async function countDrugAuditSession(id) {
     if (ok && !boundCountModal && window.$) {
         boundCountModal = true;
         window.$('#drug-audit-count-modal').on('hidden.bs.modal', () => {
+            endDoctorStockCount();
             if (el('drug-audit-tab-opname')?.classList.contains('active')) loadDrugAuditOpname();
             if (typeof window.loadDrugAuditRequests === 'function') window.loadDrugAuditRequests();
         });
@@ -504,12 +512,13 @@ async function renderPicker(boxId, term, attr) {
         : '<div class="p-2 text-muted">Obat tidak ditemukan.</div>';
 }
 
+// Listeners are bound once per element; a replaced fragment brings new elements that bind again.
 function bindPickers() {
-    if (boundPickers) return;
     const cardSearch = el('drug-audit-card-search');
     const doctorSearch = el('drug-audit-doctor-search');
-    if (!cardSearch || !doctorSearch) return;
-    boundPickers = true;
+    if (!cardSearch || !doctorSearch || boundElements.has(cardSearch) || boundElements.has(doctorSearch)) return;
+    boundElements.add(cardSearch);
+    boundElements.add(doctorSearch);
     cardSearch.addEventListener('input', () => renderPicker('drug-audit-card-results', cardSearch.value, 'data-da-card-obat'));
     el('drug-audit-card-results')?.addEventListener('click', (event) => {
         const b = event.target.closest('[data-da-card-obat]');
@@ -625,7 +634,11 @@ export function resetOpnameState() {
     opnameLoaded = false;
     detail = null;
     currentCard = null;
-    boundPickers = false;
+}
+
+// An approval, rejection or recount changes sessions and requests: reload the Opname tab when opened.
+export function markOpnameStale() {
+    opnameLoaded = false;
 }
 
 // Exported to window by drug-audit-page.js (onclick handlers).

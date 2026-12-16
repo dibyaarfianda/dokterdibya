@@ -172,6 +172,18 @@ describe('Audit Obat page shell', () => {
             expect(read('staff', 'public', 'scripts', 'pages', 'stock-opname-page.js')).toContain('export async function startDoctorStockCount');
         });
 
+        test('listeners bind once per element, tab is marked stale after decisions, deadline is checked, ctx resets', () => {
+            const mod = opnameSource();
+            expect(mod).toContain('WeakSet');
+            expect(mod).not.toContain('boundPickers');
+            expect(mod).toContain('Batas waktu harus setelah sekarang');
+            expect(mod).toContain('export function markOpnameStale');
+            expect(mod).toContain('endDoctorStockCount');
+            expect(moduleSource()).toMatch(/if \(res\.ok\) markOpnameStale\(\)/);
+            expect(read('staff', 'public', 'scripts', 'pages', 'stock-opname-page.js')).toContain('export function endDoctorStockCount');
+            expect(mod).not.toContain('r.requested_at');
+        });
+
         test('index-adminlte.html has no opname markup (byte budget)', () => {
             expect(html()).not.toContain('drug-audit-tab-opname');
         });

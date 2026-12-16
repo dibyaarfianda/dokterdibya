@@ -163,6 +163,7 @@ async function createSpotNow(actor, now = new Date()) {
 async function createFullSession({ deadlineAt } = {}, actor, now = new Date()) {
     const deadline = deadlineAt instanceof Date ? deadlineAt : new Date(deadlineAt);
     if (Number.isNaN(deadline.getTime())) throw stockLedgerError('Batas waktu tidak valid', 400);
+    if (deadline.getTime() <= new Date(now).getTime()) throw stockLedgerError('Batas waktu harus setelah sekarang', 400);
 
     return inTransaction(async (connection) => {
         const [open] = await connection.query(

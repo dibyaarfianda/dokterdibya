@@ -458,6 +458,7 @@ describe('opname requests', () => {
         const sql = calls.find((c) => /SELECT sar\.\*/.test(c.sql)).sql;
         expect(sql).toMatch(/LEFT JOIN stock_opname_items soi ON soi\.id = sar\.opname_item_id/);
         expect(sql).toMatch(/soi\.session_id AS opname_session_id/);
+        expect(sql).toMatch(/soi\.counted_at/);
         expect(sql).toMatch(/other\.obat_id = sar\.obat_id[\s\S]*other\.status = 'pending'[\s\S]*other\.id <> sar\.id/);
     });
 });

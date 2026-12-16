@@ -286,9 +286,10 @@ export async function submitStockOpnameSession() {
             showMessage(errorText(res, 'Gagal mengirim hitungan'), 'danger');
             return;
         }
+        const done = ctx;
         session = null;
         showView('list');
-        if (ctx.onSubmitted) { ctx.onSubmitted(); return; }
+        if (done.onSubmitted) { done.onSubmitted(); return; }
         showMessage('Hitungan terkirim. Terima kasih.', 'success');
         await loadTasks();
         // loadTasks clears the message on success; show the confirmation again.
@@ -309,9 +310,10 @@ function bind() {
         const notFound = event.target.closest('[data-so-notfound]');
         if (notFound) { markStockOpnameNotFound(notFound.dataset.soNotfound); return; }
         if (event.target.closest('#' + ctx.prefix + 'back')) {
+            const current = ctx;
             session = null;
             showView('list');
-            if (!ctx.onBack) loadTasks();
+            if (!current.onBack) loadTasks();
             return;
         }
         if (event.target.closest('#' + ctx.prefix + 'submit')) submitStockOpnameSession();
@@ -359,6 +361,13 @@ export async function startDoctorStockCount(sessionId, options) {
     submitting = false;
     bind();
     return openStockOpnameSession(sessionId);
+}
+
+// Back to the staff defaults once the doctor's count is closed (submit, back or modal hidden).
+export function endDoctorStockCount() {
+    if (ctx === STAFF_CTX) return;
+    ctx = STAFF_CTX;
+    session = null;
 }
 
 window.initStockOpnamePage = initStockOpnamePage;

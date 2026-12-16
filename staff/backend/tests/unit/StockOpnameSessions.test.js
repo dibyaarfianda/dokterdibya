@@ -116,6 +116,13 @@ describe('StockOpnameSessionService', () => {
         expect(calls.some((c) => /INSERT/.test(c.sql))).toBe(false);
     });
 
+    test('full session refuses a deadline that is not after now', async () => {
+        const { calls } = setup([]);
+        await expectError(Service.createFullSession({ deadlineAt: NOW }, DOCTOR, NOW), 400, 'Batas waktu harus setelah sekarang');
+        await expectError(Service.createFullSession({ deadlineAt: new Date(2026, 11, 1) }, DOCTOR, NOW), 400, 'Batas waktu harus setelah sekarang');
+        expect(calls.some((c) => /INSERT/.test(c.sql))).toBe(false);
+    });
+
     test('full session includes every active obat with reason full', async () => {
         const { calls, connection } = setup([
             [/kind = 'full'[\s\S]*FOR UPDATE/, [[]]],
