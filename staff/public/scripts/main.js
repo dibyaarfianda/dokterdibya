@@ -276,6 +276,7 @@ function initPages() {
     pages.estimasiBiaya = grab('estimasi-biaya-page');
     pages.financeAnalysis = grab('finance-analysis-page');
     pages.drugAudit = grab('content-drug-audit');
+    pages.stockOpname = grab('content-stock-opname');
     pages.birthCongrats = grab('birth-congrats-page');
     pages.birthTestimonials = grab('birth-testimonials-page');
     pages.kelolaRoles = grab('kelola-roles-page');
@@ -4646,6 +4647,7 @@ window.runMedifyQueueRobot = runMedifyQueueRobot;
 
 // Utility functions used by external modules (tanya-dokter.js, etc)
 window.hideAllPages = hideAllPages;
+window.initPages = initPages;
 window.setTitleAndActive = setTitleAndActive;
 window.ensureRegisteredPage = ensureRegisteredPage;
 window.showNoAccessPage = showNoAccessPage;

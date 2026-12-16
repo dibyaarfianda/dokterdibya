@@ -8,6 +8,12 @@ let session = null;
 let bound = false;
 let submitting = false;
 const rowState = new Map();
+// Unsaved text per item, restored when cards are re-rendered (search, reopen).
+const noteDrafts = new Map();
+const qtyDrafts = new Map();
+const taskLabels = new Map();
+const COUNT_PATTERN = /^(0|[1-9]\d*)$/;
+const COUNT_HINT = 'Isi dengan bilangan bulat 0 sampai 1.000.000';
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -46,8 +52,7 @@ function formatDeadline(value) {
 }
 
 function kindLabel(item) {
-    // A recount is a one-item "spot" session (the staff list does not carry the reason).
-    if (item.kind === 'spot' && Number(item.item_count) === 1) return 'Hitung ulang';
+    if (item.is_recount) return 'Hitung ulang';
     return KIND_LABELS[item.kind] || 'Hitungan';
 }
 
@@ -63,7 +68,9 @@ function renderTasks(tasks) {
         box.innerHTML = '<div class="text-muted">Tidak ada hitungan yang perlu dikerjakan.</div>';
         return;
     }
+    taskLabels.clear();
     box.innerHTML = tasks.map((task) => {
+        taskLabels.set(String(task.id), kindLabel(task));
         const deadline = formatDeadline(task.deadline_at);
         return `<button type="button" class="so-task" data-so-open="${escapeHtml(task.id)}">
             <div class="so-task-title">${escapeHtml(kindLabel(task))}</div>
@@ -89,14 +96,15 @@ function isCounted(item) {
     return item.counted_qty !== null && item.counted_qty !== undefined;
 }
 
-function sanitizeDigits(value) {
-    const digits = String(value || '').replace(/\D/g, '').replace(/^0+(?=\d)/, '');
-    return Number(digits) > MAX_QTY ? digits.slice(0, -1) : digits;
+function isValidCount(raw) {
+    return COUNT_PATTERN.test(raw) && Number(raw) <= MAX_QTY;
 }
 
 function cardHtml(item) {
     const counted = isCounted(item);
-    const value = counted && !item.not_found ? String(item.counted_qty) : '';
+    const savedValue = counted && !item.not_found ? String(item.counted_qty) : '';
+    const value = qtyDrafts.has(item.id) ? qtyDrafts.get(item.id) : savedValue;
+    const noteValue = noteDrafts.has(item.id) ? noteDrafts.get(item.id) : (item.note || '');
     const state = rowState.get(item.id) || {};
     const statusText = state.error || (state.saved || counted ? 'Tersimpan' : '');
     const statusClass = state.error ? 'is-error' : (statusText ? 'is-ok' : '');
@@ -105,11 +113,12 @@ function cardHtml(item) {
         <div class="so-name">${escapeHtml(item.name || 'Obat tidak ditemukan')}</div>
         <div class="so-meta">${escapeHtml(item.code || '-')} &middot; ${escapeHtml(item.unit || '-')}</div>
         <div class="so-row">
-            <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="7" class="form-control so-qty" data-so-qty="${escapeHtml(item.id)}" value="${escapeHtml(value)}" placeholder="Jumlah" aria-label="Jumlah hitungan ${escapeHtml(item.name || '')}">
+            <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control so-qty" data-so-qty="${escapeHtml(item.id)}" value="${escapeHtml(value)}" placeholder="Jumlah" aria-label="Jumlah hitungan ${escapeHtml(item.name || '')}">
             <button type="button" class="btn ${item.not_found ? 'btn-warning' : 'btn-outline-warning'} so-btn" data-so-notfound="${escapeHtml(item.id)}">${notFoundLabel}</button>
             <span class="so-status ${statusClass}" data-so-status="${escapeHtml(item.id)}">${escapeHtml(statusText)}</span>
         </div>
-        <input type="text" class="form-control so-note" data-so-note="${escapeHtml(item.id)}" maxlength="1000" value="${escapeHtml(item.note || '')}" placeholder="Catatan (opsional)" aria-label="Catatan ${escapeHtml(item.name || '')}">
+        <div class="so-status is-error" data-so-error="${escapeHtml(item.id)}"></div>
+        <input type="text" class="form-control so-note" data-so-note="${escapeHtml(item.id)}" maxlength="1000" value="${escapeHtml(noteValue)}" placeholder="Catatan (opsional)" aria-label="Catatan ${escapeHtml(item.name || '')}">
     </div>`;
 }
 
@@ -167,6 +176,11 @@ function setStatus(itemId, text, kind) {
     node.className = 'so-status ' + (kind || '');
 }
 
+function setFieldError(itemId, text) {
+    const node = document.querySelector(`#content-stock-opname [data-so-error="${CSS.escape(String(itemId))}"]`);
+    if (node) node.textContent = text || '';
+}
+
 function cardValue(itemId, attr) {
     const node = document.querySelector(`#content-stock-opname [${attr}="${CSS.escape(String(itemId))}"]`);
     return node ? node.value : '';
@@ -191,6 +205,9 @@ async function putItem(itemId, body) {
     item.not_found = saved.not_found === true;
     item.note = body.note || '';
     rowState.set(item.id, { saved: true });
+    noteDrafts.delete(item.id);
+    qtyDrafts.delete(item.id);
+    setFieldError(item.id, '');
     applyCardState(item);
 }
 
@@ -207,6 +224,12 @@ export async function saveStockOpnameItem(itemId) {
         }
         return;
     }
+    if (!isValidCount(raw)) {
+        // Never strip or guess: keep what was typed and do not send it.
+        setFieldError(itemId, COUNT_HINT);
+        return;
+    }
+    setFieldError(itemId, '');
     await putItem(itemId, { counted_qty: raw, note });
 }
 
@@ -224,12 +247,14 @@ export async function openStockOpnameSession(id) {
     }
     session = res.data && res.data.data;
     rowState.clear();
+    noteDrafts.clear();
+    qtyDrafts.clear();
     const search = el('so-search');
     if (search) search.value = '';
     const title = el('so-count-title');
     if (title) {
         const deadline = formatDeadline(session.deadline_at);
-        title.textContent = kindLabel({ kind: session.kind, item_count: session.items.length })
+        title.textContent = (taskLabels.get(String(session.id)) || kindLabel({ kind: session.kind }))
             + (deadline ? ' - batas ' + deadline : '');
     }
     showView('count');
@@ -280,8 +305,13 @@ function bind() {
     root.addEventListener('input', (event) => {
         const qty = event.target.closest('[data-so-qty]');
         if (qty) {
-            const clean = sanitizeDigits(qty.value);
-            if (clean !== qty.value) qty.value = clean;
+            qtyDrafts.set(Number(qty.dataset.soQty), qty.value);
+            setFieldError(qty.dataset.soQty, '');
+            return;
+        }
+        const noteInput = event.target.closest('[data-so-note]');
+        if (noteInput) {
+            noteDrafts.set(Number(noteInput.dataset.soNote), noteInput.value);
             return;
         }
         if (event.target.id === 'so-search') renderItems();

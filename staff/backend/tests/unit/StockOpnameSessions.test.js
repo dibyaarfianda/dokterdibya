@@ -233,12 +233,16 @@ describe('StockOpnameSessionService', () => {
 
     test('staff list hides scheduled and doctor_only sessions', async () => {
         const { calls } = setup([
-            [/FROM stock_opname_sessions s/, [[{ id: 4, kind: 'spot', deadline_at: NOW, item_count: '12', counted_count: '3' }]]]
+            [/FROM stock_opname_sessions s/, [[{ id: 4, kind: 'spot', deadline_at: NOW, item_count: '12', counted_count: '3', is_recount: '0' }, { id: 5, kind: 'spot', deadline_at: NOW, item_count: '1', counted_count: '0', is_recount: '1' }]]]
         ]);
         const rows = await Service.listOpenForStaff();
         expect(calls[0].sql).toMatch(/s\.status = 'open'/);
         expect(calls[0].sql).toMatch(/s\.doctor_only = 0/);
-        expect(rows).toEqual([{ id: 4, kind: 'spot', deadline_at: NOW, item_count: 12, counted_count: 3 }]);
+        expect(calls[0].sql).toMatch(/selection_reason = 'recount'/);
+        expect(rows).toEqual([
+            { id: 4, kind: 'spot', deadline_at: NOW, item_count: 12, counted_count: 3, is_recount: false },
+            { id: 5, kind: 'spot', deadline_at: NOW, item_count: 1, counted_count: 0, is_recount: true }
+        ]);
     });
 
     test('doctor list returns every session with totals and diff value', async () => {

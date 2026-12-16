@@ -35,6 +35,8 @@ function ensureContainer() {
     container.className = 'd-none';
     container.setAttribute('data-page-fragment', FRAGMENT);
     anchor.insertAdjacentElement('afterend', container);
+    // main.js keeps a map of page containers (hideAllPages); register the new one now.
+    window.initPages?.();
     return container;
 }
 

@@ -258,7 +258,8 @@ async function listOpenForStaff() {
     const [rows] = await db.query(
         `SELECT s.id, s.kind, s.deadline_at,
                 COUNT(i.id) AS item_count,
-                COALESCE(SUM(i.counted_qty IS NOT NULL), 0) AS counted_count
+                COALESCE(SUM(i.counted_qty IS NOT NULL), 0) AS counted_count,
+                COALESCE(MAX(i.selection_reason = 'recount'), 0) AS is_recount
          FROM stock_opname_sessions s
          LEFT JOIN stock_opname_items i ON i.session_id = s.id
          WHERE s.status = 'open' AND s.doctor_only = 0
@@ -270,7 +271,8 @@ async function listOpenForStaff() {
         kind: row.kind,
         deadline_at: row.deadline_at,
         item_count: Number(row.item_count),
-        counted_count: Number(row.counted_count)
+        counted_count: Number(row.counted_count),
+        is_recount: Number(row.is_recount) === 1
     }));
 }
 

@@ -66,7 +66,7 @@ describe('Stok Opname staff page shell', () => {
         const mod = pageSource();
         expect(mod).toContain('inputmode="numeric"');
         expect(mod).toContain('1000000');
-        expect(mod).toContain("replace(/\\D/g, '')");
+
     });
 
     test('nav module injects the item after kelola obat, behind the permission, idempotently', () => {
@@ -99,5 +99,36 @@ describe('Stok Opname staff page shell', () => {
     test('navigation permission is already registered', () => {
         const { STAFF_NAVIGATION_MAP } = require('../../config/accessControlRegistry');
         expect(STAFF_NAVIGATION_MAP['nav-stock-opname']).toBe('stock_opname.count');
+    });
+
+    test('content container is registered in the shell hide mechanism and re-registered after injection', () => {
+        const main = read('staff', 'public', 'scripts', 'main.js');
+        expect(main).toContain("pages.stockOpname = grab('content-stock-opname');");
+        const nav = navSource();
+        expect(nav).toContain('window.initPages');
+        expect(main).toContain('window.initPages = initPages');
+        const ensure = nav.slice(nav.indexOf('function ensureContainer'), nav.indexOf('function ensureNavItem'));
+        expect(ensure).toContain('window.initPages?.()');
+        expect(nav).toContain("addEventListener('page:changed'");
+    });
+
+    test('non-digit input is never stripped or sent; a message is shown and the text is kept', () => {
+        const mod = pageSource();
+        expect(mod).not.toContain("replace(/\\D/g");
+        expect(mod).toContain('Isi dengan bilangan bulat 0 sampai 1.000.000');
+        expect(mod).toMatch(/\^\(0\|\[1-9\]\\d\*\)\$/);
+    });
+
+    test('recount label comes from is_recount, not from the item count', () => {
+        const mod = pageSource();
+        expect(mod).toContain('is_recount');
+        expect(mod).not.toMatch(/item_count\) === 1/);
+    });
+
+    test('unsaved note text is kept in memory and restored on re-render', () => {
+        const mod = pageSource();
+        expect(mod).toContain('noteDrafts');
+        expect(mod).toMatch(/noteDrafts\.set\(/);
+        expect(mod).toMatch(/noteDrafts\.get\(/);
     });
 });

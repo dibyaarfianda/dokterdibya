@@ -82,10 +82,10 @@ describe('access', () => {
 
 describe('staff routes', () => {
     test('list answers 200 with no-store headers', async () => {
-        sessions.listOpenForStaff.mockResolvedValue([{ id: 4, kind: 'spot', item_count: 12, counted_count: 0 }]);
+        sessions.listOpenForStaff.mockResolvedValue([{ id: 4, kind: 'spot', item_count: 12, counted_count: 0, is_recount: true }]);
         const res = await request(buildApp()).get('/api/stock-opname/sessions').set(as(COUNTER, GRANT));
         expect(res.status).toBe(200);
-        expect(res.body).toEqual({ success: true, data: [{ id: 4, kind: 'spot', item_count: 12, counted_count: 0 }] });
+        expect(res.body).toEqual({ success: true, data: [{ id: 4, kind: 'spot', item_count: 12, counted_count: 0, is_recount: true }] });
         expect(res.headers['cache-control']).toMatch(/no-store/);
     });
 
