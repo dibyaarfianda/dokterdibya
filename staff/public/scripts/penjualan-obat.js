@@ -379,7 +379,7 @@ function renderPage() {
                 <div class="modal-content">
                     <div class="modal-header bg-info text-white">
                         <h5 class="modal-title">Detail Penjualan</h5>
-                        <button type="button" class="close text-white" onclick="hideModal('modal-view-sale')">
+                        <button type="button" class="close text-white" onclick="window.hideObatSaleModal('modal-view-sale')">
                             <span>&times;</span>
                         </button>
                     </div>
@@ -816,6 +816,9 @@ function hideModal(modalId) {
     if (backdrop) backdrop.remove();
 }
 
+// Used by onclick handlers in this module's markup (ES module scope is not global)
+window.hideObatSaleModal = hideModal;
+
 window.viewObatSale = async function(id) {
     try {
         const data = await apiRequest(`/obat-sales/${id}`);
@@ -884,7 +887,7 @@ window.viewObatSale = async function(id) {
 
         // Footer actions based on status
         const footer = document.getElementById('view-sale-footer');
-        let actions = '<button type="button" class="btn btn-secondary" onclick="hideModal(\'modal-view-sale\')">Tutup</button>';
+        let actions = '<button type="button" class="btn btn-secondary" onclick="window.hideObatSaleModal(\'modal-view-sale\')">Tutup</button>';
 
         if (sale.status === 'draft' && hasAccountPermission('billing.finalize')) {
             actions += `
