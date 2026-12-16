@@ -45,6 +45,11 @@ jest.mock('../../services/StockOpnameBaselineService', () => ({
     getDoctorMismatches: jest.fn()
 }));
 jest.mock('../../services/activityLogger', () => ({ log: jest.fn(async () => 1) }));
+jest.mock('../../services/BatchRepairService', () => ({
+    listRepairCandidates: jest.fn(),
+    applyRepair: jest.fn(),
+    ignoreRepair: jest.fn()
+}));
 
 const { getReconciliation } = require('../../services/DrugAuditReconciliationService');
 const {
@@ -192,6 +197,7 @@ describe('stock opname doctor routes', () => {
     const counts = require('../../services/StockOpnameCountService');
     const baselines = require('../../services/StockOpnameBaselineService');
     const activityLogger = require('../../services/activityLogger');
+    const repairs = require('../../services/BatchRepairService');
 
     beforeEach(() => jest.clearAllMocks());
 
@@ -208,7 +214,10 @@ describe('stock opname doctor routes', () => {
         ['put', '/opname/sessions/3/items/5'],
         ['post', '/opname/sessions/3/submit'],
         ['post', '/adjustment-requests/9/recount'],
-        ['get', '/stock-card/12']
+        ['get', '/stock-card/12'],
+        ['get', '/batch-repair'],
+        ['post', '/batch-repair/5/apply'],
+        ['post', '/batch-repair/5/ignore']
     ];
 
     test.each(routes)('%s %s rejects staff and a non-doctor superadmin', async (method, path) => {
@@ -216,7 +225,7 @@ describe('stock opname doctor routes', () => {
             const res = await request(app)[method](`/api/drug-audit${path}`).set(as(user)).send({});
             expect(res.status).toBe(403);
         }
-        for (const service of [sessions, counts, baselines]) {
+        for (const service of [sessions, counts, baselines, repairs]) {
             for (const fn of Object.values(service)) expect(fn).not.toHaveBeenCalled();
         }
     });
@@ -307,6 +316,42 @@ describe('stock opname doctor routes', () => {
             .send({ counted_qty: 4, expiry_split: split });
         expect(res.status).toBe(200);
         expect(counts.saveItemCount).toHaveBeenCalledWith(3, 5, { counted_qty: 4, expiry_split: split }, ACTOR, { doctor: true });
+    });
+
+    test('batch repair: list, apply and ignore call the service with the numeric id and the doctor actor', async () => {
+        repairs.listRepairCandidates.mockResolvedValue([{ item_id: 5, blocked_reason: null }]);
+        repairs.applyRepair.mockResolvedValue({ item_id: 5, obat_id: 7, kept: 1, created: 1, zeroed: 0 });
+        repairs.ignoreRepair.mockResolvedValue({ item_id: 5, status: 'ignored' });
+        const list = await request(app).get('/api/drug-audit/batch-repair').set(as(DOCTOR));
+        expect(list.status).toBe(200);
+        expect(list.body).toEqual({ success: true, data: [{ item_id: 5, blocked_reason: null }] });
+        const apply = await request(app).post('/api/drug-audit/batch-repair/5/apply').set(as(DOCTOR));
+        expect(apply.status).toBe(200);
+        expect(apply.body.data).toEqual({ item_id: 5, obat_id: 7, kept: 1, created: 1, zeroed: 0 });
+        expect(repairs.applyRepair).toHaveBeenCalledWith(5, ACTOR);
+        const ignore = await request(app).post('/api/drug-audit/batch-repair/5/ignore').set(as(DOCTOR));
+        expect(ignore.status).toBe(200);
+        expect(repairs.ignoreRepair).toHaveBeenCalledWith(5, ACTOR);
+    });
+
+    test('batch repair: a refusal keeps its 409 text, a deadlock answers Sedang diproses, a bad id answers 400', async () => {
+        repairs.applyRepair.mockRejectedValueOnce(Object.assign(new Error('Putuskan dulu selisih hitungan ini.'), { statusCode: 409 }));
+        const refused = await request(app).post('/api/drug-audit/batch-repair/5/apply').set(as(DOCTOR));
+        expect(refused.status).toBe(409);
+        expect(refused.body.message).toBe('Putuskan dulu selisih hitungan ini.');
+        repairs.applyRepair.mockRejectedValueOnce(Object.assign(new Error('lock'), { code: 'ER_LOCK_DEADLOCK' }));
+        const locked = await request(app).post('/api/drug-audit/batch-repair/5/apply').set(as(DOCTOR));
+        expect(locked.status).toBe(409);
+        expect(locked.body).toEqual({ success: false, message: 'Sedang diproses, coba lagi' });
+        for (const bad of ['abc', '0', '-3']) {
+            const results = await Promise.all([
+                request(app).post(`/api/drug-audit/batch-repair/${bad}/apply`).set(as(DOCTOR)),
+                request(app).post(`/api/drug-audit/batch-repair/${bad}/ignore`).set(as(DOCTOR))
+            ]);
+            expect(results.map((r) => r.status)).toEqual([400, 400]);
+        }
+        expect(repairs.applyRepair).toHaveBeenCalledTimes(2);
+        expect(repairs.ignoreRepair).not.toHaveBeenCalled();
     });
 
     test('recount forwards by_doctor as a boolean', async () => {

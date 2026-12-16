@@ -11,6 +11,7 @@ const {
 const sessionService = require('../services/StockOpnameSessionService');
 const countService = require('../services/StockOpnameCountService');
 const baselineService = require('../services/StockOpnameBaselineService');
+const batchRepairService = require('../services/BatchRepairService');
 const activityLogger = require('../services/activityLogger');
 const logger = require('../utils/logger');
 
@@ -231,6 +232,36 @@ router.post('/adjustment-requests/:id/recount', verifyToken, requireDoctorRole, 
             doctorActor(req)
         );
         res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+// ---- Rapikan Batch: the doctor applies a count's expiry split to the batches (stock unchanged) ----
+
+router.get('/batch-repair', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        res.json({ success: true, data: await batchRepairService.listRepairCandidates() });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/batch-repair/:itemId/apply', verifyToken, requireDoctorRole, async (req, res) => {
+    const itemId = parseRequestId(req.params.itemId);
+    if (!itemId) return invalid(res, 'Item tidak valid');
+    try {
+        res.json({ success: true, data: await batchRepairService.applyRepair(itemId, doctorActor(req)) });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/batch-repair/:itemId/ignore', verifyToken, requireDoctorRole, async (req, res) => {
+    const itemId = parseRequestId(req.params.itemId);
+    if (!itemId) return invalid(res, 'Item tidak valid');
+    try {
+        res.json({ success: true, data: await batchRepairService.ignoreRepair(itemId, doctorActor(req)) });
     } catch (error) {
         respondError(res, error);
     }

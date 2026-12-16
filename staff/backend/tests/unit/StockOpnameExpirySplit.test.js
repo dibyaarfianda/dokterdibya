@@ -211,7 +211,7 @@ describe('getSessionForCounter with expiry splits', () => {
             [/FROM stock_opname_sessions WHERE id = \?/, [[{ id: 12, kind: 'spot', status: 'open', doctor_only: 0, deadline_at: '2026-12-17 23:59:59' }]]],
             [/FROM stock_opname_items i/, [items]],
             [/FROM stock_opname_item_batches/, [[
-                { item_id: 100, quantity: 5, expiry_date: new Date(2027, 2, 31), batch_number: 'A1' },
+                { item_id: 100, quantity: 5, expiry_date: new Date('2027-03-31T00:00:00+07:00'), batch_number: 'A1' },
                 { item_id: 100, quantity: 3, expiry_date: null, batch_number: null },
                 { item_id: 102, quantity: 3, expiry_date: '2028-02-29', batch_number: null }
             ]]],
