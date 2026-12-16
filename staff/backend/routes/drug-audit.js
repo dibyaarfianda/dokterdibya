@@ -271,7 +271,8 @@ router.get('/opname/photos/:photoId/file', verifyToken, requireDoctorRole, async
     if (!photoId) return invalid(res, 'Foto tidak valid');
     try {
         const file = await photoService.getPhotoFile({ photoId, doctor: true });
-        res.set('Cache-Control', 'private, no-store');
+        // A photo id never changes content: the browser may keep it a day (private, never shared).
+        res.set('Cache-Control', 'private, max-age=86400, immutable');
         res.type(file.contentType).send(file.buffer);
     } catch (error) {
         respondError(res, error);

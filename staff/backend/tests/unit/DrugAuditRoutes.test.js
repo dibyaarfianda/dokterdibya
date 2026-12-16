@@ -430,7 +430,7 @@ describe('stock opname doctor routes', () => {
             const file = await request(app).get('/api/drug-audit/opname/photos/8/file').set(as(DOCTOR));
             expect(file.status).toBe(200);
             expect(file.headers['content-type']).toMatch(/^image\/webp/);
-            expect(file.headers['cache-control']).toBe('private, no-store');
+            expect(file.headers['cache-control']).toBe('private, max-age=86400, immutable');
             expect(photoService.getPhotoFile).toHaveBeenCalledWith({ photoId: 8, doctor: true });
         });
 

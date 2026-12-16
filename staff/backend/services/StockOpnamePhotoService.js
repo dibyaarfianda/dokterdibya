@@ -123,6 +123,13 @@ async function lockItem(connection, sessionId, itemId) {
     return item;
 }
 
+// A key R2 does not have (already deleted, or never stored) is not a storage failure.
+function isMissingObject(error) {
+    if (!error) return false;
+    const status = error.$metadata && error.$metadata.httpStatusCode;
+    return error.name === 'NoSuchKey' || error.Code === 'NoSuchKey' || error.name === 'NotFound' || status === 404;
+}
+
 async function removeObjectQuietly(key) {
     try {
         await storage.deleteFile(key);
@@ -179,8 +186,10 @@ async function addPhoto({ sessionId, itemId, buffer, actor, doctor = false }) {
     }
 }
 
-async function removePhoto({ sessionId, itemId, photoId, doctor = false }) {
-    const removed = await inTransaction(async (connection) => {
+// File first, under the row locks, then the row: a storage failure rolls back and keeps the row
+// (the retention job tries it again later), so no object is ever left without its row.
+async function removePhoto({ sessionId, itemId, photoId, actor, doctor = false }) {
+    await inTransaction(async (connection) => {
         await countService().lockOpenSession(connection, sessionId, doctor);
         const item = await lockItem(connection, sessionId, itemId);
         const [photoRows] = await connection.query(
@@ -193,14 +202,29 @@ async function removePhoto({ sessionId, itemId, photoId, doctor = false }) {
         const counted = item.counted_qty !== null && item.counted_qty !== undefined;
         if (counted && photos.length <= 1) throw stockLedgerError(PHOTO_LAST, 400);
 
+        // A key outside the photo folder is never deleted from R2; only its row goes.
+        if (isKeyInFolders(photo.r2_key, [PHOTO_FOLDER])) {
+            try {
+                await storage.deleteFile(photo.r2_key);
+            } catch (error) {
+                if (!isMissingObject(error)) {
+                    logger.error('[StockOpnamePhoto] delete failed', { photoId: Number(photo.id), message: error.message });
+                    throw storageDown();
+                }
+            }
+        }
         await connection.query(
             'DELETE FROM stock_opname_item_photos WHERE id = ? AND item_id = ?',
             [photo.id, Number(itemId)]
         );
-        return photo;
     });
-    // After the commit: a failed delete only leaves an unreferenced object, never a broken row.
-    if (isKeyInFolders(removed.r2_key, [PHOTO_FOLDER])) await removeObjectQuietly(removed.r2_key);
+    // Audit line: who removed which photo. Never the key or any stock number.
+    logger.info('[StockOpnamePhoto] photo removed', {
+        actor: uploaderName(actor),
+        sessionId: Number(sessionId),
+        itemId: Number(itemId),
+        photoId: Number(photoId)
+    });
     return { success: true };
 }
 
@@ -224,6 +248,7 @@ async function getPhotoFile({ photoId, doctor = false }) {
         const buffer = await storage.getFileBuffer(row.r2_key);
         return { buffer, contentType: 'image/webp' };
     } catch (error) {
+        if (isMissingObject(error)) throw stockLedgerError(PHOTO_NOT_FOUND, 404);
         logger.error('[StockOpnamePhoto] read failed', { key: row.r2_key, message: error.message });
         throw storageDown();
     }
@@ -257,8 +282,12 @@ function withPhotoUrls(rows, itemIdOf, photoMap, urlOf) {
     });
 }
 
+// Same day PHOTO_RETENTION_MONTHS earlier, local date parts; a day the target month does not have
+// becomes its last day (31 Aug -> 28/29 Feb, never 3 Mar).
 function retentionCutoff(now) {
-    return new Date(now.getFullYear(), now.getMonth() - PHOTO_RETENTION_MONTHS, now.getDate(),
+    const target = new Date(now.getFullYear(), now.getMonth() - PHOTO_RETENTION_MONTHS, 1);
+    const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+    return new Date(target.getFullYear(), target.getMonth(), Math.min(now.getDate(), lastDay),
         now.getHours(), now.getMinutes(), now.getSeconds());
 }
 
@@ -285,7 +314,11 @@ async function purgeExpiredPhotos(now = new Date()) {
                 continue;
             }
             try {
-                await storage.deleteFile(row.r2_key);
+                try {
+                    await storage.deleteFile(row.r2_key);
+                } catch (error) {
+                    if (!isMissingObject(error)) throw error;
+                }
                 await db.query('DELETE FROM stock_opname_item_photos WHERE id = ?', [row.id]);
                 deleted += 1;
             } catch (error) {

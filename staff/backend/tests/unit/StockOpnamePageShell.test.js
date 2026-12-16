@@ -329,13 +329,69 @@ describe('stock opname page: shelf photos', () => {
 
     test('thumbnails go through protected-media, the file URL comes from the active API base', () => {
         const mod = source();
-        expect(mod).toMatch(/import \{[^}]*imageAttributes[^}]*\} from '\.\.\/protected-media\.js'/);
-        expect(mod).toMatch(/imageAttributes\(photoUrl\(/);
+        expect(mod).toMatch(/import \{[^}]*createImageCache[^}]*\} from '\.\.\/protected-media\.js'/);
+        expect(mod).toMatch(/photoThumbs\.imageAttributes\(photoUrl\(/);
         expect(mod).toMatch(/function photoUrl\([^)]*\) \{\s*return ctx\.apiBase \+ `\/photos\/\$\{encodeURIComponent\(/);
         expect(mod).not.toMatch(/src="\$\{/);
         expect(mod).not.toContain('/api/drug-audit');
         expect(mod).not.toContain('r2_key');
         expect(mod).not.toContain('stock-opname-photos');
+    });
+
+    test('fetched thumbnails are kept per photo and reused on re-render; freed on session change, remove and leave', () => {
+        const mod = source();
+        // one module-level cache, never created inside a render function
+        expect(mod).toMatch(/^const photoThumbs = createImageCache\(\);$/m);
+        const between = (start, end) => mod.slice(mod.indexOf(start), mod.indexOf(end, mod.indexOf(start)));
+        expect(between('export async function openStockOpnameSession', 'async function waitForPendingSaves')).toContain('photoThumbs.clear()');
+        expect(between('async function removePhoto(', 'function bind()')).toMatch(/photoThumbs\.forget\(photoUrl\(/);
+        // leaving the view: back button, a sent session, the doctor's count closed, the page opened again
+        expect(between("event.target.closest('#' + ctx.prefix + 'back')", 'return;')).toContain('photoThumbs.clear()');
+        expect(between('const done = ctx;', 'showView(\'list\')')).toContain('photoThumbs.clear()');
+        expect(between('export function endDoctorStockCount', '\n}\n')).toContain('photoThumbs.clear()');
+        expect(between('export function initStockOpnamePage', '\n}\n')).toContain('photoThumbs.clear()');
+    });
+
+    test('protected-media: the cache keeps its object URLs; the default images still free theirs after load', () => {
+        const pm = fs.readFileSync(path.join(base, 'scripts/protected-media.js'), 'utf8').replace(/\r\n/g, '\n');
+        const cache = pm.slice(pm.indexOf('export function createImageCache('), pm.indexOf('async function loadImage('));
+        expect(cache.length).toBeGreaterThan(0);
+        expect(cache).toContain('isProtected(url)');
+        expect(cache).toContain('fetchObjectUrl(url)');
+        expect(cache).not.toMatch(/addEventListener\('load'/);
+        expect(cache).toMatch(/forget\(url\)/);
+        expect(cache).toMatch(/clear\(\)/);
+        const loadImage = pm.slice(pm.indexOf('async function loadImage('), pm.indexOf('async function openFile('));
+        expect(loadImage).toMatch(/addEventListener\('load', release/);
+    });
+
+    test('an upload times out after 120 s and can be retried', () => {
+        const mod = source();
+        const upload = mod.slice(mod.indexOf('function sendPhoto('), mod.indexOf('function uploadPhoto('));
+        expect(upload).toMatch(/xhr\.timeout = 120000;/);
+        expect(upload).toMatch(/xhr\.ontimeout = /);
+        // status 0 = retryable ("Coba lagi")
+        expect(mod).toMatch(/const retry = res\.status === 0 \|\| res\.status >= 500;/);
+    });
+
+    test('opening a session forgets the uploads of the previous one; a stale upload result is ignored', () => {
+        const mod = source();
+        const open = mod.slice(mod.indexOf('export async function openStockOpnameSession'), mod.indexOf('async function waitForPendingSaves'));
+        expect(open).toContain('pendingUploads.clear()');
+        const upload = mod.slice(mod.indexOf('function uploadPhoto('), mod.indexOf('function retryPhoto('));
+        expect(upload).toMatch(/if \(session !== owner\) return;/);
+        expect(upload.indexOf('if (session !== owner) return;')).toBeLessThan(upload.indexOf('updateProgress();', upload.indexOf('run.then')));
+    });
+
+    test('a "Tidak ditemukan" refused for lack of a photo is saved after the upload succeeds', () => {
+        const mod = source();
+        const notFound = mod.slice(mod.indexOf('export async function markStockOpnameNotFound'), mod.indexOf('export async function openStockOpnameSession'));
+        const refusal = notFound.slice(notFound.indexOf('!hasPhoto('), notFound.indexOf('return;', notFound.indexOf('!hasPhoto(')));
+        expect(refusal).toContain('notFoundWaiting.add(');
+        const upload = mod.slice(mod.indexOf('function uploadPhoto('), mod.indexOf('function retryPhoto('));
+        expect(upload).toMatch(/notFoundWaiting\.has\(item\.id\)[\s\S]*markStockOpnameNotFound\(item\.id\)/);
+        const open = mod.slice(mod.indexOf('export async function openStockOpnameSession'), mod.indexOf('async function waitForPendingSaves'));
+        expect(open).toContain('notFoundWaiting.clear()');
     });
 
     test('photo values are escaped in markup', () => {

@@ -3,7 +3,12 @@
 // /api/drug-audit/batch-repair (Rapikan Batch tab).
 // The count cards (the Stok Opname page module) are never imported here: they are loaded through the
 // feature loader ('stockOpname'), the same URL the Stok Opname page uses, so there is one instance.
-import { imageAttributes, linkAttributes } from '../protected-media.js';
+import { createImageCache, linkAttributes } from '../protected-media.js';
+
+// Fetched shelf-photo thumbnails, kept per file address so the lists (approvals, sessions, Rapikan
+// Batch) redraw without downloading them again. Shared by all tabs, so freed only when the Audit Obat
+// page is opened again (resetOpnameState), never while another tab may still show them.
+const photoThumbs = createImageCache();
 
 const API_BASE = '/api/drug-audit';
 const COUNT_API_BASE = '/api/drug-audit/opname';
@@ -73,7 +78,7 @@ function photoThumbsHtml(photos) {
     const list = Array.isArray(photos) ? photos.filter((photo) => photo && photo.url) : [];
     if (!list.length) return '';
     return `<div class="drug-audit-photos">${list.map((photo) => `<a class="drug-audit-photo" ${linkAttributes(photo.url)} title="Buka foto rak">
-            <img ${imageAttributes(photo.url)} alt="Foto rak" loading="lazy">
+            <img ${photoThumbs.imageAttributes(photo.url)} alt="Foto rak" loading="lazy">
             <span>${escapeHtml(formatWhen(photo.uploaded_at))}</span>
         </a>`).join('')}</div>`;
 }
@@ -794,6 +799,7 @@ export function bindOpnameTabs() {
 }
 
 export function resetOpnameState() {
+    photoThumbs.clear();
     opnameLoaded = false;
     detail = null;
     currentCard = null;

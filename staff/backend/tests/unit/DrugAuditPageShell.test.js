@@ -287,9 +287,14 @@ describe('Audit Obat: shelf photos in the doctor views', () => {
 
     test('thumbnails go through protected-media and open the photo through it', () => {
         const source = mod();
-        expect(source).toMatch(/import \{[^}]*imageAttributes[^}]*linkAttributes[^}]*\} from '\.\.\/protected-media\.js'/);
+        expect(source).toMatch(/import \{[^}]*createImageCache[^}]*linkAttributes[^}]*\} from '\.\.\/protected-media\.js'/);
         const thumbs = between(source, 'function photoThumbsHtml(', '\n}\n');
-        expect(thumbs).toMatch(/imageAttributes\(photo\.url\)/);
+        expect(thumbs).toMatch(/photoThumbs\.imageAttributes\(photo\.url\)/);
+        // fetched thumbnails are kept per page and reused when the lists redraw; freed when the page opens again,
+        // never on a tab reload (the approvals list shares them)
+        expect(source).toMatch(/^const photoThumbs = createImageCache\(\);$/m);
+        expect(between(source, 'export function resetOpnameState(', '\n}\n')).toContain('photoThumbs.clear()');
+        expect(between(source, 'async function loadDrugAuditOpname(', '\n}\n')).not.toContain('photoThumbs.clear()');
         expect(thumbs).toMatch(/linkAttributes\(photo\.url\)/);
         expect(thumbs).toMatch(/formatWhen\(photo\.uploaded_at\)/);
         expect(thumbs).toContain('escapeHtml(');

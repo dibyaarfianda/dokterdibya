@@ -297,7 +297,7 @@ describe('shelf photo routes', () => {
         const res = await request(buildApp()).get('/api/stock-opname/photos/3/file').set(as(COUNTER, GRANT));
         expect(res.status).toBe(200);
         expect(res.headers['content-type']).toMatch(/^image\/webp/);
-        expect(res.headers['cache-control']).toBe('private, no-store');
+        expect(res.headers['cache-control']).toBe('private, max-age=86400, immutable');
         expect(Buffer.from(res.body).toString()).toBe('webp-bytes');
         expect(photos.getPhotoFile).toHaveBeenCalledWith({ photoId: 3, doctor: false });
 

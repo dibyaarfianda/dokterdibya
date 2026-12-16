@@ -43,6 +43,49 @@ async function fetchObjectUrl(url) {
     return URL.createObjectURL(await response.blob());
 }
 
+// For pages that redraw their thumbnails often (search, reopened lists): each fetched file is kept
+// here and reused, so a redraw downloads nothing. Unlike the default images above, nothing is freed
+// after it loads; the page frees an entry with forget(url) or all of them with clear().
+export function createImageCache() {
+    const entries = new Map();
+    function fill(url, objectUrl) {
+        document.querySelectorAll('img[data-cached-src]').forEach(image => {
+            if (image.dataset.cachedSrc === url && image.getAttribute('src') !== objectUrl) image.src = objectUrl;
+        });
+    }
+    function load(url) {
+        if (entries.has(url)) return;
+        const entry = { objectUrl: '' };
+        entries.set(url, entry);
+        fetchObjectUrl(url).then(objectUrl => {
+            if (entries.get(url) !== entry) return URL.revokeObjectURL(objectUrl);
+            entry.objectUrl = objectUrl;
+            fill(url, objectUrl);
+        }, error => {
+            if (entries.get(url) === entry) entries.delete(url);
+            console.warn('Foto tidak dapat dimuat:', error.message);
+        });
+    }
+    return {
+        imageAttributes(url) {
+            if (!isProtected(url)) return imageAttributes(url);
+            load(url);
+            const entry = entries.get(url);
+            const source = entry && entry.objectUrl ? ` src="${attribute(entry.objectUrl)}"` : '';
+            return `data-cached-src="${attribute(url)}"${source}`;
+        },
+        forget(url) {
+            const entry = entries.get(url);
+            entries.delete(url);
+            if (entry && entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
+        },
+        clear() {
+            entries.forEach(entry => { if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl); });
+            entries.clear();
+        }
+    };
+}
+
 async function loadImage(image) {
     const url = image.dataset.protectedSrc;
     if (!url || image.dataset.protectedLoaded === url) return;

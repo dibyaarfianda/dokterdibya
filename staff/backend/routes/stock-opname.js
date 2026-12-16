@@ -135,7 +135,8 @@ router.get('/photos/:photoId/file', ...guard, async (req, res) => {
     if (!photoId) return res.status(400).json({ success: false, message: 'Foto tidak valid' });
     try {
         const file = await photoService.getPhotoFile({ photoId, doctor: false });
-        res.set('Cache-Control', 'private, no-store');
+        // A photo id never changes content: the browser may keep it a day (private, never shared).
+        res.set('Cache-Control', 'private, max-age=86400, immutable');
         res.type(file.contentType).send(file.buffer);
     } catch (error) {
         respondError(res, error);

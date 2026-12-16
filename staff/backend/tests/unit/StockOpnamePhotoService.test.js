@@ -306,18 +306,48 @@ const TWO = [
 ];
 
 describe('removePhoto', () => {
-    test('removes the row in the transaction, then the file', async () => {
+    test('deletes the file first, under the row locks, then the row; one audit line without key or stock', async () => {
         const storage = memoryStorage();
         Photos.setStorage(storage);
         const { calls, connection } = setup(removeHandlers({ item: { id: 100, counted_qty: 4 }, photos: TWO }));
         storage.deleteFile.mockImplementation(async () => {
-            expect(connection.commit).toHaveBeenCalledTimes(1);
+            expect(connection.commit).not.toHaveBeenCalled();
+            expect(calls.some((c) => /DELETE FROM stock_opname_item_photos/.test(c.sql))).toBe(false);
+            expect(calls.some((c) => /FROM stock_opname_item_photos WHERE item_id = \? ORDER BY id FOR UPDATE/.test(c.sql))).toBe(true);
             return { success: true };
         });
+        logger.info.mockClear();
         expect(await Photos.removePhoto({ sessionId: 12, itemId: 100, photoId: 6, actor: STAFF })).toEqual({ success: true });
         const del = calls.find((c) => /DELETE FROM stock_opname_item_photos/.test(c.sql));
         expect(del.params).toEqual([6, 100]);
+        expect(connection.commit).toHaveBeenCalledTimes(1);
         expect(storage.deleteFile).toHaveBeenCalledWith('stock-opname-photos/12/100-bbbbbbbbbbbbbbbb.webp');
+
+        const audit = logger.info.mock.calls.filter((c) => /photo removed/i.test(c[0]));
+        expect(audit).toHaveLength(1);
+        expect(audit[0][1]).toEqual({ actor: 'Staf Uji', sessionId: 12, itemId: 100, photoId: 6 });
+        const text = JSON.stringify(audit[0]);
+        expect(text).not.toContain('stock-opname-photos');
+        expect(Object.keys(audit[0][1]).join(' ')).not.toMatch(/counted|qty|stock|key/i);
+    });
+
+    test('a failing R2 delete keeps the row, rolls back and answers 503', async () => {
+        const storage = memoryStorage({ deleteFile: jest.fn(async () => { throw new Error('R2 down'); }) });
+        Photos.setStorage(storage);
+        const { calls, connection } = setup(removeHandlers({ photos: TWO }));
+        await expectError(Photos.removePhoto({ sessionId: 12, itemId: 100, photoId: 5, actor: STAFF }), 503, STORAGE_DOWN);
+        expect(calls.some((c) => /DELETE FROM stock_opname_item_photos/.test(c.sql))).toBe(false);
+        expect(connection.rollback).toHaveBeenCalled();
+        expect(connection.commit).not.toHaveBeenCalled();
+    });
+
+    test('an object that is already gone counts as deleted', async () => {
+        const gone = Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
+        const storage = memoryStorage({ deleteFile: jest.fn(async () => { throw gone; }) });
+        Photos.setStorage(storage);
+        const { calls } = setup(removeHandlers({ photos: TWO }));
+        expect(await Photos.removePhoto({ sessionId: 12, itemId: 100, photoId: 5, actor: STAFF })).toEqual({ success: true });
+        expect(calls.some((c) => /DELETE FROM stock_opname_item_photos/.test(c.sql))).toBe(true);
     });
 
     test('the only photo of a counted item cannot be removed; of an uncounted item it can', async () => {
@@ -348,13 +378,6 @@ describe('removePhoto', () => {
         await expectError(Photos.removePhoto({ sessionId: 12, itemId: 100, photoId: 5, actor: STAFF }), 404, 'Sesi tidak ditemukan');
     });
 
-    test('a failing R2 delete after the commit still answers success and is logged with the key only', async () => {
-        const storage = memoryStorage({ deleteFile: jest.fn(async () => { throw new Error('R2 down'); }) });
-        Photos.setStorage(storage);
-        setup(removeHandlers({ photos: TWO }));
-        expect(await Photos.removePhoto({ sessionId: 12, itemId: 100, photoId: 5, actor: STAFF })).toEqual({ success: true });
-        expect(logger.warn).toHaveBeenCalled();
-    });
 });
 
 describe('getPhotoFile', () => {
@@ -405,6 +428,13 @@ describe('getPhotoFile', () => {
         Photos.setStorage(memoryStorage({ getFileBuffer: jest.fn(async () => { throw new Error('R2 down'); }) }));
         setup(fileHandlers({ id: 5, r2_key: KEY, status: 'open', doctor_only: 0 }));
         await expectError(Photos.getPhotoFile({ photoId: 5, doctor: false }), 503, STORAGE_DOWN);
+    });
+
+    test('an object missing in R2 answers 404, not 503', async () => {
+        const gone = Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
+        Photos.setStorage(memoryStorage({ getFileBuffer: jest.fn(async () => { throw gone; }) }));
+        setup(fileHandlers({ id: 5, r2_key: KEY, status: 'open', doctor_only: 0 }));
+        await expectError(Photos.getPhotoFile({ photoId: 5, doctor: false }), 404, 'Foto tidak ditemukan');
     });
 });
 
@@ -462,6 +492,20 @@ describe('purgeExpiredPhotos', () => {
         const deletes = calls.filter((c) => /DELETE FROM stock_opname_item_photos/.test(c.sql)).map((c) => c.params[0]);
         expect(deletes).toEqual([1, 3]);
         expect(storage.deleteFile.mock.calls.map((c) => c[0])).toEqual(rows.map((r) => r.r2_key));
+    });
+
+    test('the cutoff day is clamped to the last day of the target month', async () => {
+        for (const [now, expected] of [
+            [new Date(2026, 7, 31, 3, 15, 0), new Date(2026, 1, 28, 3, 15, 0)],
+            [new Date(2028, 7, 31, 3, 15, 0), new Date(2028, 1, 29, 3, 15, 0)],
+            [new Date(2026, 11, 31, 1, 0, 0), new Date(2026, 5, 30, 1, 0, 0)],
+            [new Date(2027, 2, 31, 2, 0, 0), new Date(2026, 8, 30, 2, 0, 0)]
+        ]) {
+            Photos.setStorage(memoryStorage());
+            const { calls } = setup([[/SELECT id, r2_key FROM stock_opname_item_photos/, [[]]]]);
+            await Photos.purgeExpiredPhotos(now);
+            expect(calls[0].params[0]).toEqual(expected);
+        }
     });
 
     test('a key outside the photo folder is never deleted from R2 and counts as failed', async () => {

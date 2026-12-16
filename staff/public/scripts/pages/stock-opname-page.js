@@ -1,7 +1,7 @@
 // Stok Opname (staff): blind counting. The server never sends system stock or differences, and
 // this page never shows or implies whether a count matched. Routes: /api/stock-opname/*.
 import { isSuperadminUser } from '../role-constants.js';
-import { imageAttributes } from '../protected-media.js';
+import { createImageCache } from '../protected-media.js';
 
 const MAX_QTY = 1000000;
 const KIND_LABELS = { spot: 'Cek acak mingguan', full: 'Hitung penuh', doctor: 'Cek dokter' };
@@ -56,8 +56,13 @@ const UPLOADING_MESSAGE = 'Tunggu sampai foto selesai diunggah, lalu kirim lagi.
 // Upload per item: { percent, error, file (kept only for "Coba lagi"), active }.
 const photoUploads = new Map();
 const photoMessages = new Map();
-// Uploads still running. "Kirim" is blocked while any runs.
+// Uploads still running for the session on screen. "Kirim" is blocked while any runs.
 const pendingUploads = new Set();
+// "Tidak ditemukan" pressed before the card had a photo: saved once the photo is uploaded.
+const notFoundWaiting = new Set();
+// Fetched thumbnails, kept per photo file address so a redraw (search, saves) downloads nothing.
+// Freed when another session opens, a photo is removed or the counting view is left.
+const photoThumbs = createImageCache();
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -366,7 +371,7 @@ function photosHtml(item) {
     const upload = photoUploads.get(item.id);
     const busy = Boolean(upload && upload.active);
     const thumbs = photos.map((photo) => `<div class="so-photo">
-            <img ${imageAttributes(photoUrl(photo.id))} alt="Foto rak" loading="lazy">
+            <img ${photoThumbs.imageAttributes(photoUrl(photo.id))} alt="Foto rak" loading="lazy">
             <button type="button" class="so-photo-remove" data-so-photo-remove="${id}" data-so-photo-id="${escapeHtml(photo.id)}" aria-label="Hapus foto">&times;</button>
         </div>`).join('');
     const progress = busy
@@ -404,6 +409,8 @@ function sendPhoto(sessionId, itemId, file, onProgress) {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', ctx.apiBase + `/sessions/${encodeURIComponent(sessionId)}/items/${encodeURIComponent(itemId)}/photos`);
         xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        // A stalled upload ends as a retryable failure ("Coba lagi") instead of blocking "Kirim".
+        xhr.timeout = 120000;
         xhr.upload.onprogress = (event) => {
             if (event.lengthComputable && event.total > 0) onProgress(Math.min(99, Math.round((event.loaded / event.total) * 100)));
         };
@@ -456,9 +463,13 @@ function uploadPhoto(itemId, file) {
             photoUploads.delete(item.id);
             renderPhotos(item);
             updateProgress();
-            // A count that waited for its photo is saved now.
+            // A count or a "Tidak ditemukan" that waited for its photo is saved now.
             if (cardValue(item.id, 'data-so-qty').trim() !== '' && unsavedItemIds().includes(Number(item.id))) {
+                notFoundWaiting.delete(item.id);
                 saveStockOpnameItem(item.id);
+            } else if (notFoundWaiting.has(item.id)) {
+                notFoundWaiting.delete(item.id);
+                markStockOpnameNotFound(item.id);
             }
             return;
         }
@@ -657,6 +668,7 @@ export async function markStockOpnameNotFound(itemId) {
         return;
     }
     if (item && !hasPhoto(item)) {
+        notFoundWaiting.add(item.id);
         setPhotoMessage(itemId, PHOTO_REQUIRED_MESSAGE);
         setStatus(itemId, 'Belum tersimpan', 'is-error');
         return;
@@ -682,6 +694,10 @@ export async function openStockOpnameSession(id) {
     splitErrors.clear();
     photoUploads.clear();
     photoMessages.clear();
+    // Uploads of the session shown before belong to it: they no longer block "Kirim" here.
+    pendingUploads.clear();
+    notFoundWaiting.clear();
+    photoThumbs.clear();
     const search = so('search');
     if (search) search.value = '';
     const title = so('count-title');
@@ -775,6 +791,7 @@ export async function submitStockOpnameSession() {
         }
         const done = ctx;
         session = null;
+        photoThumbs.clear();
         showView('list');
         if (done.onSubmitted) { done.onSubmitted(); return; }
         showMessage('Hitungan terkirim. Terima kasih.', 'success');
@@ -812,6 +829,7 @@ async function removePhoto(itemId, photoId) {
         return;
     }
     item.photos = itemPhotos(item).filter((photo) => String(photo.id) !== String(photoId));
+    photoThumbs.forget(photoUrl(photoId));
     photoMessages.delete(item.id);
     renderPhotos(item);
 }
@@ -838,6 +856,7 @@ function bind() {
         if (event.target.closest('#' + ctx.prefix + 'back')) {
             const current = ctx;
             session = null;
+            photoThumbs.clear();
             showView('list');
             if (!current.onBack) loadTasks();
             return;
@@ -848,6 +867,8 @@ function bind() {
         const qty = event.target.closest('[data-so-qty]');
         if (qty) {
             qtyDrafts.set(Number(qty.dataset.soQty), qty.value);
+            // A typed count replaces a "Tidak ditemukan" that was waiting for its photo.
+            if (qty.value.trim() !== '') notFoundWaiting.delete(Number(qty.dataset.soQty));
             setFieldError(qty.dataset.soQty, '');
             return;
         }
@@ -908,6 +929,7 @@ export function initStockOpnamePage() {
     bind();
     showDoctorHint();
     session = null;
+    photoThumbs.clear();
     showMessage('');
     showView('list');
     return loadTasks();
@@ -927,6 +949,7 @@ export function endDoctorStockCount() {
     if (ctx === STAFF_CTX) return;
     ctx = STAFF_CTX;
     session = null;
+    photoThumbs.clear();
 }
 
 window.initStockOpnamePage = initStockOpnamePage;
