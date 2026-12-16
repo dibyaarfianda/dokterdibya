@@ -2017,3 +2017,17 @@ Spec: `docs/superpowers/specs/2026-12-16-stock-opname-poli-box-design.md` (Bagia
 - **Opname does not repair a stock/batch mismatch:** an approved adjustment changes stock and batches by the same delta, and an increase creates a batch without expiry date. The 20 mismatched drugs need a separate batch repair (not built).
 - **Before rolling code back past this change**, no `order_drafts` row may have status `ordered` (older code refuses the status in the list and never counts it).
 - **Versions:** staff `v579` (v578 was taken by another session the same minute).
+
+### 79. Rapikan Batch (16 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-16-batch-repair-design.md`. Plan: `docs/superpowers/plans/2026-12-16-batch-repair.md`. QA: `staff/backend/scripts/verify-stock-opname-isolated.js` (42 checks on a scratch DB, 16 Dec 2026).
+
+- **Why:** 20 of 50 drugs had stock different from the batch total (12 with batches above stock, 8 below). An opname approval alone does not repair that.
+- **Counter (blind):** a count card has "Rincian per kedaluwarsa" (quantity + month, "Tidak ada tanggal", optional batch number, max 10 rows). Rows must add up to the number the counter typed. The only new staff fields are `expiry_split` and `needs_expiry_split` (yes/no). Never build a staff screen that makes a total equal the system stock.
+- **Doctor:** Audit Obat tab "Rapikan Batch" (`services/BatchRepairService.js`, `/api/drug-audit/batch-repair`). "Terapkan" sets the batches to the split; it never writes `obat.stock`, never adds a stock movement, never deletes a batch; before/after goes to `batch_repair_log`.
+- **Terapkan is refused** when the count is not the newest sent count, its difference is pending or rejected, a newer count is open, stock came in after the count, or stock no longer equals count minus what went out. Sales after the count are taken from the earliest expiry.
+- **Batch reuse:** a split row reuses a batch of the same expiry MONTH: typed batch number match, then batches with stock (oldest first), then the newest empty one; otherwise a new batch at the current unit cost. A kept batch that gets more than it was bought with has `quantity_purchased` raised (patient returns check it).
+- **A count of 0 without a split** is also a candidate: Terapkan empties the leftover batches (only possible while stock is 0).
+- **Increases fill the gap first:** an approved increase (any source) creates no batch for the part that only closes "batch total above stock"; that part is a movement with `batch_id NULL`. The gap uses the SUM of all batches, negative ones included.
+- **Migration** `20261217_batch_repair.sql` before the code. Older code ignores the new tables.
+- **Versions:** staff `v580`.
