@@ -81,4 +81,99 @@ describe('Audit Obat page shell', () => {
         const end = mod.indexOf('function renderReconRow');
         expect(mod.slice(start, end)).toMatch(/\bfinally\b/);
     });
+
+    describe('opname and stock card tabs', () => {
+        const opnameSource = () => read('staff', 'public', 'scripts', 'pages', 'drug-audit-opname.js');
+        const WINDOW_FUNCTIONS = ['loadDrugAuditOpname', 'createDrugAuditSpot', 'openDrugAuditFullDialog',
+            'openDrugAuditDoctorDialog', 'cancelDrugAuditSession', 'openDrugAuditSession', 'setDrugAuditBaseline',
+            'countDrugAuditSession', 'recountDrugAuditRequest', 'loadDrugAuditStockCard'];
+
+        test('fragment has the opname and stock card tabs', () => {
+            const source = fragment();
+            expect(source).toContain('id="drug-audit-tab-opname"');
+            expect(source).toContain('id="drug-audit-tab-stock-card"');
+            expect(source).toContain('href="#drug-audit-tab-opname"');
+            expect(source).toContain('href="#drug-audit-tab-stock-card"');
+        });
+
+        test('every interface function is exported to window by the module and imported by the page', () => {
+            const mod = opnameSource();
+            const page = moduleSource();
+            for (const name of WINDOW_FUNCTIONS) {
+                expect(mod).toMatch(new RegExp(`\\b${name}\\b`));
+                expect(page).toContain(`window.${name} = ${name};`);
+            }
+            expect(page).toMatch(/from '\.\/drug-audit-opname\.js/);
+        });
+
+        test('every onclick in the opname module and fragment is exported', () => {
+            const mod = opnameSource();
+            const names = new Set();
+            for (const source of [fragment(), mod, moduleSource()]) {
+                for (const attr of source.match(/onclick="[^"]*"/g) || []) {
+                    for (const m of attr.matchAll(/window\.([A-Za-z]+)\(/g)) names.add(m[1]);
+                }
+            }
+            for (const name of names) {
+                expect(moduleSource()).toContain(`window.${name} =`);
+            }
+        });
+
+        test('drug names and server text are escaped, never raw in a template', () => {
+            const mod = opnameSource();
+            expect(mod).toContain('escapeHtml');
+            expect(mod).not.toMatch(/\$\{\s*(r|row|item|s|session|c|m|req)\.(name|code|note|counted_by_name|created_by_name)\s*\}/);
+        });
+
+        test('no vh unit, no toISOString, no localized time options, token helper only', () => {
+            const mod = opnameSource();
+            expect(mod).not.toMatch(/\d+vh\b/);
+            expect(mod).not.toContain('toISOString');
+            expect(mod).not.toMatch(/toLocale(Date|Time)?String\([^)]*(hour|minute)/);
+            expect(mod).not.toContain('localStorage');
+            const styles = (fragment().match(/<style[\s\S]*?<\/style>/g) || []).join('\n');
+            expect(styles).not.toMatch(/\d+vh\b/);
+        });
+
+        test('stock-changing actions ask for confirmation', () => {
+            const mod = opnameSource();
+            for (const fn of ['cancelDrugAuditSession', 'setDrugAuditBaseline', 'recountDrugAuditRequest', 'createDrugAuditSpot', 'openDrugAuditFullDialog']) {
+                const start = mod.indexOf(`async function ${fn}`) >= 0 ? mod.indexOf(`async function ${fn}`) : mod.indexOf(`function ${fn}`);
+                expect(start).toBeGreaterThanOrEqual(0);
+            }
+            expect(mod).toContain('window.confirm(');
+            expect(mod).toContain('Belum ada baseline');
+            expect(mod).toContain('Cek acak minggu ini belum dibuat');
+            expect(mod).toContain('Tidak terverifikasi (belum ada baseline)');
+            expect(mod).toContain('Hasil staf tidak sesuai');
+        });
+
+        test('approvals show opname details, recount, bill warning and other pending', () => {
+            const all = opnameSource() + moduleSource();
+            expect(all).toContain('Opname sesi #');
+            expect(all).toContain('Hitung ulang');
+            expect(all).toContain('Selisih bisa berasal dari sana.');
+            expect(all).toContain('Kemungkinan belum ditagih lunas');
+            expect(all).toContain('Ada pengajuan lain untuk obat ini');
+        });
+
+        test('reconciliation uses expected stock and a baseline banner only when baseline is null', () => {
+            expect(fragment()).toContain('Stok seharusnya');
+            const mod = moduleSource();
+            expect(opnameSource()).toContain('expected_stock');
+            expect(mod).toContain('reconExpectedCell');
+            expect(mod).toMatch(/d\.baseline\s*===\s*null/);
+        });
+
+        test('the doctor counts through the shared staff count module with the doctor route', () => {
+            const mod = opnameSource();
+            expect(mod).toContain('startDoctorStockCount');
+            expect(mod).toContain('/api/drug-audit/opname');
+            expect(read('staff', 'public', 'scripts', 'pages', 'stock-opname-page.js')).toContain('export async function startDoctorStockCount');
+        });
+
+        test('index-adminlte.html has no opname markup (byte budget)', () => {
+            expect(html()).not.toContain('drug-audit-tab-opname');
+        });
+    });
 });

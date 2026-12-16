@@ -19,6 +19,27 @@
     #content-drug-audit .drug-audit-table td { border: 0; padding: 2px 0; text-align: right; word-break: break-word; }
     #content-drug-audit .drug-audit-table td::before { content: attr(data-label); float: left; font-weight: 600; color: #6c757d; margin-right: 8px; }
 }
+#content-drug-audit .drug-audit-badge-flag { background: #ffc107; color: #212529; }
+#content-drug-audit .drug-audit-warning { color: #8a5300; font-size: 13px; margin-top: 4px; word-break: break-word; }
+#content-drug-audit .drug-audit-summary-line { margin-bottom: 6px; }
+#content-drug-audit .drug-audit-session-row { cursor: pointer; }
+#content-drug-audit .drug-audit-picker-results, #drug-audit-doctor-modal .drug-audit-picker-results { max-height: 220px !important; overflow-y: auto; border: 1px solid #dee2e6; border-radius: 6px; margin-top: 4px; background: #fff; }
+#content-drug-audit .drug-audit-picker-results button, #drug-audit-doctor-modal .drug-audit-picker-results button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid #f1f3f5; background: #fff; padding: 8px 10px; min-height: 40px; }
+#drug-audit-doctor-modal .drug-audit-chip { display: inline-block; background: #e9ecef; border-radius: 12px; padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 13px; }
+#drug-audit-count-modal .so-card { border: 1px solid #dee2e6; border-radius: 8px; padding: 12px; margin-bottom: 10px; background: #fff; }
+#drug-audit-count-modal .so-card.is-counted { background: #f4faf5; border-color: #b7dfc0; }
+#drug-audit-count-modal .so-name { font-weight: 600; word-break: break-word; }
+#drug-audit-count-modal .so-meta { color: #6c757d; font-size: 13px; margin-top: 2px; word-break: break-word; }
+#drug-audit-count-modal .so-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+#drug-audit-count-modal .so-qty { width: 140px !important; min-height: 44px !important; font-size: 18px !important; text-align: center; }
+#drug-audit-count-modal .so-btn { min-height: 44px !important; padding-left: 14px !important; padding-right: 14px !important; }
+#drug-audit-count-modal .so-note { width: 100% !important; margin-top: 8px; min-height: 44px !important; }
+#drug-audit-count-modal .so-status { font-size: 13px; min-width: 70px; }
+#drug-audit-count-modal .so-status.is-ok { color: #28a745; font-weight: 600; }
+#drug-audit-count-modal .so-status.is-error { color: #dc3545; }
+#drug-audit-count-modal .so-hint { background: #fff3cd; border: 1px solid #ffeeba; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
+#drug-audit-count-modal .so-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+#drug-audit-count-modal .so-search { flex: 1 1 200px; min-height: 44px !important; }
 </style>
 <div class="container-fluid">
     <ul class="nav nav-tabs mb-3" id="drug-audit-tabs" role="tablist">
@@ -27,6 +48,12 @@
         </li>
         <li class="nav-item">
             <a class="nav-link" id="drug-audit-tab-reconciliation-link" data-toggle="tab" href="#drug-audit-tab-reconciliation" role="tab">Rekonsiliasi</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link" id="drug-audit-tab-opname-link" data-toggle="tab" href="#drug-audit-tab-opname" role="tab">Opname</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link" id="drug-audit-tab-stock-card-link" data-toggle="tab" href="#drug-audit-tab-stock-card" role="tab">Kartu Stok</a>
         </li>
     </ul>
     <div id="drug-audit-message" class="alert d-none" role="alert"></div>
@@ -48,6 +75,7 @@
             <div id="drug-audit-list"><div class="text-muted">Memuat...</div></div>
         </div>
         <div class="tab-pane fade" id="drug-audit-tab-reconciliation" role="tabpanel">
+            <!-- Kolom "Stok seharusnya" diisi bila ada baseline -->
             <div id="drug-audit-baseline-banner" class="alert alert-info d-none">Belum ada baseline. Halaman ini hanya membandingkan stok sistem dengan total batch. Baseline dibuat setelah hitung penuh pertama.</div>
             <div class="drug-audit-toolbar">
                 <span id="drug-audit-recon-summary" class="font-weight-bold"></span>
@@ -57,6 +85,26 @@
                 </div>
             </div>
             <div id="drug-audit-recon"><div class="text-muted">Memuat...</div></div>
+        </div>
+        <div class="tab-pane fade" id="drug-audit-tab-opname" role="tabpanel">
+            <div id="drug-audit-opname-list-view">
+                <div id="drug-audit-opname-summary" class="mb-2"><div class="text-muted">Memuat...</div></div>
+                <div class="drug-audit-toolbar">
+                    <button type="button" class="btn btn-sm btn-primary" onclick="window.createDrugAuditSpot()">Buat cek acak sekarang</button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="window.openDrugAuditFullDialog()">Mulai hitung penuh</button>
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="window.openDrugAuditDoctorDialog()">Mulai cek dokter</button>
+                </div>
+                <div id="drug-audit-opname-mismatch"></div>
+                <div id="drug-audit-opname-list"><div class="text-muted">Memuat...</div></div>
+            </div>
+            <div id="drug-audit-opname-detail-view" class="d-none"></div>
+        </div>
+        <div class="tab-pane fade" id="drug-audit-tab-stock-card" role="tabpanel">
+            <div class="drug-audit-toolbar">
+                <input type="search" id="drug-audit-card-search" class="form-control form-control-sm" style="max-width:320px" placeholder="Cari nama obat" autocomplete="off" aria-label="Cari nama obat">
+            </div>
+            <div id="drug-audit-card-results" class="drug-audit-picker-results d-none"></div>
+            <div id="drug-audit-card-body" class="mt-2"><div class="text-muted">Pilih obat untuk melihat kartu stok.</div></div>
         </div>
     </div>
 </div>
@@ -75,6 +123,100 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
                 <button type="button" class="btn btn-danger" onclick="window.submitDrugAuditReject()">Tolak</button>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="drug-audit-full-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Mulai Hitung Penuh</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div id="drug-audit-full-error" class="alert alert-danger d-none"></div>
+                <label for="drug-audit-full-deadline">Batas waktu hitungan</label>
+                <input type="datetime-local" id="drug-audit-full-deadline" class="form-control">
+                <small class="text-muted">Semua obat aktif akan dihitung staf sebelum batas waktu ini (WIB).</small>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-primary" onclick="window.submitDrugAuditFull()">Mulai</button>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="drug-audit-doctor-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Mulai Cek Dokter</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div id="drug-audit-doctor-error" class="alert alert-danger d-none"></div>
+                <div class="custom-control custom-radio">
+                    <input type="radio" class="custom-control-input" id="drug-audit-doctor-mode-random" name="drug-audit-doctor-mode" value="random" checked>
+                    <label class="custom-control-label" for="drug-audit-doctor-mode-random">Acak</label>
+                </div>
+                <div class="custom-control custom-radio">
+                    <input type="radio" class="custom-control-input" id="drug-audit-doctor-mode-pick" name="drug-audit-doctor-mode" value="pick">
+                    <label class="custom-control-label" for="drug-audit-doctor-mode-pick">Pilih obat</label>
+                </div>
+                <div id="drug-audit-doctor-random" class="mt-2">
+                    <label for="drug-audit-doctor-count">Jumlah obat (1 sampai 50)</label>
+                    <input type="number" id="drug-audit-doctor-count" class="form-control" min="1" max="50" value="5">
+                </div>
+                <div id="drug-audit-doctor-pick" class="mt-2 d-none">
+                    <input type="search" id="drug-audit-doctor-search" class="form-control" placeholder="Cari nama obat" autocomplete="off" aria-label="Cari nama obat">
+                    <div id="drug-audit-doctor-results" class="drug-audit-picker-results d-none"></div>
+                    <div id="drug-audit-doctor-chips" class="mt-2"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-primary" onclick="window.submitDrugAuditDoctor()">Mulai</button>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="drug-audit-recount-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Hitung Ulang</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div id="drug-audit-recount-error" class="alert alert-danger d-none"></div>
+                <p id="drug-audit-recount-text" class="mb-2"></p>
+                <p class="text-muted mb-0">Pengajuan ini akan ditutup dan dibuat hitungan baru untuk obat ini.</p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-outline-primary" onclick="window.submitDrugAuditRecount(false)">Staf</button>
+                <button type="button" class="btn btn-primary" onclick="window.submitDrugAuditRecount(true)">Saya hitung sendiri</button>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="drug-audit-count-modal" tabindex="-1" role="dialog" aria-hidden="true" data-backdrop="static">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-body">
+                <div id="da-so-message" class="alert d-none" role="alert"></div>
+                <div class="so-toolbar">
+                    <button type="button" id="da-so-back" class="btn btn-outline-secondary so-btn">&larr; Tutup</button>
+                    <div id="da-so-count-title" class="font-weight-bold"></div>
+                </div>
+                <div class="so-hint">Isi langsung setelah menghitung tiap obat. Setelah dikirim, selisih menjadi pengajuan di tab Persetujuan.</div>
+                <div class="so-toolbar">
+                    <input type="search" id="da-so-search" class="form-control so-search" placeholder="Cari nama obat" autocomplete="off" aria-label="Cari nama obat">
+                    <span id="da-so-progress" class="text-muted"></span>
+                </div>
+                <div id="da-so-items"></div>
+                <button type="button" id="da-so-submit" class="btn btn-success btn-block so-btn" disabled>Kirim hitungan</button>
             </div>
         </div>
     </div>

@@ -1,4 +1,8 @@
-// Audit Obat (doctor-only): stock adjustment approvals + reconciliation.
+// Audit Obat (doctor-only): stock adjustment approvals + reconciliation. Opname and Kartu Stok live in drug-audit-opname.js.
+import {
+    renderOpnameRequestInfo, renderOpnameRequestActions, reconExpectedCell, bindOpnameTabs, resetOpnameState,
+    loadDrugAuditOpname, createDrugAuditSpot, openDrugAuditFullDialog, submitDrugAuditFull, openDrugAuditDoctorDialog, submitDrugAuditDoctor, cancelDrugAuditSession, openDrugAuditSession, setDrugAuditBaseline, countDrugAuditSession, recountDrugAuditRequest, submitDrugAuditRecount, loadDrugAuditStockCard
+} from './drug-audit-opname.js';
 const API_BASE = '/api/drug-audit';
 const CATEGORY_LABELS = {
     rusak: 'Rusak', pecah: 'Pecah', kedaluwarsa: 'Kedaluwarsa', hilang: 'Hilang',
@@ -86,6 +90,7 @@ function renderCard(r) {
         ? `<div class="drug-audit-actions">
               <button type="button" class="btn btn-sm btn-success" onclick="window.approveDrugAuditRequest(${Number(r.id)})">Setuju</button>
               <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.openDrugAuditReject(${Number(r.id)})">Tolak</button>
+              ${renderOpnameRequestActions(r)}
            </div>`
         : (r.decision_note ? `<div class="drug-audit-meta">Catatan keputusan: ${escapeHtml(r.decision_note)}</div>` : '');
     return `<div class="drug-audit-card" data-request-id="${Number(r.id)}">
@@ -95,6 +100,7 @@ function renderCard(r) {
         </div>
         <div class="drug-audit-meta">${escapeHtml(formatMoney(r.value))} &middot; ${escapeHtml(CATEGORY_LABELS[r.reason_category] || r.reason_category)}</div>
         <div class="drug-audit-meta">${escapeHtml(r.reason_note || '-')}</div>
+        ${renderOpnameRequestInfo(r)}
         <div class="drug-audit-meta">Stok saat diajukan: ${escapeHtml(r.stock_at_request)} &middot; sekarang: ${escapeHtml(r.current_stock)}</div>
         <div class="drug-audit-meta">${escapeHtml(r.requested_by_name || '-')} &middot; ${escapeHtml(formatDateTime(r.requested_at))}</div>
         ${actions}
@@ -241,6 +247,7 @@ function renderReconRow(row) {
         <td data-label="Obat">${escapeHtml(row.name)} <small class="text-muted">${escapeHtml(row.code)}</small></td>
         <td data-label="Stok sistem">${escapeHtml(row.stock)} ${escapeHtml(row.unit)}</td>
         <td data-label="Total batch">${escapeHtml(row.batch_total)} ${escapeHtml(row.unit)}</td>
+        <td data-label="Stok seharusnya">${reconExpectedCell(row)}</td>
         <td data-label="Status"><span class="badge badge-${RECON_BADGES[row.status] || 'danger'}">${escapeHtml(RECON_LABELS[row.status] || row.status)}</span></td>
     </tr>`;
 }
@@ -258,11 +265,11 @@ async function loadDrugAuditReconciliation() {
         if (!res.ok) { box.innerHTML = `<div class="alert alert-danger">${escapeHtml(errorText(res, 'Gagal memuat rekonsiliasi'))}</div>`; return; }
         const d = res.data.data || {};
         const s = d.summary || {};
-        el('drug-audit-baseline-banner')?.classList.toggle('d-none', !!d.baseline);
-        el('drug-audit-recon-summary').textContent = `Cocok ${Number(s.match) || 0} · Selisih batch ${Number(s.batch_mismatch) || 0} · Nonaktif ${Number(s.inactive) || 0}`;
+        el('drug-audit-baseline-banner')?.classList.toggle('d-none', !(d.baseline === null));
+        el('drug-audit-recon-summary').textContent = `Cocok ${Number(s.match) || 0} · Selisih batch ${Number(s.batch_mismatch) || 0} · Selisih mutasi ${Number(s.movement_mismatch) || 0} · Nonaktif ${Number(s.inactive) || 0}`;
         const rows = d.rows || [];
         box.innerHTML = rows.length
-            ? `<table class="drug-audit-table"><thead><tr><th>Obat</th><th>Stok sistem</th><th>Total batch</th><th>Status</th></tr></thead><tbody>${rows.map(renderReconRow).join('')}</tbody></table>`
+            ? `<table class="drug-audit-table"><thead><tr><th>Obat</th><th>Stok sistem</th><th>Total batch</th><th>Stok seharusnya</th><th>Status</th></tr></thead><tbody>${rows.map(renderReconRow).join('')}</tbody></table>`
             : '<div class="text-muted">Tidak ada data.</div>';
         reconLoaded = true;
     } catch (_e) {
@@ -273,11 +280,13 @@ async function loadDrugAuditReconciliation() {
 function initDrugAuditPage() {
     showMessage('');
     reconLoaded = false;
+    resetOpnameState();
     const status = el('drug-audit-status');
     if (!bound && status) {
         bound = true;
         status.addEventListener('change', () => loadDrugAuditRequests(status.value));
         el('drug-audit-only-mismatch')?.addEventListener('change', loadDrugAuditReconciliation);
+        bindOpnameTabs();
         if (window.$) {
             window.$('#drug-audit-tabs a[data-toggle="tab"]').on('shown.bs.tab', (event) => {
                 if (event.target && event.target.getAttribute('href') === '#drug-audit-tab-reconciliation' && !reconLoaded) {
@@ -290,6 +299,7 @@ function initDrugAuditPage() {
     return loadDrugAuditRequests('pending');
 }
 
+window.getDrugAuditLoadedRequest = (id) => loadedRequests.find((x) => x.id === Number(id)) || null;
 window.initDrugAuditPage = initDrugAuditPage;
 window.loadDrugAuditRequests = loadDrugAuditRequests;
 window.approveDrugAuditRequest = approveDrugAuditRequest;
@@ -298,3 +308,16 @@ window.submitDrugAuditReject = submitDrugAuditReject;
 window.toggleDrugAuditSelection = toggleDrugAuditSelection;
 window.approveSelectedDrugAuditRequests = approveSelectedDrugAuditRequests;
 window.loadDrugAuditReconciliation = loadDrugAuditReconciliation;
+window.loadDrugAuditOpname = loadDrugAuditOpname;
+window.createDrugAuditSpot = createDrugAuditSpot;
+window.openDrugAuditFullDialog = openDrugAuditFullDialog;
+window.submitDrugAuditFull = submitDrugAuditFull;
+window.openDrugAuditDoctorDialog = openDrugAuditDoctorDialog;
+window.submitDrugAuditDoctor = submitDrugAuditDoctor;
+window.cancelDrugAuditSession = cancelDrugAuditSession;
+window.openDrugAuditSession = openDrugAuditSession;
+window.setDrugAuditBaseline = setDrugAuditBaseline;
+window.countDrugAuditSession = countDrugAuditSession;
+window.recountDrugAuditRequest = recountDrugAuditRequest;
+window.submitDrugAuditRecount = submitDrugAuditRecount;
+window.loadDrugAuditStockCard = loadDrugAuditStockCard;

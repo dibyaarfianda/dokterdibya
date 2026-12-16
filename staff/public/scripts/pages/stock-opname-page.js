@@ -1,11 +1,20 @@
 // Stok Opname (staff): blind counting. The server never sends system stock or differences, and
 // this page never shows or implies whether a count matched. Routes: /api/stock-opname/*.
-const API_BASE = '/api/stock-opname';
 const MAX_QTY = 1000000;
 const KIND_LABELS = { spot: 'Cek acak mingguan', full: 'Hitung penuh', doctor: 'Cek dokter' };
 
 let session = null;
-let bound = false;
+const boundRoots = new WeakSet();
+// Where the counting view lives. The staff page uses the defaults; the doctor's Audit Obat page
+// mounts the same cards through startDoctorStockCount (other route base, ids and root).
+const STAFF_CTX = {
+    apiBase: '/api/stock-opname',
+    rootId: 'content-stock-opname',
+    prefix: 'so-',
+    messageId: 'so-message',
+    openPath: (id) => `/sessions/${encodeURIComponent(id)}`
+};
+let ctx = STAFF_CTX;
 let submitting = false;
 const rowState = new Map();
 // Unsaved text per item, restored when cards are re-rendered (search, reopen).
@@ -22,9 +31,11 @@ function escapeHtml(value) {
 }
 
 function el(id) { return document.getElementById(id); }
+function so(name) { return document.getElementById(ctx.prefix + name); }
+function rootSel() { return '#' + ctx.rootId; }
 
 function showMessage(text, type) {
-    const box = el('so-message');
+    const box = el(ctx.messageId);
     if (!box) return;
     if (!text) { box.className = 'alert d-none'; box.textContent = ''; return; }
     box.className = 'alert alert-' + (type || 'danger');
@@ -35,7 +46,7 @@ async function opnameFetch(path, options = {}) {
     const token = typeof window.getAuthToken === 'function' ? window.getAuthToken() : null;
     const headers = { Authorization: `Bearer ${token}` };
     if (options.body) headers['Content-Type'] = 'application/json';
-    const response = await fetch(API_BASE + path, { ...options, headers, cache: 'no-store' });
+    const response = await fetch(ctx.apiBase + path, { ...options, headers, cache: 'no-store' });
     let data = null;
     try { data = await response.json(); } catch (_e) { data = null; }
     return { ok: response.ok, status: response.status, data };
@@ -57,12 +68,13 @@ function kindLabel(item) {
 }
 
 function showView(name) {
-    el('so-list-view')?.classList.toggle('d-none', name !== 'list');
-    el('so-count-view')?.classList.toggle('d-none', name !== 'count');
+    if (ctx.onView) { ctx.onView(name); return; }
+    so('list-view')?.classList.toggle('d-none', name !== 'list');
+    so('count-view')?.classList.toggle('d-none', name !== 'count');
 }
 
 function renderTasks(tasks) {
-    const box = el('so-list');
+    const box = so('list');
     if (!box) return;
     if (!tasks.length) {
         box.innerHTML = '<div class="text-muted">Tidak ada hitungan yang perlu dikerjakan.</div>';
@@ -80,7 +92,7 @@ function renderTasks(tasks) {
 }
 
 async function loadTasks() {
-    const box = el('so-list');
+    const box = so('list');
     if (box) box.innerHTML = '<div class="text-muted">Memuat...</div>';
     const res = await opnameFetch('/sessions');
     if (!res.ok) {
@@ -123,9 +135,9 @@ function cardHtml(item) {
 }
 
 function renderItems() {
-    const box = el('so-items');
+    const box = so('items');
     if (!box || !session) return;
-    const term = (el('so-search')?.value || '').trim().toLowerCase();
+    const term = (so('search')?.value || '').trim().toLowerCase();
     const visible = session.items.filter((item) => !term || String(item.name || '').toLowerCase().includes(term));
     // Counted cards go to the bottom; the server order (by name) is kept inside each group.
     const open = visible.filter((item) => !isCounted(item));
@@ -139,17 +151,17 @@ function updateProgress() {
     if (!session) return;
     const total = session.items.length;
     const counted = session.items.filter(isCounted).length;
-    const progress = el('so-progress');
+    const progress = so('progress');
     if (progress) progress.textContent = `${counted} dari ${total} terisi`;
-    const submit = el('so-submit');
+    const submit = so('submit');
     if (submit) submit.disabled = submitting || total === 0 || counted !== total;
 }
 
 // After a save only that card changes (a full re-render would drop the focus of the next card).
 function applyCardState(item) {
-    const box = el('so-items');
+    const box = so('items');
     const key = CSS.escape(String(item.id));
-    const card = document.querySelector(`#content-stock-opname [data-so-item="${key}"]`);
+    const card = document.querySelector(`${rootSel()} [data-so-item="${key}"]`);
     if (card && box) {
         card.classList.toggle('is-counted', isCounted(item));
         const input = card.querySelector('[data-so-qty]');
@@ -170,19 +182,19 @@ function findItem(itemId) {
 }
 
 function setStatus(itemId, text, kind) {
-    const node = document.querySelector(`#content-stock-opname [data-so-status="${CSS.escape(String(itemId))}"]`);
+    const node = document.querySelector(`${rootSel()} [data-so-status="${CSS.escape(String(itemId))}"]`);
     if (!node) return;
     node.textContent = text;
     node.className = 'so-status ' + (kind || '');
 }
 
 function setFieldError(itemId, text) {
-    const node = document.querySelector(`#content-stock-opname [data-so-error="${CSS.escape(String(itemId))}"]`);
+    const node = document.querySelector(`${rootSel()} [data-so-error="${CSS.escape(String(itemId))}"]`);
     if (node) node.textContent = text || '';
 }
 
 function cardValue(itemId, attr) {
-    const node = document.querySelector(`#content-stock-opname [${attr}="${CSS.escape(String(itemId))}"]`);
+    const node = document.querySelector(`${rootSel()} [${attr}="${CSS.escape(String(itemId))}"]`);
     return node ? node.value : '';
 }
 
@@ -219,7 +231,7 @@ export async function saveStockOpnameItem(itemId) {
     if (raw === '') {
         // Empty = not counted yet. A saved count is never cleared by emptying the box.
         if (isCounted(item) && !item.not_found) {
-            const input = document.querySelector(`#content-stock-opname [data-so-qty="${CSS.escape(String(itemId))}"]`);
+            const input = document.querySelector(`${rootSel()} [data-so-qty="${CSS.escape(String(itemId))}"]`);
             if (input) input.value = String(item.counted_qty);
         }
         return;
@@ -240,18 +252,19 @@ export async function markStockOpnameNotFound(itemId) {
 
 export async function openStockOpnameSession(id) {
     showMessage('');
-    const res = await opnameFetch(`/sessions/${encodeURIComponent(id)}`);
+    const res = await opnameFetch(ctx.openPath(id));
     if (!res.ok) {
-        showMessage(errorText(res, 'Gagal membuka hitungan'), 'danger');
-        return;
+        const text = errorText(res, 'Gagal membuka hitungan');
+        if (ctx.reportError) ctx.reportError(text); else showMessage(text, 'danger');
+        return false;
     }
     session = res.data && res.data.data;
     rowState.clear();
     noteDrafts.clear();
     qtyDrafts.clear();
-    const search = el('so-search');
+    const search = so('search');
     if (search) search.value = '';
-    const title = el('so-count-title');
+    const title = so('count-title');
     if (title) {
         const deadline = formatDeadline(session.deadline_at);
         title.textContent = (taskLabels.get(String(session.id)) || kindLabel({ kind: session.kind }))
@@ -259,6 +272,7 @@ export async function openStockOpnameSession(id) {
     }
     showView('count');
     renderItems();
+    return true;
 }
 
 export async function submitStockOpnameSession() {
@@ -274,6 +288,7 @@ export async function submitStockOpnameSession() {
         }
         session = null;
         showView('list');
+        if (ctx.onSubmitted) { ctx.onSubmitted(); return; }
         showMessage('Hitungan terkirim. Terima kasih.', 'success');
         await loadTasks();
         // loadTasks clears the message on success; show the confirmation again.
@@ -285,22 +300,21 @@ export async function submitStockOpnameSession() {
 }
 
 function bind() {
-    if (bound) return;
-    const root = el('content-stock-opname');
-    if (!root) return;
-    bound = true;
+    const root = el(ctx.rootId);
+    if (!root || boundRoots.has(root)) return;
+    boundRoots.add(root);
     root.addEventListener('click', (event) => {
         const open = event.target.closest('[data-so-open]');
         if (open) { openStockOpnameSession(open.dataset.soOpen); return; }
         const notFound = event.target.closest('[data-so-notfound]');
         if (notFound) { markStockOpnameNotFound(notFound.dataset.soNotfound); return; }
-        if (event.target.closest('#so-back')) {
+        if (event.target.closest('#' + ctx.prefix + 'back')) {
             session = null;
             showView('list');
-            loadTasks();
+            if (!ctx.onBack) loadTasks();
             return;
         }
-        if (event.target.closest('#so-submit')) submitStockOpnameSession();
+        if (event.target.closest('#' + ctx.prefix + 'submit')) submitStockOpnameSession();
     });
     root.addEventListener('input', (event) => {
         const qty = event.target.closest('[data-so-qty]');
@@ -314,7 +328,7 @@ function bind() {
             noteDrafts.set(Number(noteInput.dataset.soNote), noteInput.value);
             return;
         }
-        if (event.target.id === 'so-search') renderItems();
+        if (event.target.id === ctx.prefix + 'search') renderItems();
     });
     // "change" fires when the field is left, so each card saves as soon as the count is entered.
     root.addEventListener('change', (event) => {
@@ -330,11 +344,21 @@ function bind() {
 }
 
 export function initStockOpnamePage() {
+    ctx = STAFF_CTX;
     bind();
     session = null;
     showMessage('');
     showView('list');
     return loadTasks();
+}
+
+// Doctor's own count of an open session (Audit Obat). `options` carries the doctor ids and callbacks:
+// { apiBase, rootId, prefix, messageId, onView, onBack, onSubmitted, reportError }.
+export async function startDoctorStockCount(sessionId, options) {
+    ctx = { openPath: (id) => `/sessions/${encodeURIComponent(id)}/count`, ...options };
+    submitting = false;
+    bind();
+    return openStockOpnameSession(sessionId);
 }
 
 window.initStockOpnamePage = initStockOpnamePage;
