@@ -32,6 +32,52 @@ const STAFF = { id: 'qa-staff', name: 'QA Staf', isDoctor: false };
 const DOCTOR = { id: 'qa-doctor', name: 'QA Dokter', isDoctor: true };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// reference_type of stock_movements differs between installs (ENUM or VARCHAR). Use what
+// verify-stock-ledger-isolated.js uses ('qa') unless the column is an ENUM without it.
+function saleReferenceType(columnType) {
+    const type = String(columnType || '');
+    if (!/^enum\(/i.test(type)) return 'qa';
+    const values = [...type.matchAll(/'([^']*)'/g)].map((m) => m[1]);
+    if (values.includes('qa')) return 'qa';
+    if (values.includes('sale')) return 'sale';
+    return values[0];
+}
+
+// Ctrl+C or a kill must not leave the scratch database behind.
+let pool = null;
+let qaCreated = false;
+let signalHandled = false;
+async function dropOnSignal(signal) {
+    if (signalHandled) return;
+    signalHandled = true;
+    console.error(`${signal} received: dropping scratch database ${qaName}`);
+    try {
+        if (pool) await Promise.race([pool.end(), sleep(5000)]);
+    } catch (_e) {
+        // continue to the drop
+    }
+    let connection = null;
+    try {
+        if (!qaName.startsWith(PREFIX) || !/^stock_opname_qa_\d+$/.test(qaName)) throw new Error('refusing to drop ' + qaName);
+        if (qaCreated) {
+            connection = await mysql.createConnection({ user: 'root', socketPath: socket });
+            await connection.query('DROP DATABASE IF EXISTS `' + qaName + '`');
+            console.error('Isolated QA database removed: ' + qaName);
+        }
+    } catch (error) {
+        console.error(`FAIL cleanup after ${signal}: ${error && error.message || error}`);
+    } finally {
+        try {
+            if (connection) await connection.end();
+        } catch (_e) {
+            // exiting anyway
+        }
+        process.exit(1);
+    }
+}
+process.on('SIGINT', () => { dropOnSignal('SIGINT'); });
+process.on('SIGTERM', () => { dropOnSignal('SIGTERM'); });
+
 let currentCheck = 'setup';
 let checks = 0;
 async function check(name, fn) {
@@ -56,9 +102,9 @@ async function expectError(promise, statusCode, code) {
 
 async function main() {
     const admin = await mysql.createConnection({ user: 'root', socketPath: socket, multipleStatements: true });
-    let pool;
     let failed = false;
     try {
+        qaCreated = true; // set before CREATE: a signal during CREATE still drops (IF EXISTS)
         await admin.query('CREATE DATABASE `' + qaName + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
         for (const table of tables) {
             await admin.query(`CREATE TABLE \`${qaName}\`.\`${table}\` LIKE dibyaklinik.\`${table}\``);
@@ -85,6 +131,10 @@ async function main() {
         }
         await pool.query(fs.readFileSync(path.join(root, 'migrations/20261216_stock_opname.sql'), 'utf8'));
         console.log(`scratch database ${qaName} ready (stock_adjustment_requests ${sarFromProduction ? 'LIKE dibyaklinik' : 'from 20261106'}, 20261216 applied)`);
+        const [refColumns] = await pool.query('SHOW COLUMNS FROM `' + qaName + "`.stock_movements LIKE 'reference_type'");
+        const refType = refColumns && refColumns[0] ? refColumns[0].Type : null;
+        const SALE_REF = saleReferenceType(refType);
+        console.log(`stock_movements.reference_type Type: ${refType} -> QA sales use '${SALE_REF}'`);
 
         const dbId = req.resolve('./db');
         require.cache[dbId] = { id: dbId, filename: dbId, loaded: true, exports: pool };
@@ -226,7 +276,7 @@ async function main() {
 
         // ---- (b) FIFO sale after the count, then approve -> delta applied, not the counted number ----
         await check('(b) sale after count then approve -> stock/batches follow the delta', async () => {
-            await ledger.deductStockFIFO(A, 3, 'qa_sale', 1, 'QA');
+            await ledger.deductStockFIFO(A, 3, SALE_REF, 1, 'QA');
             assert.equal(await stockOf(A), 7);
             assert.deepEqual(await batchesOf(A), [1, 6]);
             await requests.approveAdjustmentRequest(reqA, DOCTOR, 'QA setuju');
@@ -382,7 +432,7 @@ async function main() {
 
         // ---- ruling (ii): sale between count and approval after the baseline -> no movement_mismatch ----
         await check('(ii) sale between count and approval keeps reconciliation matched', async () => {
-            await ledger.deductStockFIFO(B, 2, 'qa_sale', 2, 'QA');
+            await ledger.deductStockFIFO(B, 2, SALE_REF, 2, 'QA');
             assert.equal(await stockOf(B), 20);
             const result = await counts.submitSession(S3, STAFF);
             assert.equal(result.requestIds.length, 1);
