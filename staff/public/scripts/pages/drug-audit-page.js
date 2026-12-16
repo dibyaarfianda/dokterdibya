@@ -1,7 +1,8 @@
 // Audit Obat (doctor-only): stock adjustment approvals + reconciliation. Opname and Kartu Stok live in drug-audit-opname.js.
 import {
     renderOpnameRequestInfo, renderOpnameRequestActions, reconExpectedCell, bindOpnameTabs, resetOpnameState, markOpnameStale,
-    loadDrugAuditOpname, createDrugAuditSpot, openDrugAuditFullDialog, submitDrugAuditFull, openDrugAuditDoctorDialog, submitDrugAuditDoctor, cancelDrugAuditSession, openDrugAuditSession, setDrugAuditBaseline, countDrugAuditSession, recountDrugAuditRequest, submitDrugAuditRecount, loadDrugAuditStockCard
+    loadDrugAuditOpname, createDrugAuditSpot, openDrugAuditFullDialog, submitDrugAuditFull, openDrugAuditDoctorDialog, submitDrugAuditDoctor, cancelDrugAuditSession, openDrugAuditSession, setDrugAuditBaseline, countDrugAuditSession, recountDrugAuditRequest, submitDrugAuditRecount, loadDrugAuditStockCard,
+    loadDrugAuditBatchRepair, applyDrugAuditBatchRepair, ignoreDrugAuditBatchRepair
 } from './drug-audit-opname.js';
 const API_BASE = '/api/drug-audit';
 const CATEGORY_LABELS = {
@@ -323,3 +324,6 @@ window.countDrugAuditSession = countDrugAuditSession;
 window.recountDrugAuditRequest = recountDrugAuditRequest;
 window.submitDrugAuditRecount = submitDrugAuditRecount;
 window.loadDrugAuditStockCard = loadDrugAuditStockCard;
+window.loadDrugAuditBatchRepair = loadDrugAuditBatchRepair;
+window.applyDrugAuditBatchRepair = applyDrugAuditBatchRepair;
+window.ignoreDrugAuditBatchRepair = ignoreDrugAuditBatchRepair;

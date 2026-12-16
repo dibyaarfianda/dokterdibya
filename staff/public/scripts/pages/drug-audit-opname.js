@@ -1,5 +1,6 @@
 // Audit Obat (doctor-only): Opname and Kartu Stok tabs, plus the opname parts of the approvals list.
-// Routes: /api/drug-audit/opname/*, /api/drug-audit/stock-card/:obatId, /adjustment-requests/:id/recount.
+// Routes: /api/drug-audit/opname/*, /api/drug-audit/stock-card/:obatId, /adjustment-requests/:id/recount,
+// /api/drug-audit/batch-repair (Rapikan Batch tab).
 // The count cards (the Stok Opname page module) are never imported here: they are loaded through the
 // feature loader ('stockOpname'), the same URL the Stok Opname page uses, so there is one instance.
 
@@ -37,6 +38,10 @@ let currentCard = null;
 let pickedDoctorObat = [];
 const boundElements = new WeakSet();
 let boundCountModal = false;
+let repairToken = 0;
+let repairCandidates = [];
+// Items whose apply/ignore request is running: a second click or a second press is ignored.
+const repairBusy = new Set();
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -635,6 +640,126 @@ async function loadDrugAuditStockCard(obatId, offset) {
     }
 }
 
+// ---- Rapikan Batch tab ----
+
+function expiryText(value) {
+    if (!value) return 'Tidak ada tanggal';
+    const formatter = window.DibyaDateTime;
+    const text = formatter && typeof formatter.date === 'function' ? formatter.date(value) : String(value);
+    return text && text !== '-' ? text : String(value);
+}
+
+function repairCurrentHtml(rows) {
+    if (!rows.length) return '<div class="text-muted">Tidak ada batch berisi.</div>';
+    return `<table class="drug-audit-table"><thead><tr><th>Batch</th><th>Kedaluwarsa</th><th>Sisa</th></tr></thead><tbody>
+        ${rows.map((b) => `<tr>
+            <td data-label="Batch">${escapeHtml(b.batch_number || '-')}</td>
+            <td data-label="Kedaluwarsa">${escapeHtml(expiryText(b.expiry_date))}</td>
+            <td data-label="Sisa">${escapeHtml(b.quantity_remaining)}</td>
+        </tr>`).join('')}</tbody></table>`;
+}
+
+function repairProposedHtml(rows) {
+    if (!rows.length) return '<div class="text-muted">Semua batch menjadi 0.</div>';
+    return `<table class="drug-audit-table"><thead><tr><th>Batch</th><th>Kedaluwarsa</th><th>Jumlah</th><th>Keterangan</th></tr></thead><tbody>
+        ${rows.map((p) => `<tr>
+            <td data-label="Batch">${escapeHtml(p.batch_number || '-')}</td>
+            <td data-label="Kedaluwarsa">${escapeHtml(expiryText(p.expiry_date))}</td>
+            <td data-label="Jumlah">${escapeHtml(p.quantity)}</td>
+            <td data-label="Keterangan">${p.batch_id ? 'Batch lama' : 'Batch baru'}</td>
+        </tr>`).join('')}</tbody></table>`;
+}
+
+function repairLabel(c) {
+    return c ? (c.name || `Obat terhapus (#${Number(c.obat_id)})`) : '';
+}
+
+function repairCardHtml(c) {
+    const id = Number(c.item_id);
+    const busy = repairBusy.has(id);
+    const applyDisabled = c.blocked_reason || busy ? ' disabled' : '';
+    const ignoreDisabled = busy ? ' disabled' : '';
+    const blocked = c.blocked_reason ? `<div class="drug-audit-warning font-weight-bold">${escapeHtml(c.blocked_reason)}</div>` : '';
+    return `<div class="drug-audit-card" data-da-repair="${id}">
+        <div class="drug-audit-card-title">${escapeHtml(repairLabel(c))} <small class="text-muted">${escapeHtml(c.code)}</small></div>
+        <div class="drug-audit-meta">Hitungan ${escapeHtml(c.counted_qty)} ${escapeHtml(c.unit)} &middot; dihitung ${escapeHtml(formatWhen(c.counted_at))} &middot; sesi #${escapeHtml(c.session_id)} &middot; stok sekarang ${escapeHtml(c.stock)} ${escapeHtml(c.unit)}</div>
+        ${blocked}
+        <div class="drug-audit-repair-grid">
+            <div><h6 class="mt-2">Batch sekarang</h6>${repairCurrentHtml(c.current_batches || [])}</div>
+            <div><h6 class="mt-2">Batch usulan</h6>${repairProposedHtml(c.proposed || [])}</div>
+        </div>
+        <div class="drug-audit-actions">
+            <button type="button" class="btn btn-sm btn-success"${applyDisabled} onclick="window.applyDrugAuditBatchRepair(${id})">Terapkan</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary"${ignoreDisabled} onclick="window.ignoreDrugAuditBatchRepair(${id})">Abaikan</button>
+        </div>
+    </div>`;
+}
+
+function renderRepairList() {
+    const box = el('drug-audit-batch-repair');
+    if (!box) return;
+    box.innerHTML = repairCandidates.length
+        ? repairCandidates.map(repairCardHtml).join('')
+        : '<div class="text-muted">Tidak ada rincian batch yang menunggu.</div>';
+}
+
+async function loadDrugAuditBatchRepair() {
+    const box = el('drug-audit-batch-repair');
+    if (!box) return;
+    const token = ++repairToken;
+    box.innerHTML = '<div class="text-muted">Memuat...</div>';
+    try {
+        const res = await auditFetch(`${API_BASE}/batch-repair`);
+        if (token !== repairToken) return;
+        if (res.status === 403) { box.innerHTML = forbiddenHtml(); return; }
+        if (!res.ok) { box.innerHTML = `<div class="alert alert-danger">${escapeHtml(errorText(res, 'Gagal memuat rincian batch'))}</div>`; return; }
+        repairCandidates = Array.isArray(res.data && res.data.data) ? res.data.data : [];
+        renderRepairList();
+    } catch (_e) {
+        if (token === repairToken) box.innerHTML = '<div class="alert alert-danger">Gagal memuat rincian batch</div>';
+    }
+}
+
+function findRepair(id) {
+    return repairCandidates.find((c) => Number(c.item_id) === Number(id)) || null;
+}
+
+async function decideRepair(id, action, confirmText, successText, failText) {
+    if (!id || repairBusy.has(id)) return;
+    if (!window.confirm(confirmText)) return;
+    repairBusy.add(id);
+    renderRepairList();
+    showMessage('');
+    try {
+        const res = await post(`/batch-repair/${encodeURIComponent(id)}/${action}`);
+        if (!res.ok) showMessage(errorText(res, failText));
+        else showMessage(successText, 'success');
+    } catch (_e) {
+        showMessage(failText);
+    } finally {
+        repairBusy.delete(id);
+        await loadDrugAuditBatchRepair();
+    }
+}
+
+async function applyDrugAuditBatchRepair(itemId) {
+    const id = Number(itemId);
+    if (!id || repairBusy.has(id)) return;
+    const label = repairLabel(findRepair(id)) || `rincian #${id}`;
+    await decideRepair(id, 'apply',
+        `Terapkan rincian batch ${label}? Stok tidak berubah; hanya batch obat ini yang disamakan dengan rincian hitungan.`,
+        `Batch ${label} dirapikan.`, 'Gagal menerapkan rincian batch');
+}
+
+async function ignoreDrugAuditBatchRepair(itemId) {
+    const id = Number(itemId);
+    if (!id || repairBusy.has(id)) return;
+    const label = repairLabel(findRepair(id)) || `rincian #${id}`;
+    await decideRepair(id, 'ignore',
+        `Abaikan rincian batch ${label}? Batch tidak diubah; obat ini menunggu hitungan berikutnya.`,
+        `Rincian batch ${label} diabaikan.`, 'Gagal mengabaikan rincian batch');
+}
+
 // ---- Page hooks ----
 
 export function bindOpnameTabs() {
@@ -644,6 +769,7 @@ export function bindOpnameTabs() {
         const href = event.target && event.target.getAttribute('href');
         if (href === '#drug-audit-tab-opname' && !opnameLoaded) loadDrugAuditOpname();
         if (href === '#drug-audit-tab-stock-card') { bindPickers(); loadObatList(); }
+        if (href === '#drug-audit-tab-batch-repair') loadDrugAuditBatchRepair();
     });
 }
 
@@ -672,5 +798,8 @@ export {
     countDrugAuditSession,
     recountDrugAuditRequest,
     submitDrugAuditRecount,
-    loadDrugAuditStockCard
+    loadDrugAuditStockCard,
+    loadDrugAuditBatchRepair,
+    applyDrugAuditBatchRepair,
+    ignoreDrugAuditBatchRepair
 };

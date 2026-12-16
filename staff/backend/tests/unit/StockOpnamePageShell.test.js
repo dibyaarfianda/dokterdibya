@@ -222,3 +222,73 @@ describe('stock opname page: title and doctor hint', () => {
         expect(source).not.toMatch(/role === '/);
     });
 });
+
+describe('stock opname page: split by expiry (Rapikan Batch)', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const base = path.join(__dirname, '../../../public');
+    const source = () => fs.readFileSync(path.join(base, 'scripts/pages/stock-opname-page.js'), 'utf8').replace(/\r\n/g, '\n');
+    const fragmentHtml = () => fs.readFileSync(path.join(base, 'fragments/pages/content-stock-opname.html'), 'utf8');
+    const auditFragment = () => fs.readFileSync(path.join(base, 'fragments/pages/content-drug-audit.html'), 'utf8');
+
+    test('the card carries the exact split texts and a month input', () => {
+        const mod = source();
+        for (const text of ['Rincian per kedaluwarsa', 'Catat per tanggal kedaluwarsa', 'Tidak ada tanggal',
+            'Jumlah rincian harus sama dengan jumlah hitungan.', '+ Tambah baris']) {
+            expect(mod).toContain(text);
+        }
+        expect(mod).toContain('type="month"');
+        expect(mod).toContain('needs_expiry_split');
+        expect(mod).toContain('expiry_split');
+        expect(mod).toMatch(/\^\\d\{4\}-\(0\[1-9\]\|1\[0-2\]\)\$/);
+    });
+
+    test('the split rows are compared only with the typed count, never with a system number', () => {
+        const mod = source();
+        const check = mod.slice(mod.indexOf('function splitProblem('), mod.indexOf('function splitPayload('));
+        expect(check.length).toBeGreaterThan(0);
+        expect(check).toContain('SPLIT_SUM_MESSAGE');
+        expect(check).not.toMatch(/system|stock|difference/i);
+    });
+
+    test('every count PUT carries expiry_split and a mismatch is never sent', () => {
+        const mod = source();
+        const save = mod.slice(mod.indexOf('export async function saveStockOpnameItem'), mod.indexOf('export async function markStockOpnameNotFound'));
+        const problem = save.indexOf('splitProblem(');
+        const put = save.indexOf('putItem(');
+        expect(problem).toBeGreaterThan(-1);
+        expect(put).toBeGreaterThan(problem);
+        expect(save).toMatch(/expiry_split: splitPayload\(/);
+        const notFound = mod.slice(mod.indexOf('export async function markStockOpnameNotFound'), mod.indexOf('export async function openStockOpnameSession'));
+        expect(notFound).toContain('expiry_split: []');
+        expect(notFound).toContain('SPLIT_SUM_MESSAGE');
+    });
+
+    test('split drafts survive re-render and block "Kirim" while unsaved', () => {
+        const mod = source();
+        expect(mod).toContain('splitDrafts');
+        expect(mod).toMatch(/splitDrafts\.get\(/);
+        expect(mod).toMatch(/splitDrafts\.set\(/);
+        const unsaved = mod.slice(mod.indexOf('function unsavedItemIds('), mod.indexOf('function markUnsaved('));
+        expect(unsaved).toMatch(/splitKey\(/);
+        const open = mod.slice(mod.indexOf('export async function openStockOpnameSession'), mod.indexOf('async function waitForPendingSaves'));
+        expect(open).toMatch(/splitDrafts\.clear\(\)/);
+    });
+
+    test('split values are escaped in markup', () => {
+        const mod = source();
+        const rows = mod.slice(mod.indexOf('function splitRowHtml('), mod.indexOf('function splitHtml('));
+        for (const field of ['row.qty', 'row.month', 'row.batch']) {
+            expect(rows).toContain('escapeHtml(' + field);
+        }
+    });
+
+    test('styles for the split exist on the staff page and in the doctor count modal, no vh unit', () => {
+        expect(fragmentHtml()).toContain('#content-stock-opname .so-split');
+        expect(auditFragment()).toContain('#drug-audit-count-modal .so-split');
+        for (const f of [fragmentHtml(), auditFragment()]) {
+            const styles = (f.match(/<style[\s\S]*?<\/style>/g) || []).join('\n');
+            expect(styles).not.toMatch(/\d+vh\b/);
+        }
+    });
+});

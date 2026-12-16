@@ -201,3 +201,70 @@ describe('Audit Obat page shell', () => {
         });
     });
 });
+
+describe('Audit Obat: Rapikan Batch tab', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const base = path.join(__dirname, '../../../public');
+    const fragmentHtml = () => fs.readFileSync(path.join(base, 'fragments/pages/content-drug-audit.html'), 'utf8').replace(/\r\n/g, '\n');
+    const opname = () => fs.readFileSync(path.join(base, 'scripts/pages/drug-audit-opname.js'), 'utf8').replace(/\r\n/g, '\n');
+    const page = () => fs.readFileSync(path.join(base, 'scripts/pages/drug-audit-page.js'), 'utf8').replace(/\r\n/g, '\n');
+
+    test('the tab comes right after Kartu Stok and has its pane', () => {
+        const f = fragmentHtml();
+        const card = f.indexOf('href="#drug-audit-tab-stock-card"');
+        const repair = f.indexOf('href="#drug-audit-tab-batch-repair"');
+        expect(card).toBeGreaterThan(-1);
+        expect(repair).toBeGreaterThan(card);
+        expect(f).toMatch(/>Rapikan Batch<\/a>/);
+        expect(f).toContain('id="drug-audit-tab-batch-repair"');
+        expect(f).toContain('id="drug-audit-batch-repair"');
+    });
+
+    test('the module uses the doctor batch-repair routes and the exact texts', () => {
+        const mod = opname();
+        expect(mod).toContain('/batch-repair');
+        expect(mod).toContain('`/batch-repair/${encodeURIComponent(id)}/${action}`');
+        expect(mod).toContain("decideRepair(id, 'apply',");
+        expect(mod).toContain("decideRepair(id, 'ignore',");
+        for (const text of ['Batch sekarang', 'Batch usulan', 'Terapkan', 'Abaikan', 'blocked_reason', 'Tidak ada tanggal']) {
+            expect(mod).toContain(text);
+        }
+    });
+
+    test('"Terapkan" asks for confirmation saying stock does not change, and runs once', () => {
+        const mod = opname();
+        const decide = mod.slice(mod.indexOf('async function decideRepair'), mod.indexOf('async function applyDrugAuditBatchRepair'));
+        expect(decide.length).toBeGreaterThan(0);
+        // the guard and the confirmation come before the POST; the guard is released in finally
+        const guard = decide.indexOf('repairBusy.has(id)');
+        const confirm = decide.indexOf('window.confirm(');
+        const add = decide.indexOf('repairBusy.add(id)');
+        const postAt = decide.indexOf('await post(');
+        expect(guard).toBeGreaterThan(-1);
+        expect(confirm).toBeGreaterThan(guard);
+        expect(add).toBeGreaterThan(confirm);
+        expect(postAt).toBeGreaterThan(add);
+        expect(decide).toMatch(/finally \{\s*repairBusy\.delete\(id\)/);
+        const apply = mod.slice(mod.indexOf('async function applyDrugAuditBatchRepair'), mod.indexOf('async function ignoreDrugAuditBatchRepair'));
+        expect(apply).toMatch(/Stok tidak berubah/);
+    });
+
+    test('candidate values are escaped', () => {
+        const mod = opname();
+        const block = mod.slice(mod.indexOf('function repairCardHtml('), mod.indexOf('async function loadDrugAuditBatchRepair'));
+        expect(block.length).toBeGreaterThan(0);
+        for (const field of ['c.name', 'c.code', 'c.unit', 'c.blocked_reason', 'b.batch_number', 'p.batch_number']) {
+            const uses = block.split('\n').filter((line) => line.includes('${') && line.includes(field));
+            for (const line of uses) expect(line).toContain('escapeHtml(' + field);
+        }
+    });
+
+    test('the three handlers are exported to window and the tab loads when shown', () => {
+        const p = page();
+        for (const name of ['loadDrugAuditBatchRepair', 'applyDrugAuditBatchRepair', 'ignoreDrugAuditBatchRepair']) {
+            expect(p).toContain(`window.${name} = ${name};`);
+        }
+        expect(opname()).toContain("href === '#drug-audit-tab-batch-repair'");
+    });
+});

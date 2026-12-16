@@ -28,6 +28,19 @@ const pendingSaves = new Set();
 const COUNT_PATTERN = /^(0|[1-9]\d*)$/;
 const COUNT_HINT = 'Isi dengan bilangan bulat 0 sampai 1.000.000';
 const UNSAVED_MESSAGE = 'Ada hitungan yang belum tersimpan. Periksa obat yang bertanda merah lalu kirim lagi.';
+// Split of a count by expiry (Rapikan Batch). Rows are checked only against the count the counter
+// typed; no other number is known on this page.
+const SPLIT_MAX_ROWS = 10;
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+const SPLIT_SUM_MESSAGE = 'Jumlah rincian harus sama dengan jumlah hitungan.';
+const SPLIT_QTY_MESSAGE = 'Jumlah pada rincian harus bilangan bulat 1 atau lebih';
+const SPLIT_MONTH_MESSAGE = 'Pilih bulan kedaluwarsa atau centang Tidak ada tanggal';
+const SPLIT_MONTH_INVALID = 'Bulan kedaluwarsa tidak valid';
+const SPLIT_ROWS_MESSAGE = 'Rincian maksimal 10 baris';
+// Split rows being edited per item ({ qty, month, noDate, batch }, as typed), kept across re-renders.
+const splitDrafts = new Map();
+const splitOpen = new Set();
+const splitErrors = new Map();
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -117,6 +130,199 @@ function isValidCount(raw) {
     return COUNT_PATTERN.test(raw) && Number(raw) <= MAX_QTY;
 }
 
+function blankSplitRow() {
+    return { qty: '', month: '', noDate: false, batch: '' };
+}
+
+function savedSplitRows(item) {
+    return (Array.isArray(item.expiry_split) ? item.expiry_split : []).map((row) => ({
+        qty: String(row.quantity ?? ''),
+        month: row.expiry_month || '',
+        noDate: !row.expiry_month,
+        batch: row.batch_number || ''
+    }));
+}
+
+function splitRows(item) {
+    return splitDrafts.has(item.id) ? splitDrafts.get(item.id) : savedSplitRows(item);
+}
+
+function draftSplitRows(item) {
+    if (!splitDrafts.has(item.id)) splitDrafts.set(item.id, savedSplitRows(item));
+    return splitDrafts.get(item.id);
+}
+
+function isBlankSplitRow(row) {
+    return !String(row.qty).trim() && !row.month && !row.noDate && !String(row.batch).trim();
+}
+
+// A row the counter left completely empty is ignored (not sent, not checked).
+function filledSplitRows(rows) {
+    return rows.filter((row) => !isBlankSplitRow(row));
+}
+
+function splitKey(rows) {
+    return JSON.stringify(filledSplitRows(rows).map((row) => [
+        String(row.qty).trim(), row.noDate ? null : row.month, String(row.batch).trim()
+    ]));
+}
+
+// '' when the rows can be sent with this count; otherwise the message to show.
+function splitProblem(rows, countText) {
+    const filled = filledSplitRows(rows);
+    if (filled.length === 0) return '';
+    if (filled.length > SPLIT_MAX_ROWS) return SPLIT_ROWS_MESSAGE;
+    let sum = 0;
+    for (const row of filled) {
+        const qty = String(row.qty).trim();
+        if (!isValidCount(qty) || Number(qty) < 1) return SPLIT_QTY_MESSAGE;
+        sum += Number(qty);
+    }
+    if (sum !== Number(countText)) return SPLIT_SUM_MESSAGE;
+    for (const row of filled) {
+        if (row.noDate) continue;
+        if (!row.month) return SPLIT_MONTH_MESSAGE;
+        const year = Number(String(row.month).slice(0, 4));
+        if (!MONTH_PATTERN.test(row.month) || year < 2000 || year > 2100) return SPLIT_MONTH_INVALID;
+    }
+    return '';
+}
+
+function splitPayload(rows) {
+    return filledSplitRows(rows).map((row) => ({
+        quantity: Number(String(row.qty).trim()),
+        expiry_month: row.noDate ? null : row.month,
+        batch_number: String(row.batch).trim() || null
+    }));
+}
+
+function splitRowHtml(item, row, index) {
+    const id = escapeHtml(item.id);
+    const key = `data-so-split-item="${id}" data-so-split-idx="${index}"`;
+    const name = escapeHtml(item.name || '');
+    return `<div class="so-split-row">
+        <input type="text" inputmode="numeric" pattern="[0-9]*" class="form-control so-split-qty" ${key} data-so-split-field="qty" value="${escapeHtml(row.qty)}" placeholder="Jumlah" aria-label="Jumlah rincian ${index + 1} ${name}">
+        <input type="month" class="form-control so-split-month" ${key} data-so-split-field="month" value="${escapeHtml(row.month)}"${row.noDate ? ' disabled' : ''} aria-label="Bulan kedaluwarsa rincian ${index + 1} ${name}">
+        <label class="so-split-nodate"><input type="checkbox" ${key} data-so-split-field="noDate"${row.noDate ? ' checked' : ''}> Tidak ada tanggal</label>
+        <input type="text" class="form-control so-split-batch" ${key} data-so-split-field="batch" maxlength="100" value="${escapeHtml(row.batch)}" placeholder="No. batch (opsional)" aria-label="Nomor batch rincian ${index + 1} ${name}">
+        <button type="button" class="btn btn-outline-danger so-btn so-split-remove" ${key} data-so-split-remove="1" aria-label="Hapus rincian ${index + 1}">Hapus</button>
+    </div>`;
+}
+
+function splitBodyHtml(item) {
+    const id = escapeHtml(item.id);
+    const rows = splitRows(item);
+    const add = rows.length < SPLIT_MAX_ROWS
+        ? `<button type="button" class="btn btn-outline-secondary so-btn so-split-add" data-so-split-add="${id}">+ Tambah baris</button>`
+        : '';
+    return `${rows.map((row, index) => splitRowHtml(item, row, index)).join('')}
+        ${add}
+        <div class="so-status is-error" data-so-split-error="${id}">${escapeHtml(splitErrors.get(item.id) || '')}</div>`;
+}
+
+function splitHtml(item) {
+    const id = escapeHtml(item.id);
+    const open = splitOpen.has(item.id) || filledSplitRows(splitRows(item)).length > 0;
+    const hint = item.needs_expiry_split ? '<div class="so-split-hint">Catat per tanggal kedaluwarsa</div>' : '';
+    return `<div class="so-split">
+        ${hint}
+        <button type="button" class="btn btn-link so-split-toggle" data-so-split-toggle="${id}" aria-expanded="${open ? 'true' : 'false'}">Rincian per kedaluwarsa</button>
+        <div class="so-split-body${open ? '' : ' d-none'}" data-so-split-body="${id}">${open ? splitBodyHtml(item) : ''}</div>
+    </div>`;
+}
+
+function splitNode(attr, itemId) {
+    return document.querySelector(`${rootSel()} [${attr}="${CSS.escape(String(itemId))}"]`);
+}
+
+function setSplitError(itemId, text) {
+    const item = findItem(itemId);
+    if (item) {
+        if (text) splitErrors.set(item.id, text); else splitErrors.delete(item.id);
+    }
+    const node = splitNode('data-so-split-error', itemId);
+    if (node) node.textContent = text || '';
+}
+
+// Re-draws only the rows of one card (add/remove), so the other cards keep their focus.
+function renderSplitBody(item, focusIndex) {
+    const body = splitNode('data-so-split-body', item.id);
+    if (!body) return;
+    const open = splitOpen.has(item.id) || filledSplitRows(splitRows(item)).length > 0;
+    body.classList.toggle('d-none', !open);
+    body.innerHTML = open ? splitBodyHtml(item) : '';
+    const toggle = splitNode('data-so-split-toggle', item.id);
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (focusIndex !== undefined) {
+        body.querySelector(`[data-so-split-idx="${focusIndex}"][data-so-split-field="qty"]`)?.focus();
+    }
+}
+
+function toggleSplit(itemId) {
+    const item = findItem(itemId);
+    if (!item) return;
+    const rows = splitRows(item);
+    if (splitOpen.has(item.id) && filledSplitRows(rows).length === 0) {
+        splitOpen.delete(item.id);
+        splitDrafts.set(item.id, []);
+        renderSplitBody(item);
+        return;
+    }
+    splitOpen.add(item.id);
+    if (rows.length === 0) {
+        draftSplitRows(item).push(blankSplitRow());
+        renderSplitBody(item, 0);
+        return;
+    }
+    renderSplitBody(item);
+}
+
+function addSplitRow(itemId) {
+    const item = findItem(itemId);
+    if (!item) return;
+    const rows = draftSplitRows(item);
+    if (rows.length >= SPLIT_MAX_ROWS) return;
+    rows.push(blankSplitRow());
+    splitOpen.add(item.id);
+    renderSplitBody(item, rows.length - 1);
+}
+
+function removeSplitRow(itemId, index) {
+    const item = findItem(itemId);
+    if (!item) return;
+    const rows = draftSplitRows(item);
+    if (index < 0 || index >= rows.length) return;
+    rows.splice(index, 1);
+    renderSplitBody(item);
+    saveAfterSplitChange(item);
+}
+
+// A changed split is saved with the count, like a changed note.
+function saveAfterSplitChange(item) {
+    if (item.not_found && filledSplitRows(splitRows(item)).length === 0) {
+        setSplitError(item.id, '');
+        return;
+    }
+    if (cardValue(item.id, 'data-so-qty').trim() !== '') saveStockOpnameItem(item.id);
+}
+
+function updateSplitField(node) {
+    const item = findItem(node.dataset.soSplitItem);
+    if (!item) return null;
+    const rows = draftSplitRows(item);
+    const row = rows[Number(node.dataset.soSplitIdx)];
+    if (!row) return null;
+    const field = node.dataset.soSplitField;
+    if (field === 'noDate') {
+        row.noDate = node.checked;
+        const month = node.closest('.so-split-row')?.querySelector('[data-so-split-field="month"]');
+        if (month) month.disabled = node.checked;
+    } else if (field === 'qty' || field === 'month' || field === 'batch') {
+        row[field] = node.value;
+    }
+    return item;
+}
+
 function cardHtml(item) {
     const counted = isCounted(item);
     const savedValue = counted && !item.not_found ? String(item.counted_qty) : '';
@@ -136,6 +342,7 @@ function cardHtml(item) {
         </div>
         <div class="so-status is-error" data-so-error="${escapeHtml(item.id)}"></div>
         <input type="text" class="form-control so-note" data-so-note="${escapeHtml(item.id)}" maxlength="1000" value="${escapeHtml(noteValue)}" placeholder="Catatan (opsional)" aria-label="Catatan ${escapeHtml(item.name || '')}">
+        ${splitHtml(item)}
     </div>`;
 }
 
@@ -227,6 +434,11 @@ async function sendItem(itemId, body) {
     item.counted_qty = Number(saved.counted_qty);
     item.not_found = saved.not_found === true;
     item.note = body.note || '';
+    // The draft rows stay (they equal the saved split now); the error line is cleared.
+    item.expiry_split = (body.expiry_split || []).map((row) => ({
+        quantity: row.quantity, expiry_month: row.expiry_month, batch_number: row.batch_number
+    }));
+    setSplitError(item.id, '');
     rowState.set(item.id, { saved: true });
     noteDrafts.delete(item.id);
     qtyDrafts.delete(item.id);
@@ -263,12 +475,27 @@ export async function saveStockOpnameItem(itemId) {
         return;
     }
     setFieldError(itemId, '');
-    await putItem(itemId, { counted_qty: raw, note });
+    const rows = splitRows(item);
+    const problem = splitProblem(rows, raw);
+    setSplitError(itemId, problem);
+    if (problem) {
+        // Not sent: the rows must add up to the count typed on this card.
+        setStatus(itemId, 'Belum tersimpan', 'is-error');
+        return;
+    }
+    await putItem(itemId, { counted_qty: raw, note, expiry_split: splitPayload(rows) });
 }
 
 export async function markStockOpnameNotFound(itemId) {
+    const item = findItem(itemId);
+    // Not found = 0, so a split cannot add up to it: the rows must be removed first.
+    if (item && filledSplitRows(splitRows(item)).length > 0) {
+        setSplitError(itemId, SPLIT_SUM_MESSAGE);
+        setStatus(itemId, 'Belum tersimpan', 'is-error');
+        return;
+    }
     const note = cardValue(itemId, 'data-so-note').trim();
-    await putItem(itemId, { not_found: true, note });
+    await putItem(itemId, { not_found: true, note, expiry_split: [] });
 }
 
 export async function openStockOpnameSession(id) {
@@ -283,6 +510,9 @@ export async function openStockOpnameSession(id) {
     rowState.clear();
     noteDrafts.clear();
     qtyDrafts.clear();
+    splitDrafts.clear();
+    splitOpen.clear();
+    splitErrors.clear();
     const search = so('search');
     if (search) search.value = '';
     const title = so('count-title');
@@ -318,6 +548,7 @@ function unsavedItemIds() {
         if ((rowState.get(item.id) || {}).error) return true;
         const qty = qtyDrafts.has(item.id) ? String(qtyDrafts.get(item.id)).trim() : savedQtyText(item);
         if (qty !== savedQtyText(item)) return true;
+        if (splitKey(splitRows(item)) !== splitKey(savedSplitRows(item))) return true;
         const savedNote = String(item.note || '').trim();
         const note = noteDrafts.has(item.id) ? String(noteDrafts.get(item.id)).trim() : savedNote;
         return note !== savedNote;
@@ -329,6 +560,14 @@ function markUnsaved(ids) {
     for (const id of ids) {
         const draft = qtyDrafts.has(id) ? String(qtyDrafts.get(id)).trim() : '';
         if (draft !== '' && !isValidCount(draft)) setFieldError(id, COUNT_HINT);
+        const item = findItem(id);
+        if (item) {
+            const qtyText = qtyDrafts.has(id) ? String(qtyDrafts.get(id)).trim() : savedQtyText(item);
+            const problem = item.not_found && filledSplitRows(splitRows(item)).length > 0
+                ? SPLIT_SUM_MESSAGE
+                : splitProblem(splitRows(item), qtyText);
+            if (problem) setSplitError(id, problem);
+        }
         if (!(rowState.get(id) || {}).error) setStatus(id, 'Belum tersimpan', 'is-error');
     }
     const first = Array.from(document.querySelectorAll(`${rootSel()} [data-so-item]`))
@@ -384,6 +623,12 @@ function bind() {
         if (open) { openStockOpnameSession(open.dataset.soOpen); return; }
         const notFound = event.target.closest('[data-so-notfound]');
         if (notFound) { markStockOpnameNotFound(notFound.dataset.soNotfound); return; }
+        const splitToggle = event.target.closest('[data-so-split-toggle]');
+        if (splitToggle) { toggleSplit(splitToggle.dataset.soSplitToggle); return; }
+        const splitAdd = event.target.closest('[data-so-split-add]');
+        if (splitAdd) { addSplitRow(splitAdd.dataset.soSplitAdd); return; }
+        const splitRemove = event.target.closest('[data-so-split-remove]');
+        if (splitRemove) { removeSplitRow(splitRemove.dataset.soSplitItem, Number(splitRemove.dataset.soSplitIdx)); return; }
         if (event.target.closest('#' + ctx.prefix + 'back')) {
             const current = ctx;
             session = null;
@@ -405,12 +650,20 @@ function bind() {
             noteDrafts.set(Number(noteInput.dataset.soNote), noteInput.value);
             return;
         }
+        const splitField = event.target.closest('[data-so-split-field]');
+        if (splitField) { updateSplitField(splitField); return; }
         if (event.target.id === ctx.prefix + 'search') renderItems();
     });
     // "change" fires when the field is left, so each card saves as soon as the count is entered.
     root.addEventListener('change', (event) => {
         const qty = event.target.closest('[data-so-qty]');
         if (qty) { saveStockOpnameItem(qty.dataset.soQty); return; }
+        const splitField = event.target.closest('[data-so-split-field]');
+        if (splitField) {
+            const changed = updateSplitField(splitField);
+            if (changed) saveAfterSplitChange(changed);
+            return;
+        }
         const note = event.target.closest('[data-so-note]');
         if (!note) return;
         const item = findItem(note.dataset.soNote);

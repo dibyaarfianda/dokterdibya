@@ -40,6 +40,20 @@
 #drug-audit-count-modal .so-hint { background: #fff3cd; border: 1px solid #ffeeba; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
 #drug-audit-count-modal .so-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
 #drug-audit-count-modal .so-search { flex: 1 1 200px; min-height: 44px !important; }
+#drug-audit-count-modal .so-split { margin-top: 8px; }
+#drug-audit-count-modal .so-split-hint { color: #8a5300; font-size: 13px; font-weight: 600; }
+#drug-audit-count-modal .so-split-toggle { padding: 0 !important; min-height: 44px !important; text-align: left; }
+#drug-audit-count-modal .so-split-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px dashed #dee2e6; }
+#drug-audit-count-modal .so-split-qty { width: 100px !important; min-height: 44px !important; text-align: center; }
+#drug-audit-count-modal .so-split-month { width: 170px !important; max-width: 100%; min-height: 44px !important; }
+#drug-audit-count-modal .so-split-batch { flex: 1 1 160px; min-width: 0; min-height: 44px !important; }
+#drug-audit-count-modal .so-split-nodate { display: inline-flex; align-items: center; gap: 6px; margin: 0 !important; min-height: 44px; font-weight: normal !important; }
+#drug-audit-count-modal .so-split-add { margin-top: 4px; }
+#content-drug-audit .drug-audit-repair-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#content-drug-audit .drug-audit-repair-grid > div { min-width: 0; }
+@media (max-width: 767px) {
+    #content-drug-audit .drug-audit-repair-grid { grid-template-columns: 1fr; }
+}
 </style>
 <div class="container-fluid">
     <ul class="nav nav-tabs mb-3" id="drug-audit-tabs" role="tablist">
@@ -54,6 +68,9 @@
         </li>
         <li class="nav-item">
             <a class="nav-link" id="drug-audit-tab-stock-card-link" data-toggle="tab" href="#drug-audit-tab-stock-card" role="tab">Kartu Stok</a>
+        </li>
+        <li class="nav-item">
+            <a class="nav-link" id="drug-audit-tab-batch-repair-link" data-toggle="tab" href="#drug-audit-tab-batch-repair" role="tab">Rapikan Batch</a>
         </li>
     </ul>
     <div id="drug-audit-message" class="alert d-none" role="alert"></div>
@@ -105,6 +122,13 @@
             </div>
             <div id="drug-audit-card-results" class="drug-audit-picker-results d-none"></div>
             <div id="drug-audit-card-body" class="mt-2"><div class="text-muted">Pilih obat untuk melihat kartu stok.</div></div>
+        </div>
+        <div class="tab-pane fade" id="drug-audit-tab-batch-repair" role="tabpanel">
+            <div class="drug-audit-toolbar">
+                <span class="text-muted">Hitungan yang dirinci per kedaluwarsa. Terapkan menyamakan batch dengan stok; stok tidak berubah.</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary ml-auto" onclick="window.loadDrugAuditBatchRepair()">Muat ulang</button>
+            </div>
+            <div id="drug-audit-batch-repair"><div class="text-muted">Memuat...</div></div>
         </div>
     </div>
 </div>
