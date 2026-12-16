@@ -21,6 +21,8 @@ const rowState = new Map();
 const noteDrafts = new Map();
 const qtyDrafts = new Map();
 const taskLabels = new Map();
+// Item saves still running. "Kirim" waits for them, so the submit never overtakes a count.
+const pendingSaves = new Set();
 const COUNT_PATTERN = /^(0|[1-9]\d*)$/;
 const COUNT_HINT = 'Isi dengan bilangan bulat 0 sampai 1.000.000';
 
@@ -198,7 +200,7 @@ function cardValue(itemId, attr) {
     return node ? node.value : '';
 }
 
-async function putItem(itemId, body) {
+async function sendItem(itemId, body) {
     const item = findItem(itemId);
     if (!item || !session) return;
     setStatus(itemId, 'Menyimpan...', '');
@@ -221,6 +223,14 @@ async function putItem(itemId, body) {
     qtyDrafts.delete(item.id);
     setFieldError(item.id, '');
     applyCardState(item);
+}
+
+function putItem(itemId, body) {
+    const save = sendItem(itemId, body);
+    pendingSaves.add(save);
+    const done = () => { pendingSaves.delete(save); };
+    save.then(done, done);
+    return save;
 }
 
 export async function saveStockOpnameItem(itemId) {
@@ -275,13 +285,22 @@ export async function openStockOpnameSession(id) {
     return true;
 }
 
+async function waitForPendingSaves() {
+    // A save may start while waiting (the field loses focus when "Kirim" is pressed): loop until none.
+    while (pendingSaves.size > 0) {
+        await Promise.allSettled(Array.from(pendingSaves));
+    }
+}
+
 export async function submitStockOpnameSession() {
     if (!session || submitting) return;
     if (!window.confirm('Kirim hitungan? Setelah dikirim tidak bisa diubah.')) return;
     submitting = true;
     renderItems();
+    const sessionId = session.id;
     try {
-        const res = await opnameFetch(`/sessions/${encodeURIComponent(session.id)}/submit`, { method: 'POST' });
+        await waitForPendingSaves();
+        const res = await opnameFetch(`/sessions/${encodeURIComponent(sessionId)}/submit`, { method: 'POST' });
         if (!res.ok) {
             showMessage(errorText(res, 'Gagal mengirim hitungan'), 'danger');
             return;

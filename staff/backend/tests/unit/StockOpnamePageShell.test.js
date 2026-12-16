@@ -125,6 +125,21 @@ describe('Stok Opname staff page shell', () => {
         expect(mod).not.toMatch(/item_count\) === 1/);
     });
 
+    test('"Kirim" waits for every in-flight item save before posting submit', () => {
+        const mod = pageSource();
+        expect(mod).toContain('pendingSaves');
+        const put = mod.slice(mod.indexOf('function putItem('), mod.indexOf('export async function saveStockOpnameItem'));
+        expect(put).toMatch(/pendingSaves\.add\(/);
+        expect(put).toMatch(/pendingSaves\.delete\(/);
+        const submit = mod.slice(mod.indexOf('export async function submitStockOpnameSession'), mod.indexOf('function bind()'));
+        const wait = submit.search(/await waitForPendingSaves\(\)/);
+        const post = submit.indexOf("method: 'POST'");
+        expect(wait).toBeGreaterThan(-1);
+        expect(post).toBeGreaterThan(wait);
+        const helper = mod.slice(mod.indexOf('async function waitForPendingSaves'));
+        expect(helper).toMatch(/while \(pendingSaves\.size > 0\)[\s\S]*Promise\.allSettled/);
+    });
+
     test('unsaved note text is kept in memory and restored on re-render', () => {
         const mod = pageSource();
         expect(mod).toContain('noteDrafts');
