@@ -35,3 +35,12 @@ describe('20261216_stock_opname migration', () => {
         expect(sql).toMatch(/MODIFY\s+reason_category\s+ENUM\(.*'lainnya','dipakai_poli_melinda','dipinjam_melinda'\)\s+NOT NULL/);
     });
 });
+
+describe('stock opname permission row', () => {
+    test('a migration adds stock_opname.count to permissions', () => {
+        const sql = require('fs').readFileSync(
+            require('path').join(__dirname, '../../migrations/20261216_stock_opname_permission.sql'), 'utf8');
+        expect(sql).toMatch(/INSERT IGNORE INTO permissions/);
+        expect(sql).toContain("'stock_opname.count'");
+    });
+});

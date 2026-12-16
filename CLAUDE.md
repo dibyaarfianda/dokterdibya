@@ -2006,3 +2006,4 @@ Spec: `docs/superpowers/specs/2026-12-16-stock-opname-poli-box-design.md` (Bagia
 - **Deploy order:** stage staff release → migration → ff-merge → reload backend. **Before rolling code back past this change**, decide all pending opname requests and make sure no request uses the two new reasons (older code does not know them and does not close sessions).
 - **Known limits:** a full/doctor session with at least one counted item cannot be cancelled or closed until every item is counted; no automatic weekly session if the backend is down Monday 00:05 (use "Cek acak sekarang").
 - **Versions:** staff `v576`. Scratch-DB run on the VPS: 30/30 checks (16 Dec 2026).
+- **Permission row:** `stock_opname.count` is added by `20261216_stock_opname_permission.sql`. A new delegable permission in `accessControlCatalog.js` always needs an `INSERT IGNORE INTO permissions` migration, or saving a template in Kelola Akses fails with "Katalog izin belum sinkron dengan database."
