@@ -2045,3 +2045,16 @@ Spec: `docs/superpowers/specs/2026-12-17-stock-opname-photos-design.md`. Plan: `
 - **Removing a photo** deletes the R2 object before the row, so a storage failure leaves the row for the retention job.
 - **Before rolling code back past this change:** nothing to clean; older code ignores the table (photos stay in R2 until removed by hand).
 - **Versions:** staff `v581`.
+
+### 81. Operational & Finance Manager Role (17 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-17-finance-manager-role-design.md`. Test: `FinanceManagerRole.test.js`.
+
+- **Role `finance_manager` (id 27, `ROLE_IDS.FINANCE_MANAGER`)**, shown as "Operational & Finance Manager". Full access, not a doctor. It counts only together with `users.is_superadmin = 1` (`isFinanceManager`); Kelola Akses cannot set the flag and refuses role 27 as a job label.
+- **Three helpers, never a bare `role_id === ROLE_IDS.DOKTER`:** `isProtectedAccount` (doctor or finance manager: Audit Obat, closing, payroll, demo portal, prescription templates), `isClinicalDoctor` (start an examination, doctor badge in patient chat), `isSuperadminRole`/`is_superadmin` (everything else). Page side: `isProtectedAccountUser`, `isClinicalDoctorUser`, `isFinanceManagerUser` in `role-constants.js`.
+- **Clinical acts closed to the finance manager:** "Periksa" does not start the examination, closing a pregnancy, answering Tanya Dokter (token role is `finance_manager`, not `dokter`), surgery actions on the board. She can still open and edit medical records.
+- **Doctor lists** read `users.role = 'dokter'`; the payroll staff list leaves out roles 1 and 27.
+- **Titles** are `user_access_policies.job_label`: Feby Kumalasari = "Operational & Finance Manager", dr. Dibya = "Director" (his role stays `dokter`).
+- **Migration** `20261217_finance_manager_role.sql` (role + menu rows) before the code; the account switch is one-off SQL on the server. A session opened before the switch keeps its old role until the next login.
+- **Before rolling code back past this change**, set the account back to `role_id = 1`, `role = 'dokter'` (older code refuses role 27 on Audit Obat, closing and payroll).
+- **Versions:** staff `v582`.
