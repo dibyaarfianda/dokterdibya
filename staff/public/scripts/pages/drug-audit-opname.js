@@ -1,6 +1,7 @@
 // Audit Obat (doctor-only): Opname and Kartu Stok tabs, plus the opname parts of the approvals list.
 // Routes: /api/drug-audit/opname/*, /api/drug-audit/stock-card/:obatId, /adjustment-requests/:id/recount.
-import { startDoctorStockCount, endDoctorStockCount } from './stock-opname-page.js';
+// The count cards (the Stok Opname page module) are never imported here: they are loaded through the
+// feature loader ('stockOpname'), the same URL the Stok Opname page uses, so there is one instance.
 
 const API_BASE = '/api/drug-audit';
 const COUNT_API_BASE = '/api/drug-audit/opname';
@@ -462,17 +463,33 @@ async function setDrugAuditBaseline(id) {
     }
 }
 
+async function loadStockCountModule() {
+    if (typeof window.ensureStaffFeature === 'function') await window.ensureStaffFeature('stockOpname');
+    return typeof window.startDoctorStockCount === 'function';
+}
+
+function endDoctorCount() {
+    if (typeof window.endDoctorStockCount === 'function') window.endDoctorStockCount();
+}
+
 // The doctor counts through the same card UI as staff; the shared module only gets other ids and routes.
 async function countDrugAuditSession(id) {
     showMessage('');
-    const ok = await startDoctorStockCount(id, {
+    let ready = false;
+    try {
+        ready = await loadStockCountModule();
+    } catch (_e) {
+        ready = false;
+    }
+    if (!ready) { showMessage('Gagal membuka hitungan'); return; }
+    const ok = await window.startDoctorStockCount(id, {
         apiBase: COUNT_API_BASE,
         rootId: 'drug-audit-count-modal',
         prefix: 'da-so-',
         messageId: 'da-so-message',
         onView: (name) => {
             if (name === 'count') openModal('drug-audit-count-modal');
-            else { closeModal('drug-audit-count-modal'); endDoctorStockCount(); }
+            else { closeModal('drug-audit-count-modal'); endDoctorCount(); }
         },
         onBack: () => {},
         onSubmitted: () => { showMessage('Hitungan terkirim. Selisih menjadi pengajuan di tab Persetujuan.', 'success'); },
@@ -481,7 +498,7 @@ async function countDrugAuditSession(id) {
     if (ok && !boundCountModal && window.$) {
         boundCountModal = true;
         window.$('#drug-audit-count-modal').on('hidden.bs.modal', () => {
-            endDoctorStockCount();
+            endDoctorCount();
             if (el('drug-audit-tab-opname')?.classList.contains('active')) loadDrugAuditOpname();
             if (typeof window.loadDrugAuditRequests === 'function') window.loadDrugAuditRequests();
         });

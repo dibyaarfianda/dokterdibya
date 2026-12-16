@@ -172,6 +172,18 @@ describe('Audit Obat page shell', () => {
             expect(read('staff', 'public', 'scripts', 'pages', 'stock-opname-page.js')).toContain('export async function startDoctorStockCount');
         });
 
+        test('one instance of stock-opname-page.js: loaded through the feature loader, never imported here', () => {
+            const mod = opnameSource();
+            expect(mod).not.toMatch(/import[\s\S]{0,200}?stock-opname-page\.js/);
+            expect(mod).not.toContain('stock-opname-page.js');
+            expect(mod).toContain("ensureStaffFeature('stockOpname')");
+            expect(mod).toContain('window.startDoctorStockCount');
+            expect(mod).toContain('window.endDoctorStockCount');
+            const page = read('staff', 'public', 'scripts', 'pages', 'stock-opname-page.js');
+            expect(page).toContain('window.startDoctorStockCount = startDoctorStockCount;');
+            expect(page).toContain('window.endDoctorStockCount = endDoctorStockCount;');
+        });
+
         test('listeners bind once per element, tab is marked stale after decisions, deadline is checked, ctx resets', () => {
             const mod = opnameSource();
             expect(mod).toContain('WeakSet');

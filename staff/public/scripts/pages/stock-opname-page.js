@@ -375,3 +375,6 @@ window.openStockOpnameSession = openStockOpnameSession;
 window.saveStockOpnameItem = saveStockOpnameItem;
 window.markStockOpnameNotFound = markStockOpnameNotFound;
 window.submitStockOpnameSession = submitStockOpnameSession;
+// Audit Obat (drug-audit-opname.js) reaches these through the feature loader, never by import.
+window.startDoctorStockCount = startDoctorStockCount;
+window.endDoctorStockCount = endDoctorStockCount;
