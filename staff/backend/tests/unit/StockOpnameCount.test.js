@@ -86,6 +86,20 @@ describe('saveItemCount', () => {
         expect(connection.release).toHaveBeenCalled();
     });
 
+    // REPEATABLE READ: the first non-locking read creates the transaction snapshot. It must come
+    // after the obat row lock, or the anchor and the bill snapshot could predate the stock read.
+    test('every statement before the obat row lock is a locking read', async () => {
+        const { calls } = setup(saveHandlers());
+        await Service.saveItemCount(12, 100, { counted_qty: 8 }, STAFF, { doctor: false });
+        const obatLock = idx(calls, OBAT_LOCK);
+        expect(obatLock).toBeGreaterThan(0);
+        const before = calls.slice(0, obatLock);
+        expect(before.map((c) => c.sql).join('\n')).toMatch(/FROM stock_opname_items WHERE id = \? AND session_id = \?/);
+        for (const call of before) expect(call.sql).toMatch(/\bFOR UPDATE\b|\bLOCK IN SHARE MODE\b/);
+        const firstPlainRead = calls.findIndex((c) => /^\s*SELECT\b/.test(c.sql) && !/\bFOR UPDATE\b|\bLOCK IN SHARE MODE\b/.test(c.sql));
+        expect(firstPlainRead).toBeGreaterThan(obatLock);
+    });
+
     test('save snapshots confirmed bills from the last 14 days and draft sales', async () => {
         const { calls } = setup(saveHandlers({
             main: { qty: '5', bills: 2 }, additional: { qty: 3, bills: '1' }, draft: { qty: '4' }

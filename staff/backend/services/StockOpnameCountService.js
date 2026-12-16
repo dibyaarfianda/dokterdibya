@@ -147,10 +147,13 @@ async function saveItemCount(sessionId, itemId, body, actor, { doctor = false } 
     const input = normalizeCountInput(body);
 
     return inTransaction(async (connection) => {
+        // REPEATABLE READ: the transaction snapshot is created by the first non-locking read. Every
+        // read before the obat row lock is a locking read (session row, then item row), so the plain
+        // reads below (movement anchor, bill snapshot) see the state as of the obat lock, not older.
         await lockOpenSession(connection, sessionId, doctor);
 
         const [itemRows] = await connection.query(
-            'SELECT id, obat_id FROM stock_opname_items WHERE id = ? AND session_id = ?',
+            'SELECT id, obat_id FROM stock_opname_items WHERE id = ? AND session_id = ? FOR UPDATE',
             [itemId, sessionId]
         );
         const item = itemRows && itemRows[0];
