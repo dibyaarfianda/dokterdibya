@@ -72,8 +72,10 @@ describe('Sunday Clinic additional billing implementation', () => {
     });
 
     test('normalizes legacy medicine collations before resolving additional billing items', () => {
-        const service = readRepoFile('staff', 'backend', 'services', 'sunday-clinic', 'billing.js');
+        const billing = readRepoFile('staff', 'backend', 'services', 'sunday-clinic', 'billing.js');
+        const service = readRepoFile('staff', 'backend', 'services', 'sunday-clinic', 'billing-obat-sql.js');
 
+        expect(billing).toContain('${ADDITIONAL_BILL_ITEM_OBAT_ID_SQL} AS obat_id');
         expect(service).toContain(
             'o.code COLLATE utf8mb4_unicode_ci = abi.item_code COLLATE utf8mb4_unicode_ci'
         );

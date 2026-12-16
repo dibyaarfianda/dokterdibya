@@ -28,6 +28,7 @@ const {
     parseAuditSnapshot
 } = require('./shared');
 const { updateQueueStatus } = require('./queue');
+const { MAIN_BILL_ITEM_OBAT_ID_SQL, ADDITIONAL_BILL_ITEM_OBAT_ID_SQL } = require('./billing-obat-sql');
 const xenditPayment = require('../../utils/xendit-payment');
 const { cancelMainBilling, cancelAdditionalBilling } = require('./billing-cancellation');
 const { forBilling } = require('../CheckupPrepayCoverage');
@@ -1033,12 +1034,7 @@ async function markMainBillingPaid({ mrId, user, body, requireFullSaldo = false 
         // If mapping or stock is invalid, do not allow billing to be marked paid.
         const [obatItemsRaw] = await db.query(
             `SELECT bi.item_code, bi.item_name, bi.quantity,
-                    COALESCE(
-                        NULLIF(CAST(JSON_UNQUOTE(JSON_EXTRACT(bi.item_data, '$.obatId')) AS UNSIGNED), 0),
-                        (SELECT o.id FROM obat o WHERE bi.item_code IS NOT NULL AND o.code = bi.item_code LIMIT 1),
-                        (SELECT o.id FROM obat o WHERE bi.item_code REGEXP '^[0-9]+$' AND o.id = CAST(bi.item_code AS UNSIGNED) LIMIT 1),
-                        (SELECT o.id FROM obat o WHERE LOWER(TRIM(o.name)) = LOWER(TRIM(bi.item_name)) ORDER BY o.is_active DESC, o.id ASC LIMIT 1)
-                    ) AS obat_id
+                    ${MAIN_BILL_ITEM_OBAT_ID_SQL} AS obat_id
              FROM sunday_clinic_billing_items bi
              WHERE bi.billing_id = ? AND bi.item_type = 'obat'`,
             [billingLocked.id]
@@ -2123,17 +2119,7 @@ async function markAdditionalBillingPaid({ mrId, additionalBillingId: rawAdditio
         const beforeSnapshot = await getAdditionalBillingSnapshot(db, additionalBillingId);
         const [obatItems] = await db.query(
             `SELECT abi.item_code, abi.item_name, abi.quantity,
-                    COALESCE(
-                        NULLIF(CAST(JSON_UNQUOTE(JSON_EXTRACT(abi.item_data, '$.obatId')) AS UNSIGNED), 0),
-                        (SELECT o.id FROM obat o
-                         WHERE abi.item_code IS NOT NULL
-                           AND o.code COLLATE utf8mb4_unicode_ci = abi.item_code COLLATE utf8mb4_unicode_ci
-                         LIMIT 1),
-                        (SELECT o.id FROM obat o
-                         WHERE LOWER(TRIM(o.name)) COLLATE utf8mb4_unicode_ci = LOWER(TRIM(abi.item_name)) COLLATE utf8mb4_unicode_ci
-                         ORDER BY o.is_active DESC, o.id ASC
-                         LIMIT 1)
-                    ) AS obat_id
+                    ${ADDITIONAL_BILL_ITEM_OBAT_ID_SQL} AS obat_id
              FROM sunday_clinic_additional_billing_items abi
              WHERE abi.additional_billing_id = ? AND abi.item_type = 'obat'`,
             [additionalBillingId]

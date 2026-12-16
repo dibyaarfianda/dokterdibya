@@ -1,0 +1,350 @@
+const db = require('../db');
+const { lockObatRow, stockLedgerError } = require('./StockLedgerService');
+const { createRecountSession } = require('./StockOpnameSessionService');
+const { PENDING_BILL_DAYS, MAX_COUNTED_QTY } = require('../constants/stockOpname');
+const {
+    MAIN_BILL_ITEM_OBAT_ID_SQL,
+    ADDITIONAL_BILL_ITEM_OBAT_ID_SQL
+} = require('./sunday-clinic/billing-obat-sql');
+
+// Counter responses never carry system stock, the movement anchor, the bill snapshot or
+// a difference. Every counter-facing object is built from these keys only.
+const NOTE_MAX = 1000;
+const SYSTEM_ACTOR_ID = 'system';
+const SYSTEM_ACTOR_NAME = 'Sistem';
+const COUNT_ERROR = 'Jumlah hitungan harus bilangan bulat 0 atau lebih';
+
+function parseCountedQty(raw) {
+    let n = null;
+    if (typeof raw === 'number') n = raw;
+    else if (typeof raw === 'string' && /^(0|[1-9]\d*)$/.test(raw)) n = Number(raw);
+    return Number.isInteger(n) && n >= 0 && n <= MAX_COUNTED_QTY ? n : null;
+}
+
+function normalizeCountInput(body) {
+    const input = body || {};
+    const notFound = input.not_found === true;
+    const countedQty = notFound ? 0 : parseCountedQty(input.counted_qty);
+    if (countedQty === null) throw stockLedgerError(COUNT_ERROR, 400);
+
+    const note = typeof input.note === 'string' ? input.note.trim() : '';
+    if (note.length > NOTE_MAX) throw stockLedgerError('Catatan maksimal 1000 karakter', 400);
+
+    return { countedQty, notFound, note: note || null };
+}
+
+async function inTransaction(work) {
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+        const result = await work(connection);
+        await connection.commit();
+        return result;
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+// Staff never learn that a doctor_only or scheduled session exists.
+function assertVisible(session, doctor) {
+    if (!session) throw stockLedgerError('Sesi tidak ditemukan', 404);
+    if (!doctor && (Number(session.doctor_only) === 1 || session.status === 'scheduled')) {
+        throw stockLedgerError('Sesi tidak ditemukan', 404);
+    }
+}
+
+async function lockOpenSession(connection, sessionId, doctor) {
+    const [rows] = await connection.query(
+        'SELECT id, status, doctor_only FROM stock_opname_sessions WHERE id = ? FOR UPDATE',
+        [sessionId]
+    );
+    const session = rows && rows[0];
+    assertVisible(session, doctor);
+    if (session.status !== 'open') throw stockLedgerError('Sesi sudah dikirim', 409);
+    return session;
+}
+
+async function getSessionForCounter(sessionId, { doctor = false } = {}) {
+    const [sessions] = await db.query(
+        'SELECT id, kind, status, doctor_only, deadline_at FROM stock_opname_sessions WHERE id = ?',
+        [sessionId]
+    );
+    const session = sessions && sessions[0];
+    assertVisible(session, doctor);
+    if (!doctor && session.status !== 'open') throw stockLedgerError('Sesi tidak ditemukan', 404);
+
+    const [items] = await db.query(
+        `SELECT i.id, i.obat_id, o.code, o.name, o.unit, i.counted_qty, i.not_found, i.note
+         FROM stock_opname_items i
+         LEFT JOIN obat o ON o.id = i.obat_id
+         WHERE i.session_id = ?
+         ORDER BY o.name, i.id`,
+        [session.id]
+    );
+
+    return {
+        id: session.id,
+        kind: session.kind,
+        status: session.status,
+        deadline_at: session.deadline_at,
+        items: (items || []).map((item) => ({
+            id: item.id,
+            obat_id: item.obat_id,
+            code: item.code,
+            name: item.name,
+            unit: item.unit,
+            counted_qty: item.counted_qty === null || item.counted_qty === undefined ? null : Number(item.counted_qty),
+            not_found: Number(item.not_found) === 1,
+            note: item.note
+        }))
+    };
+}
+
+async function loadPendingSnapshot(connection, obatId) {
+    const [mainRows] = await connection.query(
+        `SELECT COALESCE(SUM(bi.quantity), 0) AS qty, COUNT(DISTINCT b.id) AS bills
+         FROM sunday_clinic_billing_items bi
+         JOIN sunday_clinic_billings b ON b.id = bi.billing_id
+         WHERE b.status = 'confirmed'
+           AND b.confirmed_at >= NOW() - INTERVAL ${Number(PENDING_BILL_DAYS)} DAY
+           AND bi.item_type = 'obat'
+           AND ${MAIN_BILL_ITEM_OBAT_ID_SQL} = ?`,
+        [obatId]
+    );
+    const [additionalRows] = await connection.query(
+        `SELECT COALESCE(SUM(abi.quantity), 0) AS qty, COUNT(DISTINCT ab.id) AS bills
+         FROM sunday_clinic_additional_billing_items abi
+         JOIN sunday_clinic_additional_billings ab ON ab.id = abi.additional_billing_id
+         WHERE ab.status = 'confirmed'
+           AND ab.confirmed_at >= NOW() - INTERVAL ${Number(PENDING_BILL_DAYS)} DAY
+           AND abi.item_type = 'obat'
+           AND ${ADDITIONAL_BILL_ITEM_OBAT_ID_SQL} = ?`,
+        [obatId]
+    );
+    const [saleRows] = await connection.query(
+        `SELECT COALESCE(SUM(si.quantity), 0) AS qty
+         FROM obat_sale_items si
+         JOIN obat_sales s ON s.id = si.sale_id
+         WHERE s.status = 'draft' AND si.obat_id = ?`,
+        [obatId]
+    );
+
+    const main = mainRows[0] || {};
+    const additional = additionalRows[0] || {};
+    return {
+        pendingBillQty: Number(main.qty || 0) + Number(additional.qty || 0),
+        pendingBillCount: Number(main.bills || 0) + Number(additional.bills || 0),
+        draftSaleQty: Number((saleRows[0] || {}).qty || 0)
+    };
+}
+
+const EMPTY_SNAPSHOT = { pendingBillQty: 0, pendingBillCount: 0, draftSaleQty: 0 };
+
+async function saveItemCount(sessionId, itemId, body, actor, { doctor = false } = {}) {
+    const input = normalizeCountInput(body);
+
+    return inTransaction(async (connection) => {
+        await lockOpenSession(connection, sessionId, doctor);
+
+        const [itemRows] = await connection.query(
+            'SELECT id, obat_id FROM stock_opname_items WHERE id = ? AND session_id = ?',
+            [itemId, sessionId]
+        );
+        const item = itemRows && itemRows[0];
+        if (!item) throw stockLedgerError('Item tidak ditemukan', 404);
+
+        // Stock and the last movement id are read while holding the obat row lock, so the
+        // pair is consistent. An obat row that no longer exists can only be marked not found:
+        // there is no system quantity to compare with, so it never becomes a request.
+        let systemQty = 0;
+        let anchorId = null;
+        let snapshot = EMPTY_SNAPSHOT;
+        try {
+            const obat = await lockObatRow(connection, item.obat_id);
+            systemQty = Number(obat.stock);
+            const [anchorRows] = await connection.query(
+                'SELECT MAX(id) AS anchor_movement_id FROM stock_movements WHERE obat_id = ?',
+                [item.obat_id]
+            );
+            const anchor = anchorRows && anchorRows[0] ? anchorRows[0].anchor_movement_id : null;
+            anchorId = anchor === null || anchor === undefined ? null : Number(anchor);
+            snapshot = await loadPendingSnapshot(connection, item.obat_id);
+        } catch (error) {
+            if (!(error.code === 'OBAT_NOT_FOUND' && input.notFound)) throw error;
+        }
+
+        await connection.query(
+            `UPDATE stock_opname_items
+             SET counted_qty = ?, not_found = ?, system_qty_at_count = ?, anchor_movement_id = ?,
+                 pending_bill_qty = ?, pending_bill_count = ?, draft_sale_qty = ?,
+                 counted_at = NOW(), note = ?
+             WHERE id = ? AND session_id = ?`,
+            [input.countedQty, input.notFound ? 1 : 0, systemQty, anchorId,
+                snapshot.pendingBillQty, snapshot.pendingBillCount, snapshot.draftSaleQty,
+                input.note, item.id, sessionId]
+        );
+
+        return { id: item.id, counted_qty: input.countedQty, not_found: input.notFound };
+    });
+}
+
+// The pending count is a locking read so it sees requests decided by transactions that
+// committed after this one started; otherwise two concurrent approvals of a session's last
+// two requests could each see the other still pending and leave the session submitted.
+async function closeSessionIfDecided(connection, sessionId) {
+    const [rows] = await connection.query(
+        `SELECT COUNT(*) AS pending
+         FROM stock_adjustment_requests sar
+         JOIN stock_opname_items i ON i.id = sar.opname_item_id
+         WHERE i.session_id = ? AND sar.status = 'pending'
+         LOCK IN SHARE MODE`,
+        [sessionId]
+    );
+    if (Number(rows[0].pending) > 0) return { closed: false };
+
+    const [result] = await connection.query(
+        `UPDATE stock_opname_sessions SET status = 'closed', closed_at = NOW()
+         WHERE id = ? AND status = 'submitted'`,
+        [sessionId]
+    );
+    return { closed: result.affectedRows === 1 };
+}
+
+async function closeSessionOfItem(connection, opnameItemId) {
+    if (!opnameItemId) return { closed: false };
+    const [rows] = await connection.query(
+        'SELECT session_id FROM stock_opname_items WHERE id = ?',
+        [opnameItemId]
+    );
+    if (!rows || !rows[0]) return { closed: false };
+    return closeSessionIfDecided(connection, rows[0].session_id);
+}
+
+function requestNote(sessionId, itemNote) {
+    const base = `Opname sesi #${sessionId}`;
+    return (itemNote ? `${base}: ${itemNote}` : base).slice(0, NOTE_MAX);
+}
+
+async function submitSession(sessionId, actor, { doctor = false } = {}) {
+    return inTransaction(async (connection) => {
+        await lockOpenSession(connection, sessionId, doctor);
+
+        const [items] = await connection.query(
+            `SELECT id, obat_id, counted_qty, not_found, system_qty_at_count, note
+             FROM stock_opname_items
+             WHERE session_id = ?
+             ORDER BY id`,
+            [sessionId]
+        );
+        const uncounted = items.filter((item) => item.counted_qty === null || item.counted_qty === undefined).length;
+        if (uncounted > 0) throw stockLedgerError(`Masih ada ${uncounted} obat yang belum dihitung`, 400);
+
+        // The newest count always wins: older pending opname requests for the same obat are
+        // rejected before the new ones are inserted. Manual requests are left alone.
+        const obatIds = Array.from(new Set(items.map((item) => Number(item.obat_id))));
+        const supersededSessions = [];
+        if (obatIds.length > 0) {
+            const [older] = await connection.query(
+                `SELECT id, opname_item_id FROM stock_adjustment_requests
+                 WHERE obat_id IN (?) AND source = 'opname' AND status = 'pending'
+                 FOR UPDATE`,
+                [obatIds]
+            );
+            if (older.length > 0) {
+                await connection.query(
+                    `UPDATE stock_adjustment_requests
+                     SET status = 'rejected', decided_by_id = ?, decided_by_name = ?,
+                         decided_at = NOW(), decision_note = ?
+                     WHERE id IN (?) AND status = 'pending'`,
+                    [SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME, `Digantikan hitungan sesi #${sessionId}`,
+                        older.map((row) => row.id)]
+                );
+                const itemIds = older.map((row) => row.opname_item_id).filter(Boolean);
+                if (itemIds.length > 0) {
+                    const [sessionRows] = await connection.query(
+                        'SELECT DISTINCT session_id FROM stock_opname_items WHERE id IN (?)',
+                        [itemIds]
+                    );
+                    supersededSessions.push(...sessionRows.map((row) => row.session_id));
+                }
+            }
+        }
+
+        const requestIds = [];
+        for (const item of items) {
+            const systemQty = Number(item.system_qty_at_count);
+            const delta = Number(item.counted_qty) - systemQty;
+            if (delta === 0) continue;
+            const [result] = await connection.query(
+                `INSERT INTO stock_adjustment_requests
+                 (obat_id, batch_id, quantity_delta, reason_category, reason_note, source,
+                  opname_item_id, status, stock_at_request, requested_by_id, requested_by_name)
+                 VALUES (?, NULL, ?, 'opname', ?, 'opname', ?, 'pending', ?, ?, ?)`,
+                [item.obat_id, delta, requestNote(sessionId, item.note), item.id, systemQty,
+                    String(actor.id), actor.name]
+            );
+            requestIds.push(result.insertId);
+        }
+
+        const status = requestIds.length > 0 ? 'submitted' : 'closed';
+        await connection.query(
+            `UPDATE stock_opname_sessions
+             SET status = ?, counted_by_id = ?, counted_by_name = ?, counted_by_is_doctor = ?,
+                 submitted_at = NOW(), closed_at = ${status === 'closed' ? 'NOW()' : 'NULL'}
+             WHERE id = ?`,
+            [status, String(actor.id), actor.name, actor.isDoctor ? 1 : 0, sessionId]
+        );
+
+        for (const otherId of supersededSessions) {
+            if (Number(otherId) !== Number(sessionId)) await closeSessionIfDecided(connection, otherId);
+        }
+
+        return { status, requestIds };
+    });
+}
+
+async function requestRecount(requestId, { byDoctor = false } = {}, actor) {
+    return inTransaction(async (connection) => {
+        const [rows] = await connection.query(
+            'SELECT * FROM stock_adjustment_requests WHERE id = ? FOR UPDATE',
+            [requestId]
+        );
+        const request = rows && rows[0];
+        if (!request) throw stockLedgerError('Pengajuan tidak ditemukan', 404, 'REQUEST_NOT_FOUND');
+        if (request.status !== 'pending') {
+            throw stockLedgerError('Pengajuan sudah diputuskan', 409, 'REQUEST_DECIDED');
+        }
+        if (request.source !== 'opname') {
+            throw stockLedgerError('Hitung ulang hanya untuk pengajuan dari opname', 400);
+        }
+
+        const [obatRows] = await connection.query('SELECT stock FROM obat WHERE id = ?', [request.obat_id]);
+        const stockNow = obatRows && obatRows[0] ? Number(obatRows[0].stock) : null;
+
+        await connection.query(
+            `UPDATE stock_adjustment_requests
+             SET status = 'rejected', stock_at_decision = ?, decided_by_id = ?, decided_by_name = ?,
+                 decided_at = NOW(), decision_note = ?
+             WHERE id = ?`,
+            [stockNow, String(actor.id), actor.name, 'Hitung ulang diminta', request.id]
+        );
+
+        const created = await createRecountSession({ obatId: request.obat_id, byDoctor: Boolean(byDoctor) }, actor, connection);
+        await closeSessionOfItem(connection, request.opname_item_id);
+
+        return { sessionId: created.id };
+    });
+}
+
+module.exports = {
+    getSessionForCounter,
+    saveItemCount,
+    loadPendingSnapshot,
+    submitSession,
+    closeSessionIfDecided,
+    closeSessionOfItem,
+    requestRecount
+};

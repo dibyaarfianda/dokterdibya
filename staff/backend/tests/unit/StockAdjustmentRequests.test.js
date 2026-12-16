@@ -295,3 +295,98 @@ describe('views and listing', () => {
         expect(countSql).toMatch(/LEFT JOIN obat o ON o\.id = sar\.obat_id/);
     });
 });
+
+describe('opname requests', () => {
+    const closeHandlers = (pending) => [
+        [/SELECT session_id FROM stock_opname_items WHERE id = \?/, [[{ session_id: 3 }]]],
+        [/COUNT\(\*\) AS pending[\s\S]*LOCK IN SHARE MODE/, [[{ pending }]]],
+        [/UPDATE stock_opname_sessions SET status = 'closed'/, OK]
+    ];
+
+    test('approving the last pending opname request closes its session', async () => {
+        const { connection, calls } = createFakeConnection(approveHandlers({
+            request: pendingRequest({ source: 'opname', reason_category: 'opname', opname_item_id: 50, quantity_delta: 2 }),
+            obat: { id: 7, stock: 10, default_cost_price: 1000 },
+            batches: [],
+            extra: closeHandlers(0)
+        }));
+        mockConnection = connection;
+        await Service.approveAdjustmentRequest(41, ACTOR, null);
+
+        const idx = (re) => calls.findIndex((c) => re.test(c.sql));
+        const close = calls.find((c) => /UPDATE stock_opname_sessions SET status = 'closed'/.test(c.sql));
+        expect(close.params).toEqual([3]);
+        expect(idx(/UPDATE stock_opname_sessions/)).toBeGreaterThan(idx(/UPDATE stock_adjustment_requests/));
+        expect(calls.find((c) => /SELECT session_id FROM stock_opname_items/.test(c.sql)).params).toEqual([50]);
+        expect(connection.commit).toHaveBeenCalledTimes(1);
+    });
+
+    test('approving while another request of the session is pending keeps it open', async () => {
+        const { connection, calls } = createFakeConnection(approveHandlers({
+            request: pendingRequest({ source: 'opname', reason_category: 'opname', opname_item_id: 50, quantity_delta: 2 }),
+            obat: { id: 7, stock: 10, default_cost_price: 1000 },
+            batches: [],
+            extra: closeHandlers(1)
+        }));
+        mockConnection = connection;
+        await Service.approveAdjustmentRequest(41, ACTOR, null);
+        expect(calls.some((c) => /UPDATE stock_opname_sessions/.test(c.sql))).toBe(false);
+    });
+
+    test('rejecting the last pending opname request closes its session; manual requests never look', async () => {
+        const opname = createFakeConnection([
+            [/FROM stock_adjustment_requests WHERE id = \? FOR UPDATE/, [[pendingRequest({ source: 'opname', opname_item_id: 50 })]]],
+            [/SELECT stock FROM obat WHERE id = \?/, [[{ stock: 10 }]]],
+            [/UPDATE stock_adjustment_requests/, OK],
+            ...closeHandlers(0)
+        ]);
+        mockConnection = opname.connection;
+        await Service.rejectAdjustmentRequest(41, ACTOR, 'salah hitung');
+        expect(opname.calls.some((c) => /UPDATE stock_opname_sessions SET status = 'closed'/.test(c.sql))).toBe(true);
+
+        const manual = createFakeConnection([
+            [/FROM stock_adjustment_requests WHERE id = \? FOR UPDATE/, [[pendingRequest()]]],
+            [/SELECT stock FROM obat WHERE id = \?/, [[{ stock: 10 }]]],
+            [/UPDATE stock_adjustment_requests/, OK]
+        ]);
+        mockConnection = manual.connection;
+        await Service.rejectAdjustmentRequest(41, ACTOR, 'tidak sesuai');
+        expect(manual.calls.some((c) => /stock_opname/.test(c.sql))).toBe(false);
+    });
+
+    test('list marks maybe_unbilled and other_pending_count', async () => {
+        const opnameRow = {
+            id: 41, obat_id: 7, quantity_delta: -5, status: 'pending', source: 'opname', opname_item_id: 50,
+            default_cost_price: 1000, latest_batch_cost: null, age_days: 1,
+            pending_bill_qty: 3, pending_bill_count: 2, draft_sale_qty: 2, counted_qty: 5, opname_session_id: 3, other_pending_count: 1
+        };
+        const { connection, calls } = createFakeConnection([
+            [/SELECT sar\.\*/, [[
+                opnameRow,
+                { ...opnameRow, id: 42, quantity_delta: -6, other_pending_count: 0 },
+                { ...opnameRow, id: 43, quantity_delta: 4 },
+                { id: 44, obat_id: 8, quantity_delta: -1, status: 'pending', source: 'manual', opname_item_id: null,
+                    default_cost_price: 1000, age_days: 0, pending_bill_qty: null, pending_bill_count: null,
+                    draft_sale_qty: null, counted_qty: null, opname_session_id: null, other_pending_count: '2' }
+            ]]],
+            [/COUNT\(\*\) AS total/, [[{ total: 4 }]]]
+        ]);
+        mockConnection = connection;
+        const { rows } = await Service.listAdjustmentRequests({ status: 'pending' });
+
+        expect(rows[0]).toMatchObject({
+            source: 'opname', maybe_unbilled: true, other_pending_count: 1,
+            pending_bill_qty: 3, pending_bill_count: 2, draft_sale_qty: 2, counted_qty: 5, opname_session_id: 3
+        });
+        expect(rows[1].maybe_unbilled).toBe(false); // 6 > 3 + 2
+        expect(rows[2].maybe_unbilled).toBe(false); // increases are never "unbilled"
+        expect(rows[3]).toMatchObject({ maybe_unbilled: false, other_pending_count: 2, pending_bill_qty: null });
+        // the route maps rows through toRequestView again
+        expect(Service.toRequestView(rows[0])).toEqual(rows[0]);
+
+        const sql = calls.find((c) => /SELECT sar\.\*/.test(c.sql)).sql;
+        expect(sql).toMatch(/LEFT JOIN stock_opname_items soi ON soi\.id = sar\.opname_item_id/);
+        expect(sql).toMatch(/soi\.session_id AS opname_session_id/);
+        expect(sql).toMatch(/other\.obat_id = sar\.obat_id[\s\S]*other\.status = 'pending'[\s\S]*other\.id <> sar\.id/);
+    });
+});

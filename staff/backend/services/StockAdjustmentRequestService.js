@@ -1,6 +1,7 @@
 const db = require('../db');
 const cache = require('../utils/cache');
 const StockLedgerService = require('./StockLedgerService');
+const { closeSessionOfItem } = require('./StockOpnameCountService');
 
 const { ADJUSTMENT_REASON_CATEGORIES, stockLedgerError, effectiveUnitCost } = StockLedgerService;
 
@@ -78,14 +79,29 @@ function normalizeAdjustmentInput(body) {
     return { obatId, batchId, quantityDelta, reasonCategory, reasonNote };
 }
 
+function nullableNumber(value) {
+    return value === null || value === undefined ? null : Number(value);
+}
+
+// Must stay idempotent: the drug-audit route maps listed rows through it a second time.
 function toRequestView(row) {
     const unitCost = effectiveUnitCost({
         defaultCostPrice: row.default_cost_price,
         latestBatchCost: row.latest_batch_cost
     });
+    const delta = Number(row.quantity_delta);
+    const pendingBillQty = nullableNumber(row.pending_bill_qty);
+    const draftSaleQty = nullableNumber(row.draft_sale_qty);
     return {
         ...row,
-        value: Number(row.quantity_delta) * unitCost,
+        pending_bill_qty: pendingBillQty,
+        pending_bill_count: nullableNumber(row.pending_bill_count),
+        draft_sale_qty: draftSaleQty,
+        counted_qty: nullableNumber(row.counted_qty),
+        opname_session_id: nullableNumber(row.opname_session_id),
+        other_pending_count: Number(row.other_pending_count || 0),
+        maybe_unbilled: delta < 0 && -delta <= (pendingBillQty || 0) + (draftSaleQty || 0),
+        value: delta * unitCost,
         is_stale: row.status === 'pending' && Number(row.age_days) > STALE_REQUEST_DAYS
     };
 }
@@ -137,10 +153,16 @@ async function listAdjustmentRequests({ status = 'pending', limit = 50, offset =
                 (SELECT ob.cost_price FROM obat_batches ob
                   WHERE ob.obat_id = sar.obat_id AND ob.cost_price > 0
                   ORDER BY ob.purchase_date DESC, ob.id DESC LIMIT 1) AS latest_batch_cost,
-                DATEDIFF(NOW(), sar.requested_at) AS age_days
+                DATEDIFF(NOW(), sar.requested_at) AS age_days,
+                soi.pending_bill_qty, soi.pending_bill_count, soi.draft_sale_qty, soi.counted_qty,
+                soi.session_id AS opname_session_id,
+                (SELECT COUNT(*) FROM stock_adjustment_requests other
+                  WHERE other.obat_id = sar.obat_id AND other.status = 'pending'
+                    AND other.id <> sar.id) AS other_pending_count
          FROM stock_adjustment_requests sar
          LEFT JOIN obat o ON o.id = sar.obat_id
          LEFT JOIN obat_batches b ON b.id = sar.batch_id
+         LEFT JOIN stock_opname_items soi ON soi.id = sar.opname_item_id
          ${where}
          ORDER BY sar.requested_at DESC, sar.id DESC
          LIMIT ? OFFSET ?`,
@@ -204,6 +226,7 @@ async function approveAdjustmentRequest(id, actor, decisionNote) {
             [applied.stockBefore, actor.id, actor.name, cleanNote(decisionNote),
                 JSON.stringify(applied.movementIds), request.id]
         );
+        await closeSessionOfItem(connection, request.opname_item_id);
 
         await connection.commit();
         cache.delPattern('obat:');
@@ -244,6 +267,7 @@ async function rejectAdjustmentRequest(id, actor, decisionNote) {
              WHERE id = ?`,
             [stockNow, actor.id, actor.name, note, request.id]
         );
+        await closeSessionOfItem(connection, request.opname_item_id);
 
         await connection.commit();
         return { id: request.id, status: 'rejected' };
