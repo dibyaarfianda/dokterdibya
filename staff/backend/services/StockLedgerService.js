@@ -2,7 +2,7 @@ const db = require('../db');
 const logger = require('../utils/logger');
 const cache = require('../utils/cache');
 
-const ADJUSTMENT_REASON_CATEGORIES = ['rusak', 'pecah', 'kedaluwarsa', 'hilang', 'salah_hitung', 'opname', 'lainnya'];
+const ADJUSTMENT_REASON_CATEGORIES = ['rusak', 'pecah', 'kedaluwarsa', 'hilang', 'salah_hitung', 'opname', 'lainnya', 'dipakai_poli_melinda', 'dipinjam_melinda'];
 
 function stockLedgerError(message, statusCode, code) {
     const error = new Error(message);

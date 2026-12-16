@@ -53,6 +53,10 @@ function normalizeAdjustmentInput(body) {
         throw stockLedgerError('Kategori alasan tidak valid', 400);
     }
 
+    if (reasonCategory === 'dipakai_poli_melinda' && quantityDelta > 0) {
+        throw stockLedgerError('Alasan ini hanya untuk pengurangan stok', 400);
+    }
+
     const reasonNote = typeof input.reason_note === 'string' ? input.reason_note.trim() : '';
     if (!reasonNote || reasonNote.length > 1000) {
         throw stockLedgerError('Catatan alasan wajib diisi (maksimal 1000 karakter)', 400);

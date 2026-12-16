@@ -92,6 +92,33 @@ describe('normalizeAdjustmentInput', () => {
     });
 });
 
+describe('Melinda adjustment reasons', () => {
+    const run = (patch) => {
+        try { return { value: Service.normalizeAdjustmentInput({ ...base, ...patch }) }; } catch (e) { return { error: e }; }
+    };
+
+    test('accepts dipakai_poli_melinda for a decrease', () => {
+        const r = run({ reason_category: 'dipakai_poli_melinda', quantity_delta: -2 });
+        expect(r.error).toBeUndefined();
+        expect(r.value.reasonCategory).toBe('dipakai_poli_melinda');
+    });
+
+    test('rejects dipakai_poli_melinda for an increase', () => {
+        const r = run({ reason_category: 'dipakai_poli_melinda', quantity_delta: 2 });
+        expect([r.error.statusCode, r.error.message]).toEqual([400, 'Alasan ini hanya untuk pengurangan stok']);
+    });
+
+    test('accepts dipinjam_melinda in both directions', () => {
+        expect(run({ reason_category: 'dipinjam_melinda', quantity_delta: -2 }).error).toBeUndefined();
+        expect(run({ reason_category: 'dipinjam_melinda', quantity_delta: 2 }).error).toBeUndefined();
+    });
+
+    test('still rejects opname for manual requests', () => {
+        const r = run({ reason_category: 'opname' });
+        expect([r.error.statusCode, r.error.message]).toEqual([400, 'Kategori alasan tidak valid']);
+    });
+});
+
 describe('createAdjustmentRequest', () => {
     test('create stores a pending request without touching stock', async () => {
         const { connection, calls } = createFakeConnection([

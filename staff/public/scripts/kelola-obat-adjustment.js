@@ -95,6 +95,10 @@ export async function submitAdjustmentRequest() {
         showWarning('Catatan alasan wajib diisi');
         return;
     }
+    if (reasonCategory === 'dipakai_poli_melinda' && direction === 'plus') {
+        showWarning('Alasan ini hanya untuk pengurangan stok');
+        return;
+    }
     if (reasonCategory === 'kedaluwarsa' && (!batchValue || direction === 'plus')) {
         showWarning('Pilih batch dan arah Kurangi untuk obat kedaluwarsa');
         return;

@@ -87,6 +87,7 @@ const MODULE_INFO = {
     dashboard: { label: 'Dashboard', location: 'Beranda → Dashboard' },
     docboard: { label: 'DocBoard', location: 'Beranda → DocBoard' },
     drug_audit: { label: 'Audit obat', location: 'Operasional → Private → Audit Obat' },
+    stock_opname: { label: 'Stok opname', location: 'Operasional → Stok Opname' },
     finance_analysis: { label: 'Menu Analisa Keuangan', location: 'Operasional → Analisa Keuangan' },
     greeting_cards: { label: 'Ucapan kelahiran', location: 'Komunikasi → Ucapan Kelahiran' },
     hospital_appointments: { label: 'Pasien rumah sakit', location: 'Klinik → RSIA Melinda, RSUD Gambiran, RS Bhayangkara' },
@@ -407,6 +408,7 @@ const NEW_PERMISSIONS = [
     permission('staff_payroll.export', 'Ekspor gajian staff', 'Tim', 'export', [{ kind: 'doctor' }]),
     permission('drug_audit.view', 'Baca audit obat', 'Obat dan Inventori', 'view', [{ kind: 'doctor' }], { protected: true }),
     permission('drug_audit.approve', 'Putuskan pengajuan dan opname audit obat', 'Obat dan Inventori', 'finalize', [{ kind: 'doctor' }], { protected: true }),
+    permission('stock_opname.count', 'Hitung stok opname', 'Obat dan Inventori', 'write', [{ kind: 'doctor' }]),
     // Prices patients pay through Duitku (bayar di muka): doctor only, never delegated.
     permission('checkup_prepay.manage_estimate', 'Ubah harga estimasi bayar di muka', 'Keuangan', 'manage', [{ kind: 'doctor' }], { protected: true }),
     permission('staff_points.view', 'Baca poin staff', 'Tim', 'view', [{ kind: 'menu', value: 'staff_points' }]),

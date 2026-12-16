@@ -2,7 +2,8 @@
 const API_BASE = '/api/drug-audit';
 const CATEGORY_LABELS = {
     rusak: 'Rusak', pecah: 'Pecah', kedaluwarsa: 'Kedaluwarsa', hilang: 'Hilang',
-    salah_hitung: 'Salah hitung', opname: 'Opname', lainnya: 'Lainnya'
+    salah_hitung: 'Salah hitung', opname: 'Opname', lainnya: 'Lainnya',
+    dipakai_poli_melinda: 'Dipakai di Poli Melinda', dipinjam_melinda: 'Diambil / dipinjam rawat inap Melinda'
 };
 const RECON_LABELS = { match: 'Cocok', batch_mismatch: 'Selisih batch', movement_mismatch: 'Selisih mutasi', inactive: 'Nonaktif' };
 const RECON_BADGES = { match: 'success', inactive: 'secondary' };
