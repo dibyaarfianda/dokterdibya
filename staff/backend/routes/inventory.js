@@ -10,6 +10,7 @@ const db = require('../db');
 const logger = require('../utils/logger');
 const { verifyToken, requireMenuAccessOrAccountPermission, requirePermission } = require('../middleware/auth');
 const InventoryService = require('../services/InventoryService');
+const { expiryProblem, findDuplicateBatch, DUPLICATE_MESSAGE } = require('../services/PurchaseEntryRules');
 const { createAdjustmentRequest, actorFromRequest } = require('../services/StockAdjustmentRequestService');
 
 /**
@@ -66,12 +67,24 @@ router.post('/purchase', verifyToken, requireMenuAccessOrAccountPermission('obat
             });
         }
 
+        const expiryError = expiryProblem(req.body);
+        if (expiryError) {
+            return res.status(400).json({ success: false, message: expiryError });
+        }
+
+        if (req.body.confirm_duplicate !== true) {
+            const duplicate = await findDuplicateBatch(db, { obatId: obat_id, batchNumber: batch_number, purchaseDate: purchase_date });
+            if (duplicate) {
+                return res.status(409).json({ success: false, code: 'DUPLICATE_BATCH', message: DUPLICATE_MESSAGE });
+            }
+        }
+
         const result = await InventoryService.recordPurchase({
             obatId: obat_id,
             supplierId: supplier_id,
             batchNumber: String(batch_number).trim(),
             purchaseDate: purchase_date,
-            expiryDate: expiry_date,
+            expiryDate: expiry_date ? String(expiry_date).trim() : null,
             costPrice: cost_price,
             quantity: parseInt(quantity),
             invoiceNumber: invoice_number,

@@ -4065,6 +4065,8 @@ Apakah Anda yakin ingin melanjutkan?`;
         document.getElementById('purchase-batch-number').value = '';
         document.getElementById('purchase-invoice').value = '';
         document.getElementById('purchase-notes').value = '';
+        setupPurchaseStockExtras();
+        setPurchaseNoExpiry(false);
 
         // Load suppliers for dropdown and existing batches
         try {
@@ -4082,7 +4084,48 @@ Apakah Anda yakin ingin melanjutkan?`;
                 select.innerHTML += `<option value="${s.id}">${s.name}</option>`;
             });
 
-            // Load existing batches for this obat
+            await loadPurchaseExistingBatches(obatId, token);
+        } catch (error) {
+            console.error('Load data error:', error);
+            document.getElementById('existing-batches-container').innerHTML = '<p class="text-danger small mb-0">Gagal memuat data</p>';
+        }
+
+        $('#purchaseStockModal').modal('show');
+    };
+
+    // "Tidak ada tanggal" and "Simpan & tambah batch lain" are added here: index-adminlte.html has a byte budget.
+    function setupPurchaseStockExtras() {
+        const expiryInput = document.getElementById('purchase-expiry-date');
+        if (expiryInput && !document.getElementById('purchase-no-expiry')) {
+            const label = expiryInput.closest('.form-group')?.querySelector('label');
+            if (label) label.innerHTML = 'Tanggal Kadaluarsa <span class="text-danger">*</span>';
+            expiryInput.insertAdjacentHTML('afterend',
+                '<div class="custom-control custom-checkbox mt-1"><input type="checkbox" class="custom-control-input" id="purchase-no-expiry">' +
+                '<label class="custom-control-label small" for="purchase-no-expiry">Tidak ada tanggal</label></div>');
+            document.getElementById('purchase-no-expiry').addEventListener('change', function() {
+                setPurchaseNoExpiry(this.checked);
+            });
+        }
+        const submitBtn = document.getElementById('purchase-submit-btn');
+        if (submitBtn && !document.getElementById('purchase-submit-more-btn')) {
+            submitBtn.insertAdjacentHTML('beforebegin',
+                '<button type="button" class="btn btn-outline-success" id="purchase-submit-more-btn" onclick="submitPurchaseStockAndAdd()">' +
+                '<i class="fas fa-plus mr-1"></i>Simpan &amp; tambah batch lain</button>');
+        }
+    }
+
+    function setPurchaseNoExpiry(checked) {
+        const box = document.getElementById('purchase-no-expiry');
+        const expiryInput = document.getElementById('purchase-expiry-date');
+        if (box) box.checked = checked;
+        if (expiryInput) {
+            expiryInput.disabled = checked;
+            if (checked) expiryInput.value = '';
+        }
+    }
+
+    async function loadPurchaseExistingBatches(obatId, token) {
+        {
             const batchesContainer = document.getElementById('existing-batches-container');
             batchesContainer.innerHTML = '<p class="text-muted small mb-0">Memuat batch...</p>';
 
@@ -4116,13 +4159,8 @@ Apakah Anda yakin ingin melanjutkan?`;
                 html += '</tbody></table>';
                 batchesContainer.innerHTML = html;
             }
-        } catch (error) {
-            console.error('Load data error:', error);
-            document.getElementById('existing-batches-container').innerHTML = '<p class="text-danger small mb-0">Gagal memuat data</p>';
         }
-
-        $('#purchaseStockModal').modal('show');
-    };
+    }
 
     // Calculate total on input change
     onPatientToolsReady(function() {
@@ -4142,9 +4180,16 @@ Apakah Anda yakin ingin melanjutkan?`;
         costInput?.addEventListener('input', updateTotal);
     });
 
-    window.submitPurchaseStock = async function() {
+    window.submitPurchaseStockAndAdd = function() {
+        return window.submitPurchaseStock({ keepOpen: true });
+    };
+
+    window.submitPurchaseStock = async function(options) {
         if (!hasPatientToolsPermission('inventory.purchase')) return;
-        const submitBtn = document.getElementById('purchase-submit-btn');
+        const keepOpen = !!(options && options.keepOpen);
+        const submitBtn = document.getElementById(keepOpen ? 'purchase-submit-more-btn' : 'purchase-submit-btn');
+        const otherBtn = document.getElementById(keepOpen ? 'purchase-submit-btn' : 'purchase-submit-more-btn');
+        if (submitBtn?.dataset.submitting === '1' || otherBtn?.dataset.submitting === '1') return;
         const cancelBtn = document.getElementById('purchase-cancel-btn');
         if (submitBtn?.dataset.submitting === '1') return;
 
@@ -4157,6 +4202,7 @@ Apakah Anda yakin ingin melanjutkan?`;
         const batchNumber = document.getElementById('purchase-batch-number').value.trim();
         const invoiceNumber = document.getElementById('purchase-invoice').value;
         const notes = document.getElementById('purchase-notes').value;
+        const noExpiry = !!document.getElementById('purchase-no-expiry')?.checked;
 
         // Validation
         if (!quantity || quantity <= 0) {
@@ -4175,6 +4221,10 @@ Apakah Anda yakin ingin melanjutkan?`;
             showWarning('No. batch wajib diisi');
             return;
         }
+        if (!expiryDate && !noExpiry) {
+            showWarning('Tanggal kedaluwarsa harus diisi, atau centang "Tidak ada tanggal".');
+            return;
+        }
 
         const originalBtnHTML = submitBtn ? submitBtn.innerHTML : '';
         if (submitBtn) {
@@ -4183,11 +4233,12 @@ Apakah Anda yakin ingin melanjutkan?`;
             submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm mr-1" role="status" aria-hidden="true"></span>Menyimpan...';
         }
         if (cancelBtn) cancelBtn.disabled = true;
+        if (otherBtn) otherBtn.disabled = true;
         showPurchaseStockLoading(true);
 
         try {
             const token = (window.getAuthToken ? window.getAuthToken() : '');
-            const response = await fetch('/api/inventory/purchase', {
+            const send = (confirmDuplicate) => fetch('/api/inventory/purchase', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -4200,19 +4251,42 @@ Apakah Anda yakin ingin melanjutkan?`;
                     cost_price: parseFloat(costPrice),
                     purchase_date: purchaseDate,
                     expiry_date: expiryDate || null,
+                    no_expiry: noExpiry,
+                    confirm_duplicate: confirmDuplicate,
                     batch_number: batchNumber,
                     invoice_number: invoiceNumber || null,
                     notes: notes || null
                 })
             });
 
+            let response = await send(false);
+            if (response.status === 409) {
+                const conflict = await response.json().catch(() => ({}));
+                if (conflict.code !== 'DUPLICATE_BATCH') throw new Error(conflict.message || 'Gagal menyimpan');
+                showPurchaseStockLoading(false);
+                if (!window.confirm(conflict.message)) return;
+                showPurchaseStockLoading(true);
+                response = await send(true);
+            }
+
             if (!response.ok) {
-                const err = await response.json();
+                const err = await response.json().catch(() => ({}));
                 throw new Error(err.message || 'Gagal menyimpan');
             }
 
             showSuccess('Stok berhasil ditambahkan');
-            $('#purchaseStockModal').modal('hide');
+            if (keepOpen) {
+                // Drug, supplier, invoice, purchase date and price stay; the next batch needs its own quantity, number and expiry.
+                document.getElementById('purchase-quantity').value = '';
+                document.getElementById('purchase-total-cost').value = '';
+                document.getElementById('purchase-batch-number').value = '';
+                document.getElementById('purchase-expiry-date').value = '';
+                setPurchaseNoExpiry(false);
+                await loadPurchaseExistingBatches(obatId, token).catch(() => {});
+                document.getElementById('purchase-quantity').focus();
+            } else {
+                $('#purchaseStockModal').modal('hide');
+            }
 
             // Reload obat list
             if (typeof window.loadKelolaObatList === 'function') {
@@ -4232,6 +4306,7 @@ Apakah Anda yakin ingin melanjutkan?`;
                 submitBtn.innerHTML = originalBtnHTML;
             }
             if (cancelBtn) cancelBtn.disabled = false;
+            if (otherBtn) otherBtn.disabled = false;
             showPurchaseStockLoading(false);
         }
     };

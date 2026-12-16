@@ -2058,3 +2058,13 @@ Spec: `docs/superpowers/specs/2026-12-17-finance-manager-role-design.md`. Test: 
 - **Migration** `20261217_finance_manager_role.sql` (role + menu rows) before the code; the account switch is one-off SQL on the server. A session opened before the switch keeps its old role until the next login.
 - **Before rolling code back past this change**, set the account back to `role_id = 1`, `role = 'dokter'` (older code refuses role 27 on Audit Obat, closing and payroll).
 - **Versions:** staff `v582`.
+
+### 82. Tambah Stok: Expiry Required, Duplicate Warning, Several Batches (17 December 2026)
+
+- **One save = one batch** (`POST /api/inventory/purchase` always inserts one `obat_batches` row; there is no multi-line invoice). A delivery with three expiry dates of one drug is three saves.
+- **Expiry date is required** (`services/PurchaseEntryRules.js` `expiryProblem`): a calendar date 2000-2100, or the explicit choice "Tidak ada tanggal" (`no_expiry: true`). Otherwise 400 "Tanggal kedaluwarsa harus diisi, atau centang "Tidak ada tanggal"."
+- **Same batch twice:** same drug + batch number + purchase date already recorded → 409 `DUPLICATE_BATCH`; the form asks "Batch ini sudah pernah dicatat pada tanggal pembelian yang sama. Simpan lagi?" and resends with `confirm_duplicate: true`. The check runs outside the insert transaction (two saves in the same instant can both pass).
+- **"Simpan & tambah batch lain"** keeps drug, supplier, invoice, purchase date and price; clears quantity, batch number and expiry.
+- The checkbox and the second button are injected by `legacy/patient-tools.js` (`setupPurchaseStockExtras`), not in `index-adminlte.html` (byte budget).
+- A wrong expiry date can still only be corrected through stock opname + Rapikan Batch.
+- **Versions:** staff `v583`.
