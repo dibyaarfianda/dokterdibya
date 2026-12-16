@@ -30,13 +30,27 @@ function effectiveUnitCost({ defaultCostPrice, latestBatchCost } = {}) {
 }
 
 // batches must already be in FIFO order from the caller.
-function planAdjustmentAllocation({ quantityDelta, batches, batchId, unitCost }) {
+// An increase first fills the gap between the batch total and the stock (batches above stock),
+// without a batch; only the rest becomes a new batch. stockBefore missing means no gap.
+function planAdjustmentAllocation({ quantityDelta, batches, batchId, unitCost, stockBefore }) {
     const delta = Number(quantityDelta);
     if (!Number.isInteger(delta) || delta === 0) {
         throw stockLedgerError('Jumlah penyesuaian harus bilangan bulat selain 0', 400);
     }
     if (delta > 0) {
-        return { deductions: [], legacyQuantity: 0, legacyCostPrice: unitCost, newBatchQuantity: delta };
+        let gap = 0;
+        if (stockBefore !== undefined && stockBefore !== null && Number.isFinite(Number(stockBefore))) {
+            const batchTotal = (batches || []).reduce((sum, b) => sum + Number(b.quantity_remaining || 0), 0);
+            gap = Math.max(0, batchTotal - Number(stockBefore));
+        }
+        const gapFillQuantity = Math.min(delta, gap);
+        return {
+            deductions: [],
+            legacyQuantity: 0,
+            legacyCostPrice: unitCost,
+            gapFillQuantity,
+            newBatchQuantity: delta - gapFillQuantity
+        };
     }
 
     const list = batches || [];
@@ -60,7 +74,7 @@ function planAdjustmentAllocation({ quantityDelta, batches, batchId, unitCost })
         remaining -= take;
     }
 
-    return { deductions, legacyQuantity: remaining, legacyCostPrice: unitCost, newBatchQuantity: 0 };
+    return { deductions, legacyQuantity: remaining, legacyCostPrice: unitCost, gapFillQuantity: 0, newBatchQuantity: 0 };
 }
 
 // Every transaction that writes obat.stock must call this first, before it locks
@@ -390,17 +404,17 @@ async function applyAdjustmentInTransaction(connection, { requestId, obatId, bat
         latestBatchCost: latestRows && latestRows[0] ? latestRows[0].cost_price : 0
     });
 
-    const plan = planAdjustmentAllocation({ quantityDelta: delta, batches, batchId, unitCost });
+    const plan = planAdjustmentAllocation({ quantityDelta: delta, batches, batchId, unitCost, stockBefore });
     const notes = `Penyesuaian #${requestId} (${reasonCategory})`;
     const movementIds = [];
 
-    const insertMovement = async (movementBatchId, quantity, costPrice) => {
+    const insertMovement = async (movementBatchId, quantity, costPrice, movementNotes = notes) => {
         const [result] = await connection.query(
             `INSERT INTO stock_movements
              (obat_id, batch_id, movement_type, quantity, cost_price,
               reference_type, reference_id, notes, created_by)
              VALUES (?, ?, 'adjustment', ?, ?, 'stock_adjustment_request', ?, ?, ?)`,
-            [obatId, movementBatchId, quantity, costPrice, requestId, notes, actorName]
+            [obatId, movementBatchId, quantity, costPrice, requestId, movementNotes, actorName]
         );
         movementIds.push(result.insertId);
     };
@@ -420,6 +434,11 @@ async function applyAdjustmentInTransaction(connection, { requestId, obatId, bat
 
     if (plan.legacyQuantity > 0) {
         await insertMovement(null, -plan.legacyQuantity, plan.legacyCostPrice);
+    }
+
+    if (plan.gapFillQuantity > 0) {
+        // The batches already hold these units: stock catches up with them, no batch is created.
+        await insertMovement(null, plan.gapFillQuantity, unitCost, `${notes} mengisi selisih batch`);
     }
 
     if (plan.newBatchQuantity > 0) {

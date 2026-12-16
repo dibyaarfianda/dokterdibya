@@ -2,7 +2,7 @@ const { planAdjustmentAllocation, assertNoDirectStockEdit, effectiveUnitCost } =
 const batches = [{ id: 1, quantity_remaining: 2, cost_price: 1000 }, { id: 3, quantity_remaining: 0, cost_price: 900 }, { id: 2, quantity_remaining: 5, cost_price: 1100 }];
 test('positive delta creates one new batch and touches no existing batch', () => {
   expect(planAdjustmentAllocation({ quantityDelta: 5, batches, batchId: null, unitCost: 1200 }))
-    .toEqual({ deductions: [], legacyQuantity: 0, legacyCostPrice: 1200, newBatchQuantity: 5 });
+    .toEqual({ deductions: [], legacyQuantity: 0, legacyCostPrice: 1200, gapFillQuantity: 0, newBatchQuantity: 5 });
 });
 test('negative delta deducts FIFO and skips empty batches', () => {
   expect(planAdjustmentAllocation({ quantityDelta: -4, batches, batchId: null, unitCost: 1200 }).deductions)
