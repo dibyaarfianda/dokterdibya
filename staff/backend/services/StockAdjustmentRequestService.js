@@ -1,7 +1,7 @@
 const db = require('../db');
 const cache = require('../utils/cache');
 const StockLedgerService = require('./StockLedgerService');
-const { closeSessionOfItem } = require('./StockOpnameCountService');
+const { closeSessionOfItem, isCountedLater } = require('./StockOpnameCountService');
 
 const { ADJUSTMENT_REASON_CATEGORIES, stockLedgerError, effectiveUnitCost } = StockLedgerService;
 
@@ -202,21 +202,29 @@ function cleanNote(note) {
     return trimmed || null;
 }
 
-// A newer count of the same obat, saved but not yet submitted, measured the stock after this
-// request's count. Approving this one now would correct the same difference twice.
+// A count of the same obat, saved but not yet submitted, that was counted LATER than this
+// request's own count (isCountedLater: counted_at, then item id) measured the stock after it.
+// Approving this one now would correct the same difference twice. An unsubmitted count that is
+// EARLIER does not block: when it is submitted, this newer request already covers the obat.
 async function assertNoNewerUnsubmittedCount(connection, request) {
+    const ownItemId = request.opname_item_id === null || request.opname_item_id === undefined ? 0 : request.opname_item_id;
+    const [ownRows] = await connection.query(
+        'SELECT id, counted_at FROM stock_opname_items WHERE id = ?',
+        [ownItemId]
+    );
+    const own = (ownRows && ownRows[0]) || { id: ownItemId, counted_at: null };
     const [rows] = await connection.query(
-        `SELECT i.id
+        `SELECT i.id, i.session_id, i.counted_at
          FROM stock_opname_items i
          JOIN stock_opname_sessions s ON s.id = i.session_id
          WHERE i.obat_id = ? AND i.counted_qty IS NOT NULL AND s.status = 'open'
-           AND i.id <> ?
-         LIMIT 1`,
-        [request.obat_id, request.opname_item_id === null || request.opname_item_id === undefined ? 0 : request.opname_item_id]
+           AND i.id <> ?`,
+        [request.obat_id, ownItemId]
     );
-    if (rows && rows.length > 0) {
+    const newer = (rows || []).find((row) => isCountedLater(row, own));
+    if (newer) {
         throw stockLedgerError(
-            'Ada hitungan lebih baru untuk obat ini yang belum dikirim. Tunggu sampai sesi itu dikirim.',
+            `Ada hitungan lebih baru untuk obat ini yang belum dikirim (sesi #${newer.session_id}). Tunggu sampai sesi itu dikirim.`,
             409,
             'NEWER_COUNT_PENDING'
         );

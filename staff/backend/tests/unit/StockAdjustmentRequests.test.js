@@ -298,6 +298,7 @@ describe('views and listing', () => {
 
 describe('opname requests', () => {
     const closeHandlers = (pending) => [
+        [/SELECT id, counted_at FROM stock_opname_items WHERE id = \?/, [[]]],
         [/FROM stock_opname_items[\s\S]*JOIN stock_opname_sessions/, [[]]],
         [/SELECT session_id FROM stock_opname_items WHERE id = \?/, [[{ session_id: 3 }]]],
         [/COUNT\(\*\) AS pending[\s\S]*LOCK IN SHARE MODE/, [[{ pending }]]],
@@ -323,22 +324,27 @@ describe('opname requests', () => {
     });
 
     const NEWER_COUNT = /FROM stock_opname_items[\s\S]*JOIN stock_opname_sessions/;
+    const OWN_COUNT = /SELECT id, counted_at FROM stock_opname_items WHERE id = \?/;
+    const at = (hour, minute = 0, second = 0) => new Date(2026, 11, 16, hour, minute, second);
+    // The request's own item (id 50) was counted at 10:00.
+    const ownCount = [OWN_COUNT, [[{ id: 50, counted_at: at(10) }]]];
     const opnameRequest = () => pendingRequest({ source: 'opname', reason_category: 'opname', opname_item_id: 50, quantity_delta: -3 });
 
-    test('approving an opname request is refused while a newer unsubmitted count exists', async () => {
+    test('approving an opname request is refused while a LATER unsubmitted count exists', async () => {
         const { connection, calls } = createFakeConnection(approveHandlers({
             request: opnameRequest(),
             obat: { id: 7, stock: 10, default_cost_price: 1000 },
             batches: [{ id: 1, quantity_remaining: 5, cost_price: 1000 }],
-            extra: [[NEWER_COUNT, [[{ id: 61 }]]], ...closeHandlers(0)]
+            extra: [ownCount, [NEWER_COUNT, [[{ id: 61, session_id: 8, counted_at: at(11) }]]], ...closeHandlers(0)]
         }));
         mockConnection = connection;
         let error;
         try { await Service.approveAdjustmentRequest(41, ACTOR, null); } catch (e) { error = e; }
         expect(error).toMatchObject({
             statusCode: 409, code: 'NEWER_COUNT_PENDING',
-            message: 'Ada hitungan lebih baru untuk obat ini yang belum dikirim. Tunggu sampai sesi itu dikirim.'
+            message: 'Ada hitungan lebih baru untuk obat ini yang belum dikirim (sesi #8). Tunggu sampai sesi itu dikirim.'
         });
+        expect(calls.find((c) => OWN_COUNT.test(c.sql)).params).toEqual([50]);
         expect(connection.rollback).toHaveBeenCalled();
         expect(connection.commit).not.toHaveBeenCalled();
         expect(calls.some((c) => /UPDATE stock_adjustment_requests|stock_opname_sessions SET/.test(c.sql))).toBe(false);
@@ -351,6 +357,21 @@ describe('opname requests', () => {
         // checked while the obat row is locked
         const idx = (re) => calls.findIndex((c) => re.test(c.sql));
         expect(idx(NEWER_COUNT)).toBeGreaterThan(idx(/FROM obat WHERE id = \? FOR UPDATE/));
+        expect(idx(OWN_COUNT)).toBeGreaterThan(idx(/FROM obat WHERE id = \? FOR UPDATE/));
+    });
+
+    test('an unsubmitted count EARLIER than the request does not block its approval', async () => {
+        const { connection, calls } = createFakeConnection(approveHandlers({
+            request: opnameRequest(),
+            obat: { id: 7, stock: 10, default_cost_price: 1000 },
+            batches: [{ id: 1, quantity_remaining: 5, cost_price: 1000 }],
+            extra: [ownCount, [NEWER_COUNT, [[{ id: 61, session_id: 8, counted_at: at(9, 59, 59) }]]], ...closeHandlers(0)]
+        }));
+        mockConnection = connection;
+        const result = await Service.approveAdjustmentRequest(41, ACTOR, null);
+        expect(result.status).toBe('approved');
+        expect(calls.some((c) => NEWER_COUNT.test(c.sql))).toBe(true);
+        expect(connection.commit).toHaveBeenCalledTimes(1);
     });
 
     test('approval goes through when the newer count belongs to a submitted session', async () => {
@@ -366,13 +387,13 @@ describe('opname requests', () => {
                 && (!/counted_qty IS NOT NULL/.test(sql) || r.counted_qty !== null)
                 && (!/s\.status = 'open'/.test(sql) || r.session_status === 'open')
                 && (!/i\.id <> \?/.test(sql) || r.id !== ownItem));
-            return [rows.map((r) => ({ id: r.id }))];
+            return [rows.map((r) => ({ id: r.id, session_id: 9, counted_at: at(11) }))];
         };
         const { connection, calls } = createFakeConnection(approveHandlers({
             request: opnameRequest(),
             obat: { id: 7, stock: 10, default_cost_price: 1000 },
             batches: [{ id: 1, quantity_remaining: 5, cost_price: 1000 }],
-            extra: [[NEWER_COUNT, evaluate], ...closeHandlers(0)]
+            extra: [ownCount, [NEWER_COUNT, evaluate], ...closeHandlers(0)]
         }));
         mockConnection = connection;
         const result = await Service.approveAdjustmentRequest(41, ACTOR, null);

@@ -263,7 +263,9 @@ describe('getSessionForCounter', () => {
 });
 
 // In-memory request store so supersede/insert behave like the WHERE clauses the service sends.
-function submitHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, items, requests = [], itemSessions = {} }) {
+const at = (hour, minute = 0, second = 0) => new Date(2026, 11, 16, hour, minute, second);
+
+function submitHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, items, requests = [], itemSessions = {}, itemCountedAt = {} }) {
     const store = requests.map((r) => ({ ...r }));
     let nextId = 900;
     const handlers = [
@@ -271,10 +273,13 @@ function submitHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, 
         [/FROM stock_opname_items\s+WHERE session_id = \?/, [items]],
         [/SELECT[\s\S]*FROM stock_adjustment_requests\s+WHERE obat_id IN \(\?\)[\s\S]*FOR UPDATE/, (params, sql) => {
             const ids = params[0].map(Number);
+            let statuses = null;
+            if (/status IN \('pending', 'approved'\)/.test(sql)) statuses = ['pending', 'approved'];
+            else if (/status = 'pending'/.test(sql)) statuses = ['pending'];
             const rows = store.filter((r) => ids.includes(r.obat_id)
                 && (!/source = 'opname'/.test(sql) || r.source === 'opname')
-                && (!/status = 'pending'/.test(sql) || r.status === 'pending'));
-            return [rows.map((r) => ({ id: r.id, opname_item_id: r.opname_item_id }))];
+                && (!statuses || statuses.includes(r.status)));
+            return [rows.map((r) => ({ id: r.id, obat_id: r.obat_id, status: r.status, opname_item_id: r.opname_item_id }))];
         }],
         [/UPDATE stock_adjustment_requests[\s\S]*WHERE id IN \(\?\)/, (params, sql) => {
             const ids = params[params.length - 1];
@@ -292,13 +297,13 @@ function submitHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, 
         }],
         [/INSERT INTO stock_adjustment_requests/, (params, sql) => {
             nextId += 1;
-            store.push({ id: nextId, status: 'pending', source: 'opname', params, sql });
+            store.push({ id: nextId, obat_id: params[0], opname_item_id: params[3], status: 'pending', source: 'opname', params, sql });
             return [{ affectedRows: 1, insertId: nextId }];
         }],
-        [/SELECT DISTINCT session_id FROM stock_opname_items WHERE id IN \(\?\)/, (params) => {
-            const sessions = Array.from(new Set(params[0].map((id) => itemSessions[id]).filter(Boolean)));
-            return [sessions.map((s) => ({ session_id: s }))];
-        }],
+        [/SELECT id, session_id, counted_at FROM stock_opname_items WHERE id IN \(\?\) LOCK IN SHARE MODE/, (params) => [
+            params[0].map(Number).filter((id) => itemSessions[id] !== undefined)
+                .map((id) => ({ id, session_id: itemSessions[id], counted_at: itemCountedAt[id] === undefined ? null : itemCountedAt[id] }))
+        ]],
         [/COUNT\(\*\) AS pending[\s\S]*LOCK IN SHARE MODE/, (params) => {
             const sessionId = params[0];
             const pending = store.filter((r) => r.status === 'pending' && r.opname_item_id && itemSessions[r.opname_item_id] === sessionId).length;
@@ -310,7 +315,9 @@ function submitHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, 
     return { handlers, store };
 }
 
-const counted = (overrides) => ({ id: 100, obat_id: 7, counted_qty: 8, not_found: 0, system_qty_at_count: 10, note: null, ...overrides });
+const counted = (overrides) => ({
+    id: 100, obat_id: 7, counted_qty: 8, not_found: 0, system_qty_at_count: 10, note: null, counted_at: at(10), ...overrides
+});
 
 describe('submitSession', () => {
     test('submit refuses when an item is uncounted', async () => {
@@ -392,7 +399,8 @@ describe('submitSession', () => {
                 { id: 44, obat_id: 99, source: 'opname', status: 'pending', opname_item_id: 61 },
                 { id: 45, obat_id: 7, source: 'opname', status: 'approved', opname_item_id: 51 }
             ],
-            itemSessions: { 50: 3, 51: 3, 60: 4, 61: 4 }
+            itemSessions: { 50: 3, 51: 3, 60: 4, 61: 4 },
+            itemCountedAt: { 50: at(9), 51: at(8), 60: at(9, 30), 61: at(9, 30) }
         });
         const { calls } = setup(handlers);
         const result = await Service.submitSession(12, STAFF, { doctor: false });
@@ -416,6 +424,104 @@ describe('submitSession', () => {
         const closes = calls.filter((c) => /UPDATE stock_opname_sessions SET status = 'closed'/.test(c.sql));
         expect(closes.map((c) => c.params[0])).toEqual([3]);
         expect(closes[0].sql).toMatch(/status = 'submitted'/);
+    });
+
+    // F2 (newest count wins, by counted_at)
+    test('(a) only a pending request counted EARLIER than this session is superseded', async () => {
+        const { handlers, store } = submitHandlers({
+            items: [counted({ counted_qty: 9, counted_at: at(10) }), counted({ id: 101, obat_id: 8, counted_qty: 6, system_qty_at_count: 4, counted_at: at(10) })],
+            requests: [
+                { id: 41, obat_id: 7, source: 'opname', status: 'pending', opname_item_id: 50 }, // counted 09:00
+                { id: 46, obat_id: 8, source: 'opname', status: 'pending', opname_item_id: 70 } // counted 11:00
+            ],
+            itemSessions: { 50: 3, 70: 5 },
+            itemCountedAt: { 50: at(9), 70: at(11) }
+        });
+        const { calls } = setup(handlers);
+        await Service.submitSession(12, STAFF, { doctor: false });
+        const byId = Object.fromEntries(store.map((r) => [r.id, r]));
+        expect(byId[41].status).toBe('rejected');
+        expect(byId[46].status).toBe('pending');
+        const reject = calls.find((c) => /UPDATE stock_adjustment_requests[\s\S]*WHERE id IN \(\?\)/.test(c.sql));
+        expect(reject.params[reject.params.length - 1]).toEqual([41]);
+        // session 5 still has its newer pending request: never closed by this submit
+        const closes = calls.filter((c) => /UPDATE stock_opname_sessions SET status = 'closed'/.test(c.sql));
+        expect(closes.map((c) => c.params[0])).toEqual([3]);
+        // the counted_at of other sessions' items is read with a locking read, after the request rows
+        const itemRead = idx(calls, /FROM stock_opname_items WHERE id IN \(\?\) LOCK IN SHARE MODE/);
+        expect(itemRead).toBeGreaterThan(idx(calls, /FROM stock_adjustment_requests\s+WHERE obat_id IN/));
+    });
+
+    test('(b) an item already covered by a later pending or approved request creates no request', async () => {
+        const { handlers, store } = submitHandlers({
+            items: [
+                counted({ id: 100, obat_id: 7, counted_qty: 9, counted_at: at(10) }), // later pending 46 -> no request
+                counted({ id: 101, obat_id: 8, counted_qty: 6, system_qty_at_count: 4, counted_at: at(10) }), // later approved 47 -> no request
+                counted({ id: 102, obat_id: 9, counted_qty: 1, system_qty_at_count: 3, counted_at: at(10) }) // earlier approved 48 -> request
+            ],
+            requests: [
+                { id: 46, obat_id: 7, source: 'opname', status: 'pending', opname_item_id: 70 },
+                { id: 47, obat_id: 8, source: 'opname', status: 'approved', opname_item_id: 71 },
+                { id: 48, obat_id: 9, source: 'opname', status: 'approved', opname_item_id: 72 }
+            ],
+            itemSessions: { 70: 5, 71: 5, 72: 6, 100: 12, 101: 12, 102: 12 },
+            itemCountedAt: { 70: at(11), 71: at(10, 0, 1), 72: at(9, 59, 59) }
+        });
+        const { calls } = setup(handlers);
+        const result = await Service.submitSession(12, STAFF, { doctor: false });
+
+        const inserts = calls.filter((c) => /INSERT INTO stock_adjustment_requests/.test(c.sql));
+        expect(inserts.map((c) => c.params[3])).toEqual([102]);
+        expect(result).toEqual({ status: 'submitted', requestIds: [901] });
+        const byId = Object.fromEntries(store.map((r) => [r.id, r]));
+        expect(byId[46].status).toBe('pending'); // the later pending request stays pending
+        expect(byId[47].status).toBe('approved');
+        expect(byId[48].status).toBe('approved');
+        expect(calls.some((c) => /UPDATE stock_adjustment_requests/.test(c.sql))).toBe(false);
+    });
+
+    test('(d) a session whose items were all covered by later counts closes at once; a mixed one closes once its requests are decided', async () => {
+        const allCovered = submitHandlers({
+            items: [counted({ id: 100, obat_id: 7, counted_qty: 9, counted_at: at(10) })],
+            requests: [{ id: 46, obat_id: 7, source: 'opname', status: 'pending', opname_item_id: 70 }],
+            itemSessions: { 70: 5, 100: 12 },
+            itemCountedAt: { 70: at(11) }
+        });
+        let fake = setup(allCovered.handlers);
+        expect(await Service.submitSession(12, STAFF, { doctor: false })).toEqual({ status: 'closed', requestIds: [] });
+        const update = fake.calls.find((c) => /UPDATE stock_opname_sessions\s+SET status = \?/.test(c.sql));
+        expect(update.params[0]).toBe('closed');
+        expect(update.sql).toMatch(/closed_at = NOW\(\)/);
+
+        const mixed = submitHandlers({
+            items: [
+                counted({ id: 100, obat_id: 7, counted_qty: 9, counted_at: at(10) }),
+                counted({ id: 101, obat_id: 8, counted_qty: 6, system_qty_at_count: 4, counted_at: at(10) })
+            ],
+            requests: [{ id: 46, obat_id: 7, source: 'opname', status: 'pending', opname_item_id: 70 }],
+            itemSessions: { 70: 5, 100: 12, 101: 12 },
+            itemCountedAt: { 70: at(11) }
+        });
+        fake = setup(mixed.handlers);
+        const result = await Service.submitSession(12, STAFF, { doctor: false });
+        expect(result).toEqual({ status: 'submitted', requestIds: [901] });
+        expect(await Service.closeSessionIfDecided(fake.connection, 12)).toEqual({ closed: false });
+        mixed.store.find((r) => r.id === 901).status = 'approved';
+        expect(await Service.closeSessionIfDecided(fake.connection, 12)).toEqual({ closed: true });
+    });
+});
+
+describe('isCountedLater', () => {
+    test('compares counted_at; within the same second the higher item id is later', () => {
+        const { isCountedLater } = Service;
+        expect(isCountedLater({ id: 1, counted_at: at(11) }, { id: 2, counted_at: at(10) })).toBe(true);
+        expect(isCountedLater({ id: 2, counted_at: at(10) }, { id: 1, counted_at: at(11) })).toBe(false);
+        // tie-break: same counted_at second
+        expect(isCountedLater({ id: 150, counted_at: at(10) }, { id: 100, counted_at: at(10) })).toBe(true);
+        expect(isCountedLater({ id: 60, counted_at: at(10) }, { id: 100, counted_at: at(10) })).toBe(false);
+        // mysql strings and Date objects compare alike; a missing counted_at is the earliest
+        expect(isCountedLater({ id: 1, counted_at: '2026-12-16 10:00:01' }, { id: 2, counted_at: at(10) })).toBe(true);
+        expect(isCountedLater({ id: 9, counted_at: null }, { id: 2, counted_at: at(10) })).toBe(false);
     });
 });
 

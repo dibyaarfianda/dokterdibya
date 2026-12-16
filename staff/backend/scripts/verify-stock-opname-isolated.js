@@ -239,7 +239,7 @@ async function main() {
             assert.equal(Number(r.stock_at_decision), 7);
         });
 
-        // ---- ruling (i): newer unsubmitted count blocks approval of the older opname request ----
+        // ---- ruling (i): a LATER unsubmitted count (by counted_at, then item id) blocks approval ----
         const D1 = (await sessions.createDoctorSession({ obatIds: [B] }, DOCTOR, new Date())).id;
         await check('doctor session is invisible to staff', async () => {
             await expectError(counts.getSessionForCounter(D1), 404);
@@ -252,14 +252,16 @@ async function main() {
             const stockBefore = await stockOf(B);
             const batchesBefore = await batchesOf(B);
             const mvBefore = await movementState(B);
-            await expectError(requests.approveAdjustmentRequest(reqB, DOCTOR, 'QA'), 409, 'NEWER_COUNT_PENDING');
+            const error = await expectError(requests.approveAdjustmentRequest(reqB, DOCTOR, 'QA'), 409, 'NEWER_COUNT_PENDING');
+            assert.equal(error.message,
+                `Ada hitungan lebih baru untuk obat ini yang belum dikirim (sesi #${D1}). Tunggu sampai sesi itu dikirim.`);
             assert.equal(await stockOf(B), stockBefore);
             assert.deepEqual(await batchesOf(B), batchesBefore);
             assert.deepEqual(await movementState(B), mvBefore);
             assert.equal((await requestRow(reqB)).status, 'pending');
         });
 
-        // ---- (c) newer count submitted -> older pending opname request rejected by Sistem ----
+        // ---- (c) later count submitted -> pending opname request counted earlier rejected by Sistem ----
         let reqB2;
         await check('(c) recount submitted -> old request rejected by Sistem, new delta request', async () => {
             const result = await counts.submitSession(D1, DOCTOR, { doctor: true });
@@ -445,6 +447,37 @@ async function main() {
             assert.equal((await sessionRow(created.id)).status, 'cancelled');
             assert.equal(await tableCount('stock_adjustment_requests'), sarBefore);
             assert.equal(await tableCount('stock_movements'), mvBefore);
+        });
+
+        // ---- newest count wins: an EARLIER open count neither blocks approval nor creates a request ----
+        await check('(b) earlier count sent after a later approved one: no request, session closed', async () => {
+            const E = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
+            const eItem = (await itemsByObat(E)).get(C).id;
+            await counts.saveItemCount(E, eItem, { counted_qty: 4 }, DOCTOR, { doctor: true });
+            // F is counted after E (same second -> higher item id is later).
+            const F = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
+            const fItem = (await itemsByObat(F)).get(C).id;
+            assert.ok(fItem > eItem, 'F item must have the higher id');
+            await counts.saveItemCount(F, fItem, { counted_qty: 6 }, DOCTOR, { doctor: true });
+            const fResult = await counts.submitSession(F, DOCTOR, { doctor: true });
+            assert.equal(fResult.requestIds.length, 1);
+            const reqF = fResult.requestIds[0];
+
+            // E is still open but counted EARLIER than F's request: approval goes through.
+            assert.equal((await sessionRow(E)).status, 'open');
+            await requests.approveAdjustmentRequest(reqF, DOCTOR, 'QA setuju');
+            assert.equal(await stockOf(C), 6);
+
+            // E sent now: F's approved request is newer, so C gets no request and E closes at once.
+            const sarBefore = await tableCount('stock_adjustment_requests');
+            const mvBefore = await movementState(C);
+            const eResult = await counts.submitSession(E, DOCTOR, { doctor: true });
+            assert.deepEqual(eResult, { status: 'closed', requestIds: [] });
+            assert.equal(await tableCount('stock_adjustment_requests'), sarBefore);
+            assert.equal((await sessionRow(E)).status, 'closed');
+            assert.equal((await requestRow(reqF)).status, 'approved');
+            assert.equal(await stockOf(C), 6);
+            assert.deepEqual(await movementState(C), mvBefore);
         });
 
         // ---- scheduler paths with an injected now ----

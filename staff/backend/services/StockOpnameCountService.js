@@ -14,6 +14,23 @@ const SYSTEM_ACTOR_ID = 'system';
 const SYSTEM_ACTOR_NAME = 'Sistem';
 const COUNT_ERROR = 'Jumlah hitungan harus bilangan bulat 0 atau lebih';
 
+function countedAtMillis(value) {
+    if (value === null || value === undefined) return -Infinity;
+    if (value instanceof Date) return value.getTime();
+    const parsed = Date.parse(String(value).replace(' ', 'T'));
+    return Number.isNaN(parsed) ? -Infinity : parsed;
+}
+
+// Newest count wins, by stock_opname_items.counted_at. counted_at has one-second precision:
+// for two counts in the same second, the one with the higher item id is treated as later.
+// A missing counted_at counts as the earliest.
+function isCountedLater(a, b) {
+    const left = countedAtMillis(a && a.counted_at);
+    const right = countedAtMillis(b && b.counted_at);
+    if (left !== right) return left > right;
+    return Number(a && a.id) > Number(b && b.id);
+}
+
 function parseCountedQty(raw) {
     let n = null;
     if (typeof raw === 'number') n = raw;
@@ -236,7 +253,7 @@ async function submitSession(sessionId, actor, { doctor = false } = {}) {
         await lockOpenSession(connection, sessionId, doctor);
 
         const [items] = await connection.query(
-            `SELECT id, obat_id, counted_qty, not_found, system_qty_at_count, note
+            `SELECT id, obat_id, counted_qty, not_found, system_qty_at_count, note, counted_at
              FROM stock_opname_items
              WHERE session_id = ?
              ORDER BY id`,
@@ -245,17 +262,43 @@ async function submitSession(sessionId, actor, { doctor = false } = {}) {
         const uncounted = items.filter((item) => item.counted_qty === null || item.counted_qty === undefined).length;
         if (uncounted > 0) throw stockLedgerError(`Masih ada ${uncounted} obat yang belum dihitung`, 400);
 
-        // The newest count always wins: older pending opname requests for the same obat are
-        // rejected before the new ones are inserted. Manual requests are left alone.
+        // The newest count wins, by counted_at (isCountedLater). For each obat of this session:
+        // - a pending opname request counted EARLIER than this session's item is rejected by Sistem;
+        // - a pending or approved opname request counted LATER already covers the obat, so this
+        //   item creates no request (and that later request, if pending, stays pending).
+        // Manual requests are left alone. Lock order: session row -> request rows -> their items
+        // (shared lock, so counted_at is read from the latest committed rows, not the snapshot).
         const obatIds = Array.from(new Set(items.map((item) => Number(item.obat_id))));
+        const itemByObat = new Map(items.map((item) => [Number(item.obat_id), item]));
+        const coveredItemIds = new Set();
         const supersededSessions = [];
         if (obatIds.length > 0) {
-            const [older] = await connection.query(
-                `SELECT id, opname_item_id FROM stock_adjustment_requests
-                 WHERE obat_id IN (?) AND source = 'opname' AND status = 'pending'
+            const [others] = await connection.query(
+                `SELECT id, obat_id, status, opname_item_id FROM stock_adjustment_requests
+                 WHERE obat_id IN (?) AND source = 'opname' AND status IN ('pending', 'approved')
                  FOR UPDATE`,
                 [obatIds]
             );
+            const otherItemIds = Array.from(new Set(others.map((row) => row.opname_item_id).filter(Boolean)));
+            const otherItems = new Map();
+            if (otherItemIds.length > 0) {
+                const [itemRows] = await connection.query(
+                    'SELECT id, session_id, counted_at FROM stock_opname_items WHERE id IN (?) LOCK IN SHARE MODE',
+                    [otherItemIds]
+                );
+                for (const row of itemRows) otherItems.set(Number(row.id), row);
+            }
+
+            const older = [];
+            for (const row of others) {
+                const mine = itemByObat.get(Number(row.obat_id));
+                if (!mine) continue;
+                const theirs = otherItems.get(Number(row.opname_item_id))
+                    || { id: row.opname_item_id || 0, counted_at: null };
+                if (isCountedLater(theirs, mine)) coveredItemIds.add(mine.id);
+                else if (row.status === 'pending') older.push(row);
+            }
+
             if (older.length > 0) {
                 await connection.query(
                     `UPDATE stock_adjustment_requests
@@ -265,19 +308,17 @@ async function submitSession(sessionId, actor, { doctor = false } = {}) {
                     [SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME, `Digantikan hitungan sesi #${sessionId}`,
                         older.map((row) => row.id)]
                 );
-                const itemIds = older.map((row) => row.opname_item_id).filter(Boolean);
-                if (itemIds.length > 0) {
-                    const [sessionRows] = await connection.query(
-                        'SELECT DISTINCT session_id FROM stock_opname_items WHERE id IN (?)',
-                        [itemIds]
-                    );
-                    supersededSessions.push(...sessionRows.map((row) => row.session_id));
-                }
+                const sessionIds = older
+                    .map((row) => otherItems.get(Number(row.opname_item_id)))
+                    .filter(Boolean)
+                    .map((row) => row.session_id);
+                supersededSessions.push(...new Set(sessionIds));
             }
         }
 
         const requestIds = [];
         for (const item of items) {
+            if (coveredItemIds.has(item.id)) continue;
             const systemQty = Number(item.system_qty_at_count);
             const delta = Number(item.counted_qty) - systemQty;
             if (delta === 0) continue;
@@ -343,6 +384,7 @@ async function requestRecount(requestId, { byDoctor = false } = {}, actor) {
 }
 
 module.exports = {
+    isCountedLater,
     getSessionForCounter,
     saveItemCount,
     loadPendingSnapshot,
