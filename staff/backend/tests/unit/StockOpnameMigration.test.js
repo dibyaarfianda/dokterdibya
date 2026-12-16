@@ -70,3 +70,26 @@ describe('20261217_batch_repair migration', () => {
         expect(repair).not.toMatch(/\bDROP\b|\bDELETE\b|\bUPDATE\b|\bTRUNCATE\b|\bMODIFY\b/i);
     });
 });
+
+describe('20261217_stock_opname_photos migration', () => {
+    const photos = fs.readFileSync(path.join(__dirname, '../../migrations/20261217_stock_opname_photos.sql'), 'utf8');
+
+    test('creates the photo table, idempotent, with the key, size and uploader columns', () => {
+        expect(photos).toMatch(/CREATE TABLE IF NOT EXISTS stock_opname_item_photos \(/);
+        expect(photos).toMatch(/item_id INT UNSIGNED NOT NULL/);
+        expect(photos).toMatch(/session_id INT UNSIGNED NOT NULL/);
+        expect(photos).toMatch(/r2_key VARCHAR\(255\) NOT NULL/);
+        expect(photos).toMatch(/bytes INT UNSIGNED NOT NULL/);
+        expect(photos).toMatch(/width SMALLINT UNSIGNED NOT NULL/);
+        expect(photos).toMatch(/height SMALLINT UNSIGNED NOT NULL/);
+        expect(photos).toMatch(/uploaded_by VARCHAR\(100\) NOT NULL/);
+        expect(photos).toMatch(/uploaded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP/);
+        expect(photos).toMatch(/INDEX idx_soip_item \(item_id\)/);
+        expect(photos).toMatch(/INDEX idx_soip_uploaded \(uploaded_at\)/);
+        expect(photos).toMatch(/ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci/);
+    });
+
+    test('is additive: no DROP, no DELETE, no data change, no image column', () => {
+        expect(photos).not.toMatch(/\bDROP\b|\bDELETE\b|\bUPDATE\b|\bTRUNCATE\b|\bMODIFY\b|\bBLOB\b/i);
+    });
+});
