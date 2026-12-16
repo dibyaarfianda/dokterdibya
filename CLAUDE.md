@@ -2007,3 +2007,13 @@ Spec: `docs/superpowers/specs/2026-12-16-stock-opname-poli-box-design.md` (Bagia
 - **Known limits:** a full/doctor session with at least one counted item cannot be cancelled or closed until every item is counted; no automatic weekly session if the backend is down Monday 00:05 (use "Cek acak sekarang").
 - **Versions:** staff `v576`, then `v577` (page title + doctor hint "Buka Audit Obat" on the count page). Scratch-DB run on the VPS: 30/30 checks (16 Dec 2026).
 - **Permission row:** `stock_opname.count` is added by `20261216_stock_opname_permission.sql`. A new delegable permission in `accessControlCatalog.js` always needs an `INSERT IGNORE INTO permissions` migration, or saving a template in Kelola Akses fails with "Katalog izin belum sinkron dengan database."
+
+### 78. Order Obat: Empty Stock and Ordered Drafts (16 December 2026)
+
+- **Why:** on 16 Dec 2026 the recommendation put 27 of 50 drugs under "Periksa manual" (20 because stock differs from the batch total), 8 of them with zero stock; an order already sent was recommended again.
+- **Empty stock with usage is "Segera"** even when the data needs a manual check (`OrderRecommendationService.forSupplier`); the row says "Data perlu dicek" and "Pilih segera" never selects such a row in bulk.
+- **Draft status `ordered`** (migration `20261216_order_draft_ordered.sql`, `ordered_at`): "Tandai sudah dipesan" (`POST /api/inventory/order-drafts/:id/ordered`), then "Barang sudah diterima" (`.../received`, archives the draft). Both need `inventory.purchase`. Neither writes stock: goods are still entered on the purchase page.
+- **On order is subtracted:** quantities of `ordered` drafts not older than 30 days lower `recommended_quantity`; nothing left to order = priority `ordered` ("Sudah dipesan"). An older ordered draft is ignored with a warning. The on-order quantity is part of the analysis fingerprint.
+- **Opname does not repair a stock/batch mismatch:** an approved adjustment changes stock and batches by the same delta, and an increase creates a batch without expiry date. The 20 mismatched drugs need a separate batch repair (not built).
+- **Before rolling code back past this change**, no `order_drafts` row may have status `ordered` (older code refuses the status in the list and never counts it).
+- **Versions:** staff `v578`.

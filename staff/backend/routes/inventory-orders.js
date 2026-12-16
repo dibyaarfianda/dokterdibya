@@ -36,4 +36,6 @@ router.get('/order-drafts/:id/export',permit('inventory.view'),handle(async(req,
 router.get('/order-drafts/:id',permit('inventory.view'),handle(req=>service.detail(req.params.id)));
 router.put('/order-drafts/:id',permit('inventory.purchase'),handle(req=>service.update(req.params.id,req.body,actor(req))));
 router.post('/order-drafts/:id/archive',permit('inventory.purchase'),handle(req=>service.archive(req.params.id,req.body,actor(req))));
+router.post('/order-drafts/:id/ordered',permit('inventory.purchase'),handle(req=>service.markOrdered(req.params.id,req.body,actor(req))));
+router.post('/order-drafts/:id/received',permit('inventory.purchase'),handle(req=>service.markReceived(req.params.id,req.body,actor(req))));
 module.exports=router;

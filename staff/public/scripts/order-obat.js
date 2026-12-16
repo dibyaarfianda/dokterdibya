@@ -2,7 +2,8 @@ import { getIdToken } from './vps-auth-v2.js';
 import { escapeHtml } from './safe-render.js';
 
 const e = escapeHtml;
-const labels = { urgent: 'Segera', order: 'Perlu order', enough: 'Cukup', manual: 'Periksa manual' };
+const labels = { urgent: 'Segera', order: 'Perlu order', ordered: 'Sudah dipesan', enough: 'Cukup', manual: 'Periksa manual' };
+const statusLabels = { draft: 'Draft', ordered: 'Sudah dipesan', archived: 'Arsip' };
 const number = value => value == null ? '—' : Number(value).toLocaleString('id-ID', { maximumFractionDigits: 1 });
 const money = value => value == null ? 'Belum diketahui' : `Rp ${number(value)}`;
 const th = label => `<th style="text-align: center !important; vertical-align: middle !important;">${label}</th>`;
@@ -49,7 +50,8 @@ export class OrderController {
         if (item) this.selection.set(key, { ...item, quantity: Math.max(1, item.recommended_quantity || 0), notes: '' });
     }
     selectUrgent() {
-        this.items.filter(x => ['urgent', 'order'].includes(x.priority)).forEach(x => this.select(x.obat_id, true));
+        // An urgent item whose data needs a manual check is chosen by hand, never in bulk.
+        this.items.filter(x => ['urgent', 'order'].includes(x.priority) && !x.manual_review).forEach(x => this.select(x.obat_id, true));
     }
     async setSupplier(id, supplierId) {
         if (!supplierId) throw new Error('Pilih supplier terlebih dahulu.');
@@ -172,7 +174,7 @@ function renderRecommendations() {
         return `<tr><td><label><input type="checkbox" data-select="${e(x.obat_id)}" ${selected?'checked':''}> ${e(x.name)}</label><small class="d-block">${e(x.code)} · ${e(x.unit)}</small>${(x.active_drafts||[]).map(d=>button('open-draft',`Draft #${e(d.id)}`,d.id)).join('')}</td>
         <td>${number(x.clinic?.units30)} (${number(x.clinic?.transactions30)}) / ${number(x.clinic?.units90)} (${number(x.clinic?.transactions90)})</td>
         <td>${number(x.external?.units30)} (${number(x.external?.transactions30)}) / ${number(x.external?.units90)} (${number(x.external?.transactions90)})</td>
-        <td>${number(x.usable_stock)} / ${number(x.days_remaining)} hari</td><td>${number(x.trend_percent)}%<br><span class="badge badge-${x.priority==='urgent'?'danger':x.priority==='manual'?'warning':'info'}">${e(labels[x.priority] || x.priority)}</span>${x.fast_moving?'<br><small>Fast moving</small>':''}</td>
+        <td>${number(x.usable_stock)} / ${number(x.days_remaining)} hari${x.on_order_quantity>0?`<small class="d-block text-info">Sedang dipesan ${number(x.on_order_quantity)}</small>`:''}</td><td>${number(x.trend_percent)}%<br><span class="badge badge-${x.priority==='urgent'?'danger':x.priority==='manual'?'warning':x.priority==='ordered'?'secondary':'info'}">${e(labels[x.priority] || x.priority)}</span>${x.priority==='urgent'&&x.manual_review?'<br><small class="text-danger">Data perlu dicek</small>':''}${x.fast_moving?'<br><small>Fast moving</small>':''}</td>
         <td><select class="form-control form-control-sm" aria-label="Supplier ${e(x.name)}" data-supplier="${e(x.obat_id)}">${supplierOptions(x.supplier_id)}</select><small>${money(x.estimated_unit_cost)}<br>${e(costSource(x))}</small></td>
         <td>${number(x.recommended_quantity)}<input type="number" min="1" step="1" class="form-control form-control-sm" style="min-width:80px" aria-label="Jumlah ${e(x.name)}" data-quantity="${e(x.obat_id)}" value="${selected?e(selected.quantity):Math.max(1,x.recommended_quantity||0)}"></td>
         <td><details><summary>Detail</summary>${evidence(x)}</details></td></tr>`;
@@ -184,14 +186,14 @@ function renderRecommendations() {
 }
 async function renderDrafts() {
     const drafts = await controller.api(`/order-drafts?status=${statusFilter}`);
-    pane('drafts').innerHTML = `<div class="card"><div class="card-body p-3"><label>Status <select id="order-draft-status" class="form-control form-control-sm"><option value="draft" ${statusFilter==='draft'?'selected':''}>Aktif</option><option value="archived" ${statusFilter==='archived'?'selected':''}>Arsip</option></select></label> ${button('drafts','Perbarui')}${table(['Draft','Supplier','Item','Diperbarui','Aksi'],drafts.map(d=>`<tr><td>#${e(d.id)}</td><td>${e(d.supplier_name)}</td><td>${number(d.item_count)}</td><td>${e(formatWib(d.updated_at))}</td><td>${button('open-draft','Buka',d.id)}</td></tr>`).join(''))}<div id="order-draft-detail"></div></div></div>`;
+    pane('drafts').innerHTML = `<div class="card"><div class="card-body p-3"><label>Status <select id="order-draft-status" class="form-control form-control-sm"><option value="draft" ${statusFilter==='draft'?'selected':''}>Aktif</option><option value="ordered" ${statusFilter==='ordered'?'selected':''}>Sudah dipesan</option><option value="archived" ${statusFilter==='archived'?'selected':''}>Arsip</option></select></label> ${button('drafts','Perbarui')}${table(['Draft','Supplier','Item','Diperbarui','Aksi'],drafts.map(d=>`<tr><td>#${e(d.id)}</td><td>${e(d.supplier_name)}</td><td>${number(d.item_count)}</td><td>${e(formatWib(d.updated_at))}</td><td>${button('open-draft','Buka',d.id)}</td></tr>`).join(''))}<div id="order-draft-detail"></div></div></div>`;
     if (draft) renderDraftDetail();
 }
 function renderDraftDetail() {
     const editable = draft.status === 'draft' && hasAccountPermission('inventory.purchase');
-    root.querySelector('#order-draft-detail').innerHTML = `<hr><h5>Draft #${e(draft.id)} · ${e(draft.supplier_name)}</h5><p class="small">${e(draft.status)} · versi ${e(draft.version)} · Harga merupakan estimasi; tidak mencatat pembelian.</p>
+    root.querySelector('#order-draft-detail').innerHTML = `<hr><h5>Draft #${e(draft.id)} · ${e(draft.supplier_name)}</h5><p class="small">${e(statusLabels[draft.status] || draft.status)} · versi ${e(draft.version)} · Harga merupakan estimasi; tidak mencatat pembelian.</p>
     ${table(['Obat','Jumlah','Harga estimasi','Subtotal estimasi','Bukti','Aksi'],draft.items.map(x=>`<tr><td>${e(x.name)}<small class="d-block">${e(x.code)} · ${e(x.unit)}</small></td><td><input type="number" min="1" step="1" aria-label="Jumlah draft ${e(x.name)}" class="form-control form-control-sm" data-draft-quantity="${e(x.obat_id)}" value="${e(x.quantity)}" ${editable?'':'disabled'}></td><td>${money(x.estimated_unit_cost)}</td><td>${money(x.estimated_unit_cost==null?null:x.quantity*x.estimated_unit_cost)}</td><td><details><summary>Detail</summary>${evidence(x.analysis||x)}</details></td><td>${editable?button('remove-draft-item','Hapus item',x.obat_id):'—'}</td></tr>`).join(''))}
-    <label>Catatan<textarea id="order-draft-notes" class="form-control form-control-sm mb-2" ${editable?'':'disabled'}>${e(draft.notes)}</textarea></label><div>${editable?button('update-draft','Simpan perubahan')+button('archive','Arsipkan draft'):''}${button('print','Cetak data tersimpan')}${button('excel','Unduh Excel tersimpan')}${button('reload-draft','Muat ulang versi server')}</div>
+    <label>Catatan<textarea id="order-draft-notes" class="form-control form-control-sm mb-2" ${editable?'':'disabled'}>${e(draft.notes)}</textarea></label><div>${editable?button('update-draft','Simpan perubahan')+button('mark-ordered','Tandai sudah dipesan')+button('archive','Arsipkan draft'):''}${draft.status==='ordered'&&hasAccountPermission('inventory.purchase')?button('mark-received','Barang sudah diterima'):''}${button('print','Cetak data tersimpan')}${button('excel','Unduh Excel tersimpan')}${button('reload-draft','Muat ulang versi server')}</div>
     <details class="mt-2"><summary>Riwayat perubahan</summary>${(draft.audit||[]).map(a=>`<p class="small mb-1">${e(formatWib(a.created_at))} · ${e(a.action)} · ${e(a.actor)}</p>`).join('')}</details>`;
 }
 function activate(name) {
@@ -212,6 +214,14 @@ function lockControls(host) {
     const controls = [...host.querySelectorAll('button, input, select, textarea')].map(element => ({ element, disabled: element.disabled }));
     controls.forEach(({ element }) => { element.disabled = true; });
     return () => controls.forEach(({ element, disabled }) => { element.disabled = disabled; });
+}
+// The recommendation depends on what is on order, so both are loaded again.
+async function afterDraftStatusChange(message) {
+    const id = draft.id;
+    controller.removeDraftReference(id);
+    notify(message);
+    try { await controller.refresh(); renderRecommendations(); await openDraft(id, true); }
+    catch (error) { notify(`${message} Data terbaru belum dapat dimuat: ${error.message}`, true); }
 }
 async function perform(action, id) {
     if (working) return;
@@ -262,6 +272,15 @@ async function perform(action, id) {
             draft.status = 'archived'; draft.version = archived.version; renderDraftDetail(); notify('Draft diarsipkan.');
             try { await openDraft(draft.id); }
             catch (error) { notify(`Draft sudah diarsipkan. Detail terbaru belum dapat dimuat: ${error.message}`, true); }
+        }
+        if (action==='mark-ordered' && draft) {
+            if (draftDirty) throw new Error('Simpan perubahan draft atau muat ulang versi server sebelum menandai sudah dipesan.');
+            await controller.api(`/order-drafts/${encodeURIComponent(draft.id)}/ordered`,{method:'POST',body:{version:draft.version}});
+            await afterDraftStatusChange('Draft ditandai sudah dipesan. Jumlahnya tidak disarankan lagi sampai barang diterima.');
+        }
+        if (action==='mark-received' && draft) {
+            await controller.api(`/order-drafts/${encodeURIComponent(draft.id)}/received`,{method:'POST',body:{version:draft.version}});
+            await afterDraftStatusChange('Pesanan ditutup. Catat barang masuk di halaman pembelian agar stok bertambah.');
         }
         if (action==='excel' && draft) {
             const blob=await controller.api(`/order-drafts/${encodeURIComponent(draft.id)}/export`,{blob:true});

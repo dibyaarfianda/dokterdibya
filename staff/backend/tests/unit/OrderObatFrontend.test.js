@@ -39,3 +39,38 @@ test('removing a draft item preserves retained quantity and evidence and rejects
 });
 test('successful create immediately adds duplicate warning reference before any refresh',async()=>{const c=setup(async()=>({drafts:[{id:'d-1',supplier_id:1}],replayed:false}));c.items=[item(1)];c.select(1,true);await c.save();expect(c.items[0].active_drafts).toEqual([{id:'d-1',supplier_id:1}]);expect(c.selection.size).toBe(0);});
 test('archiving removes only matching draft warning from items and retained selections',()=>{const c=setup();c.items=[{...item(1),active_drafts:[{id:'d-1',supplier_id:1},{id:'d-2',supplier_id:1}]}];c.select(1,true);expect(typeof c.removeDraftReference).toBe('function');c.removeDraftReference('d-1');expect(c.items[0].active_drafts).toEqual([{id:'d-2',supplier_id:1}]);expect(c.selection.get('1').active_drafts).toEqual([{id:'d-2',supplier_id:1}]);});
+
+describe('ordered drafts and empty stock in the order page', () => {
+ const source = fs.readFileSync(path.resolve(__dirname, '../../../public/scripts/order-obat.js'), 'utf8');
+ test('bulk selection leaves out an urgent item whose data needs a manual check', () => {
+  const c = setup(); c.items = [item(1), { ...item(2), manual_review: true }, item(3, 'ordered')];
+  c.selectUrgent(); expect([...c.selection.keys()]).toEqual(['1']);
+ });
+ test('labels, status filter and the two actions exist', () => {
+  expect(source).toContain("ordered: 'Sudah dipesan'");
+  expect(source).toContain('<option value="ordered"');
+  expect(source).toContain("button('mark-ordered','Tandai sudah dipesan')");
+  expect(source).toContain("button('mark-received','Barang sudah diterima')");
+  expect(source).toMatch(/\/ordered`,\{method:'POST',body:\{version:draft\.version\}\}/);
+  expect(source).toMatch(/\/received`,\{method:'POST',body:\{version:draft\.version\}\}/);
+ });
+ test('a row shows the quantity on order', () => {
+  expect(source).toContain('Sedang dipesan ${number(x.on_order_quantity)}');
+ });
+});
+
+test('recommendation rows render an ordered item and an urgent item that needs a data check', () => {
+ const code = fs.readFileSync(path.resolve(__dirname, '../../../public/scripts/order-obat.js'), 'utf8').replace(/^import .*;$/gm, '').replace(/export /g, '');
+ const panel = { innerHTML: '' };
+ const ctx = { crypto: { randomUUID: () => 'test' }, escapeHtml: String, Map, console, panel, hasAccountPermission: () => false };
+ vm.createContext(ctx);
+ vm.runInContext(code + `;controller=new OrderController();root={querySelector:()=>panel,querySelectorAll:()=>[]};
+  controller.items=[{obat_id:1,name:"Obat A",code:"A",unit:"pcs",supplier_id:1,priority:"ordered",on_order_quantity:68,recommended_quantity:0,usable_stock:20,days_remaining:10},
+   {obat_id:2,name:"Obat B",code:"B",unit:"pcs",supplier_id:1,priority:"urgent",manual_review:true,on_order_quantity:0,recommended_quantity:30,usable_stock:0,days_remaining:0}];
+  renderRecommendations();`, ctx);
+ expect(panel.innerHTML).toContain('Sedang dipesan 68');
+ expect(panel.innerHTML).toContain('badge-secondary">Sudah dipesan');
+ expect(panel.innerHTML).toContain('badge-danger">Segera');
+ expect(panel.innerHTML).toContain('Data perlu dicek');
+ expect((panel.innerHTML.match(/Sedang dipesan/g) || []).length).toBe(1);
+});

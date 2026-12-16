@@ -83,3 +83,36 @@ test('external detail reads share one explicit read-only repeatable snapshot and
  expect(c.query.mock.calls.slice(0,2).map(([sql])=>sql)).toEqual(['SET TRANSACTION ISOLATION LEVEL REPEATABLE READ','START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY']);
  expect(c.commit).toHaveBeenCalled();expect(c.release).toHaveBeenCalled();expect(db.query).not.toHaveBeenCalled();
 });
+
+describe('ordered drafts', () => {
+ const conn = (row) => ({ query: jest.fn(async (sql) => sql.startsWith('SELECT * FROM order_drafts') ? [[row]] : [[], []]) });
+ test('mark ordered moves a draft to ordered with the time, and writes an audit row', async () => {
+  const c = conn({ id: 'x', version: 3, status: 'draft' });
+  const svc = new Service({}); svc.transaction = fn => fn(c); svc.detail = async () => ({ id: 'x', items: [] });
+  await expect(svc.markOrdered('x', { version: 3 }, 'actor')).resolves.toEqual({ id: 'x', status: 'ordered', version: 4 });
+  const sqls = c.query.mock.calls.map(([sql]) => sql);
+  expect(sqls.some(s => /UPDATE order_drafts SET status='ordered',ordered_at=NOW\(\),version=version\+1/.test(s))).toBe(true);
+  expect(c.query.mock.calls.some(([sql, p]) => sql.startsWith('INSERT INTO order_draft_audit') && p[1] === 'ordered')).toBe(true);
+ });
+ test('mark received needs an ordered draft and archives it', async () => {
+  const svc = new Service({}); svc.detail = async () => ({ id: 'x', items: [] });
+  const draft = conn({ id: 'x', version: 1, status: 'draft' }); svc.transaction = fn => fn(draft);
+  await expect(svc.markReceived('x', { version: 1 }, 'actor')).rejects.toMatchObject({ status: 409, code: 'VERSION_CONFLICT' });
+  const ordered = conn({ id: 'x', version: 4, status: 'ordered' }); svc.transaction = fn => fn(ordered);
+  await expect(svc.markReceived('x', { version: 4 }, 'actor')).resolves.toEqual({ id: 'x', status: 'archived', version: 5 });
+  expect(ordered.query.mock.calls.some(([sql, p]) => sql.startsWith('INSERT INTO order_draft_audit') && p[1] === 'received')).toBe(true);
+ });
+ test('an ordered draft cannot be edited or ordered twice, and the list accepts the status', async () => {
+  const c = conn({ id: 'x', version: 4, status: 'ordered' });
+  const svc = new Service({ db: { query: jest.fn(async () => [[]]) } }); svc.transaction = fn => fn(c);
+  await expect(svc.markOrdered('x', { version: 4 }, 'actor')).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+  await expect(svc.lock(c, 'x', 4)).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+  await expect(svc.list('ordered')).resolves.toEqual([]);
+  await expect(svc.list('other')).rejects.toMatchObject({ status: 400 });
+ });
+ test('migration appends the status and adds ordered_at', () => {
+  const sql = fs.readFileSync(path.join(__dirname, '../../migrations/20261216_order_draft_ordered.sql'), 'utf8');
+  expect(sql).toMatch(/ENUM\('draft','archived','ordered'\)/);
+  expect(sql).toMatch(/ADD COLUMN IF NOT EXISTS ordered_at DATETIME NULL/);
+ });
+});

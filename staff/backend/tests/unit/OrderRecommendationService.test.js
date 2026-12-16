@@ -89,3 +89,48 @@ test('source total checks include older fragments without including them in wind
     data.sources[0].quantity = 70;
     expect(Service.analyze(data)[0].external.units90).toBe(60);
 });
+
+describe('empty stock with usage and orders already placed', () => {
+    test('empty stock with usage is urgent even when the data needs a manual check', () => {
+        const data = base();
+        data.obat[0].stock = 0; data.obat[0].created_at = '2026-08-21';
+        data.batches[0].quantity_remaining = 0;
+        const [r] = Service.analyze(data);
+        expect(r).toMatchObject({ manual_review: true, usable_stock: 0, priority: 'urgent' });
+        expect(r.recommended_quantity).toBeGreaterThan(0);
+        expect(r.reasons.join(' ')).toContain('Stok kosong dan ada pemakaian');
+    });
+    test('empty stock without usage stays a manual check', () => {
+        const data = base();
+        data.obat[0].stock = 0; data.batches[0].quantity_remaining = 0; data.movements = []; data.sources = [];
+        expect(Service.analyze(data)[0].priority).toBe('manual');
+    });
+    test('an order already placed is subtracted; nothing left to order becomes "ordered"', () => {
+        const data = base();
+        data.onOrder = [{ obat_id: 1, id: 'd1', supplier_id: 1, quantity: 68, ordered_at: '2026-09-10' }];
+        const [r] = Service.analyze(data);
+        expect(r).toMatchObject({ on_order_quantity: 68, recommended_quantity: 0, priority: 'ordered' });
+        expect(r.on_order).toEqual([{ id: 'd1', supplier_id: 1, quantity: 68, ordered_at: '2026-09-10' }]);
+    });
+    test('a partial order lowers the quantity and keeps the priority', () => {
+        const data = base();
+        data.onOrder = [{ obat_id: 1, id: 'd1', supplier_id: 1, quantity: 5, ordered_at: '2026-09-10' }];
+        expect(Service.analyze(data)[0]).toMatchObject({ on_order_quantity: 5, recommended_quantity: 63, priority: 'order' });
+        // Stock plus the order above the reorder point: no longer "perlu order".
+        data.onOrder[0].quantity = 20;
+        expect(Service.analyze(data)[0]).toMatchObject({ on_order_quantity: 20, recommended_quantity: 48, priority: 'enough' });
+    });
+    test('an order older than 30 days is not counted and is reported', () => {
+        const data = base();
+        data.onOrder = [{ obat_id: 1, id: 'd1', supplier_id: 1, quantity: 68, ordered_at: '2026-08-01' }];
+        const [r] = Service.analyze(data);
+        expect(r).toMatchObject({ on_order_quantity: 0, recommended_quantity: 68, priority: 'order' });
+        expect(r.warnings.join(' ')).toContain('lebih dari 30 hari');
+    });
+    test('an order changes the fingerprint, so a saved choice is reviewed again', () => {
+        const before = Service.analyze(base())[0].analysis_fingerprint;
+        const data = base();
+        data.onOrder = [{ obat_id: 1, id: 'd1', supplier_id: 1, quantity: 5, ordered_at: '2026-09-10' }];
+        expect(Service.analyze(data)[0].analysis_fingerprint).not.toBe(before);
+    });
+});

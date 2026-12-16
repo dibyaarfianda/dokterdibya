@@ -87,7 +87,7 @@ class OrderDraftService {
         });
     }
     async list(status = 'draft') {
-        if (!['draft','archived'].includes(status)) throw fail(400, 'Status tidak valid');
+        if (!['draft','ordered','archived'].includes(status)) throw fail(400, 'Status tidak valid');
         const [rows] = await this.db.query('SELECT d.*, (SELECT COUNT(*) FROM order_draft_items i WHERE i.draft_id=d.id) AS item_count FROM order_drafts d WHERE status=? ORDER BY updated_at DESC,id', [status]);
         return rows;
     }
@@ -113,11 +113,11 @@ class OrderDraftService {
         const [audit] = await c.query('SELECT action,actor,created_at FROM order_draft_audit WHERE draft_id=? ORDER BY id', [id]);
         return {...header, items:items.map(i=>json(i.item_json)),audit};
     }
-    async lock(c,id,version) {
+    async lock(c,id,version,status='draft') {
         integer(version,1);
         const [[row]] = await c.query('SELECT * FROM order_drafts WHERE id=? FOR UPDATE',[id]);
         if (!row) throw fail(404,'Draft tidak ditemukan');
-        if (Number(row.version)!==version || row.status!=='draft') throw fail(409,'Draft telah berubah atau diarsipkan','VERSION_CONFLICT');
+        if (Number(row.version)!==version || row.status!==status) throw fail(409,'Draft telah berubah atau diarsipkan','VERSION_CONFLICT');
         return row;
     }
     async update(id,body,actor) {
@@ -138,6 +138,26 @@ class OrderDraftService {
             const snapshot=await this.detail(id,c);
             await c.query("UPDATE order_drafts SET status='archived',version=version+1 WHERE id=?",[id]);
             await this.audit(c,id,'archived',actor,snapshot);
+            return {id,status:'archived',version:body.version+1};
+        });
+    }
+    /** The draft was sent to the supplier: its quantities now count as on order. */
+    async markOrdered(id,body,actor) {
+        return this.transaction(async c=>{
+            await this.lock(c,id,body.version);
+            const snapshot=await this.detail(id,c);
+            await c.query("UPDATE order_drafts SET status='ordered',ordered_at=NOW(),version=version+1 WHERE id=?",[id]);
+            await this.audit(c,id,'ordered',actor,snapshot);
+            return {id,status:'ordered',version:body.version+1};
+        });
+    }
+    /** The goods arrived. Stock is entered through the purchase page; this only closes the order. */
+    async markReceived(id,body,actor) {
+        return this.transaction(async c=>{
+            await this.lock(c,id,body.version,'ordered');
+            const snapshot=await this.detail(id,c);
+            await c.query("UPDATE order_drafts SET status='archived',version=version+1 WHERE id=?",[id]);
+            await this.audit(c,id,'received',actor,snapshot);
             return {id,status:'archived',version:body.version+1};
         });
     }
