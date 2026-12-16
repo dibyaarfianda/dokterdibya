@@ -117,7 +117,7 @@ Tabel `stock_movements`, `obat`, `obat_batches` tidak diubah.
 
 - `nav-drug-audit`: tambah sumber `stock_opname_sessions` (kolom `submitted_at`) di `config/menu-activity-sources.js`.
 - Pemetaan `nav-stock-opname` → `stock_opname.count` tetap didaftarkan di `config/accessControlRegistry.js` (seperti `nav-drug-audit`), walau item menunya disisipkan modul shell. Izin `stock_opname.count` belum ada di `config/accessControlCatalog.js` dan harus ditambahkan.
-- `nav-stock-opname`: sumber `stock_opname_sessions` dengan `doctor_only = 0 AND status <> 'scheduled'`, kolom `updated_at`.
+- `nav-stock-opname`: sumber `stock_opname_sessions` dengan `doctor_only = 0 AND status = 'open'`, kolom `updated_at` (hanya sesi yang sedang bisa dihitung staf; sesi yang kemudian dikirim atau selesai tidak menyalakan titik, karena hitungan buta).
 - Tes `StaffMenuBadges.test.js` mengharuskan setiap menu punya sumber.
 
 ## 5. Bagian 2 — Kotak Poli Melinda

@@ -129,3 +129,9 @@ test('every sidebar menu in index-adminlte.html has an activity source (global r
     const missing = ids.filter(id => !MENU_ACTIVITY_SOURCES[id]);
     expect(missing).toEqual([]);
 });
+
+test('Stok Opname dot: only open staff sessions (blind count: a later close must not light it)', () => {
+    expect(MENU_ACTIVITY_SOURCES['nav-stock-opname']).toEqual([
+        { table: 'stock_opname_sessions', where: "doctor_only = 0 AND status = 'open'", columns: ['updated_at'] }
+    ]);
+});

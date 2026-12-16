@@ -77,8 +77,9 @@ const MENU_ACTIVITY_SOURCES = {
         { table: 'stock_adjustment_requests' },
         { table: 'stock_opname_sessions', columns: ['submitted_at'] }
     ],
-    // Staff see a dot for sessions they can count; scheduled and doctor-only ones stay invisible.
-    'nav-stock-opname': [{ table: 'stock_opname_sessions', where: "doctor_only = 0 AND status <> 'scheduled'", columns: ['updated_at'] }],
+    // Staff see a dot only for open sessions they can count. Scheduled and doctor-only ones stay
+    // invisible, and a later submit/close must not light the dot (blind count: no hint about results).
+    'nav-stock-opname': [{ table: 'stock_opname_sessions', where: "doctor_only = 0 AND status = 'open'", columns: ['updated_at'] }],
     // Bayar di muka: only paid orders, by paid_at (updated_at changes on every reconcile check),
     // and new withdrawal requests by created_at (Tahap 3, tab "Pencairan").
     'nav-prepay': [
