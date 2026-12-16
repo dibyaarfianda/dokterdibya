@@ -156,6 +156,44 @@ describe('Stok Opname staff page shell', () => {
         expect(helper).toMatch(/while \(pendingSaves\.size > 0\)[\s\S]*Promise\.allSettled/);
     });
 
+    test('"Kirim" is not posted when a save failed, a card shows an error, or a typed value is not saved', () => {
+        const mod = pageSource();
+        const message = 'Ada hitungan yang belum tersimpan. Periksa obat yang bertanda merah lalu kirim lagi.';
+        expect(mod).toContain(message);
+
+        // every save reports success or failure, a network error included
+        const send = mod.slice(mod.indexOf('async function sendItem('), mod.indexOf('function putItem('));
+        expect(send).toMatch(/try \{[\s\S]*opnameFetch\([\s\S]*\} catch/);
+        expect(send).toMatch(/return false;/);
+        expect(send).toMatch(/return true;/);
+        const helper = mod.slice(mod.indexOf('async function waitForPendingSaves'), mod.indexOf('export async function submitStockOpnameSession'));
+        expect(helper).toMatch(/r\.status !== 'fulfilled' \|\| r\.value !== true/);
+        expect(helper).toMatch(/return allSaved;/);
+
+        // unsaved = a save error on the card, or typed count/note text that differs from the saved value
+        const unsaved = mod.slice(mod.indexOf('function unsavedItemIds('));
+        expect(unsaved).toMatch(/rowState\.get\(/);
+        expect(unsaved).toMatch(/qtyDrafts\.has\(/);
+        expect(unsaved).toMatch(/noteDrafts\.has\(/);
+
+        // the guard sits between the wait and the POST, and it returns before the POST
+        const submit = mod.slice(mod.indexOf('export async function submitStockOpnameSession'), mod.indexOf('function bind()'));
+        const wait = submit.search(/const allSaved = await waitForPendingSaves\(\)/);
+        const check = submit.indexOf('unsavedItemIds()');
+        const guard = submit.search(/if \(!allSaved \|\| blocked\.length > 0\) \{[\s\S]*?UNSAVED_MESSAGE[\s\S]*?return;/);
+        const post = submit.indexOf("method: 'POST'");
+        expect(wait).toBeGreaterThan(-1);
+        expect(check).toBeGreaterThan(wait);
+        expect(guard).toBeGreaterThan(wait);
+        expect(post).toBeGreaterThan(guard);
+        // the first such card is shown (red) and scrolled to
+        expect(submit).toMatch(/markUnsaved\(blocked\)/);
+        expect(mod.slice(mod.indexOf('function markUnsaved('))).toMatch(/scrollIntoView\(/);
+        // emptying the box restores the saved count and drops the empty draft
+        const save = mod.slice(mod.indexOf('export async function saveStockOpnameItem'), mod.indexOf('export async function markStockOpnameNotFound'));
+        expect(save).toMatch(/input\.value = String\(item\.counted_qty\);[\s\S]*qtyDrafts\.delete\(item\.id\)/);
+    });
+
     test('unsaved note text is kept in memory and restored on re-render', () => {
         const mod = pageSource();
         expect(mod).toContain('noteDrafts');

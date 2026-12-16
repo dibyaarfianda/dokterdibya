@@ -25,6 +25,7 @@ const taskLabels = new Map();
 const pendingSaves = new Set();
 const COUNT_PATTERN = /^(0|[1-9]\d*)$/;
 const COUNT_HINT = 'Isi dengan bilangan bulat 0 sampai 1.000.000';
+const UNSAVED_MESSAGE = 'Ada hitungan yang belum tersimpan. Periksa obat yang bertanda merah lalu kirim lagi.';
 
 function escapeHtml(value) {
     return String(value ?? '')
@@ -200,19 +201,25 @@ function cardValue(itemId, attr) {
     return node ? node.value : '';
 }
 
+// Resolves true only when the server stored the count; a failed save (network error included) is false.
 async function sendItem(itemId, body) {
     const item = findItem(itemId);
-    if (!item || !session) return;
+    if (!item || !session) return false;
     setStatus(itemId, 'Menyimpan...', '');
-    const res = await opnameFetch(`/sessions/${encodeURIComponent(session.id)}/items/${encodeURIComponent(itemId)}`, {
-        method: 'PUT',
-        body: JSON.stringify(body)
-    });
+    let res;
+    try {
+        res = await opnameFetch(`/sessions/${encodeURIComponent(session.id)}/items/${encodeURIComponent(itemId)}`, {
+            method: 'PUT',
+            body: JSON.stringify(body)
+        });
+    } catch (_e) {
+        res = { ok: false, status: 0, data: null };
+    }
     if (!res.ok) {
         const message = errorText(res, 'Gagal menyimpan hitungan');
         rowState.set(item.id, { error: message });
         setStatus(itemId, message, 'is-error');
-        return;
+        return false;
     }
     const saved = (res.data && res.data.data) || {};
     item.counted_qty = Number(saved.counted_qty);
@@ -223,6 +230,7 @@ async function sendItem(itemId, body) {
     qtyDrafts.delete(item.id);
     setFieldError(item.id, '');
     applyCardState(item);
+    return true;
 }
 
 function putItem(itemId, body) {
@@ -244,6 +252,7 @@ export async function saveStockOpnameItem(itemId) {
             const input = document.querySelector(`${rootSel()} [data-so-qty="${CSS.escape(String(itemId))}"]`);
             if (input) input.value = String(item.counted_qty);
         }
+        qtyDrafts.delete(item.id);
         return;
     }
     if (!isValidCount(raw)) {
@@ -287,9 +296,42 @@ export async function openStockOpnameSession(id) {
 
 async function waitForPendingSaves() {
     // A save may start while waiting (the field loses focus when "Kirim" is pressed): loop until none.
+    let allSaved = true;
     while (pendingSaves.size > 0) {
-        await Promise.allSettled(Array.from(pendingSaves));
+        const results = await Promise.allSettled(Array.from(pendingSaves));
+        if (results.some((r) => r.status !== 'fulfilled' || r.value !== true)) allSaved = false;
     }
+    return allSaved;
+}
+
+function savedQtyText(item) {
+    return isCounted(item) && !item.not_found ? String(item.counted_qty) : '';
+}
+
+// Items whose count is not safely stored: a save error on the card, or typed count or note text
+// (valid or not) that differs from the last saved value.
+function unsavedItemIds() {
+    if (!session) return [];
+    return session.items.filter((item) => {
+        if ((rowState.get(item.id) || {}).error) return true;
+        const qty = qtyDrafts.has(item.id) ? String(qtyDrafts.get(item.id)).trim() : savedQtyText(item);
+        if (qty !== savedQtyText(item)) return true;
+        const savedNote = String(item.note || '').trim();
+        const note = noteDrafts.has(item.id) ? String(noteDrafts.get(item.id)).trim() : savedNote;
+        return note !== savedNote;
+    }).map((item) => Number(item.id));
+}
+
+// Marks the unsaved cards red and scrolls to the first one (call after the cards are rendered).
+function markUnsaved(ids) {
+    for (const id of ids) {
+        const draft = qtyDrafts.has(id) ? String(qtyDrafts.get(id)).trim() : '';
+        if (draft !== '' && !isValidCount(draft)) setFieldError(id, COUNT_HINT);
+        if (!(rowState.get(id) || {}).error) setStatus(id, 'Belum tersimpan', 'is-error');
+    }
+    const first = Array.from(document.querySelectorAll(`${rootSel()} [data-so-item]`))
+        .find((card) => ids.includes(Number(card.dataset.soItem)));
+    if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 export async function submitStockOpnameSession() {
@@ -298,8 +340,14 @@ export async function submitStockOpnameSession() {
     submitting = true;
     renderItems();
     const sessionId = session.id;
+    let blocked = [];
     try {
-        await waitForPendingSaves();
+        const allSaved = await waitForPendingSaves();
+        blocked = unsavedItemIds();
+        if (!allSaved || blocked.length > 0) {
+            showMessage(UNSAVED_MESSAGE, 'danger');
+            return;
+        }
         const res = await opnameFetch(`/sessions/${encodeURIComponent(sessionId)}/submit`, { method: 'POST' });
         if (!res.ok) {
             showMessage(errorText(res, 'Gagal mengirim hitungan'), 'danger');
@@ -315,7 +363,13 @@ export async function submitStockOpnameSession() {
         showMessage('Hitungan terkirim. Terima kasih.', 'success');
     } finally {
         submitting = false;
+        if (blocked.length > 0) {
+            // A search could hide the card to fix: show every card again.
+            const search = so('search');
+            if (search) search.value = '';
+        }
         renderItems();
+        if (blocked.length > 0) markUnsaved(blocked);
     }
 }
 
