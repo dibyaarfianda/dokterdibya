@@ -12,6 +12,8 @@ const sessionService = require('../services/StockOpnameSessionService');
 const countService = require('../services/StockOpnameCountService');
 const baselineService = require('../services/StockOpnameBaselineService');
 const batchRepairService = require('../services/BatchRepairService');
+const photoService = require('../services/StockOpnamePhotoService');
+const { receiveShelfPhoto } = require('../utils/stock-opname-photo-upload');
 const activityLogger = require('../services/activityLogger');
 const logger = require('../utils/logger');
 
@@ -48,6 +50,16 @@ function invalid(res, message) {
     return res.status(400).json({ success: false, message });
 }
 
+const photoFileUrl = (photoId) => `/api/drug-audit/opname/photos/${photoId}/file`;
+
+// Doctor views: every row gets photos [{ id, uploaded_at, url }] of its opname item.
+async function withPhotos(rows, itemIdOf) {
+    const list = rows || [];
+    const ids = list.map(itemIdOf).filter((id) => id !== null && id !== undefined).map(Number);
+    const map = await photoService.listPhotosByItems(ids);
+    return photoService.withPhotoUrls(list, itemIdOf, map, photoFileUrl);
+}
+
 router.get('/reconciliation', verifyToken, requireDoctorRole, async (req, res) => {
     try {
         const data = await getReconciliation({ onlyMismatch: req.query.only_mismatch === '1' });
@@ -65,9 +77,10 @@ router.get('/adjustment-requests', verifyToken, requireDoctorRole, async (req, r
         const offset = Math.max(0, Number.isNaN(parsedOffset) ? 0 : parsedOffset);
         const status = req.query.status || 'pending';
         const { rows, total } = await listAdjustmentRequests({ status, limit, offset });
+        const views = rows.map(toRequestView);
         res.json({
             success: true,
-            data: rows.map(toRequestView),
+            data: await withPhotos(views, (row) => row.opname_item_id),
             pagination: { total, limit, offset }
         });
     } catch (error) {
@@ -158,7 +171,8 @@ router.get('/opname/sessions/:id', verifyToken, requireDoctorRole, async (req, r
     const id = parseRequestId(req.params.id);
     if (!id) return invalid(res, 'Sesi tidak valid');
     try {
-        res.json({ success: true, data: await sessionService.getSessionDetailForDoctor(id) });
+        const detail = await sessionService.getSessionDetailForDoctor(id);
+        res.json({ success: true, data: { ...detail, items: await withPhotos(detail.items, (item) => item.id) } });
     } catch (error) {
         respondError(res, error);
     }
@@ -211,6 +225,59 @@ router.put('/opname/sessions/:id/items/:itemId', verifyToken, requireDoctorRole,
     }
 });
 
+function photoTarget(req, res, next) {
+    const id = parseRequestId(req.params.id);
+    const itemId = parseRequestId(req.params.itemId);
+    if (!id) return invalid(res, 'Sesi tidak valid');
+    if (!itemId) return invalid(res, 'Item tidak valid');
+    if (req.params.photoId !== undefined && !parseRequestId(req.params.photoId)) return invalid(res, 'Foto tidak valid');
+    return next();
+}
+
+router.post('/opname/sessions/:id/items/:itemId/photos', verifyToken, requireDoctorRole, photoTarget, receiveShelfPhoto, async (req, res) => {
+    const buffer = req.file.buffer;
+    req.file = null;
+    try {
+        const photo = await photoService.addPhoto({
+            sessionId: parseRequestId(req.params.id),
+            itemId: parseRequestId(req.params.itemId),
+            buffer,
+            actor: doctorActor(req),
+            doctor: true
+        });
+        res.json({ success: true, data: { id: photo.id, uploaded_at: photo.uploaded_at } });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.delete('/opname/sessions/:id/items/:itemId/photos/:photoId', verifyToken, requireDoctorRole, photoTarget, async (req, res) => {
+    try {
+        await photoService.removePhoto({
+            sessionId: parseRequestId(req.params.id),
+            itemId: parseRequestId(req.params.itemId),
+            photoId: parseRequestId(req.params.photoId),
+            actor: doctorActor(req),
+            doctor: true
+        });
+        res.json({ success: true });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.get('/opname/photos/:photoId/file', verifyToken, requireDoctorRole, async (req, res) => {
+    const photoId = parseRequestId(req.params.photoId);
+    if (!photoId) return invalid(res, 'Foto tidak valid');
+    try {
+        const file = await photoService.getPhotoFile({ photoId, doctor: true });
+        res.set('Cache-Control', 'private, no-store');
+        res.type(file.contentType).send(file.buffer);
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
 router.post('/opname/sessions/:id/submit', verifyToken, requireDoctorRole, async (req, res) => {
     const id = parseRequestId(req.params.id);
     if (!id) return invalid(res, 'Sesi tidak valid');
@@ -241,7 +308,8 @@ router.post('/adjustment-requests/:id/recount', verifyToken, requireDoctorRole, 
 
 router.get('/batch-repair', verifyToken, requireDoctorRole, async (req, res) => {
     try {
-        res.json({ success: true, data: await batchRepairService.listRepairCandidates() });
+        const candidates = await batchRepairService.listRepairCandidates();
+        res.json({ success: true, data: await withPhotos(candidates, (row) => row.item_id) });
     } catch (error) {
         respondError(res, error);
     }

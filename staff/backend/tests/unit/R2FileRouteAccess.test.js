@@ -66,6 +66,7 @@ test.each(['profile-photos', 'home-photos', 'birth-photos'])('/api/r2/%s stays a
 test.each([
     'usg-photos/a.JPG', 'usg/1/a.jpg', 'lab-results/a.pdf', 'invoices/01012026/DRD0001inv.pdf',
     'etikets/01012026/DRD0001e.pdf', 'resume-medis/a.pdf', 'patient-documents/a.pdf',
+    'stock-opname-photos/12/100-aaaaaaaaaaaaaaaa.webp',
     'profile-photos/%2e%2e/invoices/a.pdf'
 ])('/api/r2/%s is refused', async key => {
     expect((await request(app).get(`/api/r2/${key}`)).status).toBe(404);

@@ -22,9 +22,16 @@ jest.mock('../../services/StockOpnameCountService', () => ({
     saveItemCount: jest.fn(),
     submitSession: jest.fn()
 }));
+jest.mock('../../services/StockOpnamePhotoService', () => ({
+    ...jest.requireActual('../../services/StockOpnamePhotoService'),
+    addPhoto: jest.fn(),
+    removePhoto: jest.fn(),
+    getPhotoFile: jest.fn()
+}));
 
 const sessions = require('../../services/StockOpnameSessionService');
 const counts = require('../../services/StockOpnameCountService');
+const photos = require('../../services/StockOpnamePhotoService');
 const { resolveRouteAccess } = require('../../config/accessControlRegistry');
 
 const COUNTER = { id: 'S1', name: 'Staf', role: 'admin', role_id: ROLE_IDS.ADMIN };
@@ -174,5 +181,143 @@ describe('staff routes', () => {
         const res = await request(buildApp()).post('/api/stock-opname/sessions/4/submit').set(as(COUNTER, GRANT));
         expect(res.status).toBe(409);
         expect(res.body).toEqual({ success: false, message: 'Sedang diproses, coba lagi' });
+    });
+});
+
+describe('shelf photo routes', () => {
+    const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+    const UNREADABLE = 'Foto tidak dapat dibaca. Ambil ulang fotonya.';
+    const upload = (app, url, headers, buffer = PNG, options = { filename: 'rak.png', contentType: 'image/png' }) =>
+        request(app).post(url).set(headers).attach('photo', buffer, options);
+
+    test('without the permission every photo route answers 403', async () => {
+        const app = buildApp();
+        const headers = as(NO_PERMISSION, ['patients.view']);
+        const results = await Promise.all([
+            upload(app, '/api/stock-opname/sessions/4/items/7/photos', headers),
+            request(app).delete('/api/stock-opname/sessions/4/items/7/photos/3').set(headers),
+            request(app).get('/api/stock-opname/photos/3/file').set(headers)
+        ]);
+        expect(results.map(r => r.status)).toEqual([403, 403, 403]);
+        expect(photos.addPhoto).not.toHaveBeenCalled();
+        expect(photos.removePhoto).not.toHaveBeenCalled();
+        expect(photos.getPhotoFile).not.toHaveBeenCalled();
+        expect((await request(app).get('/api/stock-opname/photos/3/file')).status).toBe(401);
+    });
+
+    test('the registry maps the photo routes to stock_opname.count', () => {
+        const base = { sourceFile: 'stock-opname', fileMiddleware: '', handlerPrefix: "verifyToken, requirePermission('stock_opname.count')" };
+        for (const [method, routePath] of [
+            ['POST', '/sessions/:id/items/:itemId/photos'],
+            ['DELETE', '/sessions/:id/items/:itemId/photos/:photoId'],
+            ['GET', '/photos/:photoId/file']
+        ]) {
+            expect(resolveRouteAccess({ ...base, method, routePath }))
+                .toEqual(expect.objectContaining({ permission: 'stock_opname.count' }));
+        }
+    });
+
+    test('an upload passes the file bytes to the service as a counter and answers only id and upload time', async () => {
+        photos.addPhoto.mockResolvedValue({ id: 31, uploaded_at: '2026-12-17 09:30:00', r2_key: 'stock-opname-photos/4/7-x.webp', bytes: 9 });
+        const res = await upload(buildApp(), '/api/stock-opname/sessions/4/items/7/photos', as(COUNTER, GRANT));
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, data: { id: 31, uploaded_at: '2026-12-17 09:30:00' } });
+        const arg = photos.addPhoto.mock.calls[0][0];
+        expect(arg).toEqual({
+            sessionId: 4, itemId: 7, buffer: expect.any(Buffer),
+            actor: { id: 'S1', name: 'Staf', isDoctor: false }, doctor: false
+        });
+        expect(arg.buffer.equals(PNG)).toBe(true);
+        expect(res.headers['cache-control']).toMatch(/no-store/);
+    });
+
+    test('jpeg and webp are accepted; other types and a missing file are refused without a service call', async () => {
+        photos.addPhoto.mockResolvedValue({ id: 1, uploaded_at: 'x' });
+        const app = buildApp();
+        const headers = as(COUNTER, GRANT);
+        for (const contentType of ['image/jpeg', 'image/webp']) {
+            const ok = await upload(app, '/api/stock-opname/sessions/4/items/7/photos', headers, PNG, { filename: 'a', contentType });
+            expect(ok.status).toBe(200);
+        }
+        expect(photos.addPhoto).toHaveBeenCalledTimes(2);
+        photos.addPhoto.mockClear();
+        for (const contentType of ['text/plain', 'image/gif', 'image/heic', 'application/pdf']) {
+            const bad = await upload(app, '/api/stock-opname/sessions/4/items/7/photos', headers, PNG, { filename: 'a', contentType });
+            expect(bad.status).toBe(400);
+            expect(bad.body).toEqual(expect.objectContaining({ success: false, message: UNREADABLE }));
+        }
+        const none = await request(app).post('/api/stock-opname/sessions/4/items/7/photos').set(headers).field('x', '1');
+        expect(none.status).toBe(400);
+        expect(none.body.message).toBe(UNREADABLE);
+        const wrongField = await request(app).post('/api/stock-opname/sessions/4/items/7/photos').set(headers)
+            .attach('foto', PNG, { filename: 'a.png', contentType: 'image/png' });
+        expect(wrongField.status).toBe(400);
+        expect(wrongField.body.message).toBe(UNREADABLE);
+        expect(photos.addPhoto).not.toHaveBeenCalled();
+    });
+
+    test('a 16 MB file answers 413 with the size text and never reaches the service', async () => {
+        const big = Buffer.alloc(16 * 1024 * 1024, 1);
+        const res = await upload(buildApp(), '/api/stock-opname/sessions/4/items/7/photos', as(COUNTER, GRANT), big, { filename: 'big.jpg', contentType: 'image/jpeg' });
+        expect(res.status).toBe(413);
+        expect(res.body).toEqual(expect.objectContaining({ success: false, message: 'Ukuran foto maksimal 15 MB.' }));
+        expect(photos.addPhoto).not.toHaveBeenCalled();
+    });
+
+    test('service refusals keep their status and text', async () => {
+        const app = buildApp();
+        const headers = as(COUNTER, GRANT);
+        for (const [status, message] of [
+            [404, 'Sesi tidak ditemukan'], [409, 'Sesi sudah dikirim'], [400, 'Maksimal 3 foto per obat.'],
+            [400, UNREADABLE], [503, 'Penyimpanan foto sedang bermasalah. Coba lagi.']
+        ]) {
+            photos.addPhoto.mockRejectedValueOnce(statusError(status, message));
+            const res = await upload(app, '/api/stock-opname/sessions/4/items/7/photos', headers);
+            expect(res.status).toBe(status);
+            expect(res.body.message).toBe(message);
+        }
+    });
+
+    test('remove forwards ids as a counter; the last photo of a counted item keeps its 400', async () => {
+        photos.removePhoto.mockResolvedValueOnce({ success: true });
+        const ok = await request(buildApp()).delete('/api/stock-opname/sessions/4/items/7/photos/3').set(as(COUNTER, GRANT));
+        expect(ok.status).toBe(200);
+        expect(ok.body).toEqual({ success: true });
+        expect(photos.removePhoto).toHaveBeenCalledWith({
+            sessionId: 4, itemId: 7, photoId: 3, actor: { id: 'S1', name: 'Staf', isDoctor: false }, doctor: false
+        });
+        photos.removePhoto.mockRejectedValueOnce(statusError(400, 'Minimal satu foto untuk hitungan ini.'));
+        const last = await request(buildApp()).delete('/api/stock-opname/sessions/4/items/7/photos/3').set(as(COUNTER, GRANT));
+        expect(last.status).toBe(400);
+        expect(last.body.message).toBe('Minimal satu foto untuk hitungan ini.');
+    });
+
+    test('the file route sends the WebP privately, as a counter; a hidden photo is 404', async () => {
+        photos.getPhotoFile.mockResolvedValueOnce({ buffer: Buffer.from('webp-bytes'), contentType: 'image/webp' });
+        const res = await request(buildApp()).get('/api/stock-opname/photos/3/file').set(as(COUNTER, GRANT));
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toMatch(/^image\/webp/);
+        expect(res.headers['cache-control']).toBe('private, no-store');
+        expect(Buffer.from(res.body).toString()).toBe('webp-bytes');
+        expect(photos.getPhotoFile).toHaveBeenCalledWith({ photoId: 3, doctor: false });
+
+        photos.getPhotoFile.mockRejectedValueOnce(statusError(404, 'Foto tidak ditemukan'));
+        const hidden = await request(buildApp()).get('/api/stock-opname/photos/4/file').set(as(COUNTER, GRANT));
+        expect(hidden.status).toBe(404);
+    });
+
+    test.each(['abc', '0', '-1', '1.5'])('a bad id %s answers 400 without a service call', async (bad) => {
+        const app = buildApp();
+        const headers = as(COUNTER, GRANT);
+        const results = await Promise.all([
+            upload(app, `/api/stock-opname/sessions/${bad}/items/7/photos`, headers),
+            upload(app, `/api/stock-opname/sessions/4/items/${bad}/photos`, headers),
+            request(app).delete(`/api/stock-opname/sessions/4/items/7/photos/${bad}`).set(headers),
+            request(app).get(`/api/stock-opname/photos/${bad}/file`).set(headers)
+        ]);
+        expect(results.map(r => r.status)).toEqual([400, 400, 400, 400]);
+        expect(photos.addPhoto).not.toHaveBeenCalled();
+        expect(photos.removePhoto).not.toHaveBeenCalled();
+        expect(photos.getPhotoFile).not.toHaveBeenCalled();
     });
 });
