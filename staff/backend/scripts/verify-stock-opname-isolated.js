@@ -1,0 +1,535 @@
+// Stok Opname (bagian 1) - explicit opt-in check on real MariaDB (run on the VPS as root).
+// Copies table STRUCTURES only (CREATE TABLE ... LIKE dibyaklinik.*), writes synthetic data
+// exclusively to a unique stock_opname_qa_* database, runs migration 20261216 inside it, calls
+// the real services, then drops that database (also on failure). Never writes to dibyaklinik.
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+const assert = require('assert/strict');
+
+const root = path.resolve(__dirname, '..');
+const req = Module.createRequire(root + '/package.json');
+const mysql = req('mysql2/promise');
+
+const PREFIX = 'stock_opname_qa_';
+const qaName = PREFIX + Date.now();
+if (!qaName.startsWith(PREFIX) || !/^stock_opname_qa_\d+$/.test(qaName)) {
+    console.error('FAIL safety: unsafe QA database name ' + qaName);
+    process.exit(1);
+}
+const socket = '/run/mysqld/mysqld.sock';
+const tables = [
+    'obat', 'obat_batches', 'stock_movements',
+    'sunday_clinic_billings', 'sunday_clinic_billing_items',
+    'sunday_clinic_additional_billings', 'sunday_clinic_additional_billing_items',
+    'obat_sales', 'obat_sale_items'
+];
+// Keys the counter (staff) must never receive.
+const HIDDEN_KEYS = ['system_qty_at_count', 'anchor_movement_id', 'pending_bill_qty', 'pending_bill_count',
+    'draft_sale_qty', 'stock', 'difference', 'difference_value'];
+
+const STAFF = { id: 'qa-staff', name: 'QA Staf', isDoctor: false };
+const DOCTOR = { id: 'qa-doctor', name: 'QA Dokter', isDoctor: true };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let currentCheck = 'setup';
+let checks = 0;
+async function check(name, fn) {
+    currentCheck = name;
+    await fn();
+    checks += 1;
+    console.log('OK ' + name);
+}
+
+async function expectError(promise, statusCode, code) {
+    let error = null;
+    try {
+        await promise;
+    } catch (e) {
+        error = e;
+    }
+    assert.ok(error, `expected error ${statusCode}${code ? ' ' + code : ''}, got success`);
+    assert.equal(error.statusCode, statusCode, `expected statusCode ${statusCode}, got ${error.statusCode} (${error.message})`);
+    if (code) assert.equal(error.code, code, `expected code ${code}, got ${error.code} (${error.message})`);
+    return error;
+}
+
+async function main() {
+    const admin = await mysql.createConnection({ user: 'root', socketPath: socket, multipleStatements: true });
+    let pool;
+    let failed = false;
+    try {
+        await admin.query('CREATE DATABASE `' + qaName + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+        for (const table of tables) {
+            await admin.query(`CREATE TABLE \`${qaName}\`.\`${table}\` LIKE dibyaklinik.\`${table}\``);
+        }
+        // stock_adjustment_requests exists in production (20261106); copy its real structure. Fall back
+        // to the 20261106 migration only when production does not have it.
+        const [sarExists] = await admin.query(
+            "SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'dibyaklinik' AND TABLE_NAME = 'stock_adjustment_requests'"
+        );
+        const sarFromProduction = Number(sarExists[0].n) === 1;
+        if (sarFromProduction) {
+            await admin.query(`CREATE TABLE \`${qaName}\`.stock_adjustment_requests LIKE dibyaklinik.stock_adjustment_requests`);
+        }
+
+        pool = mysql.createPool({
+            user: 'root', socketPath: socket, database: qaName, connectionLimit: 8,
+            multipleStatements: true, timezone: '+07:00'
+        });
+        const [[current]] = await pool.query('SELECT DATABASE() AS name');
+        if (!current.name || !current.name.startsWith(PREFIX)) throw new Error('pool is not on a scratch database: ' + current.name);
+
+        if (!sarFromProduction) {
+            await pool.query(fs.readFileSync(path.join(root, 'migrations/20261106_stock_adjustment_requests.sql'), 'utf8'));
+        }
+        await pool.query(fs.readFileSync(path.join(root, 'migrations/20261216_stock_opname.sql'), 'utf8'));
+        console.log(`scratch database ${qaName} ready (stock_adjustment_requests ${sarFromProduction ? 'LIKE dibyaklinik' : 'from 20261106'}, 20261216 applied)`);
+
+        const dbId = req.resolve('./db');
+        require.cache[dbId] = { id: dbId, filename: dbId, loaded: true, exports: pool };
+        const ledger = req('./services/StockLedgerService');
+        const sessions = req('./services/StockOpnameSessionService');
+        const counts = req('./services/StockOpnameCountService');
+        const baselineSvc = req('./services/StockOpnameBaselineService');
+        const requests = req('./services/StockAdjustmentRequestService');
+        const reconciliation = req('./services/DrugAuditReconciliationService');
+
+        // ---- helpers (direct SQL only for synthetic seeding and assertions) ----
+        async function insert(table, values) {
+            const [columns] = await pool.query('SHOW COLUMNS FROM `' + table + '`');
+            const row = { ...values };
+            for (const c of columns) {
+                if (row[c.Field] !== undefined || c.Null === 'YES' || c.Default !== null || c.Extra.includes('auto_increment')) continue;
+                const type = c.Type.toLowerCase();
+                if (type.startsWith('enum(') || type.startsWith('set(')) row[c.Field] = c.Type.match(/'([^']+)'/)[1];
+                else if (/int|decimal|float|double|bit/.test(type)) row[c.Field] = 0;
+                else if (/^(datetime|timestamp|date)/.test(type)) row[c.Field] = '2026-01-01';
+                else if (/^time/.test(type)) row[c.Field] = '00:00:00';
+                else if (/^year/.test(type)) row[c.Field] = 2026;
+                else if (type === 'json' || type === 'longtext') row[c.Field] = '{}';
+                else {
+                    const len = Number((type.match(/\((\d+)\)/) || [])[1] || 0);
+                    row[c.Field] = len > 0 && len < 2 ? 'Q' : 'QA';
+                }
+            }
+            const [result] = await pool.query('INSERT INTO `' + table + '` SET ?', row);
+            return result.insertId;
+        }
+        const one = async (sql, params = []) => (await pool.query(sql, params))[0][0];
+        const stockOf = async (obatId) => Number((await one('SELECT stock FROM obat WHERE id = ?', [obatId])).stock);
+        const batchesOf = async (obatId) => (await pool.query(
+            'SELECT id, quantity_remaining FROM obat_batches WHERE obat_id = ? ORDER BY purchase_date, id', [obatId]
+        ))[0].map((b) => Number(b.quantity_remaining));
+        const movementState = async (obatId) => one(
+            'SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS max_id, COALESCE(SUM(quantity), 0) AS total FROM stock_movements WHERE obat_id = ?',
+            [obatId]
+        );
+        const tableCount = async (table) => Number((await one('SELECT COUNT(*) AS n FROM `' + table + '`')).n);
+        const requestRow = async (id) => one('SELECT * FROM stock_adjustment_requests WHERE id = ?', [id]);
+        const sessionRow = async (id) => one('SELECT * FROM stock_opname_sessions WHERE id = ?', [id]);
+        const itemsByObat = async (sessionId) => {
+            const view = await counts.getSessionForCounter(sessionId, { doctor: true });
+            return new Map(view.items.map((item) => [Number(item.obat_id), item]));
+        };
+        const assertNoHiddenKeys = (obj, where) => {
+            for (const key of HIDDEN_KEYS) assert.ok(!(key in obj), `${where} leaks ${key}`);
+        };
+        const recRow = (rec, obatId) => {
+            const row = rec.rows.find((r) => r.obat_id === obatId);
+            assert.ok(row, `obat ${obatId} missing from reconciliation`);
+            return row;
+        };
+
+        // ---- seed: three active obat, stock only through the real purchase path ----
+        const A = await insert('obat', { code: 'QAOP-A', name: 'QA Opname A', price: 5000, stock: 0, default_cost_price: 0, is_active: 1 });
+        const B = await insert('obat', { code: 'QAOP-B', name: 'QA Opname B', price: 3000, stock: 0, default_cost_price: 0, is_active: 1 });
+        const C = await insert('obat', { code: 'QAOP-C', name: 'QA Opname C', price: 9000, stock: 0, default_cost_price: 0, is_active: 1 });
+        const purchase = (obatId, batchNumber, purchaseDate, costPrice, quantity) => ledger.recordPurchase({
+            obatId, supplierId: null, batchNumber, purchaseDate, expiryDate: null, costPrice, quantity,
+            invoiceNumber: null, notes: 'QA seed', createdBy: 'QA'
+        });
+        await purchase(A, 'QA-A1', '2026-01-01', 1000, 4);
+        await purchase(A, 'QA-A2', '2026-02-01', 1100, 6);
+        await purchase(B, 'QA-B1', '2026-01-01', 500, 20);
+        await purchase(C, 'QA-C1', '2026-01-01', 2000, 5);
+
+        await check('seed: stock 10/20/5 via recordPurchase', async () => {
+            assert.deepEqual([await stockOf(A), await stockOf(B), await stockOf(C)], [10, 20, 5]);
+            assert.deepEqual(await batchesOf(A), [4, 6]);
+        });
+
+        // ---- (a) full count of 3 obat -> submit -> 2 requests with the right delta ----
+        const now = new Date();
+        const full = await sessions.createFullSession({ deadlineAt: new Date(now.getTime() + 2 * 24 * 3600 * 1000) }, DOCTOR, now);
+        const S1 = full.id;
+        let s1Items;
+        await check('full session lists every active obat once', async () => {
+            const [rows] = await pool.query('SELECT obat_id, selection_reason FROM stock_opname_items WHERE session_id = ? ORDER BY obat_id', [S1]);
+            assert.deepEqual(rows.map((r) => [Number(r.obat_id), r.selection_reason]), [[A, 'full'], [B, 'full'], [C, 'full']]);
+            await expectError(sessions.createFullSession({ deadlineAt: new Date(now.getTime() + 86400000) }, DOCTOR, now), 409);
+            s1Items = await itemsByObat(S1);
+        });
+
+        await check('staff counter view hides system numbers', async () => {
+            const open = await sessions.listOpenForStaff();
+            assert.ok(open.some((s) => s.id === S1), 'full session missing from staff list');
+            const view = await counts.getSessionForCounter(S1);
+            assertNoHiddenKeys(view, 'session view');
+            for (const item of view.items) assertNoHiddenKeys(item, 'item view');
+        });
+
+        await check('malformed counted_qty rejected 400 without UPDATE', async () => {
+            for (const bad of ['2.5', '-1', '', null, 'abc', 1000001]) {
+                await expectError(counts.saveItemCount(S1, s1Items.get(A).id, { counted_qty: bad }, STAFF), 400);
+            }
+            const row = await one('SELECT counted_qty, counted_at FROM stock_opname_items WHERE id = ?', [s1Items.get(A).id]);
+            assert.equal(row.counted_qty, null, 'item was written by a malformed count');
+            assert.equal(row.counted_at, null, 'counted_at was written by a malformed count');
+        });
+
+        let reqA;
+        let reqB;
+        await check('(a) full count A=8 B=23 C=5 -> submit -> 2 delta requests', async () => {
+            await counts.saveItemCount(S1, s1Items.get(A).id, { counted_qty: 8 }, STAFF);
+            await counts.saveItemCount(S1, s1Items.get(B).id, { counted_qty: '23' }, STAFF);
+            await counts.saveItemCount(S1, s1Items.get(C).id, { counted_qty: 5 }, STAFF);
+            const result = await counts.submitSession(S1, STAFF);
+            assert.equal(result.status, 'submitted');
+            assert.equal(result.requestIds.length, 2, 'expected 2 requests, got ' + result.requestIds.length);
+            const [rows] = await pool.query(
+                'SELECT * FROM stock_adjustment_requests WHERE id IN (?) ORDER BY obat_id', [result.requestIds]
+            );
+            assert.deepEqual(rows.map((r) => [Number(r.obat_id), Number(r.quantity_delta), Number(r.stock_at_request)]),
+                [[A, -2, 10], [B, 3, 20]]);
+            for (const r of rows) {
+                assert.equal(r.source, 'opname');
+                assert.equal(r.reason_category, 'opname');
+                assert.equal(r.status, 'pending');
+            }
+            reqA = rows[0].id;
+            reqB = rows[1].id;
+            const session = await sessionRow(S1);
+            assert.equal(session.status, 'submitted');
+            assert.equal(Number(session.counted_by_is_doctor), 0);
+        });
+
+        await check('doctor session detail shows the differences', async () => {
+            const detail = await sessions.getSessionDetailForDoctor(S1);
+            const diffs = new Map(detail.items.map((i) => [Number(i.obat_id), i.difference]));
+            assert.deepEqual([diffs.get(A), diffs.get(B), diffs.get(C)], [-2, 3, 0]);
+            const list = await sessions.listForDoctor();
+            const row = list.rows.find((r) => Number(r.id) === S1);
+            assert.equal(row.diff_count, 2);
+            assert.equal(row.diff_value, 3500);
+        });
+
+        // ---- (b) FIFO sale after the count, then approve -> delta applied, not the counted number ----
+        await check('(b) sale after count then approve -> stock/batches follow the delta', async () => {
+            await ledger.deductStockFIFO(A, 3, 'qa_sale', 1, 'QA');
+            assert.equal(await stockOf(A), 7);
+            assert.deepEqual(await batchesOf(A), [1, 6]);
+            await requests.approveAdjustmentRequest(reqA, DOCTOR, 'QA setuju');
+            assert.equal(await stockOf(A), 5, 'stock must be 7 + (-2) = 5, not the counted 8');
+            assert.deepEqual(await batchesOf(A), [0, 5]);
+            const mv = await movementState(A);
+            assert.equal(Number(mv.total), 5, 'movement sum differs from stock');
+            const r = await requestRow(reqA);
+            assert.equal(r.status, 'approved');
+            assert.equal(Number(r.stock_at_decision), 7);
+        });
+
+        // ---- ruling (i): newer unsubmitted count blocks approval of the older opname request ----
+        const D1 = (await sessions.createDoctorSession({ obatIds: [B] }, DOCTOR, new Date())).id;
+        await check('doctor session is invisible to staff', async () => {
+            await expectError(counts.getSessionForCounter(D1), 404);
+            const open = await sessions.listOpenForStaff();
+            assert.ok(!open.some((s) => s.id === D1), 'doctor_only session shown to staff');
+        });
+        await check('(i) approve with a newer unsubmitted count -> NEWER_COUNT_PENDING, nothing written', async () => {
+            const d1Items = await itemsByObat(D1);
+            await counts.saveItemCount(D1, d1Items.get(B).id, { counted_qty: 22 }, DOCTOR, { doctor: true });
+            const stockBefore = await stockOf(B);
+            const batchesBefore = await batchesOf(B);
+            const mvBefore = await movementState(B);
+            await expectError(requests.approveAdjustmentRequest(reqB, DOCTOR, 'QA'), 409, 'NEWER_COUNT_PENDING');
+            assert.equal(await stockOf(B), stockBefore);
+            assert.deepEqual(await batchesOf(B), batchesBefore);
+            assert.deepEqual(await movementState(B), mvBefore);
+            assert.equal((await requestRow(reqB)).status, 'pending');
+        });
+
+        // ---- (c) newer count submitted -> older pending opname request rejected by Sistem ----
+        let reqB2;
+        await check('(c) recount submitted -> old request rejected by Sistem, new delta request', async () => {
+            const result = await counts.submitSession(D1, DOCTOR, { doctor: true });
+            assert.equal(result.status, 'submitted');
+            assert.equal(result.requestIds.length, 1);
+            reqB2 = result.requestIds[0];
+            const old = await requestRow(reqB);
+            assert.equal(old.status, 'rejected');
+            assert.equal(old.decided_by_name, 'Sistem');
+            assert.equal(old.decided_by_id, 'system');
+            assert.equal(old.decision_note, `Digantikan hitungan sesi #${D1}`);
+            const fresh = await requestRow(reqB2);
+            assert.equal(Number(fresh.quantity_delta), 2);
+            assert.equal(Number(fresh.stock_at_request), 20);
+            assert.equal(Number((await sessionRow(D1)).counted_by_is_doctor), 1);
+        });
+
+        // ---- (d) all decided -> closed; baseline; direct tamper -> movement_mismatch for that obat only ----
+        await check('(d) all requests decided -> both sessions closed', async () => {
+            assert.equal((await sessionRow(S1)).status, 'closed', 'full session not closed after its last request was superseded');
+            await requests.approveAdjustmentRequest(reqB2, DOCTOR, 'QA setuju');
+            assert.equal(await stockOf(B), 22);
+            assert.deepEqual(await batchesOf(B), [20, 2]);
+            assert.equal((await sessionRow(D1)).status, 'closed');
+        });
+
+        await check('(d) baseline only on a closed full session, value = 3500', async () => {
+            await expectError(baselineSvc.setBaseline(D1, DOCTOR), 409);
+            const result = await baselineSvc.setBaseline(S1, DOCTOR);
+            assert.equal(result.baselineDiffValue, 3500);
+            const info = await sessions.getBaselineInfo();
+            assert.equal(info.id, S1);
+            assert.equal(info.baseline_diff_value, 3500);
+        });
+
+        await check('(d) reconciliation after baseline: everything matches', async () => {
+            const rec = await reconciliation.getReconciliation();
+            assert.equal(rec.baseline.session_id, S1);
+            for (const id of [A, B, C]) {
+                const row = recRow(rec, id);
+                assert.equal(row.status, 'match', `obat ${id}: ${JSON.stringify(row)}`);
+            }
+        });
+
+        let stockBeforeTamper;
+        await check('(f) stock card walks forward from the baseline to obat.stock', async () => {
+            stockBeforeTamper = await stockOf(A);
+            const card = await baselineSvc.getStockCard(A);
+            assert.equal(card.verified, true);
+            assert.equal(card.rows[0].balance, stockBeforeTamper,
+                `card balance ${card.rows[0].balance} != stock ${stockBeforeTamper}`);
+            assert.ok(card.counts.some((c) => c.session_id === S1 && c.counted_qty === 8));
+        });
+
+        await check('(d) direct UPDATE obat.stock -> movement_mismatch for that obat only', async () => {
+            await pool.query('UPDATE obat SET stock = stock - 1 WHERE id = ?', [A]);
+            const rec = await reconciliation.getReconciliation();
+            const row = recRow(rec, A);
+            assert.equal(row.status, 'movement_mismatch');
+            assert.equal(row.expected_stock, stockBeforeTamper);
+            assert.equal(row.stock, stockBeforeTamper - 1);
+            assert.equal(recRow(rec, B).status, 'match');
+            assert.equal(recRow(rec, C).status, 'match');
+            assert.equal(rec.summary.movement_mismatch, 1);
+        });
+
+        await check('(f) after the tamper the card still ends at the pre-tamper stock', async () => {
+            const card = await baselineSvc.getStockCard(A);
+            assert.equal(card.obat.stock, stockBeforeTamper - 1);
+            assert.equal(card.rows[0].balance, stockBeforeTamper);
+            // Undo the deliberate tamper so the next checks start from a consistent ledger.
+            await pool.query('UPDATE obat SET stock = stock + 1 WHERE id = ?', [A]);
+            assert.equal(recRow(await reconciliation.getReconciliation(), A).status, 'match');
+        });
+
+        // ---- (e) bill snapshot: confirmed today counts, 20 days ago does not ----
+        const billToday = await insert('sunday_clinic_billings', { mr_id: 'QAOPDRD1', patient_id: 'QA1', status: 'confirmed' });
+        const billOld = await insert('sunday_clinic_billings', { mr_id: 'QAOPDRD2', patient_id: 'QA2', status: 'confirmed' });
+        await pool.query('UPDATE sunday_clinic_billings SET confirmed_at = NOW() WHERE id = ?', [billToday]);
+        await pool.query('UPDATE sunday_clinic_billings SET confirmed_at = NOW() - INTERVAL 20 DAY WHERE id = ?', [billOld]);
+        const obatItem = (obatId, qty) => ({ item_type: 'obat', item_code: null, item_name: 'QA Opname B', quantity: qty, item_data: JSON.stringify({ obatId }) });
+        await insert('sunday_clinic_billing_items', { billing_id: billToday, ...obatItem(B, 2) });
+        await insert('sunday_clinic_billing_items', { billing_id: billOld, ...obatItem(B, 7) });
+        const addToday = await insert('sunday_clinic_additional_billings', {
+            parent_billing_id: billToday, mr_id: 'QAOPDRD1', patient_id: 'QA1', sequence_number: 1,
+            reference_number: 'QAOP-ADD-1', status: 'confirmed'
+        });
+        await pool.query('UPDATE sunday_clinic_additional_billings SET confirmed_at = NOW() WHERE id = ?', [addToday]);
+        await insert('sunday_clinic_additional_billing_items', { additional_billing_id: addToday, ...obatItem(B, 1) });
+        const saleDraft = await insert('obat_sales', { sale_number: 'QAOP-SALE-1', patient_name: 'QA', status: 'draft' });
+        await insert('obat_sale_items', { sale_id: saleDraft, obat_id: B, obat_code: 'QAOP-B', obat_name: 'QA Opname B', quantity: 4, price: 3000, total: 12000 });
+
+        const S3 = (await sessions.createSpotNow(STAFF, new Date())).id;
+        let s3Items;
+        await check('spot session now: picks the active obat, open to staff', async () => {
+            s3Items = await itemsByObat(S3);
+            assert.deepEqual([...s3Items.keys()].sort((x, y) => x - y), [A, B, C]);
+            const s = await sessionRow(S3);
+            assert.equal(s.kind, 'spot');
+            assert.equal(s.status, 'open');
+            assert.equal(s.week_key, null);
+        });
+
+        await check('(e) confirmed bill of today in pending_bill_qty, 20-day-old bill not', async () => {
+            await counts.saveItemCount(S3, s3Items.get(A).id, { counted_qty: 5 }, STAFF);
+            await counts.saveItemCount(S3, s3Items.get(B).id, { counted_qty: 21 }, STAFF);
+            await counts.saveItemCount(S3, s3Items.get(C).id, { counted_qty: 5 }, STAFF);
+            const rowB = await one(
+                'SELECT pending_bill_qty, pending_bill_count, draft_sale_qty, system_qty_at_count FROM stock_opname_items WHERE id = ?',
+                [s3Items.get(B).id]
+            );
+            assert.deepEqual([Number(rowB.pending_bill_qty), Number(rowB.pending_bill_count), Number(rowB.draft_sale_qty)], [3, 2, 4],
+                'expected pending 3 (2 main + 1 additional, not the 7 of 20 days ago), 2 bills, draft 4; got ' + JSON.stringify(rowB));
+            assert.equal(Number(rowB.system_qty_at_count), 22);
+            const rowA = await one('SELECT pending_bill_qty, draft_sale_qty FROM stock_opname_items WHERE id = ?', [s3Items.get(A).id]);
+            assert.deepEqual([Number(rowA.pending_bill_qty), Number(rowA.draft_sale_qty)], [0, 0]);
+        });
+
+        // ---- ruling (ii): sale between count and approval after the baseline -> no movement_mismatch ----
+        await check('(ii) sale between count and approval keeps reconciliation matched', async () => {
+            await ledger.deductStockFIFO(B, 2, 'qa_sale', 2, 'QA');
+            assert.equal(await stockOf(B), 20);
+            const result = await counts.submitSession(S3, STAFF);
+            assert.equal(result.requestIds.length, 1);
+            const r = await requestRow(result.requestIds[0]);
+            assert.equal(Number(r.quantity_delta), -1);
+            assert.equal(Number(r.stock_at_request), 22);
+            await requests.approveAdjustmentRequest(r.id, DOCTOR, 'QA setuju');
+            assert.equal(await stockOf(B), 19, 'stock must be 20 + (-1), not the counted 21');
+            assert.equal((await sessionRow(S3)).status, 'closed');
+            const rec = await reconciliation.getReconciliation();
+            const row = recRow(rec, B);
+            assert.notEqual(row.status, 'movement_mismatch', JSON.stringify(row));
+            assert.equal(row.expected_stock, 19);
+            assert.equal(rec.summary.movement_mismatch, 0);
+        });
+
+        // ---- doctor mismatch (parent spec 6.3) and recount ----
+        const D2 = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
+        let reqC;
+        await check('doctor count below a recent zero-difference staff count is flagged', async () => {
+            await sleep(1100); // counted_at has second precision; the staff count must be strictly earlier
+            const d2Items = await itemsByObat(D2);
+            await counts.saveItemCount(D2, d2Items.get(C).id, { counted_qty: 3 }, DOCTOR, { doctor: true });
+            const result = await counts.submitSession(D2, DOCTOR, { doctor: true });
+            reqC = result.requestIds[0];
+            const flags = await baselineSvc.getDoctorMismatches();
+            assert.equal(flags.length, 1, 'expected exactly one flag, got ' + JSON.stringify(flags));
+            assert.equal(flags[0].obat_id, C);
+            assert.equal(flags[0].doctor_qty, 3);
+            assert.equal(flags[0].staff_qty, 5);
+            assert.equal(flags[0].expected_qty, 5);
+            assert.equal(flags[0].staff_session_id, S3);
+        });
+
+        await check('recount request: old request rejected, staff recount session opened', async () => {
+            const result = await counts.requestRecount(reqC, { byDoctor: false }, DOCTOR);
+            const old = await requestRow(reqC);
+            assert.equal(old.status, 'rejected');
+            assert.equal(old.decision_note, 'Hitung ulang diminta');
+            assert.equal((await sessionRow(D2)).status, 'closed');
+            const R = await sessionRow(result.sessionId);
+            assert.equal(R.kind, 'spot');
+            assert.equal(Number(R.doctor_only), 0);
+            assert.equal(R.status, 'open');
+            const [items] = await pool.query('SELECT obat_id, selection_reason FROM stock_opname_items WHERE session_id = ?', [R.id]);
+            assert.deepEqual(items.map((i) => [Number(i.obat_id), i.selection_reason]), [[C, 'recount']]);
+            const listed = (await sessions.listOpenForStaff()).find((s) => s.id === R.id);
+            assert.ok(listed && listed.is_recount === true, 'recount session not marked for staff');
+            await sessions.cancelSession(R.id, DOCTOR);
+            assert.equal((await sessionRow(R.id)).status, 'cancelled');
+            assert.equal(await stockOf(C), 5);
+        });
+
+        await check('random doctor check created and cancelled writes no request or movement', async () => {
+            const sarBefore = await tableCount('stock_adjustment_requests');
+            const mvBefore = await tableCount('stock_movements');
+            const created = await sessions.createDoctorSession({ count: 2 }, DOCTOR, new Date());
+            const [items] = await pool.query('SELECT selection_reason FROM stock_opname_items WHERE session_id = ?', [created.id]);
+            assert.equal(items.length, 2);
+            assert.ok(items.every((i) => i.selection_reason === 'random'));
+            await sessions.cancelSession(created.id, DOCTOR);
+            assert.equal((await sessionRow(created.id)).status, 'cancelled');
+            assert.equal(await tableCount('stock_adjustment_requests'), sarBefore);
+            assert.equal(await tableCount('stock_movements'), mvBefore);
+        });
+
+        // ---- scheduler paths with an injected now ----
+        const weekNow = new Date();
+        let weekly;
+        await check('weekly spot session is created once per week', async () => {
+            const first = await sessions.ensureWeeklySpotSession(weekNow);
+            const second = await sessions.ensureWeeklySpotSession(weekNow);
+            assert.equal(first.created, true);
+            assert.equal(second.created, false);
+            const [rows] = await pool.query("SELECT * FROM stock_opname_sessions WHERE kind = 'spot' AND week_key IS NOT NULL");
+            assert.equal(rows.length, 1);
+            weekly = rows[0];
+            assert.equal(weekly.status, 'scheduled');
+            await expectError(sessions.createSpotNow(STAFF, weekNow), 409);
+            const staffList = await sessions.listOpenForStaff();
+            assert.ok(!staffList.some((s) => s.id === weekly.id), 'scheduled session shown to staff');
+        });
+
+        await check('openDueSessions opens a due session once and selects items once', async () => {
+            const openNow = new Date(new Date(weekly.opens_at).getTime() + 60000);
+            assert.deepEqual(await sessions.openDueSessions(openNow), { opened: 1 });
+            assert.deepEqual(await sessions.openDueSessions(openNow), { opened: 0 });
+            const [items] = await pool.query('SELECT COUNT(*) AS n FROM stock_opname_items WHERE session_id = ?', [weekly.id]);
+            assert.equal(Number(items[0].n), 3);
+            assert.equal((await sessionRow(weekly.id)).status, 'open');
+        });
+
+        await check('markMissedSessions marks the open spot session after its deadline', async () => {
+            const before = await sessions.markMissedSessions(new Date(new Date(weekly.deadline_at).getTime() - 60000));
+            assert.equal(before.missed, 0);
+            const after = await sessions.markMissedSessions(new Date(new Date(weekly.deadline_at).getTime() + 1000));
+            assert.equal(after.missed, 1);
+            assert.equal((await sessionRow(weekly.id)).status, 'missed');
+            assert.equal(await sessions.getCurrentWeekSpotStatus(weekNow), 'missed');
+        });
+
+        await check('final ledger: stock = movement sum = batch total for every obat', async () => {
+            for (const id of [A, B, C]) {
+                const stock = await stockOf(id);
+                const mv = await movementState(id);
+                const batchTotal = (await batchesOf(id)).reduce((s, q) => s + q, 0);
+                assert.equal(Number(mv.total), stock, `obat ${id}: movements ${mv.total} != stock ${stock}`);
+                assert.equal(batchTotal, stock, `obat ${id}: batches ${batchTotal} != stock ${stock}`);
+            }
+            const rec = await reconciliation.getReconciliation();
+            assert.equal(rec.summary.movement_mismatch, 0);
+            assert.equal(rec.summary.batch_mismatch, 0);
+        });
+
+        console.log(`stock opname isolated verification OK (${checks} checks)`);
+    } catch (error) {
+        failed = true;
+        console.error(`FAIL ${currentCheck}: ${error && error.message || error}`);
+        if (error && error.stack) console.error(error.stack);
+    } finally {
+        try {
+            if (pool) await pool.end();
+        } catch (error) {
+            console.error('pool.end failed (continuing to drop QA database):', error && error.message || error);
+        }
+        try {
+            if (!qaName.startsWith(PREFIX)) throw new Error('refusing to drop ' + qaName);
+            await admin.query('DROP DATABASE IF EXISTS `' + qaName + '`');
+            console.log('Isolated QA database removed: ' + qaName);
+            const [left] = await admin.query("SHOW DATABASES LIKE 'stock\\_opname\\_qa\\_%'");
+            const names = left.map((row) => Object.values(row)[0]);
+            console.log('Remaining stock_opname_qa_* databases: ' + (names.length ? names.join(', ') : '(none)'));
+            if (names.length > 0) failed = true;
+        } catch (error) {
+            failed = true;
+            console.error('FAIL cleanup: ' + (error && error.message || error));
+        }
+        try {
+            await admin.end();
+        } catch (error) {
+            console.error('admin.end failed:', error && error.message || error);
+        }
+    }
+    return failed;
+}
+
+main()
+    .then((failed) => process.exit(failed ? 1 : 0))
+    .catch((error) => {
+        console.error(error && error.stack || error);
+        process.exit(1);
+    });
