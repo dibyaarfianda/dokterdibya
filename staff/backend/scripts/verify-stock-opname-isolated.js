@@ -749,7 +749,7 @@ async function main() {
             const view = await counts.getSessionForCounter(dCount.sessionId, { doctor: true });
             const item = view.items.find((i) => Number(i.obat_id) === D);
             assertNoHiddenKeys(item, 'item view with split');
-            assert.deepEqual(Object.keys(item).sort(), ['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'unit']);
+            assert.deepEqual(Object.keys(item).sort(), ['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'photos', 'unit']);
             assert.equal(item.needs_expiry_split, true);
             assert.deepEqual(item.expiry_split, [
                 { quantity: 25, expiry_month: '2027-03', batch_number: 'QA-D-25' },
