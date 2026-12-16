@@ -850,9 +850,64 @@ async function main() {
             await expectError(batchRepair.applyRepair(hCount.itemId, DOCTOR), 409);
         });
 
+        // I: a kept batch receives more than it was bought with -> quantity_purchased follows, so a
+        // patient return to that batch still passes billing-returns' quantity_remaining + ? <= quantity_purchased.
+        const I = await insert('obat', { code: 'QAOP-I', name: 'QA Rapikan I', price: 4000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await purchase(I, 'QA-I1', '2026-03-01', 700, 20);
+        await check('I: kept batch bought with 20 gets 30 -> quantity_purchased 30, number kept, a return of 1 still fits', async () => {
+            const iCount = await countOne(I, { counted_qty: 30, expiry_split: [{ quantity: 30, expiry_month: null, batch_number: 'QA-I-OTHER' }] });
+            const submitted = await counts.submitSession(iCount.sessionId, DOCTOR, { doctor: true });
+            assert.equal(submitted.requestIds.length, 1);
+            await requests.approveAdjustmentRequest(submitted.requestIds[0], DOCTOR, 'QA setuju');
+            assert.equal(await stockOf(I), 30);
+            const oldId = (await repairBatches(I))[0].id;
+            const candidate = await candidateFor(iCount.itemId);
+            assert.equal(candidate.blocked_reason, null);
+            assert.deepEqual(candidate.proposed.map((p) => [p.batch_id, p.is_existing, p.quantity, p.batch_number]),
+                [[oldId, true, 30, 'QA-I1']]);
+            const result = await batchRepair.applyRepair(iCount.itemId, DOCTOR);
+            assert.deepEqual([result.kept, result.created, result.zeroed], [1, 0, 1]);
+            const [rows] = await pool.query(
+                'SELECT id, batch_number, quantity_purchased, quantity_remaining FROM obat_batches WHERE obat_id = ? ORDER BY purchase_date, id', [I]);
+            const kept = rows.find((r) => Number(r.id) === oldId);
+            assert.deepEqual([Number(kept.quantity_remaining), Number(kept.quantity_purchased), kept.batch_number], [30, 30, 'QA-I1']);
+            const zeroed = rows.find((r) => Number(r.id) !== oldId);
+            assert.deepEqual([Number(zeroed.quantity_remaining), Number(zeroed.quantity_purchased)], [0, 10], 'a zeroed batch keeps its quantity_purchased');
+            for (const r of rows) assert.ok(Number(r.quantity_remaining) <= Number(r.quantity_purchased), 'remaining above purchased: ' + JSON.stringify(r));
+            const log = await one('SELECT after_json FROM batch_repair_log WHERE obat_id = ?', [I]);
+            assert.deepEqual(JSON.parse(log.after_json).find((b) => b.id === oldId).quantity_purchased, 30);
+            // A sale of 1 from the kept batch, then the exact condition billing-returns uses to put it back.
+            await ledger.deductStockFIFO(I, 1, SALE_REF, 4, 'QA');
+            const fits = await one('SELECT COUNT(*) AS n FROM obat_batches WHERE id = ? AND obat_id = ? AND quantity_remaining + ? <= quantity_purchased', [oldId, I, 1]);
+            assert.equal(Number(fits.n), 1, 'a return of 1 to the kept batch would be refused');
+        });
+
+        // J: a month holding an older batch at 0 and a stocked batch -> the stocked one is reused.
+        const J = await insert('obat', { code: 'QAOP-J', name: 'QA Rapikan J', price: 4000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await ledger.recordPurchase({
+            obatId: J, supplierId: null, batchNumber: 'QA-J1', purchaseDate: '2026-01-01', expiryDate: '2027-05-10',
+            costPrice: 900, quantity: 5, invoiceNumber: null, notes: 'QA seed', createdBy: 'QA'
+        });
+        await ledger.deductStockFIFO(J, 5, SALE_REF, 5, 'QA');
+        await ledger.recordPurchase({
+            obatId: J, supplierId: null, batchNumber: 'QA-J2', purchaseDate: '2026-02-01', expiryDate: '2027-05-20',
+            costPrice: 900, quantity: 8, invoiceNumber: null, notes: 'QA seed', createdBy: 'QA'
+        });
+        await check('J: zero batch + stocked batch in the same month -> the stocked batch is reused, the zero one untouched', async () => {
+            const [j1, j2] = await repairBatches(J);
+            assert.deepEqual([j1.qty, j2.qty], [0, 8]);
+            const jCount = await countOne(J, { counted_qty: 8, expiry_split: [{ quantity: 8, expiry_month: '2027-05' }] });
+            assert.deepEqual(await counts.submitSession(jCount.sessionId, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
+            const candidate = await candidateFor(jCount.itemId);
+            assert.deepEqual(candidate.proposed.map((p) => [p.batch_id, p.is_existing, p.quantity]), [[j2.id, true, 8]]);
+            const result = await batchRepair.applyRepair(jCount.itemId, DOCTOR);
+            assert.deepEqual([result.kept, result.created, result.zeroed], [1, 0, 0]);
+            assert.deepEqual((await repairBatches(J)).map((b) => [b.id, b.qty, b.expiry]), [[j1.id, 0, '2027-05-10'], [j2.id, 8, '2027-05-20']]);
+        });
+
         await check('final ledger: stock = movement sum = batch total for every obat', async () => {
             assert.equal(await batchTotalOf(D), await stockOf(D));
-            for (const id of [A, B, C, D, E, F, G, H]) {
+            for (const id of [A, B, C, D, E, F, G, H, I, J]) {
                 const stock = await stockOf(id);
                 const mv = await movementState(id);
                 const batchTotal = (await batchesOf(id)).reduce((s, q) => s + q, 0);

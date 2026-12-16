@@ -649,6 +649,12 @@ function expiryText(value) {
     return text && text !== '-' ? text : String(value);
 }
 
+function purchaseText(value) {
+    const formatter = window.DibyaDateTime;
+    const text = formatter && typeof formatter.date === 'function' ? formatter.date(value) : String(value);
+    return text && text !== '-' ? text : String(value);
+}
+
 function repairCurrentHtml(rows) {
     if (!rows.length) return '<div class="text-muted">Tidak ada batch berisi.</div>';
     return `<table class="drug-audit-table"><thead><tr><th>Batch</th><th>Kedaluwarsa</th><th>Sisa</th></tr></thead><tbody>
@@ -666,7 +672,7 @@ function repairProposedHtml(rows) {
             <td data-label="Batch">${escapeHtml(p.batch_number || '-')}</td>
             <td data-label="Kedaluwarsa">${escapeHtml(expiryText(p.expiry_date))}</td>
             <td data-label="Jumlah">${escapeHtml(p.quantity)}</td>
-            <td data-label="Keterangan">${p.batch_id ? 'Batch lama' : 'Batch baru'}</td>
+            <td data-label="Keterangan">${p.batch_id ? (p.purchase_date ? `Batch lama, dibeli ${escapeHtml(purchaseText(p.purchase_date))}` : 'Batch lama') : 'Batch baru'}</td>
         </tr>`).join('')}</tbody></table>`;
 }
 

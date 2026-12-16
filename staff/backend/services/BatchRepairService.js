@@ -38,16 +38,41 @@ function byPurchaseThenId(a, b) {
     return Number(a.id) - Number(b.id);
 }
 
+function batchNumberKey(value) {
+    return value === null || value === undefined ? '' : String(value).trim().toLowerCase();
+}
+
+// The batch a split row reuses, among the unused batches of the same expiry month (or without
+// expiry for a no-date row): (a) the batch whose number equals the typed one (trimmed, any case);
+// (b) else the oldest batch that holds stock; (c) else the newest batch at 0. existing is sorted
+// by purchase date, then id.
+function pickReusedBatch(existing, used, row) {
+    const key = row.expiry_date ? row.expiry_date.slice(0, 7) : null;
+    const free = existing.filter((batch) => !used.has(Number(batch.id)) && monthKey(batch.expiry_date) === key);
+    const typed = batchNumberKey(row.batch_number);
+    if (typed) {
+        const same = free.find((batch) => batchNumberKey(batch.batch_number) === typed);
+        if (same) return same;
+    }
+    const stocked = free.find((batch) => Number(batch.quantity_remaining) > 0);
+    if (stocked) return stocked;
+    const zeros = free.filter((batch) => Number(batch.quantity_remaining) === 0);
+    return zeros.length > 0 ? zeros[zeros.length - 1] : null;
+}
+
 // Pure. split: [{ quantity, expiry_date: 'YYYY-MM-DD'|null, batch_number }] (one row per expiry).
 // What went out since the count is taken from the split, earliest expiry first, rows without
-// expiry last. A split row reuses the oldest existing batch with the same expiry month (the
-// counter only records a month); every other batch that is not 0 is set to 0.
+// expiry last. A split row reuses an existing batch with the same expiry month (the counter only
+// records a month), chosen by pickReusedBatch; a typed batch number is written onto a reused
+// batch that has none (setBatchNumber), never over a different one. Every other batch that is
+// not 0 is set to 0.
 function planBatchRepair({ split, outflowSinceCount, existingBatches, unitCost, itemId, today }) {
     const rows = (split || []).map((row, index) => ({
         index,
         quantity: Number(row.quantity),
         expiry_date: dateText(row.expiry_date),
-        batch_number: row.batch_number || null
+        batch_number: row.batch_number === null || row.batch_number === undefined
+            ? null : (String(row.batch_number).trim() || null)
     }));
     const total = rows.reduce((sum, row) => sum + row.quantity, 0);
     let outflow = Number(outflowSinceCount) || 0;
@@ -72,11 +97,12 @@ function planBatchRepair({ split, outflowSinceCount, existingBatches, unitCost, 
     const create = [];
     for (const row of rows) {
         if (row.quantity <= 0) continue;
-        const key = row.expiry_date ? row.expiry_date.slice(0, 7) : null;
-        const match = existing.find((batch) => !used.has(Number(batch.id)) && monthKey(batch.expiry_date) === key);
+        const match = pickReusedBatch(existing, used, row);
         if (match) {
             used.add(Number(match.id));
-            keep.push({ batchId: Number(match.id), quantity: row.quantity });
+            const entry = { batchId: Number(match.id), quantity: row.quantity };
+            if (row.batch_number && !batchNumberKey(match.batch_number)) entry.setBatchNumber = row.batch_number;
+            keep.push(entry);
         } else {
             create.push({
                 quantity: row.quantity,
@@ -107,6 +133,8 @@ function batchView(batch) {
         expiry_date: dateText(batch.expiry_date),
         purchase_date: dateText(batch.purchase_date),
         quantity_remaining: Number(batch.quantity_remaining),
+        quantity_purchased: batch.quantity_purchased === null || batch.quantity_purchased === undefined
+            ? null : Number(batch.quantity_purchased),
         cost_price: Number(batch.cost_price)
     };
 }
@@ -137,7 +165,7 @@ async function assess(connection, item, { locking }) {
     }
 
     const [batches] = await connection.query(
-        `SELECT id, batch_number, purchase_date, expiry_date, quantity_remaining, cost_price
+        `SELECT id, batch_number, purchase_date, expiry_date, quantity_remaining, quantity_purchased, cost_price
          FROM obat_batches
          WHERE obat_id = ?
          ORDER BY purchase_date ASC, id ASC${locking ? '\n         FOR UPDATE' : ''}`,
@@ -171,6 +199,10 @@ async function assess(connection, item, { locking }) {
         );
         if (newestCountId(sent) !== Number(item.id)) return block(STALE);
         if (split.length === 0 && Number(item.counted_qty) !== 0) return block(STALE);
+    }
+    // The split rows must add up to the count (a count of 0 therefore has no rows).
+    if (split.length > 0 && split.reduce((sum, row) => sum + row.quantity, 0) !== Number(item.counted_qty)) {
+        return block(STALE);
     }
 
     // Rule 2: the own difference, if there is one, must be approved.
@@ -287,15 +319,34 @@ async function applyRepair(itemId, actor) {
 
         const { plan, batches, obat } = assessed;
         const after = new Map(batches.map((batch) => [Number(batch.id), batchView(batch)]));
-        const writeQuantity = async (batchId, quantity) => {
+        // A kept batch that now holds more than it was bought with gets quantity_purchased raised
+        // to the new quantity (patient returns refuse quantity_remaining above quantity_purchased).
+        const writeKept = async (row) => {
+            const sets = ['quantity_remaining = ?', 'quantity_purchased = GREATEST(COALESCE(quantity_purchased, 0), ?)'];
+            const params = [row.quantity, row.quantity];
+            if (row.setBatchNumber) {
+                sets.push('batch_number = ?');
+                params.push(row.setBatchNumber);
+            }
+            await connection.query(
+                `UPDATE obat_batches SET ${sets.join(', ')} WHERE id = ? AND obat_id = ?`,
+                [...params, row.batchId, obat.id]
+            );
+            const view = after.get(row.batchId);
+            view.quantity_remaining = row.quantity;
+            view.quantity_purchased = Math.max(Number(view.quantity_purchased) || 0, row.quantity);
+            if (row.setBatchNumber) view.batch_number = row.setBatchNumber;
+        };
+        // A batch set to 0 keeps its quantity_purchased.
+        const writeZero = async (batchId) => {
             await connection.query(
                 'UPDATE obat_batches SET quantity_remaining = ? WHERE id = ? AND obat_id = ?',
-                [quantity, batchId, obat.id]
+                [0, batchId, obat.id]
             );
-            after.get(batchId).quantity_remaining = quantity;
+            after.get(batchId).quantity_remaining = 0;
         };
-        for (const row of plan.keep) await writeQuantity(row.batchId, row.quantity);
-        for (const batchId of plan.zero) await writeQuantity(batchId, 0);
+        for (const row of plan.keep) await writeKept(row);
+        for (const batchId of plan.zero) await writeZero(batchId);
 
         const created = [];
         for (const row of plan.create) {
@@ -312,6 +363,7 @@ async function applyRepair(itemId, actor) {
                 expiry_date: row.expiry_date,
                 purchase_date: row.purchase_date,
                 quantity_remaining: row.quantity,
+                quantity_purchased: row.quantity,
                 cost_price: Number(row.cost_price)
             });
         }
@@ -358,7 +410,9 @@ async function ignoreRepair(itemId, actor) {
 }
 
 // Per obat, the newest sent count that has split rows (or counted 0, when some batch still holds
-// a quantity) and is not applied or ignored yet. Read-only, one consistent snapshot.
+// a quantity) and is not applied or ignored yet. Read-only, one consistent snapshot. "Newest" is
+// decided in SQL with the order of isCountedLater (counted_at, a missing one earliest; tie ->
+// higher item id), so the list does not grow with history.
 async function listRepairCandidates() {
     const connection = await db.getConnection();
     try {
@@ -371,33 +425,30 @@ async function listRepairCandidates() {
              WHERE i.counted_qty IS NOT NULL AND s.status IN ('submitted', 'closed')
                AND i.batch_repair_status IS NULL
                AND (i.counted_qty = 0 OR EXISTS (SELECT 1 FROM stock_opname_item_batches b WHERE b.item_id = i.id))
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM stock_opname_items n
+                   JOIN stock_opname_sessions ns ON ns.id = n.session_id
+                   WHERE n.obat_id = i.obat_id AND n.counted_qty IS NOT NULL
+                     AND ns.status IN ('submitted', 'closed')
+                     AND (COALESCE(n.counted_at, '1000-01-01 00:00:00') > COALESCE(i.counted_at, '1000-01-01 00:00:00')
+                          OR (COALESCE(n.counted_at, '1000-01-01 00:00:00') = COALESCE(i.counted_at, '1000-01-01 00:00:00')
+                              AND n.id > i.id)))
              ORDER BY o.name, i.id`
         );
         const candidates = rows || [];
         const result = [];
         if (candidates.length > 0) {
-            const obatIds = Array.from(new Set(candidates.map((row) => Number(row.obat_id))));
-            const [sent] = await connection.query(
-                `SELECT i.id, i.obat_id, i.counted_at
-                 FROM stock_opname_items i
-                 JOIN stock_opname_sessions s ON s.id = i.session_id
-                 WHERE i.obat_id IN (?) AND i.counted_qty IS NOT NULL
-                   AND s.status IN ('submitted', 'closed')`,
-                [obatIds]
-            );
-            const newestByObat = new Map();
-            for (const obatId of obatIds) {
-                newestByObat.set(obatId, newestCountId((sent || []).filter((row) => Number(row.obat_id) === obatId)));
-            }
-
             for (const item of candidates) {
-                if (newestByObat.get(Number(item.obat_id)) !== Number(item.id)) continue;
                 const assessed = await assess(connection, item, { locking: false });
                 if (!assessed) continue;
                 const { obat, batches, split, plan, blocked } = assessed;
                 const holding = batches.filter((batch) => Number(batch.quantity_remaining) !== 0);
                 if (split.length === 0 && holding.length === 0) continue;
 
+                // A reused batch at 0 is shown too, so the doctor sees which batch gets the units.
+                const reused = new Set(plan ? plan.keep.map((row) => row.batchId) : []);
+                const shown = batches.filter((batch) => Number(batch.quantity_remaining) !== 0 || reused.has(Number(batch.id)));
                 const byId = new Map(batches.map((batch) => [Number(batch.id), batch]));
                 const proposed = plan
                     ? [
@@ -405,19 +456,23 @@ async function listRepairCandidates() {
                             const batch = byId.get(row.batchId);
                             return {
                                 batch_id: row.batchId,
+                                is_existing: true,
+                                purchase_date: dateText(batch.purchase_date),
                                 quantity: row.quantity,
                                 expiry_date: dateText(batch.expiry_date),
-                                batch_number: batch.batch_number || null
+                                batch_number: row.setBatchNumber || batch.batch_number || null
                             };
                         }),
                         ...plan.create.map((row) => ({
                             batch_id: null,
+                            is_existing: false,
+                            purchase_date: null,
                             quantity: row.quantity,
                             expiry_date: row.expiry_date,
                             batch_number: row.batch_number
                         }))
                     ]
-                    : split.map((row) => ({ batch_id: null, ...row }));
+                    : split.map((row) => ({ batch_id: null, is_existing: false, purchase_date: null, ...row }));
 
                 result.push({
                     item_id: Number(item.id),
@@ -429,7 +484,7 @@ async function listRepairCandidates() {
                     counted_at: item.counted_at,
                     session_id: Number(item.session_id),
                     stock: Number(obat.stock),
-                    current_batches: holding.map(batchView),
+                    current_batches: shown.map(batchView),
                     proposed,
                     blocked_reason: blocked
                 });

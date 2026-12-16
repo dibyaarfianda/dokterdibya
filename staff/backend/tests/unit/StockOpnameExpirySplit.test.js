@@ -101,7 +101,14 @@ describe('normalizeExpirySplit', () => {
         }
         expect(normalizeExpirySplit([{ quantity: 3, expiry_month: '2000-01' }], 3)[0].expiry_date).toBe('2000-01-31');
         expect(normalizeExpirySplit([{ quantity: 3, expiry_month: '2100-12' }], 3)[0].expiry_date).toBe('2100-12-31');
-        expect(normalizeExpirySplit([{ quantity: 3 }], 3)[0].expiry_date).toBeNull();
+        expect(normalizeExpirySplit([{ quantity: 3, expiry_month: null }], 3)[0].expiry_date).toBeNull();
+    });
+
+    test('a row without the expiry_month key is refused; "no date" needs an explicit null', () => {
+        const error = caught(() => normalizeExpirySplit([{ quantity: 3 }], 3));
+        expect(error).toMatchObject({ statusCode: 400, message: 'Pilih bulan kedaluwarsa atau centang Tidak ada tanggal' });
+        expect(caught(() => normalizeExpirySplit([{ quantity: 2, expiry_month: null }, { quantity: 1, batch_number: 'A' }], 3)).statusCode).toBe(400);
+        expect(caught(() => normalizeExpirySplit([{ quantity: 3, expiry_month: undefined }], 3)).statusCode).toBe(400);
     });
 
     test('a split that is not a list, a row that is not an object and a too long batch number are refused', () => {

@@ -99,3 +99,51 @@ describe('applyAdjustmentInTransaction with a batch gap', () => {
         expect(movements[0].params[5]).toBe('Penyesuaian #33 (lainnya)');
     });
 });
+
+describe('the gap is the true sum over every batch of the drug (review finding 3)', () => {
+    test('planner: batchTotal, when given, is the gap base instead of the FIFO list', () => {
+        const plan = planAdjustmentAllocation({ quantityDelta: 40, batches: batches40, batchId: null, unitCost: 1200, stockBefore: 0, batchTotal: 30 });
+        expect(plan).toMatchObject({ gapFillQuantity: 30, newBatchQuantity: 10 });
+    });
+
+    // The fake honours the positive-only filter, so a negative batch is seen only by a query over all batches.
+    const allBatches = [...batches40, { id: 3, quantity_remaining: -10, cost_price: 900 }, { id: 4, quantity_remaining: 0, cost_price: 900 }];
+    function filteringHandlers(stock) {
+        let nextId = 700;
+        return [
+            [/FROM obat WHERE id = \? FOR UPDATE/, [[{ id: 7, stock, default_cost_price: 1200 }]]],
+            [/FROM obat_batches[\s\S]*FOR UPDATE/, (params, sql) => [/quantity_remaining > 0/.test(sql)
+                ? allBatches.filter((b) => b.quantity_remaining > 0) : allBatches]],
+            [/FROM obat_batches[\s\S]*LIMIT 1/, [[{ cost_price: 1100 }]]],
+            [/UPDATE obat_batches/, [{ affectedRows: 1 }]],
+            [/INSERT INTO obat_batches/, () => [{ affectedRows: 1, insertId: 88 }]],
+            [/INSERT INTO stock_movements/, () => [{ affectedRows: 1, insertId: nextId++ }]],
+            [/UPDATE obat SET stock = stock \+ \?/, [{ affectedRows: 1 }]]
+        ];
+    }
+
+    test('increase: a negative batch lowers the gap (batches 25+15-10 = 30, stock 0, +40 -> 30 gap, 10 new batch)', async () => {
+        const { connection, calls } = createFakeConnection(filteringHandlers(0));
+        await applyAdjustmentInTransaction(connection, {
+            requestId: 34, obatId: 7, batchId: null, quantityDelta: 40, reasonCategory: 'opname', actorName: 'dr. Uji'
+        });
+        const movements = calls.filter((c) => /INSERT INTO stock_movements/.test(c.sql));
+        expect(movements.map((m) => [m.params[1], m.params[2]])).toEqual([[null, 30], [88, 10]]);
+        const batchRead = calls.find((c) => /FROM obat_batches[\s\S]*FOR UPDATE/.test(c.sql));
+        expect(batchRead.sql).not.toMatch(/quantity_remaining > 0/);
+    });
+
+    test('decrease: batches are still picked from those with stock only; a zero batch cannot be chosen', async () => {
+        const { connection, calls } = createFakeConnection(filteringHandlers(40));
+        await applyAdjustmentInTransaction(connection, {
+            requestId: 35, obatId: 7, batchId: null, quantityDelta: -30, reasonCategory: 'opname', actorName: 'dr. Uji'
+        });
+        const deductions = calls.filter((c) => /UPDATE obat_batches/.test(c.sql)).map((c) => [c.params[1], c.params[0]]);
+        expect(deductions).toEqual([[1, 25], [2, 5]]);
+
+        const chosen = createFakeConnection(filteringHandlers(40));
+        await expect(applyAdjustmentInTransaction(chosen.connection, {
+            requestId: 36, obatId: 7, batchId: 4, quantityDelta: -1, reasonCategory: 'opname', actorName: 'dr. Uji'
+        })).rejects.toMatchObject({ statusCode: 409, message: 'Batch tidak ditemukan untuk obat ini' });
+    });
+});

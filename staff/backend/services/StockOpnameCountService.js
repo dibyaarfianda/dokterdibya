@@ -20,6 +20,7 @@ const SPLIT_SUM_ERROR = 'Jumlah rincian harus sama dengan jumlah hitungan.';
 const SPLIT_INVALID = 'Rincian per kedaluwarsa tidak valid';
 const SPLIT_QTY_ERROR = 'Jumlah pada rincian harus bilangan bulat 1 atau lebih';
 const SPLIT_MONTH_ERROR = 'Bulan kedaluwarsa tidak valid';
+const SPLIT_MONTH_MISSING = 'Pilih bulan kedaluwarsa atau centang Tidak ada tanggal';
 const EXPIRY_MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 function countedAtMillis(value) {
@@ -72,7 +73,8 @@ function dateToExpiryMonth(value) {
     return /^\d{4}-\d{2}/.test(text) ? text.slice(0, 7) : null;
 }
 
-// Split of a count by expiry: [{ quantity, expiry_month: 'YYYY-MM' | null, batch_number? }].
+// Split of a count by expiry: [{ quantity, expiry_month: 'YYYY-MM' | null, batch_number? }];
+// expiry_month is required on every row (null = no expiry date).
 // Absent or [] means no split. Rows with the same expiry are merged (batch number of the first).
 // The rows must add up to the counted quantity; a not-found count (0) therefore has no split.
 function normalizeExpirySplit(raw, countedQty) {
@@ -86,6 +88,8 @@ function normalizeExpirySplit(raw, countedQty) {
         if (!row || typeof row !== 'object' || Array.isArray(row)) throw stockLedgerError(SPLIT_INVALID, 400);
         const quantity = parseSplitQty(row.quantity);
         if (quantity === null) throw stockLedgerError(SPLIT_QTY_ERROR, 400);
+        // "Tidak ada tanggal" must be an explicit null; a row without the key is refused.
+        if (row.expiry_month === undefined) throw stockLedgerError(SPLIT_MONTH_MISSING, 400);
         const expiryDate = expiryMonthToDate(row.expiry_month);
         let batchNumber = null;
         if (row.batch_number !== undefined && row.batch_number !== null) {

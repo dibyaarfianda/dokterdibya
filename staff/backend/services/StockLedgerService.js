@@ -32,7 +32,9 @@ function effectiveUnitCost({ defaultCostPrice, latestBatchCost } = {}) {
 // batches must already be in FIFO order from the caller.
 // An increase first fills the gap between the batch total and the stock (batches above stock),
 // without a batch; only the rest becomes a new batch. stockBefore missing means no gap.
-function planAdjustmentAllocation({ quantityDelta, batches, batchId, unitCost, stockBefore }) {
+// batchTotal is the sum over every batch of the drug (zero and negative ones included); when it
+// is missing the sum of the given batches is used.
+function planAdjustmentAllocation({ quantityDelta, batches, batchId, unitCost, stockBefore, batchTotal }) {
     const delta = Number(quantityDelta);
     if (!Number.isInteger(delta) || delta === 0) {
         throw stockLedgerError('Jumlah penyesuaian harus bilangan bulat selain 0', 400);
@@ -40,8 +42,10 @@ function planAdjustmentAllocation({ quantityDelta, batches, batchId, unitCost, s
     if (delta > 0) {
         let gap = 0;
         if (stockBefore !== undefined && stockBefore !== null && Number.isFinite(Number(stockBefore))) {
-            const batchTotal = (batches || []).reduce((sum, b) => sum + Number(b.quantity_remaining || 0), 0);
-            gap = Math.max(0, batchTotal - Number(stockBefore));
+            const total = batchTotal !== undefined && batchTotal !== null && Number.isFinite(Number(batchTotal))
+                ? Number(batchTotal)
+                : (batches || []).reduce((sum, b) => sum + Number(b.quantity_remaining || 0), 0);
+            gap = Math.max(0, total - Number(stockBefore));
         }
         const gapFillQuantity = Math.min(delta, gap);
         return {
@@ -381,14 +385,19 @@ async function applyAdjustmentInTransaction(connection, { requestId, obatId, bat
         throw stockLedgerError('Stok tidak cukup untuk penyesuaian ini', 422, 'INSUFFICIENT_STOCK');
     }
 
-    const [batches] = await connection.query(
+    // Every batch of the obat is locked and read: the gap uses the true sum (zero and negative
+    // batches included, the same definition as needs_expiry_split); a decrease still picks only
+    // from the batches that hold stock.
+    const [allBatches] = await connection.query(
         `SELECT id, quantity_remaining, cost_price
          FROM obat_batches
-         WHERE obat_id = ? AND quantity_remaining > 0
+         WHERE obat_id = ?
          ORDER BY purchase_date ASC, id ASC
          FOR UPDATE`,
         [obatId]
     );
+    const batchTotal = (allBatches || []).reduce((sum, b) => sum + Number(b.quantity_remaining || 0), 0);
+    const batches = (allBatches || []).filter((b) => Number(b.quantity_remaining) > 0);
 
     const [latestRows] = await connection.query(
         `SELECT cost_price
@@ -404,7 +413,7 @@ async function applyAdjustmentInTransaction(connection, { requestId, obatId, bat
         latestBatchCost: latestRows && latestRows[0] ? latestRows[0].cost_price : 0
     });
 
-    const plan = planAdjustmentAllocation({ quantityDelta: delta, batches, batchId, unitCost, stockBefore });
+    const plan = planAdjustmentAllocation({ quantityDelta: delta, batches, batchId, unitCost, stockBefore, batchTotal });
     const notes = `Penyesuaian #${requestId} (${reasonCategory})`;
     const movementIds = [];
 

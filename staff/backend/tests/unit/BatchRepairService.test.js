@@ -47,7 +47,8 @@ describe('planBatchRepair (pure)', () => {
                 { quantity: 2, expiry_date: null, batch_number: null }
             ]
         });
-        expect(plan.keep).toEqual([{ batchId: 1, quantity: 30 }, { batchId: 3, quantity: 2 }]);
+        // batch 1 has no number in this fixture, so the typed A1 is written onto it
+        expect(plan.keep).toEqual([{ batchId: 1, quantity: 30, setBatchNumber: 'A1' }, { batchId: 3, quantity: 2 }]);
         expect(plan.create).toEqual([expect.objectContaining({
             quantity: 8, expiry_date: '2028-06-30', batch_number: 'N1', cost_price: 1200
         })]);
@@ -160,8 +161,8 @@ describe('applyRepair', () => {
 
         expect(result).toEqual({ item_id: 100, obat_id: 7, kept: 1, created: 1, zeroed: 1 });
         const updates = calls.filter((c) => /UPDATE obat_batches/.test(c.sql)).map((c) => c.params);
-        // outflow 5 comes from the 2027-03 row: batch 1 keeps 25; batch 2 goes to 0.
-        expect(updates).toEqual([[25, 1, 7], [0, 2, 7]]);
+        // outflow 5 comes from the 2027-03 row: batch 1 keeps 25 (quantity_purchased at least 25); batch 2 goes to 0.
+        expect(updates).toEqual([[25, 25, 1, 7], [0, 2, 7]]);
         const insert = calls.find((c) => /INSERT INTO obat_batches/.test(c.sql));
         expect(insert.sql).toMatch(/\(obat_id, purchase_date, expiry_date, batch_number, cost_price, quantity_purchased, quantity_remaining, notes, created_by\)/);
         expect(insert.params).toEqual([7, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), '2028-06-30', null, 1200, 10, 10, 'Perapian batch, hitungan #100', 'dr. Uji']);
@@ -200,7 +201,7 @@ describe('applyRepair', () => {
             split: [{ quantity: 40, expiry_date: '2027-03-31', batch_number: null }]
         }));
         await Service.applyRepair(100, DOCTOR);
-        expect(calls.filter((c) => /UPDATE obat_batches/.test(c.sql)).map((c) => c.params)).toEqual([[40, 1, 7], [0, 2, 7]]);
+        expect(calls.filter((c) => /UPDATE obat_batches/.test(c.sql)).map((c) => c.params)).toEqual([[40, 40, 1, 7], [0, 2, 7]]);
         expect(calls.some((c) => /INSERT INTO obat_batches/.test(c.sql))).toBe(false);
     });
 
@@ -325,8 +326,8 @@ describe('listRepairCandidates', () => {
             { id: 502, quantity: -5, reference_type: 'obat_sale', reference_id: 9 }] };
         return [
             [/START TRANSACTION WITH CONSISTENT SNAPSHOT/, [[]]],
-            [/batch_repair_status IS NULL/, [candidates]],
-            [/s\.status IN \('submitted', 'closed'\)/, (params) => [candidates.filter((c) => params[0].map(Number).includes(c.obat_id))]],
+            // the SQL keeps only the newest sent count per drug: item 90 (older count of obat 7) is not returned
+            [/batch_repair_status IS NULL/, [candidates.filter((c) => c.id !== 90)]],
             [/s\.status = 'open'/, [[]]],
             [/FROM obat WHERE id = \?/, (params) => [[obat[params[0]]]]],
             [/FROM obat_batches/, (params) => [batches[params[0]]]],
@@ -352,5 +353,146 @@ describe('listRepairCandidates', () => {
         expect(calls.some((c) => WRITE.test(c.sql))).toBe(false);
         expect(calls.some((c) => /FOR UPDATE|LOCK IN SHARE MODE/.test(c.sql))).toBe(false);
         expect(connection.release).toHaveBeenCalled();
+    });
+});
+
+// ---- review findings ----
+
+describe('planBatchRepair: which batch a split row reuses (review finding 2)', () => {
+    const { planBatchRepair } = Service;
+    const base = { outflowSinceCount: 0, unitCost: 1200, itemId: 100, today: '2026-12-16' };
+    const month = [
+        { id: 11, batch_number: null, purchase_date: '2025-01-01', expiry_date: '2027-03-10', quantity_remaining: 0 },
+        { id: 12, batch_number: 'b-77', purchase_date: '2025-06-01', expiry_date: '2027-03-20', quantity_remaining: 0 },
+        { id: 13, batch_number: null, purchase_date: '2026-02-01', expiry_date: '2027-03-25', quantity_remaining: 4 },
+        { id: 14, batch_number: 'X9', purchase_date: '2026-01-01', expiry_date: '2027-03-05', quantity_remaining: 6 }
+    ];
+
+    test('(a) a batch whose number equals the typed one (trimmed, any case) comes first, even at 0', () => {
+        const plan = planBatchRepair({ ...base, existingBatches: month, split: [{ quantity: 10, expiry_date: '2027-03-31', batch_number: ' B-77 ' }] });
+        expect(plan.keep).toEqual([{ batchId: 12, quantity: 10 }]);
+        expect(plan.zero.sort()).toEqual([13, 14]);
+    });
+
+    test('(b) otherwise the oldest batch that still holds stock, not an older zero batch', () => {
+        const plan = planBatchRepair({ ...base, existingBatches: month, split: [{ quantity: 10, expiry_date: '2027-03-31', batch_number: null }] });
+        expect(plan.keep).toEqual([{ batchId: 14, quantity: 10 }]);
+        expect(plan.zero).toEqual([13]);
+    });
+
+    test('(c) only when no batch of the month holds stock, the newest zero batch', () => {
+        const zeros = month.map((b) => ({ ...b, quantity_remaining: 0 }));
+        const plan = planBatchRepair({ ...base, existingBatches: zeros, split: [{ quantity: 10, expiry_date: '2027-03-31', batch_number: null }] });
+        expect(plan.keep).toEqual([{ batchId: 13, quantity: 10 }]);
+        expect(plan.zero).toEqual([]);
+    });
+
+    test('no-date rows follow the same order among batches without expiry', () => {
+        const noDate = [
+            { id: 21, batch_number: null, purchase_date: '2025-01-01', expiry_date: null, quantity_remaining: 0 },
+            { id: 22, batch_number: null, purchase_date: '2025-09-01', expiry_date: null, quantity_remaining: 3 },
+            { id: 23, batch_number: null, purchase_date: '2025-05-01', expiry_date: null, quantity_remaining: 0 }
+        ];
+        expect(planBatchRepair({ ...base, existingBatches: noDate, split: [{ quantity: 5, expiry_date: null, batch_number: null }] }).keep)
+            .toEqual([{ batchId: 22, quantity: 5 }]);
+        const allZero = noDate.map((b) => ({ ...b, quantity_remaining: 0 }));
+        expect(planBatchRepair({ ...base, existingBatches: allZero, split: [{ quantity: 5, expiry_date: null, batch_number: null }] }).keep)
+            .toEqual([{ batchId: 22, quantity: 5 }]);
+    });
+
+    test('a typed number is written onto a reused batch that has none, never over a different one', () => {
+        const plan = planBatchRepair({ ...base, existingBatches: month, split: [{ quantity: 10, expiry_date: '2027-03-31', batch_number: 'NEW-1' }] });
+        // no batch carries NEW-1: the oldest stocked batch (14, number X9) is reused and keeps X9
+        expect(plan.keep).toEqual([{ batchId: 14, quantity: 10 }]);
+        const unnumbered = month.filter((b) => b.id !== 14);
+        const second = planBatchRepair({ ...base, existingBatches: unnumbered, split: [{ quantity: 10, expiry_date: '2027-03-31', batch_number: 'NEW-1' }] });
+        expect(second.keep).toEqual([{ batchId: 13, quantity: 10, setBatchNumber: 'NEW-1' }]);
+    });
+});
+
+describe('applyRepair: review findings 1, 2 and 4', () => {
+    test('a kept batch raised above what it was bought with also raises quantity_purchased; zeroed batches keep theirs', async () => {
+        const batches = [
+            { id: 1, batch_number: 'A1', purchase_date: '2026-01-05', expiry_date: '2027-03-15', quantity_remaining: 25, quantity_purchased: 20, cost_price: 1000 },
+            { id: 2, batch_number: null, purchase_date: '2026-02-01', expiry_date: '2026-11-30', quantity_remaining: 15, quantity_purchased: 50, cost_price: 1100 }
+        ];
+        const { calls } = setup(scenario({ batches, requests: [], stock: 40, movements: [],
+            split: [{ quantity: 30, expiry_date: '2027-03-31', batch_number: 'A1' }, { quantity: 10, expiry_date: '2028-06-30', batch_number: null }] }));
+        await Service.applyRepair(100, DOCTOR);
+        const updates = calls.filter((c) => /UPDATE obat_batches/.test(c.sql));
+        expect(updates[0].sql).toMatch(/quantity_purchased = GREATEST\(COALESCE\(quantity_purchased, 0\), \?\)/);
+        expect(updates[0].params).toEqual([30, 30, 1, 7]);
+        expect(updates[1].sql).not.toMatch(/quantity_purchased/);
+        expect(updates[1].params).toEqual([0, 2, 7]);
+
+        const log = calls.find((c) => /INSERT INTO batch_repair_log/.test(c.sql));
+        expect(JSON.parse(log.params[2]).map((b) => [b.id, b.quantity_remaining, b.quantity_purchased])).toEqual([[1, 25, 20], [2, 15, 50]]);
+        expect(JSON.parse(log.params[3]).map((b) => [b.id, b.quantity_remaining, b.quantity_purchased])).toEqual([[1, 30, 30], [2, 0, 50], [60, 10, 10]]);
+        for (const b of JSON.parse(log.params[3])) expect(b.quantity_remaining).toBeLessThanOrEqual(b.quantity_purchased);
+    });
+
+    test('a typed batch number is written onto the reused batch that had none', async () => {
+        const batches = [
+            { id: 1, batch_number: null, purchase_date: '2026-01-05', expiry_date: '2027-03-15', quantity_remaining: 25, quantity_purchased: 40, cost_price: 1000 }
+        ];
+        const { calls } = setup(scenario({ batches, requests: [], stock: 40, movements: [],
+            split: [{ quantity: 40, expiry_date: '2027-03-31', batch_number: 'LOT-5' }] }));
+        await Service.applyRepair(100, DOCTOR);
+        const update = calls.find((c) => /UPDATE obat_batches/.test(c.sql));
+        expect(update.sql).toMatch(/batch_number = \?/);
+        expect(update.params).toEqual([40, 40, 'LOT-5', 1, 7]);
+        const log = calls.find((c) => /INSERT INTO batch_repair_log/.test(c.sql));
+        expect(JSON.parse(log.params[3])[0]).toMatchObject({ id: 1, batch_number: 'LOT-5', quantity_remaining: 40 });
+    });
+
+    test('split rows that do not add up to the count, or rows on a count of 0, are stale; nothing is written', async () => {
+        await expectRefused({ split: [{ quantity: 30, expiry_date: '2027-03-31', batch_number: 'A1' }] }, STALE);
+        const item = { ...scenario()[0][1][0][0], counted_qty: 0 };
+        await expectRefused({ item, stock: 0, split: [{ quantity: 5, expiry_date: null, batch_number: null }] }, STALE);
+    });
+});
+
+describe('listRepairCandidates: review findings 2 and 6', () => {
+    test('the candidate query keeps only the newest sent count per drug in SQL (counted_at, tie -> higher id)', async () => {
+        const { calls } = setup([
+            [/START TRANSACTION WITH CONSISTENT SNAPSHOT/, [[]]],
+            [/batch_repair_status IS NULL/, [[]]]
+        ]);
+        await Service.listRepairCandidates();
+        const query = calls.find((c) => /batch_repair_status IS NULL/.test(c.sql)).sql;
+        expect(query).toMatch(/NOT EXISTS/);
+        expect(query).toMatch(/n\.obat_id = i\.obat_id/);
+        expect(query).toMatch(/n\.id > i\.id/);
+        expect(query).toMatch(/ns\.status IN \('submitted', 'closed'\)/);
+    });
+
+    test('a reused zero batch is shown in current_batches; proposed rows say existing (id, purchase date, number) or new', async () => {
+        const item = { id: 100, obat_id: 7, session_id: 12, counted_qty: 40, counted_at: at(9), anchor_movement_id: 500 };
+        const batches = [
+            { id: 1, batch_number: 'A1', purchase_date: '2026-01-05', expiry_date: '2027-03-15', quantity_remaining: 40, quantity_purchased: 40, cost_price: 1000 },
+            { id: 3, batch_number: null, purchase_date: '2025-04-01', expiry_date: null, quantity_remaining: 0, quantity_purchased: 10, cost_price: 900 }
+        ];
+        const { calls } = setup([
+            [/START TRANSACTION WITH CONSISTENT SNAPSHOT/, [[]]],
+            [/batch_repair_status IS NULL/, [[item]]],
+            [/s\.status = 'open'/, [[]]],
+            [/FROM obat WHERE id = \?/, [[{ id: 7, code: 'OB7', name: 'Dumin', unit: 'tablet', stock: 40, default_cost_price: 1200 }]]],
+            [/FROM obat_batches/, [batches]],
+            [/FROM stock_opname_item_batches/, [[
+                { quantity: 30, expiry_date: '2027-03-31', batch_number: null },
+                { quantity: 5, expiry_date: null, batch_number: 'Z-1' },
+                { quantity: 5, expiry_date: '2028-06-30', batch_number: 'N-2' }
+            ]]],
+            [/FROM stock_adjustment_requests/, [[{ id: 31, status: 'approved' }]]],
+            [/FROM stock_movements/, [[]]]
+        ]);
+        const [card] = await Service.listRepairCandidates();
+        expect(card.current_batches.map((b) => [b.id, b.quantity_remaining])).toEqual([[1, 40], [3, 0]]);
+        expect(card.proposed).toEqual([
+            { batch_id: 1, is_existing: true, purchase_date: '2026-01-05', quantity: 30, expiry_date: '2027-03-15', batch_number: 'A1' },
+            { batch_id: 3, is_existing: true, purchase_date: '2025-04-01', quantity: 5, expiry_date: null, batch_number: 'Z-1' },
+            { batch_id: null, is_existing: false, purchase_date: null, quantity: 5, expiry_date: '2028-06-30', batch_number: 'N-2' }
+        ]);
+        expect(calls.some((c) => /i\.obat_id IN \(\?\)/.test(c.sql))).toBe(false);
     });
 });

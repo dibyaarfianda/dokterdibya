@@ -250,6 +250,13 @@ describe('Audit Obat: Rapikan Batch tab', () => {
         expect(apply).toMatch(/Stok tidak berubah/);
     });
 
+    test('a proposed row says new batch, or the reused batch with its escaped purchase date', () => {
+        const mod = opname();
+        const block = mod.slice(mod.indexOf('function repairProposedHtml('), mod.indexOf('function repairLabel('));
+        expect(block).toContain("'Batch baru'");
+        expect(block).toContain('Batch lama, dibeli ${escapeHtml(purchaseText(p.purchase_date))}');
+    });
+
     test('candidate values are escaped', () => {
         const mod = opname();
         const block = mod.slice(mod.indexOf('function repairCardHtml('), mod.indexOf('async function loadDrugAuditBatchRepair'));
