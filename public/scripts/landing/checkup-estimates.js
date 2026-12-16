@@ -2,6 +2,9 @@
 // No login needed; prices come live from the clinic's tindakan prices on the server.
 const ENDPOINT = '/api/public/checkup-estimates';
 const PAY_PAGE = '/bayar-estimasi.html?kategori=';
+// Each group shows its first cards only; "Lihat selengkapnya" opens that group's list in the portal.
+const CARDS_PER_GROUP = 2;
+const GROUP_PAGE = '/bayar-estimasi.html?grup=';
 const FALLBACK_TEXT = 'Estimasi segera tersedia. Hubungi klinik untuk informasi biaya.';
 
 const GROUPS = [
@@ -110,8 +113,16 @@ export function renderGroups(container, estimates) {
 
         const grid = document.createElement('div');
         grid.className = 'ce-grid';
-        cards.forEach(estimate => grid.appendChild(buildCard(estimate)));
+        cards.slice(0, CARDS_PER_GROUP).forEach(estimate => grid.appendChild(buildCard(estimate)));
         section.appendChild(grid);
+
+        if (cards.length > CARDS_PER_GROUP) {
+            const more = document.createElement('a');
+            more.className = 'ce-more';
+            more.setAttribute('href', GROUP_PAGE + encodeURIComponent(group.category));
+            more.textContent = 'Lihat selengkapnya';
+            section.appendChild(more);
+        }
 
         container.appendChild(section);
         rendered += cards.length;

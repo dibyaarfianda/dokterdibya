@@ -31,6 +31,9 @@
 
     var query = new URLSearchParams(window.location.search);
     var requestedCategory = CATEGORY_PATTERN.test(query.get('kategori') || '') ? query.get('kategori') : '';
+    // ?grup=<booking category> (from "Lihat selengkapnya" on the home page): list only that group's packages.
+    var GROUP_HEADINGS = { obstetri: 'Kehamilan', gyn_repro: 'Program Hamil', gyn_special: 'Ginekologi' };
+    var requestedGroup = Object.prototype.hasOwnProperty.call(GROUP_HEADINGS, query.get('grup') || '') ? query.get('grup') : '';
     var requestedOrder = [query.get('order'), query.get('merchantOrderId')].filter(function (value) {
         return value && ORDER_PATTERN.test(value);
     })[0] || '';
@@ -267,14 +270,19 @@
             return renderMessage('Estimasi belum tersedia', 'Silakan coba lagi nanti.');
         }
         var available = state.availability.available;
+        var grouped = requestedGroup && !requestedCategory
+            ? state.estimates.filter(function (item) { return item.category === requestedGroup; })
+            : [];
+        var shown = grouped.length ? grouped : state.estimates;
         var selected = estimateFor(state.selectedCategory);
+        if (selected && shown.indexOf(selected) === -1) selected = null;
         // Never swap a requested package for another one; an unavailable request is handled in renderOverview.
         if ((!selected || !selected.ready) && !requestedCategory) {
-            selected = state.estimates.find(function (item) { return item.ready; }) || null;
+            selected = shown.find(function (item) { return item.ready; }) || null;
             state.selectedCategory = selected ? selected.code : '';
         }
 
-        var cards = state.estimates.map(function (item) {
+        var cards = shown.map(function (item) {
             var isSelected = selected && item.code === selected.code;
             var detail = item.ready
                 ? item.items.map(function (line) { return line.quantity > 1 ? line.name + ' ×' + line.quantity : line.name; }).join(', ')
@@ -310,7 +318,7 @@
         }
 
         return '<section class="section reveal">' +
-            '<div class="section-head"><div><div class="section-kicker">Klinik Privat</div><h2 class="section-title">Estimasi biaya kunjungan</h2></div></div>' +
+            '<div class="section-head"><div><div class="section-kicker">Klinik Privat</div><h2 class="section-title">Estimasi biaya kunjungan' + (grouped.length ? ' · ' + GROUP_HEADINGS[requestedGroup] : '') + '</h2></div></div>' +
             '<div class="tool-panel pm-panel">' +
             '<div class="pm-plans">' + cards + '</div>' +
             '<p class="pm-note">Nominal adalah estimasi satu kali kunjungan; tagihan akhir mengikuti tindakan yang diberikan. Uang muka menjadi saldo dan dipotong dari tagihan kunjungan Anda. Bila batal, saldo tetap tersimpan dan dapat dikembalikan atas permintaan.</p>' +

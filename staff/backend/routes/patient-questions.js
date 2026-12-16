@@ -16,6 +16,7 @@ const multer = require('multer');
 const r2Storage = require('../services/r2Storage');
 const { generateId } = require('../utils/idGenerator');
 const whatsappService = require('../services/whatsappService');
+const { loadTanyaPatientSummary } = require('../services/TanyaPatientSummary');
 
 const TANYA_WA_NOTIFY_ENABLED = process.env.TANYA_WA_NOTIFY_ENABLED === 'true';
 const TANYA_WA_DOCTOR_PHONE = process.env.TANYA_WA_DOCTOR_PHONE || '';
@@ -560,6 +561,7 @@ router.get('/staff/:id', verifyStaffToken, async (req, res) => {
             `SELECT pq.*,
                     p.full_name as patient_name,
                     p.birth_date,
+                    p.age as patient_age,
                     p.phone,
                     p.email,
                     COALESCE(ts.tier, 'free') as subscription_tier,
@@ -628,6 +630,17 @@ router.get('/staff/:id', verifyStaffToken, async (req, res) => {
             }
         } catch (e) {
             // Ignore if no obstetric data
+        }
+
+        try {
+            question.patient_summary = await loadTanyaPatientSummary(db, {
+                id: question.patient_id,
+                birth_date: question.birth_date,
+                age: question.patient_age
+            });
+        } catch (e) {
+            console.error('Tanya patient summary failed:', e.message);
+            question.patient_summary = null;
         }
 
         res.json({ success: true, question });

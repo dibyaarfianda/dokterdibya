@@ -194,7 +194,13 @@
                                 </span>
                             </div>
                         </div>
-                        <h6 class="mb-1 font-weight-bold text-primary">${escapeHtml(q.patient_name || 'Pasien')}</h6>
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <h6 class="mb-0 font-weight-bold text-primary">${escapeHtml(q.patient_name || 'Pasien')}</h6>
+                            ${q.patient_id ? `<button type="button" class="btn btn-link btn-sm p-0 tanya-drd-history-btn"
+                                    data-patient-id="${escapeAttr(q.patient_id)}" data-patient-name="${escapeAttr(q.patient_name || '')}">
+                                <i class="fas fa-notes-medical mr-1"></i>Riwayat DRD
+                            </button>` : ''}
+                        </div>
                         <p class="mb-0 text-dark" style="line-height: 1.5;">${escapeHtml(truncateText(q.question_text, 200))}</p>
                         ${q.image_url ? '<small class="text-muted"><i class="fas fa-image"></i> Ada lampiran gambar</small>' : ''}
                     </div>
@@ -246,6 +252,127 @@
             `;
         }
     };
+
+    function summaryDateLabel(text) {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(text || ''));
+        if (!match) return '-';
+        // Date-only value in WIB: build it from local parts, never from a UTC string.
+        const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+        return DibyaDateTime.date(date, { day: 'numeric', month: 'short', year: 'numeric' });
+    }
+
+    function drdLink(mrId) {
+        if (!mrId) return '';
+        const url = typeof window.buildSundayClinicAppUrl === 'function'
+            ? window.buildSundayClinicAppUrl(mrId, 'identitas')
+            : `/staff/public/index-adminlte.html?page=sunday-clinic&mr=${encodeURIComponent(mrId)}&section=identitas`;
+        return `<a href="${escapeAttr(url)}" class="tanya-drd-link">${escapeHtml(String(mrId).toUpperCase())}</a>`;
+    }
+
+    function summarySource(item, lastVisit) {
+        if (!item || !item.mr_id) return '';
+        if (lastVisit && item.mr_id === lastVisit.mr_id) return '';
+        return `<div class="tanya-summary-source">dari ${drdLink(item.mr_id)}, ${summaryDateLabel(item.date)}</div>`;
+    }
+
+    function summaryText(item) {
+        if (!item || !item.text) return '<span class="text-muted">-</span>';
+        return `<div class="tanya-summary-text">${escapeHtml(item.text)}</div>`;
+    }
+
+    function renderPatientSummary(question) {
+        const summary = question.patient_summary;
+        const patientId = question.patient_id || '';
+        const historyButton = patientId ? `
+            <button type="button" class="btn btn-sm btn-outline-primary tanya-drd-history-btn"
+                    data-patient-id="${escapeAttr(patientId)}" data-patient-name="${escapeAttr(question.patient_name || '')}">
+                <i class="fas fa-notes-medical mr-1"></i> Riwayat DRD${summary && summary.visit_count ? ` (${summary.visit_count})` : ''}
+            </button>` : '';
+
+        if (!summary) {
+            return `<div class="tanya-patient-summary mt-2">
+                <div class="text-muted small mb-2">Data rekam medis tidak dapat dimuat.</div>
+                ${historyButton}
+            </div>`;
+        }
+
+        const last = summary.last_visit;
+        const ageText = Number.isInteger(summary.age) ? `${summary.age} tahun` : '-';
+        const lastVisitText = last
+            ? `${summaryDateLabel(last.date)} &middot; ${drdLink(last.mr_id)}`
+            : '<span class="text-muted">Belum pernah kontrol</span>';
+
+        return `
+            <div class="tanya-patient-summary mt-2">
+                <div class="tanya-summary-grid">
+                    <div class="tanya-summary-label">Umur</div>
+                    <div class="tanya-summary-value">${ageText}</div>
+                    <div class="tanya-summary-label">Kontrol terakhir</div>
+                    <div class="tanya-summary-value">${lastVisitText}</div>
+                    <div class="tanya-summary-label">Diagnosis terakhir</div>
+                    <div class="tanya-summary-value">${summaryText(summary.last_diagnosis)}${summarySource(summary.last_diagnosis, last)}</div>
+                    <div class="tanya-summary-label">Terapi</div>
+                    <div class="tanya-summary-value">${summaryText(summary.last_therapy)}${summarySource(summary.last_therapy, last)}</div>
+                    <div class="tanya-summary-label">Planning</div>
+                    <div class="tanya-summary-value">${summaryText(summary.last_planning)}${summarySource(summary.last_planning, last)}</div>
+                </div>
+                <div class="mt-2">${historyButton}</div>
+            </div>
+        `;
+    }
+
+    async function openTanyaDrdHistory(patientId, patientName) {
+        try {
+            if (typeof window.showPatientMRList !== 'function') {
+                await window.ensureStaffFeature?.('patientTools');
+            }
+            if (typeof window.showPatientMRList !== 'function') {
+                throw new Error('Daftar rekam medis belum tersedia');
+            }
+            const threadModal = $('#tanyaThreadModal');
+            if (threadModal.hasClass('show')) {
+                // Close the thread first so the record list is not hidden behind it.
+                threadModal.one('hidden.bs.modal', () => {
+                    window.showPatientMRList(patientId, patientName);
+                }).modal('hide');
+            } else {
+                window.showPatientMRList(patientId, patientName);
+            }
+        } catch (error) {
+            console.error('Error opening DRD history:', error);
+            showToast('error', 'Gagal membuka riwayat DRD: ' + error.message);
+        }
+    }
+
+    if (!document.getElementById('tanya-patient-summary-style')) {
+        const style = document.createElement('style');
+        style.id = 'tanya-patient-summary-style';
+        style.textContent = `
+            .tanya-summary-grid { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; font-size: 0.9rem; }
+            .tanya-summary-label { color: #6c757d; }
+            .tanya-summary-value { color: #212529; min-width: 0; }
+            .tanya-summary-text { white-space: pre-wrap; word-break: break-word; }
+            .tanya-summary-source { font-size: 0.8rem; color: #6c757d; }
+            .tanya-drd-link { font-weight: 600; }
+            @media (max-width: 575px) {
+                .tanya-summary-grid { grid-template-columns: 1fr; gap: 0; }
+                .tanya-summary-label { margin-top: 6px; font-size: 0.8rem; }
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    if (!window.__tanyaDrdHistoryBound) {
+        window.__tanyaDrdHistoryBound = true;
+        // Capture phase: the list card itself opens the thread on click.
+        document.addEventListener('click', (event) => {
+            const button = event.target.closest('.tanya-drd-history-btn');
+            if (!button) return;
+            event.preventDefault();
+            event.stopPropagation();
+            openTanyaDrdHistory(button.dataset.patientId, button.dataset.patientName);
+        }, true);
+    }
 
     /**
      * Render thread modal content
@@ -312,6 +439,7 @@
                     </div>
                     <span class="badge badge-${statusColors[question.status]}">${statusLabels[question.status]}</span>
                 </div>
+                ${renderPatientSummary(question)}
             </div>
 
             <!-- Assigned Doctor Info -->
@@ -453,6 +581,10 @@
         const div = document.createElement('div');
         div.textContent = text;
         return div.innerHTML;
+    }
+
+    function escapeAttr(text) {
+        return escapeHtml(text == null ? '' : String(text)).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
 
     function truncateText(text, maxLength) {
