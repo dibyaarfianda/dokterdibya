@@ -2016,4 +2016,4 @@ Spec: `docs/superpowers/specs/2026-12-16-stock-opname-poli-box-design.md` (Bagia
 - **On order is subtracted:** quantities of `ordered` drafts not older than 30 days lower `recommended_quantity`; nothing left to order = priority `ordered` ("Sudah dipesan"). An older ordered draft is ignored with a warning. The on-order quantity is part of the analysis fingerprint.
 - **Opname does not repair a stock/batch mismatch:** an approved adjustment changes stock and batches by the same delta, and an increase creates a batch without expiry date. The 20 mismatched drugs need a separate batch repair (not built).
 - **Before rolling code back past this change**, no `order_drafts` row may have status `ordered` (older code refuses the status in the list and never counts it).
-- **Versions:** staff `v578`.
+- **Versions:** staff `v579` (v578 was taken by another session the same minute).
