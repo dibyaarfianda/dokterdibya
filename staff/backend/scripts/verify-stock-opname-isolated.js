@@ -1,6 +1,6 @@
 // Stok Opname (bagian 1) - explicit opt-in check on real MariaDB (run on the VPS as root).
 // Copies table STRUCTURES only (CREATE TABLE ... LIKE dibyaklinik.*), writes synthetic data
-// exclusively to a unique stock_opname_qa_* database, runs migration 20261216 inside it, calls
+// exclusively to a unique stock_opname_qa_* database, runs migrations 20261216 and 20261217 inside it, calls
 // the real services, then drops that database (also on failure). Never writes to dibyaklinik.
 const fs = require('fs');
 const path = require('path');
@@ -130,7 +130,9 @@ async function main() {
             await pool.query(fs.readFileSync(path.join(root, 'migrations/20261106_stock_adjustment_requests.sql'), 'utf8'));
         }
         await pool.query(fs.readFileSync(path.join(root, 'migrations/20261216_stock_opname.sql'), 'utf8'));
-        console.log(`scratch database ${qaName} ready (stock_adjustment_requests ${sarFromProduction ? 'LIKE dibyaklinik' : 'from 20261106'}, 20261216 applied)`);
+        // Rapikan Batch: split rows per count, repair status columns, repair log (same scratch pool).
+        await pool.query(fs.readFileSync(path.join(root, 'migrations/20261217_batch_repair.sql'), 'utf8'));
+        console.log(`scratch database ${qaName} ready (stock_adjustment_requests ${sarFromProduction ? 'LIKE dibyaklinik' : 'from 20261106'}, 20261216 + 20261217 applied)`);
         const [refColumns] = await pool.query('SHOW COLUMNS FROM `' + qaName + "`.stock_movements LIKE 'reference_type'");
         const refType = refColumns && refColumns[0] ? refColumns[0].Type : null;
         const SALE_REF = saleReferenceType(refType);
@@ -144,6 +146,7 @@ async function main() {
         const baselineSvc = req('./services/StockOpnameBaselineService');
         const requests = req('./services/StockAdjustmentRequestService');
         const reconciliation = req('./services/DrugAuditReconciliationService');
+        const batchRepair = req('./services/BatchRepairService');
 
         // ---- helpers (direct SQL only for synthetic seeding and assertions) ----
         async function insert(table, values) {
@@ -628,8 +631,228 @@ async function main() {
             assert.equal(await sessions.getCurrentWeekSpotStatus(weekNow), 'missed');
         });
 
+        // ---- Rapikan Batch: split by expiry on a count, the doctor applies it (spec 2026-12-16) ----
+        const [mtColumns] = await pool.query('SHOW COLUMNS FROM `' + qaName + "`.stock_movements LIKE 'movement_type'");
+        const mtValues = [...String(mtColumns[0].Type).matchAll(/'([^']*)'/g)].map((m) => m[1]);
+        const SEED_MOVEMENT = ['initial', 'adjustment', 'purchase'].find((v) => mtValues.includes(v)) || mtValues[0] || 'adjustment';
+        const repairBatches = async (obatId) => (await pool.query(
+            `SELECT id, quantity_remaining, DATE_FORMAT(expiry_date, '%Y-%m-%d') AS expiry, batch_number
+             FROM obat_batches WHERE obat_id = ? ORDER BY purchase_date, id`, [obatId]
+        ))[0].map((b) => ({ id: Number(b.id), qty: Number(b.quantity_remaining), expiry: b.expiry, batch: b.batch_number }));
+        const batchTotalOf = async (obatId) => (await repairBatches(obatId)).reduce((s, b) => s + b.qty, 0);
+        const itemRow = async (id) => one('SELECT * FROM stock_opname_items WHERE id = ?', [id]);
+        const repairLogCount = async (obatId) => Number((await one('SELECT COUNT(*) AS n FROM batch_repair_log WHERE obat_id = ?', [obatId])).n);
+        const candidateFor = async (itemId) => (await batchRepair.listRepairCandidates()).find((c) => c.item_id === Number(itemId)) || null;
+        // Everything apply may touch, to prove a refused apply writes nothing.
+        const repairSnapshot = async (obatId, itemId) => ({
+            stock: await stockOf(obatId),
+            batches: await repairBatches(obatId),
+            movements: await movementState(obatId),
+            log: await repairLogCount(obatId),
+            status: (await itemRow(itemId)).batch_repair_status
+        });
+        const countOne = async (obatId, body) => {
+            const sessionId = (await sessions.createDoctorSession({ obatIds: [obatId] }, DOCTOR, new Date())).id;
+            const itemId = (await itemsByObat(sessionId)).get(obatId).id;
+            if (body) await counts.saveItemCount(sessionId, itemId, body, DOCTOR, { doctor: true });
+            return { sessionId, itemId };
+        };
+        const STALE_TEXT = 'Rincian ini sudah tidak berlaku. Muat ulang.';
+        const PENDING_TEXT = 'Putuskan dulu selisih hitungan ini.';
+        const INCOMING_TEXT = 'Ada barang masuk setelah hitungan. Hitung ulang obat ini.';
+
+        // D: stock 0, batches 40 (drift seeded directly, no movement), physical count 40.
+        const D = await insert('obat', { code: 'QAOP-D', name: 'QA Rapikan D', price: 4000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await insert('obat_batches', {
+            obat_id: D, batch_number: 'QA-D-OLD', purchase_date: '2026-01-01', expiry_date: null,
+            cost_price: 1000, quantity_purchased: 40, quantity_remaining: 40
+        });
+        const dCount = await countOne(D, null);
+        let reqD;
+        await check('split: a sum other than the count is refused 400 and nothing is stored', async () => {
+            const error = await expectError(counts.saveItemCount(dCount.sessionId, dCount.itemId,
+                { counted_qty: 40, expiry_split: [{ quantity: 30, expiry_month: '2027-03' }] }, DOCTOR, { doctor: true }), 400);
+            assert.equal(error.message, 'Jumlah rincian harus sama dengan jumlah hitungan.');
+            await expectError(counts.saveItemCount(dCount.sessionId, dCount.itemId,
+                { not_found: true, expiry_split: [{ quantity: 1, expiry_month: null }] }, DOCTOR, { doctor: true }), 400);
+            assert.equal((await itemRow(dCount.itemId)).counted_qty, null);
+            assert.equal(Number((await one('SELECT COUNT(*) AS n FROM stock_opname_item_batches WHERE item_id = ?', [dCount.itemId])).n), 0);
+        });
+
+        await check('split: a re-save replaces the rows; months are stored as the last day; the view has only a yes/no flag', async () => {
+            await counts.saveItemCount(dCount.sessionId, dCount.itemId,
+                { counted_qty: 40, expiry_split: [{ quantity: 40, expiry_month: '2027-03' }] }, DOCTOR, { doctor: true });
+            await counts.saveItemCount(dCount.sessionId, dCount.itemId,
+                { counted_qty: '40', expiry_split: [{ quantity: 25, expiry_month: '2027-03', batch_number: 'QA-D-25' }, { quantity: 15, expiry_month: '2028-01' }] },
+                DOCTOR, { doctor: true });
+            const [rows] = await pool.query(
+                "SELECT quantity, DATE_FORMAT(expiry_date, '%Y-%m-%d') AS expiry, batch_number FROM stock_opname_item_batches WHERE item_id = ? ORDER BY id",
+                [dCount.itemId]
+            );
+            assert.deepEqual(rows.map((r) => [Number(r.quantity), r.expiry, r.batch_number]),
+                [[25, '2027-03-31', 'QA-D-25'], [15, '2028-01-31', null]]);
+            const view = await counts.getSessionForCounter(dCount.sessionId, { doctor: true });
+            const item = view.items.find((i) => Number(i.obat_id) === D);
+            assertNoHiddenKeys(item, 'item view with split');
+            assert.deepEqual(Object.keys(item).sort(), ['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'unit']);
+            assert.equal(item.needs_expiry_split, true);
+            assert.deepEqual(item.expiry_split, [
+                { quantity: 25, expiry_month: '2027-03', batch_number: 'QA-D-25' },
+                { quantity: 15, expiry_month: '2028-01', batch_number: null }
+            ]);
+        });
+
+        await check('D: pending difference blocks Terapkan, nothing written', async () => {
+            const result = await counts.submitSession(dCount.sessionId, DOCTOR, { doctor: true });
+            assert.equal(result.requestIds.length, 1);
+            reqD = result.requestIds[0];
+            assert.equal(Number((await requestRow(reqD)).quantity_delta), 40);
+            const candidate = await candidateFor(dCount.itemId);
+            assert.ok(candidate, 'D is not a repair candidate');
+            assert.equal(candidate.blocked_reason, PENDING_TEXT);
+            const before = await repairSnapshot(D, dCount.itemId);
+            const error = await expectError(batchRepair.applyRepair(dCount.itemId, DOCTOR), 409);
+            assert.equal(error.message, PENDING_TEXT);
+            assert.deepEqual(await repairSnapshot(D, dCount.itemId), before);
+        });
+
+        await check('D: approving +40 fills the batch gap: stock 40, no new batch, one movement without batch', async () => {
+            const batchesBefore = await repairBatches(D);
+            await requests.approveAdjustmentRequest(reqD, DOCTOR, 'QA setuju');
+            assert.equal(await stockOf(D), 40);
+            assert.deepEqual(await repairBatches(D), batchesBefore, 'the gap fill must not create or change a batch');
+            const [mv] = await pool.query('SELECT quantity, batch_id, notes FROM stock_movements WHERE obat_id = ? ORDER BY id', [D]);
+            assert.equal(mv.length, 1);
+            assert.equal(Number(mv[0].quantity), 40);
+            assert.equal(mv[0].batch_id, null);
+            assert.match(String(mv[0].notes), /mengisi selisih batch$/);
+        });
+
+        await check('D: Terapkan -> stock 40, batch total 40, every batch with stock has an expiry, no movement, one log row', async () => {
+            const candidate = await candidateFor(dCount.itemId);
+            assert.equal(candidate.blocked_reason, null);
+            assert.equal(candidate.stock, 40);
+            assert.deepEqual(candidate.proposed.map((p) => [p.batch_id, p.quantity, p.expiry_date]),
+                [[null, 25, '2027-03-31'], [null, 15, '2028-01-31']]);
+            const mvBefore = await movementState(D);
+            const result = await batchRepair.applyRepair(dCount.itemId, DOCTOR);
+            assert.deepEqual([result.kept, result.created, result.zeroed], [0, 2, 1]);
+            assert.equal(await stockOf(D), 40);
+            assert.deepEqual(await movementState(D), mvBefore, 'Terapkan wrote a stock movement');
+            const batches = await repairBatches(D);
+            assert.equal(batches.length, 3, 'a batch row was deleted or not created');
+            assert.equal(batches.reduce((s, b) => s + b.qty, 0), 40);
+            assert.ok(batches.filter((b) => b.qty > 0).every((b) => b.expiry), 'a batch holding stock has no expiry: ' + JSON.stringify(batches));
+            assert.deepEqual(batches.map((b) => [b.qty, b.expiry, b.batch]),
+                [[0, null, 'QA-D-OLD'], [25, '2027-03-31', 'QA-D-25'], [15, '2028-01-31', null]]);
+            assert.equal(await repairLogCount(D), 1);
+            const log = await one('SELECT * FROM batch_repair_log WHERE obat_id = ?', [D]);
+            assert.equal(Number(log.opname_item_id), dCount.itemId);
+            assert.equal(log.actor, DOCTOR.name);
+            assert.deepEqual(JSON.parse(log.before_json).map((b) => b.quantity_remaining), [40]);
+            assert.deepEqual(JSON.parse(log.after_json).map((b) => b.quantity_remaining), [0, 25, 15]);
+            const item = await itemRow(dCount.itemId);
+            assert.equal(item.batch_repair_status, 'applied');
+            assert.equal(item.batch_repair_by, DOCTOR.name);
+            const view = await counts.getSessionForCounter(dCount.sessionId, { doctor: true });
+            assert.equal(view.items.find((i) => Number(i.obat_id) === D).needs_expiry_split, false);
+        });
+
+        await check('D: a second Terapkan (or Abaikan) is refused, nothing written, candidate gone', async () => {
+            const before = await repairSnapshot(D, dCount.itemId);
+            const error = await expectError(batchRepair.applyRepair(dCount.itemId, DOCTOR), 409);
+            assert.equal(error.message, STALE_TEXT);
+            await expectError(batchRepair.ignoreRepair(dCount.itemId, DOCTOR), 409);
+            assert.deepEqual(await repairSnapshot(D, dCount.itemId), before);
+            assert.equal(await candidateFor(dCount.itemId), null);
+        });
+
+        // E: stock above the batches (batch drift), count equals stock, one row without a date.
+        const E = await insert('obat', { code: 'QAOP-E', name: 'QA Rapikan E', price: 4000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await purchase(E, 'QA-E1', '2026-03-01', 800, 30);
+        await pool.query('UPDATE obat_batches SET quantity_remaining = 10 WHERE obat_id = ?', [E]);
+        let eCount;
+        await check('E: stock 30 above batches 10 -> count 30 split 20 dated + 10 without date -> batches 30', async () => {
+            eCount = await countOne(E, { counted_qty: 30, expiry_split: [
+                { quantity: 20, expiry_month: '2027-06', batch_number: 'QA-E-NEW' }, { quantity: 10, expiry_month: null }
+            ] });
+            const view = await counts.getSessionForCounter(eCount.sessionId, { doctor: true });
+            assert.equal(view.items.find((i) => Number(i.obat_id) === E).needs_expiry_split, true);
+            assert.deepEqual(await counts.submitSession(eCount.sessionId, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
+            const mvBefore = await movementState(E);
+            const oldId = (await repairBatches(E))[0].id;
+            const result = await batchRepair.applyRepair(eCount.itemId, DOCTOR);
+            assert.deepEqual([result.kept, result.created, result.zeroed], [1, 1, 0]);
+            assert.equal(await stockOf(E), 30);
+            assert.deepEqual(await movementState(E), mvBefore);
+            const batches = await repairBatches(E);
+            assert.deepEqual(batches.map((b) => [b.id === oldId, b.qty, b.expiry]), [[true, 10, null], [false, 20, '2027-06-30']]);
+            // "Tidak ada tanggal" is saved as no expiry, so the flag stays on for this obat.
+            const after = await counts.getSessionForCounter(eCount.sessionId, { doctor: true });
+            assert.equal(after.items.find((i) => Number(i.obat_id) === E).needs_expiry_split, true);
+        });
+
+        // F: stock without any batch (movement seeded, created before the baseline).
+        const F = await insert('obat', { code: 'QAOP-F', name: 'QA Rapikan F', price: 4000, stock: 12, default_cost_price: 700, is_active: 1, created_at: '2026-01-01 00:00:00' });
+        await insert('stock_movements', { obat_id: F, movement_type: SEED_MOVEMENT, quantity: 12, batch_id: null, reference_type: SALE_REF, reference_id: 0, notes: 'QA seed', created_by: 'QA' });
+        await check('F: no batch at all -> count 12 split by expiry -> one new batch of 12 with expiry', async () => {
+            assert.equal((await repairBatches(F)).length, 0);
+            const fCount = await countOne(F, { counted_qty: 12, expiry_split: [{ quantity: 12, expiry_month: '2027-12' }] });
+            assert.equal((await counts.getSessionForCounter(fCount.sessionId, { doctor: true })).items[0].needs_expiry_split, true);
+            assert.deepEqual(await counts.submitSession(fCount.sessionId, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
+            const result = await batchRepair.applyRepair(fCount.itemId, DOCTOR);
+            assert.deepEqual([result.kept, result.created, result.zeroed], [0, 1, 0]);
+            assert.equal(await stockOf(F), 12);
+            assert.deepEqual((await repairBatches(F)).map((b) => [b.qty, b.expiry]), [[12, '2027-12-31']]);
+            assert.equal((await counts.getSessionForCounter(fCount.sessionId, { doctor: true })).items[0].needs_expiry_split, false);
+        });
+
+        // G: a sale between the count and Terapkan is taken from the earliest expiry first.
+        const G = await insert('obat', { code: 'QAOP-G', name: 'QA Rapikan G', price: 4000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await ledger.recordPurchase({
+            obatId: G, supplierId: null, batchNumber: 'QA-G1', purchaseDate: '2026-03-01', expiryDate: '2027-01-31',
+            costPrice: 900, quantity: 20, invoiceNumber: null, notes: 'QA seed', createdBy: 'QA'
+        });
+        await check('G: sale of 7 after the count -> Terapkan takes it from the earliest expiry, stock = batches = 13', async () => {
+            const gCount = await countOne(G, { counted_qty: 20, expiry_split: [
+                { quantity: 5, expiry_month: '2027-01' }, { quantity: 15, expiry_month: '2028-06' }
+            ] });
+            assert.deepEqual(await counts.submitSession(gCount.sessionId, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
+            await ledger.deductStockFIFO(G, 7, SALE_REF, 3, 'QA');
+            assert.equal(await stockOf(G), 13);
+            const candidate = await candidateFor(gCount.itemId);
+            assert.equal(candidate.blocked_reason, null);
+            assert.deepEqual(candidate.proposed.map((p) => [p.quantity, p.expiry_date]), [[13, '2028-06-30']]);
+            const mvBefore = await movementState(G);
+            await batchRepair.applyRepair(gCount.itemId, DOCTOR);
+            assert.equal(await stockOf(G), 13);
+            assert.deepEqual(await movementState(G), mvBefore);
+            assert.deepEqual((await repairBatches(G)).map((b) => [b.qty, b.expiry]), [[0, '2027-01-31'], [13, '2028-06-30']]);
+        });
+
+        // H: a purchase between the count and Terapkan forces a new count; Abaikan closes the split.
+        const H = await insert('obat', { code: 'QAOP-H', name: 'QA Rapikan H', price: 4000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await purchase(H, 'QA-H1', '2026-03-01', 600, 10);
+        await check('H: purchase after the count -> Terapkan refused, nothing written; Abaikan writes only the status', async () => {
+            const hCount = await countOne(H, { counted_qty: 10, expiry_split: [{ quantity: 10, expiry_month: '2027-09' }] });
+            assert.deepEqual(await counts.submitSession(hCount.sessionId, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
+            await purchase(H, 'QA-H2', '2026-03-02', 600, 5);
+            assert.equal((await candidateFor(hCount.itemId)).blocked_reason, INCOMING_TEXT);
+            const before = await repairSnapshot(H, hCount.itemId);
+            const error = await expectError(batchRepair.applyRepair(hCount.itemId, DOCTOR), 409);
+            assert.equal(error.message, INCOMING_TEXT);
+            assert.deepEqual(await repairSnapshot(H, hCount.itemId), before);
+            await batchRepair.ignoreRepair(hCount.itemId, DOCTOR);
+            assert.equal((await itemRow(hCount.itemId)).batch_repair_status, 'ignored');
+            assert.deepEqual(await repairBatches(H), before.batches);
+            assert.equal(await repairLogCount(H), 0);
+            assert.equal(await candidateFor(hCount.itemId), null);
+            await expectError(batchRepair.applyRepair(hCount.itemId, DOCTOR), 409);
+        });
+
         await check('final ledger: stock = movement sum = batch total for every obat', async () => {
-            for (const id of [A, B, C]) {
+            assert.equal(await batchTotalOf(D), await stockOf(D));
+            for (const id of [A, B, C, D, E, F, G, H]) {
                 const stock = await stockOf(id);
                 const mv = await movementState(id);
                 const batchTotal = (await batchesOf(id)).reduce((s, q) => s + q, 0);
