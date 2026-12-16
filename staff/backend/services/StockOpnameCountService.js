@@ -2,6 +2,7 @@ const db = require('../db');
 const { lockObatRow, stockLedgerError } = require('./StockLedgerService');
 const { createRecountSession } = require('./StockOpnameSessionService');
 const { PENDING_BILL_DAYS, MAX_COUNTED_QTY } = require('../constants/stockOpname');
+const { formatDateLocal } = require('../utils/date');
 const {
     MAIN_BILL_ITEM_OBAT_ID_SQL,
     ADDITIONAL_BILL_ITEM_OBAT_ID_SQL
@@ -13,6 +14,13 @@ const NOTE_MAX = 1000;
 const SYSTEM_ACTOR_ID = 'system';
 const SYSTEM_ACTOR_NAME = 'Sistem';
 const COUNT_ERROR = 'Jumlah hitungan harus bilangan bulat 0 atau lebih';
+const SPLIT_MAX_ROWS = 10;
+const SPLIT_BATCH_NUMBER_MAX = 100;
+const SPLIT_SUM_ERROR = 'Jumlah rincian harus sama dengan jumlah hitungan.';
+const SPLIT_INVALID = 'Rincian per kedaluwarsa tidak valid';
+const SPLIT_QTY_ERROR = 'Jumlah pada rincian harus bilangan bulat 1 atau lebih';
+const SPLIT_MONTH_ERROR = 'Bulan kedaluwarsa tidak valid';
+const EXPIRY_MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
 
 function countedAtMillis(value) {
     if (value === null || value === undefined) return -Infinity;
@@ -38,6 +46,67 @@ function parseCountedQty(raw) {
     return Number.isInteger(n) && n >= 0 && n <= MAX_COUNTED_QTY ? n : null;
 }
 
+function parseSplitQty(raw) {
+    let n = null;
+    if (typeof raw === 'number') n = raw;
+    else if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw)) n = Number(raw);
+    return Number.isInteger(n) && n >= 1 && n <= MAX_COUNTED_QTY ? n : null;
+}
+
+// 'YYYY-MM' -> last day of that month as 'YYYY-MM-DD', from local date parts (never toISOString).
+function expiryMonthToDate(raw) {
+    if (raw === null || raw === undefined) return null;
+    const match = typeof raw === 'string' ? EXPIRY_MONTH_RE.exec(raw) : null;
+    if (!match) throw stockLedgerError(SPLIT_MONTH_ERROR, 400);
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (year < 2000 || year > 2100) throw stockLedgerError(SPLIT_MONTH_ERROR, 400);
+    const lastDay = new Date(year, month, 0).getDate();
+    return `${match[1]}-${match[2]}-${String(lastDay).padStart(2, '0')}`;
+}
+
+// A stored DATE (mysql2 Date at WIB midnight, or a 'YYYY-MM-DD' string) -> 'YYYY-MM'.
+function dateToExpiryMonth(value) {
+    if (value === null || value === undefined) return null;
+    const text = value instanceof Date ? formatDateLocal(value) : String(value);
+    return /^\d{4}-\d{2}/.test(text) ? text.slice(0, 7) : null;
+}
+
+// Split of a count by expiry: [{ quantity, expiry_month: 'YYYY-MM' | null, batch_number? }].
+// Absent or [] means no split. Rows with the same expiry are merged (batch number of the first).
+// The rows must add up to the counted quantity; a not-found count (0) therefore has no split.
+function normalizeExpirySplit(raw, countedQty) {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) throw stockLedgerError(SPLIT_INVALID, 400);
+    if (raw.length === 0) return [];
+    if (raw.length > SPLIT_MAX_ROWS) throw stockLedgerError('Rincian maksimal 10 baris', 400);
+
+    const merged = new Map();
+    for (const row of raw) {
+        if (!row || typeof row !== 'object' || Array.isArray(row)) throw stockLedgerError(SPLIT_INVALID, 400);
+        const quantity = parseSplitQty(row.quantity);
+        if (quantity === null) throw stockLedgerError(SPLIT_QTY_ERROR, 400);
+        const expiryDate = expiryMonthToDate(row.expiry_month);
+        let batchNumber = null;
+        if (row.batch_number !== undefined && row.batch_number !== null) {
+            if (typeof row.batch_number !== 'string') throw stockLedgerError(SPLIT_INVALID, 400);
+            batchNumber = row.batch_number.trim() || null;
+            if (batchNumber && batchNumber.length > SPLIT_BATCH_NUMBER_MAX) {
+                throw stockLedgerError('Nomor batch maksimal 100 karakter', 400);
+            }
+        }
+        const key = expiryDate || '';
+        const existing = merged.get(key);
+        if (existing) existing.quantity += quantity;
+        else merged.set(key, { quantity, expiry_date: expiryDate, batch_number: batchNumber });
+    }
+
+    const rows = Array.from(merged.values());
+    const total = rows.reduce((sum, row) => sum + row.quantity, 0);
+    if (total !== Number(countedQty)) throw stockLedgerError(SPLIT_SUM_ERROR, 400);
+    return rows;
+}
+
 function normalizeCountInput(body) {
     const input = body || {};
     const notFound = input.not_found === true;
@@ -47,7 +116,10 @@ function normalizeCountInput(body) {
     const note = typeof input.note === 'string' ? input.note.trim() : '';
     if (note.length > NOTE_MAX) throw stockLedgerError('Catatan maksimal 1000 karakter', 400);
 
-    return { countedQty, notFound, note: note || null };
+    const split = normalizeExpirySplit(input.expiry_split, countedQty);
+    if (notFound && split.length > 0) throw stockLedgerError(SPLIT_SUM_ERROR, 400);
+
+    return { countedQty, notFound, note: note || null, split };
 }
 
 async function inTransaction(work) {
@@ -102,12 +174,49 @@ async function getSessionForCounter(sessionId, { doctor = false } = {}) {
         [session.id]
     );
 
+    const list = items || [];
+    const splitByItem = new Map();
+    const needsByObat = new Map();
+    if (list.length > 0) {
+        const [splitRows] = await db.query(
+            `SELECT item_id, quantity, expiry_date, batch_number
+             FROM stock_opname_item_batches
+             WHERE item_id IN (?)
+             ORDER BY item_id, id`,
+            [list.map((item) => item.id)]
+        );
+        for (const row of splitRows || []) {
+            const key = Number(row.item_id);
+            if (!splitByItem.has(key)) splitByItem.set(key, []);
+            splitByItem.get(key).push({
+                quantity: Number(row.quantity),
+                expiry_month: dateToExpiryMonth(row.expiry_date),
+                batch_number: row.batch_number || null
+            });
+        }
+
+        // Only a yes/no leaves the database: stock differs from the batch total, or a batch that
+        // holds stock has no expiry date. No quantity reaches the counter.
+        const obatIds = Array.from(new Set(list.map((item) => Number(item.obat_id))));
+        const [flagRows] = await db.query(
+            `SELECT o.id AS obat_id,
+                    (o.stock <> COALESCE(SUM(b.quantity_remaining), 0)
+                     OR COALESCE(SUM(b.quantity_remaining > 0 AND b.expiry_date IS NULL), 0) > 0) AS needs_split
+             FROM obat o
+             LEFT JOIN obat_batches b ON b.obat_id = o.id
+             WHERE o.id IN (?)
+             GROUP BY o.id, o.stock`,
+            [obatIds]
+        );
+        for (const row of flagRows || []) needsByObat.set(Number(row.obat_id), Number(row.needs_split) === 1);
+    }
+
     return {
         id: session.id,
         kind: session.kind,
         status: session.status,
         deadline_at: session.deadline_at,
-        items: (items || []).map((item) => ({
+        items: list.map((item) => ({
             id: item.id,
             obat_id: item.obat_id,
             code: item.code,
@@ -115,7 +224,9 @@ async function getSessionForCounter(sessionId, { doctor = false } = {}) {
             unit: item.unit,
             counted_qty: item.counted_qty === null || item.counted_qty === undefined ? null : Number(item.counted_qty),
             not_found: Number(item.not_found) === 1,
-            note: item.note
+            note: item.note,
+            expiry_split: splitByItem.get(Number(item.id)) || [],
+            needs_expiry_split: needsByObat.get(Number(item.obat_id)) === true
         }))
     };
 }
@@ -206,6 +317,15 @@ async function saveItemCount(sessionId, itemId, body, actor, { doctor = false } 
                 snapshot.pendingBillQty, snapshot.pendingBillCount, snapshot.draftSaleQty,
                 input.note, item.id, sessionId]
         );
+
+        // The split is replaced as a whole, in the same transaction as the count.
+        await connection.query('DELETE FROM stock_opname_item_batches WHERE item_id = ?', [item.id]);
+        if (input.split.length > 0) {
+            await connection.query(
+                'INSERT INTO stock_opname_item_batches (item_id, quantity, expiry_date, batch_number) VALUES ?',
+                [input.split.map((row) => [item.id, row.quantity, row.expiry_date, row.batch_number])]
+            );
+        }
 
         return { id: item.id, counted_qty: input.countedQty, not_found: input.notFound };
     });
@@ -400,6 +520,8 @@ async function requestRecount(requestId, { byDoctor = false } = {}, actor) {
 
 module.exports = {
     isCountedLater,
+    normalizeExpirySplit,
+    dateToExpiryMonth,
     getSessionForCounter,
     saveItemCount,
     loadPendingSnapshot,

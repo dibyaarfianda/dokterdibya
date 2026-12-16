@@ -300,6 +300,15 @@ describe('stock opname doctor routes', () => {
         expect(counts.submitSession).toHaveBeenCalledWith(3, ACTOR, { doctor: true });
     });
 
+    test('the doctor count PUT forwards the expiry split unchanged', async () => {
+        const split = [{ quantity: 4, expiry_month: '2027-03' }];
+        counts.saveItemCount.mockResolvedValue({ id: 5, counted_qty: 4, not_found: false });
+        const res = await request(app).put('/api/drug-audit/opname/sessions/3/items/5').set(as(DOCTOR))
+            .send({ counted_qty: 4, expiry_split: split });
+        expect(res.status).toBe(200);
+        expect(counts.saveItemCount).toHaveBeenCalledWith(3, 5, { counted_qty: 4, expiry_split: split }, ACTOR, { doctor: true });
+    });
+
     test('recount forwards by_doctor as a boolean', async () => {
         counts.requestRecount.mockResolvedValue({ sessionId: 8 });
         const yes = await request(app).post('/api/drug-audit/adjustment-requests/9/recount').set(as(DOCTOR)).send({ by_doctor: true });

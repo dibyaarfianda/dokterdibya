@@ -44,3 +44,29 @@ describe('stock opname permission row', () => {
         expect(sql).toContain("'stock_opname.count'");
     });
 });
+
+describe('20261217_batch_repair migration', () => {
+    const repair = fs.readFileSync(path.join(__dirname, '../../migrations/20261217_batch_repair.sql'), 'utf8');
+
+    test('creates the split table and the repair log, idempotent', () => {
+        expect(repair).toMatch(/CREATE TABLE IF NOT EXISTS stock_opname_item_batches \(/);
+        expect(repair).toMatch(/item_id INT UNSIGNED NOT NULL/);
+        expect(repair).toMatch(/expiry_date DATE NULL/);
+        expect(repair).toMatch(/batch_number VARCHAR\(100\) NULL/);
+        expect(repair).toMatch(/INDEX idx_soib_item \(item_id\)/);
+        expect(repair).toMatch(/CREATE TABLE IF NOT EXISTS batch_repair_log \(/);
+        expect(repair).toMatch(/before_json LONGTEXT NOT NULL/);
+        expect(repair).toMatch(/after_json LONGTEXT NOT NULL/);
+        expect(repair).toMatch(/INDEX idx_brl_obat \(obat_id\)/);
+    });
+
+    test('adds the repair columns to stock_opname_items only if missing', () => {
+        expect(repair).toMatch(/ADD COLUMN IF NOT EXISTS batch_repair_status ENUM\('applied','ignored'\) NULL/);
+        expect(repair).toMatch(/ADD COLUMN IF NOT EXISTS batch_repair_at DATETIME NULL/);
+        expect(repair).toMatch(/ADD COLUMN IF NOT EXISTS batch_repair_by VARCHAR\(100\) NULL/);
+    });
+
+    test('is additive: no DROP, no DELETE, no data change', () => {
+        expect(repair).not.toMatch(/\bDROP\b|\bDELETE\b|\bUPDATE\b|\bTRUNCATE\b|\bMODIFY\b/i);
+    });
+});

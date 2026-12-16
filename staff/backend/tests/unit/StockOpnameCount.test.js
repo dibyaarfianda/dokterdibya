@@ -59,7 +59,8 @@ function saveHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, ob
         [/FROM obat_sale_items/, [[draft]]],
         [OBAT_LOCK, obat ? [[obat]] : [[]]],
         [/MAX\(id\)[\s\S]*FROM stock_movements/, [[{ anchor_movement_id: anchor }]]],
-        [ITEM_UPDATE, OK]
+        [ITEM_UPDATE, OK],
+        [/stock_opname_item_batches/, OK]
     ];
 }
 
@@ -223,7 +224,9 @@ describe('getSessionForCounter', () => {
     function viewHandlers(session) {
         return [
             [/FROM stock_opname_sessions WHERE id = \?/, [[session]]],
-            [/FROM stock_opname_items i/, [[leakyItem]]]
+            [/FROM stock_opname_items i/, [[leakyItem]]],
+            [/FROM stock_opname_item_batches/, [[]]],
+            [/FROM obat o[\s\S]*obat_batches/, [[{ obat_id: 7, needs_split: 0 }]]]
         ];
     }
 
@@ -233,7 +236,8 @@ describe('getSessionForCounter', () => {
         }));
         const view = await Service.getSessionForCounter(12, { doctor: false });
         expect(Object.keys(view).sort()).toEqual(['deadline_at', 'id', 'items', 'kind', 'status']);
-        expect(Object.keys(view.items[0]).sort()).toEqual(['code', 'counted_qty', 'id', 'name', 'not_found', 'note', 'obat_id', 'unit']);
+        // Rapikan Batch adds exactly two keys: the counter's own split and a yes/no flag.
+        expect(Object.keys(view.items[0]).sort()).toEqual(['code', 'counted_qty', 'expiry_split', 'id', 'name', 'needs_expiry_split', 'not_found', 'note', 'obat_id', 'unit']);
         expect(view.items[0]).toMatchObject({ counted_qty: 4, not_found: false, name: 'Asam Mefenamat' });
         const text = JSON.stringify(view);
         for (const key of SYSTEM_KEYS) expect(text).not.toContain(key);

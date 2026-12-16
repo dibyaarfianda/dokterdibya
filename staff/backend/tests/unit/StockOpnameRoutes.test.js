@@ -116,6 +116,24 @@ describe('staff routes', () => {
         );
     });
 
+    test('the expiry split is forwarded unchanged and its 400 keeps its text', async () => {
+        const split = [{ quantity: 2, expiry_month: '2027-03', batch_number: 'A1' }, { quantity: 1, expiry_month: null }];
+        counts.saveItemCount.mockResolvedValueOnce({ id: 7, counted_qty: 3, not_found: false });
+        const ok = await request(buildApp()).put('/api/stock-opname/sessions/4/items/7')
+            .set(as(COUNTER, GRANT)).send({ counted_qty: 3, expiry_split: split });
+        expect(ok.status).toBe(200);
+        expect(counts.saveItemCount).toHaveBeenCalledWith(
+            4, 7, { counted_qty: 3, expiry_split: split },
+            { id: 'S1', name: 'Staf', isDoctor: false },
+            { doctor: false }
+        );
+        counts.saveItemCount.mockRejectedValueOnce(statusError(400, 'Jumlah rincian harus sama dengan jumlah hitungan.'));
+        const bad = await request(buildApp()).put('/api/stock-opname/sessions/4/items/7')
+            .set(as(COUNTER, GRANT)).send({ counted_qty: 4, expiry_split: split });
+        expect(bad.status).toBe(400);
+        expect(bad.body.message).toBe('Jumlah rincian harus sama dengan jumlah hitungan.');
+    });
+
     test('submit answers only { success: true }, never status or request ids', async () => {
         counts.submitSession.mockResolvedValue({ status: 'submitted', requestIds: [11, 12] });
         const res = await request(buildApp()).post('/api/stock-opname/sessions/4/submit').set(as(COUNTER, GRANT));
