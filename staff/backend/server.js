@@ -691,6 +691,7 @@ const inventoryRoutes = require('./routes/inventory');
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/inventory', require('./routes/inventory-orders'));
 app.use('/api/drug-audit', require('./routes/drug-audit'));
+app.use('/api/stock-opname', require('./routes/stock-opname'));
 app.use('/api/staff-prepay', require('./routes/staff-prepay'));
 
 // Obat Sales routes (medication sales for hospital patients)
@@ -936,6 +937,9 @@ operationDoctorJourneyScheduler.initScheduler();
 
 // Premium payments: catch missed Duitku callbacks and close unpaid invoices
 require('./services/PremiumPaymentScheduler').initScheduler();
+
+// Stok Opname: weekly spot session, opening of due sessions, missed sessions
+require('./services/StockOpnameScheduler').initScheduler();
 
 const usgBulkUploadBotScheduler = require('./services/UsgBulkUploadBotScheduler');
 usgBulkUploadBotScheduler.initScheduler();

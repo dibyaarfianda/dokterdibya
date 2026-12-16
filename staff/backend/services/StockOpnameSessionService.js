@@ -311,6 +311,62 @@ async function listForDoctor({ limit = 20, offset = 0 } = {}) {
     };
 }
 
+// Doctor-only view of one session: system stock at count time, the difference, the bill
+// snapshot and the Rupiah value. Never reachable from the staff routes.
+async function getSessionDetailForDoctor(id) {
+    const [sessions] = await db.query('SELECT * FROM stock_opname_sessions WHERE id = ?', [id]);
+    const session = sessions && sessions[0];
+    if (!session) throw stockLedgerError('Sesi tidak ditemukan', 404);
+
+    const [items] = await db.query(
+        `SELECT i.id, i.obat_id, i.selection_reason, i.counted_qty, i.not_found, i.system_qty_at_count,
+                i.pending_bill_qty, i.pending_bill_count, i.draft_sale_qty, i.counted_at, i.note,
+                o.code, o.name, o.unit,
+                CASE WHEN o.default_cost_price > 0 THEN o.default_cost_price
+                     ELSE COALESCE((SELECT b.cost_price FROM obat_batches b
+                                    WHERE b.obat_id = o.id AND b.cost_price > 0
+                                    ORDER BY b.purchase_date DESC, b.id DESC LIMIT 1), 0)
+                END AS unit_cost
+         FROM stock_opname_items i
+         LEFT JOIN obat o ON o.id = i.obat_id
+         WHERE i.session_id = ?
+         ORDER BY o.name, i.id`,
+        [session.id]
+    );
+    return {
+        ...session,
+        items: (items || []).map((item) => {
+            const counted = item.counted_qty === null || item.counted_qty === undefined ? null : Number(item.counted_qty);
+            const system = item.system_qty_at_count === null || item.system_qty_at_count === undefined
+                ? null : Number(item.system_qty_at_count);
+            const difference = counted === null || system === null ? null : counted - system;
+            const unitCost = Number(item.unit_cost || 0);
+            return {
+                ...item,
+                counted_qty: counted,
+                system_qty_at_count: system,
+                not_found: Number(item.not_found) === 1,
+                difference,
+                unit_cost: unitCost,
+                difference_value: difference === null ? null : Math.round(Math.abs(difference) * unitCost * 100) / 100
+            };
+        })
+    };
+}
+
+async function getBaselineInfo() {
+    const [rows] = await db.query(
+        `SELECT id, closed_at, baseline_diff_value FROM stock_opname_sessions
+         WHERE is_baseline = 1 ORDER BY id DESC LIMIT 1`
+    );
+    if (!rows || rows.length === 0) return null;
+    return {
+        id: Number(rows[0].id),
+        closed_at: rows[0].closed_at,
+        baseline_diff_value: rows[0].baseline_diff_value === null ? null : Number(rows[0].baseline_diff_value)
+    };
+}
+
 async function getCurrentWeekSpotStatus(now) {
     const [rows] = await db.query(
         `SELECT status FROM stock_opname_sessions
@@ -333,5 +389,7 @@ module.exports = {
     cancelSession,
     listOpenForStaff,
     listForDoctor,
+    getSessionDetailForDoctor,
+    getBaselineInfo,
     getCurrentWeekSpotStatus
 };

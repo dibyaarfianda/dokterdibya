@@ -8,11 +8,20 @@ const {
     toRequestView,
     actorFromRequest
 } = require('../services/StockAdjustmentRequestService');
+const sessionService = require('../services/StockOpnameSessionService');
+const countService = require('../services/StockOpnameCountService');
+const baselineService = require('../services/StockOpnameBaselineService');
+const activityLogger = require('../services/activityLogger');
 const logger = require('../utils/logger');
 
 const router = express.Router();
 
+const LOCK_CODES = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
+
 function respondError(res, error) {
+    if (error && LOCK_CODES.has(error.code)) {
+        return res.status(409).json({ success: false, message: 'Sedang diproses, coba lagi' });
+    }
     if (error && error.statusCode) {
         return res.status(error.statusCode).json({
             success: false,
@@ -25,7 +34,17 @@ function respondError(res, error) {
 }
 
 function parseRequestId(value) {
-    return /^[1-9]\d*$/.test(String(value)) ? Number(value) : null;
+    if (!/^[1-9]\d*$/.test(String(value))) return null;
+    const n = Number(value);
+    return Number.isSafeInteger(n) ? n : null;
+}
+
+function doctorActor(req) {
+    return { id: String(req.user.id), name: req.user.name || String(req.user.id), isDoctor: true };
+}
+
+function invalid(res, message) {
+    return res.status(400).json({ success: false, message });
 }
 
 router.get('/reconciliation', verifyToken, requireDoctorRole, async (req, res) => {
@@ -71,6 +90,157 @@ router.post('/adjustment-requests/:id/reject', verifyToken, requireDoctorRole, a
     if (!id) return res.status(400).json({ success: false, message: 'Pengajuan tidak valid' });
     try {
         const data = await rejectAdjustmentRequest(id, actorFromRequest(req), req.body?.decision_note);
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+// ---- Stok Opname, doctor side (system stock, differences, bill snapshot and Rupiah values) ----
+
+router.get('/opname/sessions', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        const parsedLimit = Number.parseInt(req.query.limit, 10);
+        const limit = Math.min(100, Math.max(1, Number.isNaN(parsedLimit) ? 20 : parsedLimit));
+        const parsedOffset = Number.parseInt(req.query.offset, 10);
+        const offset = Math.max(0, Number.isNaN(parsedOffset) ? 0 : parsedOffset);
+        const { rows, total } = await sessionService.listForDoctor({ limit, offset });
+        res.json({ success: true, data: rows, pagination: { total, limit, offset } });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.get('/opname/summary', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        const [weekSpotStatus, baseline, doctorMismatches] = await Promise.all([
+            sessionService.getCurrentWeekSpotStatus(new Date()),
+            sessionService.getBaselineInfo(),
+            baselineService.getDoctorMismatches()
+        ]);
+        res.json({ success: true, data: { weekSpotStatus, baseline, doctorMismatches } });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/opname/sessions/spot', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        res.json({ success: true, data: await sessionService.createSpotNow(doctorActor(req)) });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/opname/sessions/full', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        const data = await sessionService.createFullSession({ deadlineAt: req.body?.deadline_at }, doctorActor(req));
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/opname/sessions/doctor', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        const data = await sessionService.createDoctorSession(
+            { obatIds: req.body?.obat_ids, count: req.body?.count },
+            doctorActor(req)
+        );
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.get('/opname/sessions/:id', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Sesi tidak valid');
+    try {
+        res.json({ success: true, data: await sessionService.getSessionDetailForDoctor(id) });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/opname/sessions/:id/cancel', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Sesi tidak valid');
+    try {
+        res.json({ success: true, data: await sessionService.cancelSession(id, doctorActor(req)) });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/opname/sessions/:id/baseline', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Sesi tidak valid');
+    try {
+        const actor = doctorActor(req);
+        const data = await baselineService.setBaseline(id, actor);
+        await activityLogger.log(actor.id, actor.name, 'Set Stock Opname Baseline',
+            `Sesi opname #${id} dijadikan baseline`);
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.get('/opname/sessions/:id/count', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Sesi tidak valid');
+    try {
+        res.json({ success: true, data: await countService.getSessionForCounter(id, { doctor: true }) });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.put('/opname/sessions/:id/items/:itemId', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    const itemId = parseRequestId(req.params.itemId);
+    if (!id) return invalid(res, 'Sesi tidak valid');
+    if (!itemId) return invalid(res, 'Item tidak valid');
+    try {
+        const data = await countService.saveItemCount(id, itemId, req.body, doctorActor(req), { doctor: true });
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/opname/sessions/:id/submit', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Sesi tidak valid');
+    try {
+        const data = await countService.submitSession(id, doctorActor(req), { doctor: true });
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/adjustment-requests/:id/recount', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Pengajuan tidak valid');
+    try {
+        const data = await countService.requestRecount(
+            id,
+            { byDoctor: req.body?.by_doctor === true },
+            doctorActor(req)
+        );
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.get('/stock-card/:obatId', verifyToken, requireDoctorRole, async (req, res) => {
+    const obatId = parseRequestId(req.params.obatId);
+    if (!obatId) return invalid(res, 'Obat tidak valid');
+    try {
+        const data = await baselineService.getStockCard(obatId, { limit: req.query.limit, offset: req.query.offset });
         res.json({ success: true, data });
     } catch (error) {
         respondError(res, error);

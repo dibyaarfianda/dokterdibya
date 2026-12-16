@@ -73,7 +73,12 @@ const MENU_ACTIVITY_SOURCES = {
     'nav-penjualan-obat': [{ table: 'obat_sales' }],
     'nav-estimasi-biaya': [{ table: 'settings', where: "setting_key = 'pregnancy_cost_estimate_medications'" }],
     'nav-invoice-history': [{ table: 'sunday_clinic_billings' }],
-    'nav-drug-audit': [{ table: 'stock_adjustment_requests' }],
+    'nav-drug-audit': [
+        { table: 'stock_adjustment_requests' },
+        { table: 'stock_opname_sessions', columns: ['submitted_at'] }
+    ],
+    // Staff see a dot for sessions they can count; scheduled and doctor-only ones stay invisible.
+    'nav-stock-opname': [{ table: 'stock_opname_sessions', where: "doctor_only = 0 AND status <> 'scheduled'", columns: ['updated_at'] }],
     // Bayar di muka: only paid orders, by paid_at (updated_at changes on every reconcile check),
     // and new withdrawal requests by created_at (Tahap 3, tab "Pencairan").
     'nav-prepay': [

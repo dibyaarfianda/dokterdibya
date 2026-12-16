@@ -267,4 +267,28 @@ describe('StockOpnameSessionService', () => {
         setup([[/week_key = \?/, [[{ status: 'missed' }]]]]);
         expect(await Service.getCurrentWeekSpotStatus(NOW)).toBe('missed');
     });
+    test('doctor detail adds difference and Rupiah value per item', async () => {
+        setup([
+            [/FROM stock_opname_sessions WHERE id = \?/, [[{ id: 4, kind: 'spot', status: 'submitted' }]]],
+            [/FROM stock_opname_items i/, [[
+                { id: 1, obat_id: 9, counted_qty: 7, not_found: 0, system_qty_at_count: 10, unit_cost: '1500.50', name: 'A' },
+                { id: 2, obat_id: 8, counted_qty: null, not_found: 0, system_qty_at_count: null, unit_cost: '100', name: 'B' }
+            ]]]
+        ]);
+        const detail = await Service.getSessionDetailForDoctor(4);
+        expect(detail.items[0]).toMatchObject({ difference: -3, difference_value: 4501.5, system_qty_at_count: 10 });
+        expect(detail.items[1]).toMatchObject({ difference: null, difference_value: null });
+    });
+
+    test('doctor detail of an unknown session is 404', async () => {
+        setup([[/FROM stock_opname_sessions WHERE id = \?/, [[]]]]);
+        await expectError(Service.getSessionDetailForDoctor(99), 404, 'Sesi tidak ditemukan');
+    });
+
+    test('baseline info is null without a baseline session', async () => {
+        setup([[/is_baseline = 1/, [[]]]]);
+        expect(await Service.getBaselineInfo()).toBeNull();
+        setup([[/is_baseline = 1/, [[{ id: '3', closed_at: NOW, baseline_diff_value: '1200.00' }]]]]);
+        expect(await Service.getBaselineInfo()).toEqual({ id: 3, closed_at: NOW, baseline_diff_value: 1200 });
+    });
 });

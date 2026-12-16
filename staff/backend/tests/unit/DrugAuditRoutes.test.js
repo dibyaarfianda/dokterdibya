@@ -23,6 +23,29 @@ jest.mock('../../services/StockAdjustmentRequestService', () => ({
     rejectAdjustmentRequest: jest.fn()
 }));
 
+jest.mock('../../services/StockOpnameSessionService', () => ({
+    listForDoctor: jest.fn(),
+    getSessionDetailForDoctor: jest.fn(),
+    getBaselineInfo: jest.fn(),
+    getCurrentWeekSpotStatus: jest.fn(),
+    createSpotNow: jest.fn(),
+    createFullSession: jest.fn(),
+    createDoctorSession: jest.fn(),
+    cancelSession: jest.fn()
+}));
+jest.mock('../../services/StockOpnameCountService', () => ({
+    getSessionForCounter: jest.fn(),
+    saveItemCount: jest.fn(),
+    submitSession: jest.fn(),
+    requestRecount: jest.fn()
+}));
+jest.mock('../../services/StockOpnameBaselineService', () => ({
+    setBaseline: jest.fn(),
+    getStockCard: jest.fn(),
+    getDoctorMismatches: jest.fn()
+}));
+jest.mock('../../services/activityLogger', () => ({ log: jest.fn(async () => 1) }));
+
 const { getReconciliation } = require('../../services/DrugAuditReconciliationService');
 const {
     listAdjustmentRequests,
@@ -157,5 +180,164 @@ describe('drug audit HTTP API', () => {
         expect(res.status).toBe(400);
         expect(res.body.message).toBe('Pengajuan tidak valid');
         expect(rejectAdjustmentRequest).not.toHaveBeenCalled();
+    });
+});
+
+describe('stock opname doctor routes', () => {
+    const app = buildApp();
+    const as = user => ({ 'x-test-user': JSON.stringify(user) });
+    const SUPERADMIN = { id: 'SA', name: 'Super', is_superadmin: 1, role_id: ROLE_IDS.ADMIN };
+    const ACTOR = { id: 'D1', name: 'Dokter', isDoctor: true };
+    const sessions = require('../../services/StockOpnameSessionService');
+    const counts = require('../../services/StockOpnameCountService');
+    const baselines = require('../../services/StockOpnameBaselineService');
+    const activityLogger = require('../../services/activityLogger');
+
+    beforeEach(() => jest.clearAllMocks());
+
+    const routes = [
+        ['get', '/opname/sessions'],
+        ['get', '/opname/sessions/3'],
+        ['get', '/opname/summary'],
+        ['post', '/opname/sessions/spot'],
+        ['post', '/opname/sessions/full'],
+        ['post', '/opname/sessions/doctor'],
+        ['post', '/opname/sessions/3/cancel'],
+        ['post', '/opname/sessions/3/baseline'],
+        ['get', '/opname/sessions/3/count'],
+        ['put', '/opname/sessions/3/items/5'],
+        ['post', '/opname/sessions/3/submit'],
+        ['post', '/adjustment-requests/9/recount'],
+        ['get', '/stock-card/12']
+    ];
+
+    test.each(routes)('%s %s rejects staff and a non-doctor superadmin', async (method, path) => {
+        for (const user of [STAFF, SUPERADMIN]) {
+            const res = await request(app)[method](`/api/drug-audit${path}`).set(as(user)).send({});
+            expect(res.status).toBe(403);
+        }
+        for (const service of [sessions, counts, baselines]) {
+            for (const fn of Object.values(service)) expect(fn).not.toHaveBeenCalled();
+        }
+    });
+
+    test('registry: GET routes need drug_audit.view, the others drug_audit.approve', () => {
+        const base = { sourceFile: 'drug-audit', fileMiddleware: '', handlerPrefix: 'verifyToken, requireDoctorRole' };
+        for (const [method, path] of routes) {
+            const expected = method === 'get' ? 'drug_audit.view' : 'drug_audit.approve';
+            expect(resolveRouteAccess({ ...base, method: method.toUpperCase(), routePath: path }))
+                .toEqual(expect.objectContaining({ permission: expected }));
+        }
+    });
+
+    test('list and detail answer for the doctor', async () => {
+        sessions.listForDoctor.mockResolvedValue({ total: 1, rows: [{ id: 3 }] });
+        sessions.getSessionDetailForDoctor.mockResolvedValue({ id: 3, items: [{ id: 5, system_qty_at_count: 10, difference: -2 }] });
+        const list = await request(app).get('/api/drug-audit/opname/sessions?limit=5&offset=10').set(as(DOCTOR));
+        expect(list.status).toBe(200);
+        expect(list.body).toEqual({ success: true, data: [{ id: 3 }], pagination: { total: 1, limit: 5, offset: 10 } });
+        expect(sessions.listForDoctor).toHaveBeenCalledWith({ limit: 5, offset: 10 });
+        const detail = await request(app).get('/api/drug-audit/opname/sessions/3').set(as(DOCTOR));
+        expect(detail.status).toBe(200);
+        expect(detail.body.data.items[0].difference).toBe(-2);
+        expect(sessions.getSessionDetailForDoctor).toHaveBeenCalledWith(3);
+    });
+
+    test('summary combines week status, baseline and doctor mismatches', async () => {
+        sessions.getCurrentWeekSpotStatus.mockResolvedValue('open');
+        sessions.getBaselineInfo.mockResolvedValue({ id: 2, closed_at: null, baseline_diff_value: 1500 });
+        baselines.getDoctorMismatches.mockResolvedValue([{ obat_id: 1 }]);
+        const res = await request(app).get('/api/drug-audit/opname/summary').set(as(DOCTOR));
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual({
+            weekSpotStatus: 'open',
+            baseline: { id: 2, closed_at: null, baseline_diff_value: 1500 },
+            doctorMismatches: [{ obat_id: 1 }]
+        });
+    });
+
+    test('creating sessions forwards the body and the doctor actor', async () => {
+        sessions.createSpotNow.mockResolvedValue({ id: 1 });
+        sessions.createFullSession.mockResolvedValue({ id: 2 });
+        sessions.createDoctorSession.mockResolvedValue({ id: 3 });
+        expect((await request(app).post('/api/drug-audit/opname/sessions/spot').set(as(DOCTOR))).body).toEqual({ success: true, data: { id: 1 } });
+        expect(sessions.createSpotNow).toHaveBeenCalledWith(ACTOR);
+        await request(app).post('/api/drug-audit/opname/sessions/full').set(as(DOCTOR)).send({ deadline_at: '2026-12-30T10:00:00' });
+        expect(sessions.createFullSession).toHaveBeenCalledWith({ deadlineAt: '2026-12-30T10:00:00' }, ACTOR);
+        await request(app).post('/api/drug-audit/opname/sessions/doctor').set(as(DOCTOR)).send({ obat_ids: [1, 2], count: 2 });
+        expect(sessions.createDoctorSession).toHaveBeenCalledWith({ obatIds: [1, 2], count: 2 }, ACTOR);
+    });
+
+    test('cancel and baseline call the service; baseline writes an activity log entry', async () => {
+        sessions.cancelSession.mockResolvedValue({ id: 3, status: 'cancelled' });
+        baselines.setBaseline.mockResolvedValue({ sessionId: 3, baselineDiffValue: 1200 });
+        const cancel = await request(app).post('/api/drug-audit/opname/sessions/3/cancel').set(as(DOCTOR));
+        expect(cancel.status).toBe(200);
+        expect(sessions.cancelSession).toHaveBeenCalledWith(3, ACTOR);
+        const base = await request(app).post('/api/drug-audit/opname/sessions/3/baseline').set(as(DOCTOR));
+        expect(base.status).toBe(200);
+        expect(baselines.setBaseline).toHaveBeenCalledWith(3, ACTOR);
+        expect(activityLogger.log).toHaveBeenCalledWith('D1', 'Dokter', 'Set Stock Opname Baseline', expect.stringContaining('3'));
+    });
+
+    test('a failed baseline writes no activity log entry', async () => {
+        baselines.setBaseline.mockRejectedValue(Object.assign(new Error('x'), { statusCode: 409 }));
+        const res = await request(app).post('/api/drug-audit/opname/sessions/3/baseline').set(as(DOCTOR));
+        expect(res.status).toBe(409);
+        expect(activityLogger.log).not.toHaveBeenCalled();
+    });
+
+    test('the doctor counts any session: doctor flag true on count, save and submit', async () => {
+        counts.getSessionForCounter.mockResolvedValue({ id: 3, items: [] });
+        counts.saveItemCount.mockResolvedValue({ id: 5, counted_qty: 4, not_found: false });
+        counts.submitSession.mockResolvedValue({ status: 'closed', requestIds: [] });
+        await request(app).get('/api/drug-audit/opname/sessions/3/count').set(as(DOCTOR));
+        expect(counts.getSessionForCounter).toHaveBeenCalledWith(3, { doctor: true });
+        await request(app).put('/api/drug-audit/opname/sessions/3/items/5').set(as(DOCTOR)).send({ counted_qty: 4 });
+        expect(counts.saveItemCount).toHaveBeenCalledWith(3, 5, { counted_qty: 4 }, ACTOR, { doctor: true });
+        const submit = await request(app).post('/api/drug-audit/opname/sessions/3/submit').set(as(DOCTOR));
+        expect(submit.status).toBe(200);
+        expect(counts.submitSession).toHaveBeenCalledWith(3, ACTOR, { doctor: true });
+    });
+
+    test('recount forwards by_doctor as a boolean', async () => {
+        counts.requestRecount.mockResolvedValue({ sessionId: 8 });
+        const yes = await request(app).post('/api/drug-audit/adjustment-requests/9/recount').set(as(DOCTOR)).send({ by_doctor: true });
+        expect(yes.status).toBe(200);
+        expect(yes.body).toEqual({ success: true, data: { sessionId: 8 } });
+        expect(counts.requestRecount).toHaveBeenLastCalledWith(9, { byDoctor: true }, ACTOR);
+        await request(app).post('/api/drug-audit/adjustment-requests/9/recount').set(as(DOCTOR)).send({ by_doctor: 'true' });
+        expect(counts.requestRecount).toHaveBeenLastCalledWith(9, { byDoctor: false }, ACTOR);
+        await request(app).post('/api/drug-audit/adjustment-requests/9/recount').set(as(DOCTOR));
+        expect(counts.requestRecount).toHaveBeenLastCalledWith(9, { byDoctor: false }, ACTOR);
+    });
+
+    test('stock card passes paging', async () => {
+        baselines.getStockCard.mockResolvedValue({ obat: { id: 12 }, rows: [] });
+        const res = await request(app).get('/api/drug-audit/stock-card/12?limit=10&offset=20').set(as(DOCTOR));
+        expect(res.status).toBe(200);
+        expect(baselines.getStockCard).toHaveBeenCalledWith(12, { limit: '10', offset: '20' });
+    });
+
+    test.each(['abc', '0', '-3'])('a bad id %s answers 400 without a service call', async (bad) => {
+        const results = await Promise.all([
+            request(app).get(`/api/drug-audit/opname/sessions/${bad}`).set(as(DOCTOR)),
+            request(app).post(`/api/drug-audit/opname/sessions/${bad}/cancel`).set(as(DOCTOR)),
+            request(app).post(`/api/drug-audit/opname/sessions/${bad}/baseline`).set(as(DOCTOR)),
+            request(app).put(`/api/drug-audit/opname/sessions/3/items/${bad}`).set(as(DOCTOR)).send({ counted_qty: 1 }),
+            request(app).post(`/api/drug-audit/adjustment-requests/${bad}/recount`).set(as(DOCTOR)),
+            request(app).get(`/api/drug-audit/stock-card/${bad}`).set(as(DOCTOR))
+        ]);
+        expect(results.map(r => r.status)).toEqual([400, 400, 400, 400, 400, 400]);
+        expect(sessions.getSessionDetailForDoctor).not.toHaveBeenCalled();
+        expect(counts.saveItemCount).not.toHaveBeenCalled();
+        expect(baselines.getStockCard).not.toHaveBeenCalled();
+    });
+
+    test.each(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'])('%s answers 409 Sedang diproses, coba lagi', async (code) => {
+        counts.submitSession.mockRejectedValue(Object.assign(new Error('lock'), { code }));
+        const res = await request(app).post('/api/drug-audit/opname/sessions/3/submit').set(as(DOCTOR));
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({ success: false, message: 'Sedang diproses, coba lagi' });
     });
 });
