@@ -111,7 +111,7 @@ function openMobileMenu() {
 
     menuData.forEach(function(item) {
         if (item.permission && typeof window.hasAccountPermission === 'function' && !window.hasAccountPermission(item.permission)) return;
-        if (item.doctorOnly && Number((window.currentStaffUser || window.auth?.currentUser)?.role_id) !== window.staffRoleConstants?.ROLE_IDS.DOKTER) return;
+        if (item.doctorOnly && !window.staffRoleConstants?.isProtectedAccountUser?.(window.currentStaffUser || window.auth?.currentUser)) return;
         if (item.icon === 'divider') {
             var divider = document.createElement('div');
             divider.style.height = '1px';

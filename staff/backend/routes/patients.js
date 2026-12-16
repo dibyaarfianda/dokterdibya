@@ -1054,6 +1054,7 @@ router.post('/api/patients/fix-names', verifyStaffToken, async (req, res) => {
     try {
         // Only allow admin/dokter roles
         if (!isDelegatedAccountPermission(req, ['patients.reset'])
+            && !req.user.is_superadmin
             && ![ROLE_NAMES.DOKTER, ROLE_NAMES.ADMIN, ROLE_NAMES.MANAGERIAL].includes(req.user.role)) {
             return res.status(403).json({
                 success: false,

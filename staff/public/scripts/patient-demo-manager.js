@@ -10,8 +10,7 @@ function hasAccountPermission(permission) {
 }
 
 function assertDoctor() {
-    const { ROLE_IDS } = window.staffRoleConstants || {};
-    const isDoctor = Number(window.auth?.currentUser?.role_id) === ROLE_IDS.DOKTER;
+    const isDoctor = Boolean(window.staffRoleConstants?.isProtectedAccountUser?.(window.auth?.currentUser));
     if (!isDoctor && !hasAccountPermission('patient_demo.manage')) {
         throw new Error('Anda tidak memiliki izin untuk mengelola Portal Pasien Dummy.');
     }

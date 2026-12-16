@@ -61,7 +61,7 @@ function createLegacyRoleAdapterRouter({
         const [permissions] = await db.query(`
             SELECT p.*,
                 CASE
-                    WHEN ? = ${ROLE_IDS.DOKTER} THEN 1
+                    WHEN ? IN (${ROLE_IDS.DOKTER}, ${ROLE_IDS.FINANCE_MANAGER}) THEN 1
                     WHEN EXISTS (
                         SELECT 1
                         FROM users assigned_user
@@ -117,7 +117,7 @@ function createLegacyRoleAdapterRouter({
         }
         const [roles] = await db.query(`
             SELECT r.id, r.name, r.display_name, r.description, 1 AS is_primary,
-                CASE WHEN r.id = ${ROLE_IDS.DOKTER}
+                CASE WHEN r.id IN (${ROLE_IDS.DOKTER}, ${ROLE_IDS.FINANCE_MANAGER})
                      THEN (SELECT COUNT(*) FROM permissions)
                      ELSE (SELECT COUNT(*) FROM user_permission_grants upg WHERE upg.user_id = u.new_id)
                 END AS permission_count
@@ -133,7 +133,7 @@ function createLegacyRoleAdapterRouter({
         const [users] = await db.query(`
             SELECT u.new_id AS id, u.name, u.email, u.is_active, u.created_at, u.user_type,
                 r.id AS primary_role_id, r.name AS primary_role_name, r.display_name AS primary_role_display,
-                CASE WHEN r.id = ${ROLE_IDS.DOKTER}
+                CASE WHEN r.id IN (${ROLE_IDS.DOKTER}, ${ROLE_IDS.FINANCE_MANAGER})
                      THEN (SELECT COUNT(*) FROM permissions)
                      ELSE COUNT(DISTINCT upg.permission_id)
                 END AS max_permission_count

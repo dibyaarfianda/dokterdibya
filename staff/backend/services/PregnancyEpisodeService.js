@@ -227,6 +227,7 @@ function normalizeEnd(input, ctx = {}) {
 
 function isCloser(actor) {
     if (!actor || typeof actor !== 'object') return false;
+    if (Number(actor.role_id) === ROLE_IDS.FINANCE_MANAGER) return false;
     if (actor.is_superadmin) return true;
     if (actor.role_id === ROLE_IDS.DOKTER || actor.role_id === ROLE_IDS.BIDAN) return true;
     return actor.role === ROLE_NAMES.DOKTER || actor.role === ROLE_NAMES.BIDAN;

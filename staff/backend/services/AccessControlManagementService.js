@@ -729,7 +729,7 @@ class AccessControlManagementService {
 
     async _loadJobLabel(connection, roleId) {
         const numericRoleId = Number(roleId);
-        if (!Number.isInteger(numericRoleId) || numericRoleId === ROLE_IDS.DOKTER) {
+        if (!Number.isInteger(numericRoleId) || numericRoleId === ROLE_IDS.DOKTER || numericRoleId === ROLE_IDS.FINANCE_MANAGER) {
             throw accessError('Label jabatan tidak valid.', 400, 'INVALID_JOB_LABEL');
         }
         const [rows] = await connection.query(

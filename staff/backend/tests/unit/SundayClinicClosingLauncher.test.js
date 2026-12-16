@@ -54,8 +54,8 @@ describe('Sunday Clinic closing launcher from Klinik Privat', () => {
     });
 
     test('keeps launchers visible to all staff and the doctor role id contract', () => {
-        expect(main).toContain("import { ROLE_IDS, isSuperadminUser } from './role-constants.js'");
-        expect(main).toContain('Number(user?.role_id) === ROLE_IDS.DOKTER');
+        expect(main).toContain("import { ROLE_IDS, isSuperadminUser, isProtectedAccountUser } from './role-constants.js'");
+        expect(main).toContain('const isSundayClinicClosingDoctor = isProtectedAccountUser(user);');
         expect(main).not.toContain("document.querySelectorAll('.sunday-clinic-closing-doctor-only')");
         expect(html).not.toContain('sunday-clinic-closing-doctor-only');
 

@@ -39,9 +39,9 @@ describe('queue shortcut click', () => {
         const window = { currentStaffIdentity: { doctor }, klinikPrivate: { startVisit: jest.fn() }, showToast: jest.fn() };
         const source = read('sunday-clinic/components/patient-history-sidebar.js')
             .replace(/^import .*$/gm, '').replace(/^export .*$/gm, '');
-        const Sidebar = new Function('apiClient', 'stateManager', 'patientToExamine', 'isSuperadminUser', 'importWithVersion', 'window', 'document', 'console',
+        const Sidebar = new Function('apiClient', 'stateManager', 'patientToExamine', 'isSuperadminUser', 'isClinicalDoctorUser', 'importWithVersion', 'window', 'document', 'console',
             `${source}; return PatientHistorySidebar;`)(
-            api, { get: () => false, set: jest.fn() }, patientToExamine, (user) => user.doctor, async () => ({}), window, {}, { log() {}, error() {}, warn() {} });
+            api, { get: () => false, set: jest.fn() }, patientToExamine, (user) => user.doctor, (user) => user.doctor, async () => ({}), window, {}, { log() {}, error() {}, warn() {} });
         const instance = new Sidebar();
         instance.currentMrId = 'DRD0001';
         instance.loadTodayQueue = jest.fn(async () => { instance.todayQueue = queue; });

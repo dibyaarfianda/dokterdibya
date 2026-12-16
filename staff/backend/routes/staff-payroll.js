@@ -149,10 +149,10 @@ async function loadPayrollStaff(queryable = db) {
          LEFT JOIN user_access_policies uap ON uap.user_id = u.new_id
          WHERE u.user_type = 'staff'
            AND u.is_active = 1
-           AND (u.role_id IS NULL OR u.role_id <> ?)
+           AND (u.role_id IS NULL OR u.role_id NOT IN (?, ?))
            AND (uap.template_key IS NULL OR uap.template_key <> ?)
          ORDER BY u.name ASC`,
-        [ROLE_IDS.DOKTER, OBSERVER_TEMPLATE_KEY]
+        [ROLE_IDS.DOKTER, ROLE_IDS.FINANCE_MANAGER, OBSERVER_TEMPLATE_KEY]
     );
     return rows;
 }

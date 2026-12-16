@@ -4,7 +4,7 @@
 // a difference, a cost or the bill snapshot; submit answers only { success: true }.
 const express = require('express');
 const { verifyToken, requirePermission } = require('../middleware/auth');
-const { ROLE_IDS } = require('../constants/roles');
+const { ROLE_IDS, isProtectedAccount } = require('../constants/roles');
 const { listOpenForStaff } = require('../services/StockOpnameSessionService');
 const { getSessionForCounter, saveItemCount, submitSession } = require('../services/StockOpnameCountService');
 const logger = require('../utils/logger');
@@ -46,7 +46,7 @@ function counterActor(req) {
     return {
         id: String(req.user.id),
         name: req.user.name || String(req.user.id),
-        isDoctor: Number(req.user.role_id) === ROLE_IDS.DOKTER
+        isDoctor: isProtectedAccount(req.user)
     };
 }
 

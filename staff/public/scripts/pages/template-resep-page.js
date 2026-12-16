@@ -1,13 +1,13 @@
 import { createPageRequestScope } from '../staff-api.js';
 import { escapeHtml } from '../safe-render.js';
-import { ROLE_IDS } from '../role-constants.js';
+import { isProtectedAccountUser } from '../role-constants.js';
 import '../prescription-sig.js';
 
 const API = '/api/sunday-clinic/prescription-templates';
 const el = id => document.getElementById(id);
 const esc = value => escapeHtml(String(value ?? ''));
 let templates = [], medications = [], editor = null, dirty = false, busy = false, ready = false, loadScope;
-const isDoctor = () => Number((window.currentStaffUser || window.auth?.currentUser)?.role_id) === ROLE_IDS.DOKTER;
+const isDoctor = () => isProtectedAccountUser(window.currentStaffUser || window.auth?.currentUser);
 function status(message, tone = 'muted') { el('rx-status').textContent = message; el('rx-status').className = 'small mb-3 text-' + tone; }
 function setBusy(value) {
     busy = value;

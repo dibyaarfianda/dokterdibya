@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../db');
 const { verifyStaffToken, requirePermission } = require('../middleware/auth');
 const { requireRoles } = require('../middleware/auth');
+const { isFinanceManager } = require('../constants/roles');
 const docboardService = require('../services/DocBoardService');
 const docboardPush = require('../services/DocBoardPushService');
 const docboardAlarms = require('../services/DocBoardAlarmService');
@@ -943,12 +944,18 @@ router.get('/command/compliance', requireRoles('dokter', 'managerial'), async (r
 });
 
 // Policy check endpoint (for frontend to verify before action)
+// The Operational & Finance Manager reads the board like a manager; surgery
+// actions stay with the doctor.
+function financeManagerPolicyRole(user) {
+  return isFinanceManager(user) ? 'managerial' : user?.role;
+}
+
 router.post('/command/policy-check', async (req, res) => {
   try {
     const enabled = await commandCenter.isEnabled('phase5_policies');
     if (!enabled) return res.json({ success: true, allowed: true, message: 'Policies not enabled - default allow' });
     const { action, resource, resource_id } = req.body;
-    const result = await commandCenter.checkPolicy(req.user?.id, req.user?.role, action, resource, resource_id);
+    const result = await commandCenter.checkPolicy(req.user?.id, financeManagerPolicyRole(req.user), action, resource, resource_id);
     res.json({ success: true, ...result });
   } catch (error) {
     logger.error('Policy check error:', error);

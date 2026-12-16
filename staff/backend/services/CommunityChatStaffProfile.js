@@ -1,5 +1,5 @@
 const { resolveStaffIdentity, DR_DIBYA_STAFF_ID } = require('../utils/staffIdentity');
-const { ROLE_NAMES, isSuperadminRole } = require('../constants/roles');
+const { isClinicalDoctor } = require('../constants/roles');
 
 // Use the same name, avatar URL and avatar version as /api/auth/me (Staff Profile).
 async function loadStaffProfiles(db, userIds) {
@@ -16,7 +16,7 @@ async function loadStaffProfiles(db, userIds) {
         return [String(row.new_id), {
             name: name && !name.includes('@') ? name : 'Staf',
             isDrDibya: String(row.new_id) === DR_DIBYA_STAFF_ID,
-            isDoctor: Number(row.is_superadmin) === 1 || isSuperadminRole(Number(row.role_id)) || row.role === ROLE_NAMES.DOKTER,
+            isDoctor: isClinicalDoctor({ ...row, is_superadmin: Number(row.is_superadmin) === 1 }),
             avatarUrl: resolveStaffIdentity({
                 name: row.name, userId: row.new_id,
                 hasPhoto: Boolean(row.has_photo), avatarVersion: row.avatar_version

@@ -81,7 +81,8 @@ router.post('/api/auth/login', validateLogin, asyncHandler(async (req, res) => {
 
     // Set role based on user type and superadmin status
     // Preserve the actual job label for identity and chat badges.
-    const resolvedRole = user.is_superadmin ? 'dokter' :
+    const resolvedRole = Number(user.role_id) === ROLE_IDS.FINANCE_MANAGER ? ROLE_NAMES.FINANCE_MANAGER :
+                         user.is_superadmin ? 'dokter' :
                          user.role || user.resolved_role_name || 'viewer';
     const resolvedRoleDisplay = user.resolved_role_display || resolvedRole || null;
     const roleForToken = resolvedRole;

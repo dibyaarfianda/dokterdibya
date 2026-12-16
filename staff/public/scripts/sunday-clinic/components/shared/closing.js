@@ -1,4 +1,4 @@
-import { ROLE_IDS } from '../../../role-constants.js';
+import { isProtectedAccountUser } from '../../../role-constants.js';
 import { getIdToken } from '../../../vps-auth-v2.js';
 
 const state = {
@@ -45,7 +45,7 @@ function escapeHtml(value) {
 }
 
 function isDoctor(identity) {
-    return Number(identity?.role_id) === ROLE_IDS.DOKTER;
+    return isProtectedAccountUser(identity);
 }
 
 // Every signed-in staff member may read the closing recap; only a doctor closes.

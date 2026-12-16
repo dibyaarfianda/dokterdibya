@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const logger = require('../utils/logger');
-const { ROLE_IDS, ROLE_NAMES, isSuperadminRole, isAdminRole } = require('../constants/roles');
+const { ROLE_IDS, ROLE_NAMES, isSuperadminRole, isAdminRole, isProtectedAccount } = require('../constants/roles');
 const { requestAuditFields } = require('../utils/requestAudit');
 const { accessControlService } = require('../services/AccessControlService');
 const { MENU_PERMISSION_MAP } = require('../config/accessControlRegistry');
@@ -586,7 +586,9 @@ function requireDoctorRole(req, res, next) {
     // Login may rewrite the role claim to "dokter" for legacy superadmin
     // compatibility. The immutable DB role_id is the only accepted source for
     // this fixed doctor-only action.
-    const isDoctor = Number(req.user.role_id) === ROLE_IDS.DOKTER;
+    // The Operational & Finance Manager (role + is_superadmin) shares these
+    // management actions with the doctor.
+    const isDoctor = isProtectedAccount(req.user);
     if (isDoctor) {
         logger.debug('Doctor-only access granted', {
             requestId,

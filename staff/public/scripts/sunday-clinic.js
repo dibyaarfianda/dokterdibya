@@ -73,6 +73,7 @@ function redirectToLogin() {
 function getRoleLabel(role) {
     const roleMap = {
         'dokter': 'Dokter',
+        'finance_manager': 'Operational & Finance Manager',
         'superadmin': 'Super Admin',
         'admin': 'Admin',
         'managerial': 'Managerial',
@@ -87,6 +88,7 @@ function getRoleLabel(role) {
 function getRoleColor(role) {
     const colorMap = {
         'dokter': 'primary',
+        'finance_manager': 'success',
         'superadmin': 'danger',
         'admin': 'info',
         'managerial': 'warning',

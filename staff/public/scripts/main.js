@@ -7,7 +7,7 @@ import { loadSession } from './session-manager.js';
 import { initRealtimeSync, disconnectRealtimeSync } from './realtime-sync.js';
 import { formatDateLocal } from './date-utils.js';
 import { getAuthToken, importWithVersion, grab, showBookingSettingsLoadError } from './shell/module-helpers.js';
-import { ROLE_IDS, isSuperadminUser } from './role-constants.js';
+import { ROLE_IDS, isSuperadminUser, isProtectedAccountUser } from './role-constants.js';
 import { escapeHtml } from './safe-render.js';
 import { loadAllPatientPages } from './patient-list-pages.js';
 
@@ -2890,7 +2890,7 @@ async function applyMenuVisibility(user) {
 
     // Closing finance is deliberately stricter than generic doctor/superadmin UI.
     // Only the canonical doctor role id may see its launchers; backend repeats this guard.
-    const isSundayClinicClosingDoctor = Number(user?.role_id) === ROLE_IDS.DOKTER;
+    const isSundayClinicClosingDoctor = isProtectedAccountUser(user);
     document.querySelectorAll('.doctor-role-only').forEach(element => {
         element.classList.toggle('d-none', !isSundayClinicClosingDoctor);
         if (isSundayClinicClosingDoctor) element.removeAttribute('hidden');

@@ -67,7 +67,7 @@ describe('patient demo portal isolation contract', () => {
         expect(staff).toContain('Portal Pasien Dummy');
         expect(staff).toContain('Buka Portal Dummy');
         expect(staff).toContain('Reset Data Dummy');
-        expect(manager).toContain('ROLE_IDS.DOKTER');
+        expect(manager).toContain('isProtectedAccountUser');
         expect(staffVersion).toBeTruthy();
         expect(staffSw).toContain(`const STAFF_PWA_VERSION = '${staffVersion}'`);
         expect(patientVersion).toBeTruthy();

@@ -1,5 +1,5 @@
 const { formatDateLocal } = require('../utils/date');
-const { ROLE_NAMES, isSuperadminRole } = require('../constants/roles');
+const { isClinicalDoctor } = require('../constants/roles');
 const { updateQueueStatus } = require('./sunday-clinic/queue');
 
 const NOT_YET_EXAMINED = ['menunggu', 'anamnesa'];
@@ -10,7 +10,7 @@ const NOT_YET_EXAMINED = ['menunggu', 'anamnesa'];
  * updateQueueStatus never throws, so this cannot block opening the record.
  */
 async function startExamForDoctor({ user, appointment, record, now = new Date() }) {
-    const isDoctor = Boolean(user?.is_superadmin) || isSuperadminRole(user?.role_id) || user?.role === ROLE_NAMES.DOKTER;
+    const isDoctor = isClinicalDoctor(user);
     if (!isDoctor) return false;
     if (formatDateLocal(appointment.appointment_date) !== formatDateLocal(now)) return false;
     if (!NOT_YET_EXAMINED.includes(record.queue_status || 'menunggu')) return false;

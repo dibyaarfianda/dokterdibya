@@ -1316,7 +1316,7 @@ async function openPrescriptionTemplateModal() {
 }
 
 function canManagePrescriptionTemplates() {
-    return Number((window.currentStaffUser || window.auth?.currentUser)?.role_id) === window.staffRoleConstants?.ROLE_IDS.DOKTER;
+    return Boolean(window.staffRoleConstants?.isProtectedAccountUser?.(window.currentStaffUser || window.auth?.currentUser));
 }
 
 function renderPrescriptionTemplateList() {

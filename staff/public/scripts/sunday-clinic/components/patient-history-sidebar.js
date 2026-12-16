@@ -7,7 +7,7 @@
 import apiClient from '../utils/api-client.js';
 import stateManager from '../utils/state-manager.js';
 import { patientToExamine } from '../utils/next-patient.js';
-import { isSuperadminUser } from '../../role-constants.js';
+import { isSuperadminUser, isClinicalDoctorUser } from '../../role-constants.js';
 import { importWithVersion } from '../../shell/module-helpers.js';
 
 class PatientHistorySidebar {
@@ -907,7 +907,7 @@ class PatientHistorySidebar {
      * examination in one click. Returns false when the click should only open the patient.
      */
     async startNextPatient(appointmentId) {
-        const isDoctor = isSuperadminUser(window.currentStaffIdentity);
+        const isDoctor = isClinicalDoctorUser(window.currentStaffIdentity);
         if (!isDoctor) return false;
         if (this.startingNextPatient) return true;
         this.startingNextPatient = true;

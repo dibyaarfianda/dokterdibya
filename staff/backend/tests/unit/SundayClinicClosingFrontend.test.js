@@ -42,9 +42,9 @@ describe('Sunday Clinic doctor-only closing frontend', () => {
         expect(closing).toContain("from '../../../role-constants.js'");
         expect(closing).toContain("import { getIdToken } from '../../../vps-auth-v2.js'");
         expect(closing).toContain('await getIdToken()');
-        expect(closing).toContain('ROLE_IDS.DOKTER');
+        expect(closing).toContain("import { isProtectedAccountUser } from '../../../role-constants.js'");
         expect(closing).not.toContain('ROLE_NAMES.DOKTER');
-        expect(closing).toContain('Number(identity?.role_id) === ROLE_IDS.DOKTER');
+        expect(closing).toContain('return isProtectedAccountUser(identity);');
         expect(closing).not.toContain('role_visibility');
         expect(closing).toContain('state.authorized = isStaff(identity)');
         expect(closing).toContain('state.canClose = state.authorized && isDoctor(identity)');
