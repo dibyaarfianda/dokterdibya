@@ -1,0 +1,45 @@
+<style>
+#content-stock-opname .so-wrap { max-width: 720px; margin: 0 auto; }
+#content-stock-opname .so-card { border: 1px solid #dee2e6; border-radius: 8px; padding: 12px; margin-bottom: 10px; background: #fff; }
+#content-stock-opname .so-card.is-counted { background: #f4faf5; border-color: #b7dfc0; }
+#content-stock-opname .so-name { font-weight: 600; word-break: break-word; }
+#content-stock-opname .so-meta { color: #6c757d; font-size: 13px; margin-top: 2px; word-break: break-word; }
+#content-stock-opname .so-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+#content-stock-opname .so-qty { width: 140px !important; min-height: 44px !important; font-size: 18px !important; text-align: center; }
+#content-stock-opname .so-btn { min-height: 44px !important; padding-left: 14px !important; padding-right: 14px !important; }
+#content-stock-opname .so-note { width: 100% !important; margin-top: 8px; min-height: 44px !important; }
+#content-stock-opname .so-status { font-size: 13px; min-width: 70px; }
+#content-stock-opname .so-status.is-ok { color: #28a745; font-weight: 600; }
+#content-stock-opname .so-status.is-error { color: #dc3545; }
+#content-stock-opname .so-hint { background: #fff3cd; border: 1px solid #ffeeba; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
+#content-stock-opname .so-task { display: block; width: 100%; text-align: left; border: 1px solid #dee2e6; border-radius: 8px; padding: 14px; margin-bottom: 10px; background: #fff; min-height: 44px; }
+#content-stock-opname .so-task-title { font-weight: 600; }
+#content-stock-opname .so-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+#content-stock-opname .so-search { flex: 1 1 200px; min-height: 44px !important; }
+#content-stock-opname .so-footer { position: sticky; bottom: 0; background: #fff; padding: 10px 0; border-top: 1px solid #dee2e6; z-index: 5; }
+</style>
+<div class="container-fluid">
+    <div class="so-wrap">
+        <div id="so-message" class="alert d-none" role="alert"></div>
+
+        <div id="so-list-view">
+            <div id="so-list"><div class="text-muted">Memuat...</div></div>
+        </div>
+
+        <div id="so-count-view" class="d-none">
+            <div class="so-toolbar">
+                <button type="button" id="so-back" class="btn btn-outline-secondary so-btn">&larr; Kembali</button>
+                <div id="so-count-title" class="font-weight-bold"></div>
+            </div>
+            <div class="so-hint">Isi langsung setelah menghitung tiap obat. Jangan menunda input sampai semua selesai.</div>
+            <div class="so-toolbar">
+                <input type="search" id="so-search" class="form-control so-search" placeholder="Cari nama obat" autocomplete="off" aria-label="Cari nama obat">
+                <span id="so-progress" class="text-muted"></span>
+            </div>
+            <div id="so-items"></div>
+            <div class="so-footer">
+                <button type="button" id="so-submit" class="btn btn-success btn-block so-btn" disabled>Kirim hitungan</button>
+            </div>
+        </div>
+    </div>
+</div>

@@ -4646,6 +4646,8 @@ window.runMedifyQueueRobot = runMedifyQueueRobot;
 
 // Utility functions used by external modules (tanya-dokter.js, etc)
 window.hideAllPages = hideAllPages;
+window.setTitleAndActive = setTitleAndActive;
+window.ensureRegisteredPage = ensureRegisteredPage;
 window.showNoAccessPage = showNoAccessPage;
 // window.setActiveNav = setActiveNav; // Defined in patient-utils.js, not here
 

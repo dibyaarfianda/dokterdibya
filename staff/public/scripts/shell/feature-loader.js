@@ -108,6 +108,10 @@ const featureLoaders = {
         const version = encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev');
         await import(`../pages/finance-analysis-page.js?v=${version}`);
     },
+    stockOpname: async () => {
+        const version = encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev');
+        await import(`../pages/stock-opname-page.js?v=${version}`);
+    },
     drugAudit: async () => {
         const version = encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev');
         await import(`../pages/drug-audit-page.js?v=${version}`);

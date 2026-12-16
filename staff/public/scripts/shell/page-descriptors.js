@@ -17,6 +17,7 @@ const fragmentPages = [
     ['staff-briefing', 'content-staff-briefing', 'nav-staff-briefing', 'Briefing'],
     ['staff-payroll', 'content-staff-payroll', 'nav-staff-payroll', 'Gajian'],
     ['drug-audit', 'content-drug-audit', 'nav-drug-audit', 'Audit Obat'],
+    ['stock-opname', 'content-stock-opname', 'nav-stock-opname', 'Stok Opname'],
     ['tanya-dokter', 'tanya-dokter-page', 'nav-tanya-dokter', 'Tanya Dokter'],
     ['birth-congrats', 'birth-congrats-page', 'nav-birth-congrats', 'Ucapan Kelahiran'],
     ['birth-testimonials', 'birth-testimonials-page', 'nav-birth-testimonials', 'Testimoni Pasien'],

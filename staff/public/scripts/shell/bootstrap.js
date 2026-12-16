@@ -260,6 +260,11 @@ async function bootstrapStaffShell() {
             () => import('./prepay-paid-toast.js').then(module => module.initPrepayPaidToast()),
             2000
         );
+        // Sidebar item + page container "Stok Opname" (staff blind counting; injected by the module).
+        scheduleDeferredStartup(
+            () => import('./stock-opname-nav.js').then(module => module.initStockOpnameNav()),
+            1500
+        );
         // Dashboard card "Pengumuman Staff" (markup injected by the module, not in index-adminlte.html).
         scheduleDeferredStartup(
             () => import('./staff-announcements-card.js').then(module => module.initStaffAnnouncementsCard()),

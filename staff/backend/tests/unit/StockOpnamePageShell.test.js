@@ -1,0 +1,103 @@
+const fs = require('fs');
+const path = require('path');
+
+const repoRoot = path.resolve(__dirname, '../../../..');
+
+function read(...parts) {
+    return fs.readFileSync(path.join(repoRoot, ...parts), 'utf8').replace(/\r\n/g, '\n');
+}
+
+const html = () => read('staff', 'public', 'index-adminlte.html');
+const fragment = () => read('staff', 'public', 'fragments', 'pages', 'content-stock-opname.html');
+const pageSource = () => read('staff', 'public', 'scripts', 'pages', 'stock-opname-page.js');
+const navSource = () => read('staff', 'public', 'scripts', 'shell', 'stock-opname-nav.js');
+
+describe('Stok Opname staff page shell', () => {
+    test('index-adminlte.html carries no stock opname markup (byte budget)', () => {
+        expect(html()).not.toContain('nav-stock-opname');
+        expect(html()).not.toContain('content-stock-opname');
+    });
+
+    test('fragment never mentions system stock or differences and uses no vh unit', () => {
+        const source = fragment();
+        expect(source).not.toMatch(/stok sistem/i);
+        expect(source).not.toMatch(/selisih/i);
+        const styles = (source.match(/<style[\s\S]*?<\/style>/g) || []).join('\n');
+        expect(styles).not.toMatch(/\d+vh\b/);
+        expect(styles).toContain('#content-stock-opname');
+        expect(source).toContain('Isi langsung setelah menghitung tiap obat. Jangan menunda input sampai semua selesai.');
+        expect(source).toContain('Kirim hitungan');
+    });
+
+    test('page module exports the five functions, uses the token helper and only the staff API', () => {
+        const mod = pageSource();
+        for (const name of ['initStockOpnamePage', 'openStockOpnameSession', 'saveStockOpnameItem',
+            'markStockOpnameNotFound', 'submitStockOpnameSession']) {
+            expect(mod).toContain(`window.${name} =`);
+        }
+        expect(mod).toContain('getAuthToken()');
+        expect(mod).not.toContain('localStorage');
+        expect(mod).not.toContain('toISOString');
+        expect(mod).not.toContain('/api/drug-audit');
+        expect(mod).toContain('/api/stock-opname');
+        expect(mod).toContain('Kirim hitungan? Setelah dikirim tidak bisa diubah.');
+        expect(mod).toContain('Tersimpan');
+        expect(mod).toContain('Tidak ada hitungan yang perlu dikerjakan.');
+        expect(mod).toContain('window.DibyaDateTime');
+    });
+
+    test('page module never reads system quantities from a response', () => {
+        const mod = pageSource();
+        for (const forbidden of ['system_qty', 'anchor_movement', 'pending_bill', 'draft_sale', 'quantity_delta', '.stock']) {
+            expect(mod).not.toContain(forbidden);
+        }
+    });
+
+    test('every server text is escaped before it goes into markup', () => {
+        const mod = pageSource();
+        expect(mod).toContain('function escapeHtml');
+        for (const field of ['item.name', 'item.code', 'item.unit', 'item.note']) {
+            const uses = mod.split('\n').filter(line => line.includes('${') && line.includes(field));
+            for (const line of uses) expect(line).toContain('escapeHtml(' + field);
+        }
+    });
+
+    test('count input accepts only whole numbers up to 1000000', () => {
+        const mod = pageSource();
+        expect(mod).toContain('inputmode="numeric"');
+        expect(mod).toContain('1000000');
+        expect(mod).toContain("replace(/\\D/g, '')");
+    });
+
+    test('nav module injects the item after kelola obat, behind the permission, idempotently', () => {
+        const nav = navSource();
+        expect(nav).toContain("hasAccountPermission('stock_opname.count')");
+        expect(nav).toContain('management-nav-kelola-obat');
+        expect(nav).toContain('nav-stock-opname');
+        expect(nav).toContain('content-stock-opname');
+        expect(nav).toContain("'data-page-fragment', FRAGMENT");
+        expect(nav).toContain('/staff/public/fragments/pages/content-stock-opname.html');
+        expect(nav).toContain('Stok Opname');
+        expect(nav).toContain('getElementById(NAV_ID)');
+        expect(nav).toContain('window.showStockOpnamePage =');
+        expect(nav).toContain("ensureRegisteredPage") ;
+        expect(nav).toContain("ensureStaffFeature('stockOpname')");
+        expect(nav).toContain('window.initStockOpnamePage');
+        expect(nav).toContain('export function initStockOpnameNav');
+    });
+
+    test('shell wiring: bootstrap, descriptor, feature loader', () => {
+        const bootstrap = read('staff', 'public', 'scripts', 'shell', 'bootstrap.js');
+        expect(bootstrap).toContain("import('./stock-opname-nav.js').then(module => module.initStockOpnameNav())");
+        const descriptors = read('staff', 'public', 'scripts', 'shell', 'page-descriptors.js');
+        expect(descriptors).toContain("['stock-opname', 'content-stock-opname', 'nav-stock-opname', 'Stok Opname']");
+        const loader = read('staff', 'public', 'scripts', 'shell', 'feature-loader.js');
+        expect(loader).toContain('stockOpname');
+        expect(loader).toContain('../pages/stock-opname-page.js?v=');
+    });
+
+    test('navigation permission is already registered', () => {
+        const { STAFF_NAVIGATION_MAP } = require('../../config/accessControlRegistry');
+        expect(STAFF_NAVIGATION_MAP['nav-stock-opname']).toBe('stock_opname.count');
+    });
+});
