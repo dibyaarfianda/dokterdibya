@@ -292,3 +292,102 @@ describe('stock opname page: split by expiry (Rapikan Batch)', () => {
         }
     });
 });
+
+describe('stock opname page: shelf photos', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const base = path.join(__dirname, '../../../public');
+    const source = () => fs.readFileSync(path.join(base, 'scripts/pages/stock-opname-page.js'), 'utf8').replace(/\r\n/g, '\n');
+    const fragmentHtml = () => fs.readFileSync(path.join(base, 'fragments/pages/content-stock-opname.html'), 'utf8');
+    const auditFragment = () => fs.readFileSync(path.join(base, 'fragments/pages/content-drug-audit.html'), 'utf8');
+
+    test('the card carries the exact photo texts and a camera input for the three accepted types', () => {
+        const mod = source();
+        for (const text of ['Foto rak', 'Foto rak wajib sebelum menyimpan hitungan.', 'Coba lagi', 'Mengunggah ',
+            'Maksimal 3 foto per obat.', 'Ukuran foto maksimal 15 MB.', 'Foto tidak dapat dibaca. Ambil ulang fotonya.']) {
+            expect(mod).toContain(text);
+        }
+        expect(mod).toContain('accept="image/jpeg,image/png,image/webp"');
+        expect(mod).toContain('capture="environment"');
+        expect(mod).toMatch(/PHOTO_MAX_PER_ITEM = 3\b/);
+        expect(mod).toMatch(/15 \* 1024 \* 1024/);
+    });
+
+    test('a photo uploads at once with XMLHttpRequest, field "photo", progress and the token helper', () => {
+        const mod = source();
+        const upload = mod.slice(mod.indexOf('function sendPhoto('), mod.indexOf('function uploadPhoto('));
+        expect(upload.length).toBeGreaterThan(0);
+        expect(upload).toContain('new XMLHttpRequest()');
+        expect(upload).toMatch(/\.append\('photo', /);
+        expect(upload).toMatch(/xhr\.upload\.(onprogress|addEventListener\('progress')/);
+        expect(upload).toContain('getAuthToken()');
+        expect(upload).toMatch(/ctx\.apiBase \+/);
+        expect(upload).toMatch(/\/photos`/);
+        // no JSON Content-Type on the multipart request: the browser sets the boundary
+        expect(upload).not.toContain('Content-Type');
+    });
+
+    test('thumbnails go through protected-media, the file URL comes from the active API base', () => {
+        const mod = source();
+        expect(mod).toMatch(/import \{[^}]*imageAttributes[^}]*\} from '\.\.\/protected-media\.js'/);
+        expect(mod).toMatch(/imageAttributes\(photoUrl\(/);
+        expect(mod).toMatch(/function photoUrl\([^)]*\) \{\s*return ctx\.apiBase \+ `\/photos\/\$\{encodeURIComponent\(/);
+        expect(mod).not.toMatch(/src="\$\{/);
+        expect(mod).not.toContain('/api/drug-audit');
+        expect(mod).not.toContain('r2_key');
+        expect(mod).not.toContain('stock-opname-photos');
+    });
+
+    test('photo values are escaped in markup', () => {
+        const mod = source();
+        const html = mod.slice(mod.indexOf('function photosHtml('), mod.indexOf('function renderPhotos('));
+        expect(html.length).toBeGreaterThan(0);
+        for (const line of html.split('\n').filter((l) => l.includes('${photo.'))) {
+            expect(line).toMatch(/escapeHtml\(photo\./);
+        }
+    });
+
+    test('a count or "Tidak ditemukan" without a photo is not sent and shows the photo text', () => {
+        const mod = source();
+        const save = mod.slice(mod.indexOf('export async function saveStockOpnameItem'), mod.indexOf('export async function markStockOpnameNotFound'));
+        const check = save.indexOf('hasPhoto(');
+        expect(check).toBeGreaterThan(-1);
+        expect(save.indexOf('putItem(')).toBeGreaterThan(check);
+        expect(save).toContain('PHOTO_REQUIRED_MESSAGE');
+        const notFound = mod.slice(mod.indexOf('export async function markStockOpnameNotFound'), mod.indexOf('export async function openStockOpnameSession'));
+        expect(notFound.indexOf('hasPhoto(')).toBeGreaterThan(-1);
+        expect(notFound.indexOf('putItem(')).toBeGreaterThan(notFound.indexOf('hasPhoto('));
+        // the typed value stays a draft, so the "Kirim" guard counts it as unsaved
+        expect(mod.slice(mod.indexOf('function unsavedItemIds('), mod.indexOf('function markUnsaved('))).toMatch(/qtyDrafts\.has\(/);
+    });
+
+    test('an upload in progress blocks "Kirim" before the POST, and the button is disabled meanwhile', () => {
+        const mod = source();
+        expect(mod).toContain('pendingUploads');
+        const submit = mod.slice(mod.indexOf('export async function submitStockOpnameSession'), mod.indexOf('function bind()'));
+        const guard = submit.search(/if \(pendingUploads\.size > 0\) \{[\s\S]*?UPLOADING_MESSAGE[\s\S]*?return;/);
+        expect(guard).toBeGreaterThan(-1);
+        expect(submit.indexOf("method: 'POST'")).toBeGreaterThan(guard);
+        const progress = mod.slice(mod.indexOf('function updateProgress('), mod.indexOf('function applyCardState('));
+        expect(progress).toMatch(/pendingUploads\.size > 0/);
+    });
+
+    test('remove asks first and uses DELETE on the photo; a failed upload can be retried', () => {
+        const mod = source();
+        const remove = mod.slice(mod.indexOf('async function removePhoto('), mod.indexOf('function bind()'));
+        expect(remove).toContain('window.confirm(');
+        expect(remove).toContain("method: 'DELETE'");
+        expect(mod).toContain('data-so-photo-retry');
+        expect(mod).toContain('data-so-photo-remove');
+        expect(mod).toContain('data-so-photo-input');
+    });
+
+    test('styles for the photos exist on the staff page and in the doctor count modal, no vh unit', () => {
+        expect(fragmentHtml()).toContain('#content-stock-opname .so-photos');
+        expect(auditFragment()).toContain('#drug-audit-count-modal .so-photos');
+        for (const f of [fragmentHtml(), auditFragment()]) {
+            const styles = (f.match(/<style[\s\S]*?<\/style>/g) || []).join('\n');
+            expect(styles).not.toMatch(/\d+vh\b/);
+        }
+    });
+});

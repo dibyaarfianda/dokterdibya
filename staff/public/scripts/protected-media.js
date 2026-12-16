@@ -1,8 +1,9 @@
 /**
  * USG photos and lab files need a staff login. An <img> or <a> cannot send the token,
  * so these helpers mark the element and this module fetches the file with the token.
+ * Stock opname shelf photos (staff and doctor routes) are served the same way.
  */
-const PROTECTED = /^\/api\/(?:usg-photos|lab-results|patient-documents)\/file\//;
+const PROTECTED = /^\/api\/(?:(?:usg-photos|lab-results|patient-documents)\/file\/|(?:stock-opname|drug-audit\/opname)\/photos\/\d+\/file$)/;
 
 // Same site only: the staff token must never go to another address.
 function isProtected(url) {

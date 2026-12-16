@@ -80,10 +80,26 @@ test('staff pages never put a protected file address straight into src or href',
         'sunday-clinic/components/obstetri/usg-obstetri.js',
         'sunday-clinic/components/shared/usg-ginekologi.js',
         'sunday-clinic/components/shared/penunjang.js',
-        'medify-sync.js'
+        'medify-sync.js',
+        'pages/stock-opname-page.js',
+        'pages/drug-audit-opname.js'
     ]) {
         const source = fs.readFileSync(path.join(root, file), 'utf8');
         expect(source).toMatch(/protected-media\.js/);
         expect(source).not.toMatch(/(?:src|href)="\$\{[^}]*(?:photo\.url|file\.url|f\.url|thumbnailUrl)/);
+    }
+});
+
+test('protected-media covers the shelf photo file routes and nothing wider', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../../public/scripts/protected-media.js'), 'utf8');
+    const literal = source.match(/const PROTECTED = (\/.+\/);/)[1];
+    // eslint-disable-next-line no-eval
+    const PROTECTED = eval(literal);
+    for (const ok of ['/api/usg-photos/file/a.jpg', '/api/stock-opname/photos/12/file', '/api/drug-audit/opname/photos/12/file']) {
+        expect(PROTECTED.test(ok)).toBe(true);
+    }
+    for (const no of ['/api/stock-opname/photos/12', '/api/stock-opname/photos/x/file', '/api/stock-opname/sessions/1/file',
+        '/api/drug-audit/photos/12/file', '/api/r2/stock-opname-photos/1/a.webp']) {
+        expect(PROTECTED.test(no)).toBe(false);
     }
 });

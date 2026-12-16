@@ -275,3 +275,37 @@ describe('Audit Obat: Rapikan Batch tab', () => {
         expect(opname()).toContain("href === '#drug-audit-tab-batch-repair'");
     });
 });
+
+describe('Audit Obat: shelf photos in the doctor views', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const base = path.join(__dirname, '../../../public');
+    const mod = () => fs.readFileSync(path.join(base, 'scripts/pages/drug-audit-opname.js'), 'utf8').replace(/\r\n/g, '\n');
+    const fragmentHtml = () => fs.readFileSync(path.join(base, 'fragments/pages/content-drug-audit.html'), 'utf8');
+
+    const between = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+
+    test('thumbnails go through protected-media and open the photo through it', () => {
+        const source = mod();
+        expect(source).toMatch(/import \{[^}]*imageAttributes[^}]*linkAttributes[^}]*\} from '\.\.\/protected-media\.js'/);
+        const thumbs = between(source, 'function photoThumbsHtml(', '\n}\n');
+        expect(thumbs).toMatch(/imageAttributes\(photo\.url\)/);
+        expect(thumbs).toMatch(/linkAttributes\(photo\.url\)/);
+        expect(thumbs).toMatch(/formatWhen\(photo\.uploaded_at\)/);
+        expect(thumbs).toContain('escapeHtml(');
+        expect(source).not.toMatch(/(?:src|href)="\$\{/);
+    });
+
+    test('approvals, session detail and Rapikan Batch show the photos', () => {
+        const source = mod();
+        expect(between(source, 'export function renderOpnameRequestInfo(', 'export function renderOpnameRequestActions(')).toContain('photoThumbsHtml(r.photos)');
+        expect(between(source, 'function detailRowHtml(', 'function detailHtml(')).toContain('photoThumbsHtml(item.photos)');
+        expect(between(source, 'function repairCardHtml(', 'function renderRepairList(')).toContain('photoThumbsHtml(c.photos)');
+    });
+
+    test('photo styles exist and use no vh unit', () => {
+        const styles = (fragmentHtml().match(/<style[\s\S]*?<\/style>/g) || []).join('\n');
+        expect(styles).toContain('.drug-audit-photos');
+        expect(styles).not.toMatch(/\d+vh\b/);
+    });
+});

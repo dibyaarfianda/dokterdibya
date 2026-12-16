@@ -26,6 +26,15 @@
 #content-stock-opname .so-split-batch { flex: 1 1 160px; min-width: 0; min-height: 44px !important; }
 #content-stock-opname .so-split-nodate { display: inline-flex; align-items: center; gap: 6px; margin: 0 !important; min-height: 44px; font-weight: normal !important; }
 #content-stock-opname .so-split-add { margin-top: 4px; }
+#content-stock-opname .so-photos { margin-top: 8px; }
+#content-stock-opname .so-photo-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#content-stock-opname .so-photo { position: relative; width: 72px; height: 72px; border: 1px solid #dee2e6; border-radius: 6px; overflow: hidden; background: #f8f9fa; flex: 0 0 auto; }
+#content-stock-opname .so-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#content-stock-opname .so-photo-busy { display: flex; align-items: center; justify-content: center; font-size: 12px; text-align: center; color: #495057; padding: 4px; }
+#content-stock-opname .so-photo-remove { position: absolute; top: 0; right: 0; width: 28px; height: 28px; border: 0; border-radius: 0 0 0 6px; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 18px; line-height: 28px; padding: 0; }
+#content-stock-opname .so-photo-add { position: relative; overflow: hidden; margin: 0 !important; display: inline-flex !important; align-items: center; }
+#content-stock-opname .so-photo-file { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; }
+#content-stock-opname .so-photo-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #dc3545; font-size: 13px; margin-top: 6px; }
 #content-stock-opname .so-footer { position: sticky; bottom: 0; background: #fff; padding: 10px 0; border-top: 1px solid #dee2e6; z-index: 5; }
 </style>
 <div class="container-fluid">
