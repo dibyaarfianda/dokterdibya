@@ -53,7 +53,8 @@ describe('staff manual appointment confirmation', () => {
         );
 
         expect(routeSource).toContain('a.cancelled_by = ?');
-        expect(routeSource).toContain('a.cancellation_reason IN (?, ?)');
+        // One placeholder per reason (StaffAppointmentListParams.test.js checks the binding).
+        expect(routeSource).toContain("a.cancellation_reason IN (${AUTO_NO_CONFIRMATION_REASONS.map(() => '?').join(', ')})");
         expect(routeSource).toContain("params.push('cancelled', 'cancelled', 'system', ...AUTO_NO_CONFIRMATION_REASONS)");
     });
 });

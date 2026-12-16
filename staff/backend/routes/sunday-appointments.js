@@ -1525,7 +1525,7 @@ router.get('/list', verifyStaffToken, async (req, res) => {
                 a.status != ? OR (
                     a.status = ?
                     AND a.cancelled_by = ?
-                    AND a.cancellation_reason IN (?, ?)
+                    AND a.cancellation_reason IN (${AUTO_NO_CONFIRMATION_REASONS.map(() => '?').join(', ')})
                 )
             )`;
             params.push('cancelled', 'cancelled', 'system', ...AUTO_NO_CONFIRMATION_REASONS);
