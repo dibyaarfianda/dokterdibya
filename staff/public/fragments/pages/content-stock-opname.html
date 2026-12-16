@@ -1,5 +1,6 @@
 <style>
-#content-stock-opname .so-wrap { max-width: 720px; margin: 0 auto; }
+#content-stock-opname .so-wrap { max-width: 720px; margin: 0 auto; padding-top: 16px; }
+#content-stock-opname .so-title { font-size: 20px; font-weight: 600; margin: 0 0 12px; }
 #content-stock-opname .so-card { border: 1px solid #dee2e6; border-radius: 8px; padding: 12px; margin-bottom: 10px; background: #fff; }
 #content-stock-opname .so-card.is-counted { background: #f4faf5; border-color: #b7dfc0; }
 #content-stock-opname .so-name { font-weight: 600; word-break: break-word; }
@@ -23,6 +24,11 @@
         <div id="so-message" class="alert d-none" role="alert"></div>
 
         <div id="so-list-view">
+            <h2 class="so-title">Stok Opname</h2>
+            <div id="so-doctor-hint" class="so-hint d-none">
+                <div>Sesi hitung dimulai dari Audit Obat, tab Opname. Sesi yang terbuka muncul di halaman ini.</div>
+                <button type="button" id="so-open-audit" class="btn btn-primary so-btn mt-2">Buka Audit Obat</button>
+            </div>
             <div id="so-list"><div class="text-muted">Memuat...</div></div>
         </div>
 

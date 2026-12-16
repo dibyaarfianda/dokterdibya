@@ -201,3 +201,24 @@ describe('Stok Opname staff page shell', () => {
         expect(mod).toMatch(/noteDrafts\.get\(/);
     });
 });
+
+describe('stock opname page: title and doctor hint', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const base = path.join(__dirname, '../../../public');
+    const fragmentHtml = fs.readFileSync(path.join(base, 'fragments/pages/content-stock-opname.html'), 'utf8');
+    const source = fs.readFileSync(path.join(base, 'scripts/pages/stock-opname-page.js'), 'utf8');
+
+    test('the page has a title and a hidden hint that points the doctor to Audit Obat', () => {
+        expect(fragmentHtml).toContain('<h2 class="so-title">Stok Opname</h2>');
+        expect(fragmentHtml).toMatch(/id="so-doctor-hint" class="so-hint d-none"/);
+        expect(fragmentHtml).toContain('id="so-open-audit"');
+    });
+
+    test('the hint is shown only to the doctor and opens the Opname tab', () => {
+        expect(source).toContain("import { isSuperadminUser } from '../role-constants.js'");
+        expect(source).toMatch(/classList\.toggle\('d-none', !isSuperadminUser\(user\)\)/);
+        expect(source).toContain("'#drug-audit-tab-opname-link'");
+        expect(source).not.toMatch(/role === '/);
+    });
+});

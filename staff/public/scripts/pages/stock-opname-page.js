@@ -1,5 +1,7 @@
 // Stok Opname (staff): blind counting. The server never sends system stock or differences, and
 // this page never shows or implies whether a count matched. Routes: /api/stock-opname/*.
+import { isSuperadminUser } from '../role-constants.js';
+
 const MAX_QTY = 1000000;
 const KIND_LABELS = { spot: 'Cek acak mingguan', full: 'Hitung penuh', doctor: 'Cek dokter' };
 
@@ -418,9 +420,26 @@ function bind() {
     });
 }
 
+// Only the doctor can start a session, and that happens in Audit Obat: tell the doctor where.
+function showDoctorHint() {
+    const hint = document.getElementById('so-doctor-hint');
+    if (!hint) return;
+    const user = window.currentStaffUser || window.auth?.currentUser || null;
+    hint.classList.toggle('d-none', !isSuperadminUser(user));
+    const button = document.getElementById('so-open-audit');
+    if (!button || button.dataset.bound === '1') return;
+    button.dataset.bound = '1';
+    button.addEventListener('click', async () => {
+        if (typeof window.showDrugAuditPage !== 'function') return;
+        await window.showDrugAuditPage();
+        if (window.$) window.$('#drug-audit-tab-opname-link').tab('show');
+    });
+}
+
 export function initStockOpnamePage() {
     ctx = STAFF_CTX;
     bind();
+    showDoctorHint();
     session = null;
     showMessage('');
     showView('list');
