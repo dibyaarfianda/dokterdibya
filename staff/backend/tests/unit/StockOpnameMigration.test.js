@@ -27,6 +27,10 @@ describe('20261216_stock_opname migration', () => {
         expect(sql).toMatch(/\(obat_id, counted_at\)/);
     });
 
+    test('indexes stock_adjustment_requests.opname_item_id in its own statement', () => {
+        expect(sql).toMatch(/^ALTER TABLE stock_adjustment_requests ADD INDEX idx_sar_opname_item \(opname_item_id\);$/m);
+    });
+
     test('extends the reason_category ENUM at the end', () => {
         expect(sql).toMatch(/MODIFY\s+reason_category\s+ENUM\(.*'lainnya','dipakai_poli_melinda','dipinjam_melinda'\)\s+NOT NULL/);
     });

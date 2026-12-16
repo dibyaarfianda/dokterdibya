@@ -41,3 +41,5 @@ CREATE TABLE IF NOT EXISTS stock_opname_items (
 
 ALTER TABLE stock_adjustment_requests
   MODIFY reason_category ENUM('rusak','pecah','kedaluwarsa','hilang','salah_hitung','opname','lainnya','dipakai_poli_melinda','dipinjam_melinda') NOT NULL;
+
+ALTER TABLE stock_adjustment_requests ADD INDEX idx_sar_opname_item (opname_item_id);

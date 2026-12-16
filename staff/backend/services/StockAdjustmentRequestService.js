@@ -202,6 +202,27 @@ function cleanNote(note) {
     return trimmed || null;
 }
 
+// A newer count of the same obat, saved but not yet submitted, measured the stock after this
+// request's count. Approving this one now would correct the same difference twice.
+async function assertNoNewerUnsubmittedCount(connection, request) {
+    const [rows] = await connection.query(
+        `SELECT i.id
+         FROM stock_opname_items i
+         JOIN stock_opname_sessions s ON s.id = i.session_id
+         WHERE i.obat_id = ? AND i.counted_qty IS NOT NULL AND s.status = 'open'
+           AND i.id <> ?
+         LIMIT 1`,
+        [request.obat_id, request.opname_item_id === null || request.opname_item_id === undefined ? 0 : request.opname_item_id]
+    );
+    if (rows && rows.length > 0) {
+        throw stockLedgerError(
+            'Ada hitungan lebih baru untuk obat ini yang belum dikirim. Tunggu sampai sesi itu dikirim.',
+            409,
+            'NEWER_COUNT_PENDING'
+        );
+    }
+}
+
 async function approveAdjustmentRequest(id, actor, decisionNote) {
     const connection = await db.getConnection();
     try {
@@ -217,6 +238,12 @@ async function approveAdjustmentRequest(id, actor, decisionNote) {
             reasonCategory: request.reason_category,
             actorName: actor.name
         });
+
+        // Checked while applyAdjustmentInTransaction holds the obat row lock, which saveItemCount
+        // also takes before writing a count, so the two serialize. Throwing rolls back everything.
+        if (request.source === 'opname') {
+            await assertNoNewerUnsubmittedCount(connection, request);
+        }
 
         await connection.query(
             `UPDATE stock_adjustment_requests
