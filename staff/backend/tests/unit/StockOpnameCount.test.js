@@ -265,12 +265,38 @@ describe('getSessionForCounter', () => {
 // In-memory request store so supersede/insert behave like the WHERE clauses the service sends.
 const at = (hour, minute = 0, second = 0) => new Date(2026, 11, 16, hour, minute, second);
 
-function submitHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, items, requests = [], itemSessions = {}, itemCountedAt = {} }) {
+// Counts of other sessions: given directly, plus the item behind every opname request of the store.
+function otherCountRows({ requests, itemSessions, itemCountedAt, sessionStatus, otherCounts }) {
+    const rows = otherCounts.map((r) => ({ ...r }));
+    for (const r of requests) {
+        const id = r.opname_item_id;
+        if (!id || itemSessions[id] === undefined || rows.some((row) => row.id === id)) continue;
+        rows.push({
+            id,
+            obat_id: r.obat_id,
+            session_id: itemSessions[id],
+            counted_at: itemCountedAt[id] === undefined ? null : itemCountedAt[id],
+            status: sessionStatus[itemSessions[id]] || 'submitted'
+        });
+    }
+    return rows;
+}
+
+function submitHandlers({ session = { id: 12, status: 'open', doctor_only: 0 }, items, requests = [], itemSessions = {}, itemCountedAt = {}, sessionStatus = {}, otherCounts = [] }) {
     const store = requests.map((r) => ({ ...r }));
+    const counts = otherCountRows({ requests, itemSessions, itemCountedAt, sessionStatus, otherCounts });
     let nextId = 900;
     const handlers = [
         [SESSION_LOCK, [[session]]],
         [/FROM stock_opname_items\s+WHERE session_id = \?/, [items]],
+        [/FROM stock_opname_items i\s+JOIN stock_opname_sessions s[\s\S]*LOCK IN SHARE MODE/, (params, sql) => {
+            const ids = params[0].map(Number);
+            const ownSession = params[1];
+            const statuses = /s\.status IN \('submitted', 'closed'\)/.test(sql) ? ['submitted', 'closed'] : null;
+            return [counts.filter((r) => ids.includes(r.obat_id) && r.session_id !== ownSession
+                && (!statuses || statuses.includes(r.status)))
+                .map((r) => ({ id: r.id, obat_id: r.obat_id, counted_at: r.counted_at }))];
+        }],
         [/SELECT[\s\S]*FROM stock_adjustment_requests\s+WHERE obat_id IN \(\?\)[\s\S]*FOR UPDATE/, (params, sql) => {
             const ids = params[0].map(Number);
             let statuses = null;
@@ -508,6 +534,54 @@ describe('submitSession', () => {
         expect(await Service.closeSessionIfDecided(fake.connection, 12)).toEqual({ closed: false });
         mixed.store.find((r) => r.id === 901).status = 'approved';
         expect(await Service.closeSessionIfDecided(fake.connection, 12)).toEqual({ closed: true });
+    });
+
+    // R2: covered is decided from later COUNTS of sent sessions, not from requests.
+    test('a later zero-difference count in a closed session covers the obat: no request, the older session closes', async () => {
+        const { handlers } = submitHandlers({
+            items: [counted({ id: 100, obat_id: 7, counted_qty: 9, counted_at: at(10) })],
+            otherCounts: [{ id: 80, obat_id: 7, session_id: 6, counted_at: at(11), status: 'closed' }]
+        });
+        const { calls } = setup(handlers);
+        expect(await Service.submitSession(12, STAFF, { doctor: false })).toEqual({ status: 'closed', requestIds: [] });
+        expect(calls.some((c) => /INSERT INTO stock_adjustment_requests/.test(c.sql))).toBe(false);
+        const update = calls.find((c) => /UPDATE stock_opname_sessions\s+SET status = \?/.test(c.sql));
+        expect(update.params[0]).toBe('closed');
+        expect(update.sql).toMatch(/closed_at = NOW\(\)/);
+        // the later counts are read with a locking read, after the session lock
+        const read = calls.find((c) => /FROM stock_opname_items i\s+JOIN stock_opname_sessions s/.test(c.sql));
+        expect(read.sql).toMatch(/s\.status IN \('submitted', 'closed'\)/);
+        expect(read.sql).toMatch(/LOCK IN SHARE MODE/);
+        expect(read.params[1]).toBe(12);
+    });
+
+    test('a later count whose request the doctor rejected covers the obat: no request', async () => {
+        const { handlers, store } = submitHandlers({
+            items: [counted({ id: 100, obat_id: 7, counted_qty: 9, counted_at: at(10) })],
+            requests: [{ id: 49, obat_id: 7, source: 'opname', status: 'rejected', opname_item_id: 81 }],
+            itemSessions: { 81: 7 },
+            itemCountedAt: { 81: at(11) },
+            sessionStatus: { 7: 'closed' }
+        });
+        const { calls } = setup(handlers);
+        expect(await Service.submitSession(12, STAFF, { doctor: false })).toEqual({ status: 'closed', requestIds: [] });
+        expect(calls.some((c) => /INSERT INTO stock_adjustment_requests/.test(c.sql))).toBe(false);
+        expect(store.find((r) => r.id === 49).status).toBe('rejected');
+    });
+
+    test('an earlier count in a submitted session, or a later one in an open or cancelled session, does not cover', async () => {
+        const { handlers } = submitHandlers({
+            items: [counted({ id: 100, obat_id: 7, counted_qty: 9, counted_at: at(10) })],
+            otherCounts: [
+                { id: 82, obat_id: 7, session_id: 8, counted_at: at(9), status: 'submitted' },
+                { id: 83, obat_id: 7, session_id: 9, counted_at: at(11), status: 'open' },
+                { id: 84, obat_id: 7, session_id: 10, counted_at: at(11), status: 'cancelled' }
+            ]
+        });
+        const { calls } = setup(handlers);
+        expect(await Service.submitSession(12, STAFF, { doctor: false })).toEqual({ status: 'submitted', requestIds: [901] });
+        const inserts = calls.filter((c) => /INSERT INTO stock_adjustment_requests/.test(c.sql));
+        expect(inserts.map((c) => c.params[3])).toEqual([100]);
     });
 });
 

@@ -264,10 +264,10 @@ async function submitSession(sessionId, actor, { doctor = false } = {}) {
 
         // The newest count wins, by counted_at (isCountedLater). For each obat of this session:
         // - a pending opname request counted EARLIER than this session's item is rejected by Sistem;
-        // - a pending or approved opname request counted LATER already covers the obat, so this
-        //   item creates no request (and that later request, if pending, stays pending).
-        // Manual requests are left alone. Lock order: session row -> request rows -> their items
-        // (shared lock, so counted_at is read from the latest committed rows, not the snapshot).
+        // - a count of the same obat in a submitted or closed session counted LATER covers the obat,
+        //   so this item creates no request (a pending request of that later count stays pending).
+        // Manual requests are left alone. Lock order: session row -> request rows -> items (shared
+        // locks, so counted_at and session status come from the latest committed rows, not the snapshot).
         const obatIds = Array.from(new Set(items.map((item) => Number(item.obat_id))));
         const itemByObat = new Map(items.map((item) => [Number(item.obat_id), item]));
         const coveredItemIds = new Set();
@@ -289,14 +289,29 @@ async function submitSession(sessionId, actor, { doctor = false } = {}) {
                 for (const row of itemRows) otherItems.set(Number(row.id), row);
             }
 
+            // The later count is the newest measurement; if it found no difference or its difference
+            // was rejected by the doctor, an older measurement must not reopen it.
+            const [laterCounts] = await connection.query(
+                `SELECT i.id, i.obat_id, i.counted_at
+                 FROM stock_opname_items i
+                 JOIN stock_opname_sessions s ON s.id = i.session_id
+                 WHERE i.obat_id IN (?) AND i.session_id <> ? AND i.counted_qty IS NOT NULL
+                   AND s.status IN ('submitted', 'closed')
+                 LOCK IN SHARE MODE`,
+                [obatIds, sessionId]
+            );
+            for (const row of laterCounts) {
+                const mine = itemByObat.get(Number(row.obat_id));
+                if (mine && isCountedLater(row, mine)) coveredItemIds.add(mine.id);
+            }
+
             const older = [];
             for (const row of others) {
                 const mine = itemByObat.get(Number(row.obat_id));
-                if (!mine) continue;
+                if (!mine || row.status !== 'pending') continue;
                 const theirs = otherItems.get(Number(row.opname_item_id))
                     || { id: row.opname_item_id || 0, counted_at: null };
-                if (isCountedLater(theirs, mine)) coveredItemIds.add(mine.id);
-                else if (row.status === 'pending') older.push(row);
+                if (!isCountedLater(theirs, mine)) older.push(row);
             }
 
             if (older.length > 0) {

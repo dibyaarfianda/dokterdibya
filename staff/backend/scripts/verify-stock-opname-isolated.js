@@ -534,6 +534,65 @@ async function main() {
             assert.deepEqual(await movementState(C), mvBefore);
         });
 
+        // ---- newest count wins also without a request: a later zero-difference count covers ----
+        await check('earlier count sent after a later zero-difference count: no request, session closed', async () => {
+            const stockC = await stockOf(C);
+            const G = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
+            const gItem = (await itemsByObat(G)).get(C).id;
+            await counts.saveItemCount(G, gItem, { counted_qty: stockC + 3 }, DOCTOR, { doctor: true });
+            const H = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
+            const hItem = (await itemsByObat(H)).get(C).id;
+            assert.ok(hItem > gItem, 'H item must have the higher id');
+            await counts.saveItemCount(H, hItem, { counted_qty: stockC }, DOCTOR, { doctor: true });
+            assert.deepEqual(await counts.submitSession(H, DOCTOR, { doctor: true }), { status: 'closed', requestIds: [] });
+
+            const sarBefore = await tableCount('stock_adjustment_requests');
+            const gResult = await counts.submitSession(G, DOCTOR, { doctor: true });
+            assert.deepEqual(gResult, { status: 'closed', requestIds: [] });
+            assert.equal(await tableCount('stock_adjustment_requests'), sarBefore);
+            assert.equal((await sessionRow(G)).status, 'closed');
+            assert.equal(await stockOf(C), stockC);
+        });
+
+        await check('recount request pending, then the full session is sent: no second request, recount still pending', async () => {
+            const stockC = await stockOf(C);
+            const S9 = (await sessions.createFullSession({ deadlineAt: new Date(Date.now() + 86400000) }, DOCTOR, new Date())).id;
+            const s9Items = await itemsByObat(S9);
+            // The full session counts C first (earlier than the recount below).
+            await counts.saveItemCount(S9, s9Items.get(C).id, { counted_qty: stockC + 4 }, STAFF);
+
+            const K = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
+            await counts.saveItemCount(K, (await itemsByObat(K)).get(C).id, { counted_qty: stockC + 1 }, DOCTOR, { doctor: true });
+            const reqK = (await counts.submitSession(K, DOCTOR, { doctor: true })).requestIds[0];
+            assert.ok(reqK, 'K must create a request');
+            const recount = await counts.requestRecount(reqK, { byDoctor: false }, DOCTOR);
+            const rItem = (await itemsByObat(recount.sessionId)).get(C).id;
+            assert.ok(rItem > s9Items.get(C).id, 'the recount item must be counted later');
+            await counts.saveItemCount(recount.sessionId, rItem, { counted_qty: stockC + 2 }, STAFF);
+            const rResult = await counts.submitSession(recount.sessionId, STAFF);
+            assert.equal(rResult.requestIds.length, 1);
+            const reqR = rResult.requestIds[0];
+
+            // The rest of the full session matches the system: only C could create a request.
+            for (const [obatId, item] of s9Items) {
+                if (obatId === C) continue;
+                await counts.saveItemCount(S9, item.id, { counted_qty: await stockOf(obatId) }, STAFF);
+            }
+            const sarBefore = await tableCount('stock_adjustment_requests');
+            const s9Result = await counts.submitSession(S9, STAFF);
+            assert.deepEqual(s9Result, { status: 'closed', requestIds: [] });
+            assert.equal(await tableCount('stock_adjustment_requests'), sarBefore);
+            assert.equal((await requestRow(reqR)).status, 'pending');
+            const [pendingC] = await pool.query(
+                "SELECT id FROM stock_adjustment_requests WHERE obat_id = ? AND status = 'pending'", [C]
+            );
+            assert.deepEqual(pendingC.map((r) => Number(r.id)), [reqR]);
+
+            // Leave nothing pending for the scheduler checks below.
+            await requests.rejectAdjustmentRequest(reqR, DOCTOR, 'QA selesai');
+            assert.equal(await stockOf(C), stockC);
+        });
+
         // ---- scheduler paths with an injected now ----
         const weekNow = new Date();
         let weekly;
