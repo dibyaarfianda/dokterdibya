@@ -271,12 +271,32 @@ describe('StockOpnameSessionService', () => {
     });
 
     test('current week spot status maps session state', async () => {
-        setup([[/FROM stock_opname_sessions[\s\S]*week_key = \?/, [[]]]]);
+        setup([[/FROM stock_opname_sessions[\s\S]*week_key = \?/, [[]]], [/week_key IS NULL/, [[]]]]);
         expect(await Service.getCurrentWeekSpotStatus(NOW)).toBe('none');
         setup([[/week_key = \?/, [[{ status: 'scheduled' }]]]]);
         expect(await Service.getCurrentWeekSpotStatus(NOW)).toBe('scheduled');
         setup([[/week_key = \?/, [[{ status: 'missed' }]]]]);
         expect(await Service.getCurrentWeekSpotStatus(NOW)).toBe('missed');
+    });
+
+    test('a "cek acak sekarang" session of this ISO week counts when there is no weekly one', async () => {
+        let fake = setup([[/week_key = \?/, [[]]], [/week_key IS NULL/, [[{ status: 'open' }]]]]);
+        expect(await Service.getCurrentWeekSpotStatus(NOW)).toBe('open');
+        const call = fake.calls.find((c) => /week_key IS NULL/.test(c.sql));
+        expect(call.sql).toMatch(/kind = 'spot'/);
+        expect(call.sql).toMatch(/status <> 'cancelled'/);
+        expect(call.sql).toMatch(/opens_at >= \? AND s\.opens_at < \?/);
+        // a recount session is also kind spot without week_key, but it is not a cek acak
+        expect(call.sql).toMatch(/NOT EXISTS[\s\S]*selection_reason = 'recount'/);
+        // ISO week of Wed 16 Dec 2026: Monday 14 Dec 00:00 up to Monday 21 Dec 00:00 (local, WIB)
+        expect(call.params).toEqual([new Date(2026, 11, 14), new Date(2026, 11, 21)]);
+
+        fake = setup([[/week_key = \?/, [[{ status: 'cancelled' }]]], [/week_key IS NULL/, [[{ status: 'closed' }]]]]);
+        expect(await Service.getCurrentWeekSpotStatus(NOW)).toBe('closed');
+
+        fake = setup([[/week_key = \?/, [[{ status: 'scheduled' }]]], [/week_key IS NULL/, [[{ status: 'open' }]]]]);
+        expect(await Service.getCurrentWeekSpotStatus(NOW)).toBe('scheduled');
+        expect(fake.calls.some((c) => /week_key IS NULL/.test(c.sql))).toBe(false);
     });
     test('doctor detail adds difference and Rupiah value per item', async () => {
         setup([

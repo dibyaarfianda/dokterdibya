@@ -399,6 +399,10 @@ async function main() {
             assert.equal(rec.summary.movement_mismatch, 0);
         });
 
+        await check('without a weekly session the week summary reports the cek acak sekarang session', async () => {
+            assert.equal(await sessions.getCurrentWeekSpotStatus(new Date()), 'closed');
+        });
+
         // ---- doctor mismatch (parent spec 6.3) and recount ----
         const D2 = (await sessions.createDoctorSession({ obatIds: [C] }, DOCTOR, new Date())).id;
         let reqC;

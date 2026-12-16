@@ -370,14 +370,31 @@ async function getBaselineInfo() {
     };
 }
 
+// The weekly session (week_key) wins. Without one, a "cek acak sekarang" session (kind spot,
+// no week_key, opened in this ISO week, Monday 00:00 to next Monday 00:00 WIB) is reported, so
+// the summary does not say "belum dibuat". Recount sessions are also spot without a week_key;
+// they are not a cek acak and are left out.
 async function getCurrentWeekSpotStatus(now) {
     const [rows] = await db.query(
         `SELECT status FROM stock_opname_sessions
          WHERE kind = 'spot' AND week_key = ? LIMIT 1`,
         [Selection.weekKeyFor(now)]
     );
-    if (rows.length === 0 || rows[0].status === 'cancelled') return 'none';
-    return rows[0].status;
+    if (rows.length > 0 && rows[0].status !== 'cancelled') return rows[0].status;
+
+    const weekStart = mondayOf(now);
+    const weekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 7);
+    const [spotRows] = await db.query(
+        `SELECT s.status FROM stock_opname_sessions s
+         WHERE s.kind = 'spot' AND s.week_key IS NULL AND s.status <> 'cancelled'
+           AND s.opens_at >= ? AND s.opens_at < ?
+           AND NOT EXISTS (SELECT 1 FROM stock_opname_items i
+                           WHERE i.session_id = s.id AND i.selection_reason = 'recount')
+         ORDER BY s.opens_at DESC, s.id DESC
+         LIMIT 1`,
+        [weekStart, weekEnd]
+    );
+    return spotRows.length > 0 ? spotRows[0].status : 'none';
 }
 
 module.exports = {
