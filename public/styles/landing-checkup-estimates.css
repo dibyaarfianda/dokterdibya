@@ -114,6 +114,15 @@
     color: var(--text-muted, #666666);
     pointer-events: none;
 }
+.checkup-estimates .ce-more {
+    display: inline-block;
+    margin-top: 12px;
+    color: var(--text, #0a0a0a);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
 .checkup-estimates .ce-note {
     font-size: 12px;
     color: var(--text-muted, #666666);

@@ -7,6 +7,7 @@
         '/saldo-saya.html': {},
         '/bayar-estimasi.html': {
             kategori: /^[a-z0-9_]{2,40}$/,
+            grup: /^(obstetri|gyn_repro|gyn_special)$/,
             order: /^DPK-[0-9a-f-]{36}$/i
         }
     };

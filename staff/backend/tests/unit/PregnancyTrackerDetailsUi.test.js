@@ -188,7 +188,7 @@ describe('pregnancy-tracker.html wiring', () => {
         expect(page).toContain('bindPreWeightForm(');
     });
     test('service worker cache version bumped', () => {
-        expect(sw).toContain("const CACHE_VERSION = '20261215wa1'");
+        expect(sw).toContain("const CACHE_VERSION = '20261216ce1'");
     });
 });
 

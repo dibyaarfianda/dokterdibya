@@ -1,4 +1,4 @@
-import './clinic-booking-policy.js?v=20261215wa1';
+import './clinic-booking-policy.js?v=20261216ce1';
 import { createPortalNicknameStore } from './patient-shell/portal-nickname.js?v=20260917nickname1';
 import {
     getPatientToken as getToken,

@@ -246,10 +246,58 @@ describe('unavailable package on the payment page', () => {
         expect(body).toMatch(/var requested = estimateFor\(requestedCategory\);\s*return !requested \|\| !requested\.ready;/);
         // (iii) the first-ready fallback never replaces a requested package
         const catStart = source.indexOf('function renderCategories()');
-        const cat = source.slice(catStart, source.indexOf('var cards = state.estimates.map', catStart));
+        const cat = source.slice(catStart, source.indexOf('var cards = shown.map', catStart));
         expect(cat).toContain('if ((!selected || !selected.ready) && !requestedCategory)');
         // (iv) picking another card clears the unavailable flag
         expect(source).toMatch(/action === 'category'\) \{\s*state\.selectedCategory = target\.getAttribute\('data-code'\);\s*state\.packageUnavailable = false;/);
+    });
+});
+
+describe('home estimates: two cards per group, "Lihat selengkapnya" to the portal group', () => {
+    function fakeDocument() {
+        function el(tag) {
+            return {
+                tag, children: [], attrs: {}, dataset: {}, className: '', textContent: '',
+                appendChild(child) { this.children.push(child); return child; },
+                replaceChildren() { this.children = []; },
+                setAttribute(name, value) { this.attrs[name] = String(value); }
+            };
+        }
+        return { createElement: el };
+    }
+
+    async function render(estimates) {
+        const source = read('public', 'scripts', 'landing', 'checkup-estimates.js')
+            .replace(/export function/g, 'function')
+            .replace(/export async function/g, 'async function');
+        const document = fakeDocument();
+        const renderGroups = vm.runInNewContext(`${source}\n;renderGroups`, { document, window: {}, fetch: () => null });
+        const container = document.createElement('div');
+        const count = renderGroups(container, estimates);
+        return { container, count };
+    }
+
+    const pkg = (code, category, week) => ({ code, name: code, category, ready: true, amount_idr: 100000, week_min: week, week_max: week + 3, items: [] });
+
+    test('shows the first two cards by week and links the rest to the portal group', async () => {
+        const { container } = await render([
+            pkg('k3', 'obstetri', 21), pkg('k1', 'obstetri', 4), pkg('k2', 'obstetri', 13),
+            pkg('p1', 'gyn_repro', null)
+        ]);
+        const [hamil, promil] = container.children;
+        const grid = hamil.children.find(child => child.className === 'ce-grid');
+        expect(grid.children.map(card => card.dataset.estimateCode)).toEqual(['k1', 'k2']);
+        const more = hamil.children.find(child => child.className === 'ce-more');
+        expect(more.textContent).toBe('Lihat selengkapnya');
+        expect(more.attrs.href).toBe('/bayar-estimasi.html?grup=obstetri');
+        expect(promil.children.some(child => child.className === 'ce-more')).toBe(false);
+    });
+
+    test('the portal lists only the requested group and the login keeps ?grup', () => {
+        const source = read('public', 'scripts', 'checkup-prepay.js');
+        expect(source).toContain("query.get('grup')");
+        expect(source).toMatch(/item\.category === requestedGroup/);
+        expect(source).toContain('var cards = shown.map');
     });
 });
 
@@ -266,6 +314,9 @@ describe('login return path and review login page', () => {
         ['/bayar-estimasi.html?kategori=obstetri_usg4d', '/bayar-estimasi.html?kategori=obstetri_usg4d'],
         ['/bayar-estimasi.html?order=DPK-11111111-2222-3333-4444-555555555555&x=1', '/bayar-estimasi.html?order=DPK-11111111-2222-3333-4444-555555555555'],
         ['/bayar-estimasi.html?kategori=pkg_12', '/bayar-estimasi.html?kategori=pkg_12'],
+        ['/bayar-estimasi.html?grup=obstetri', '/bayar-estimasi.html?grup=obstetri'],
+        ['/bayar-estimasi.html?grup=gyn_special', '/bayar-estimasi.html?grup=gyn_special'],
+        ['/bayar-estimasi.html?grup=lainnya', '/bayar-estimasi.html'],
         ['/bayar-estimasi.html?kategori=<script>', '/bayar-estimasi.html'],
         ['/bayar-estimasi.html?kategori=A', '/bayar-estimasi.html'],
         ['/bayar-estimasi.html?kategori=../x', '/bayar-estimasi.html'],
