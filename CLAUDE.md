@@ -2070,3 +2070,11 @@ Spec: `docs/superpowers/specs/2026-12-17-finance-manager-role-design.md`. Test: 
 - The checkbox and the second button are injected by `legacy/patient-tools.js` (`setupPurchaseStockExtras`), not in `index-adminlte.html` (byte budget).
 - A wrong expiry date can still only be corrected through stock opname + Rapikan Batch.
 - **Versions:** staff `v583`.
+
+### 83. Staff Card Text Sizes Follow the Mobile Theme (17 December 2026)
+
+User confirmed with "berhasil" after the "Pengumuman Staff" card text was shrunk.
+
+- **Why it looked too big:** the card used `rem` sizes (~16px) while the mobile staff theme uses 11-13px (`mobile-responsive.css`: `.table` 11px).
+- **Rule:** text inside a staff card injected by JS uses px sizes that match the theme, never `rem`: title 14px, body 13px (line-height 1.5), meta 11px, badge 10px, link button 12px.
+- File: `staff/public/scripts/shell/staff-announcements-card.js`. **Versions:** staff `v584`.
