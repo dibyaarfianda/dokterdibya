@@ -18,6 +18,8 @@
     function create(container, shell, options = {}) {
         const seenKey = options.preview ? 'cost-estimate-preview-guide-v1' : 'cost-estimate-guide-v1';
         let data = null, scenario = initialScenario(), helpShown = false;
+        // The total appears only after "Hitung estimasi" is pressed; any change hides it again.
+        let calculated = false;
         function render() {
             if (!data) return;
             const result = calculateEstimate(data, scenario);
@@ -49,15 +51,17 @@
                         '</div></div></section>';
                 }).join('') +
                 (data.mandatory_costs ? '<section class="section estimate-book"><div class="tool-panel"><h3>Biaya wajib pertama datang</h3><p class="estimate-note">Pasien wajib mempunyai buku kontrol obstetri atau buku kontrol ginekologi. Jika sudah memiliki buku, pilih “Sudah punya buku”. Jika belum, pilih satu jenis buku. Biaya satu buku dihitung satu kali untuk kedatangan pertama dalam periode yang dipilih, termasuk saat memilih seluruh semester.</p><label>Jenis buku kontrol<select class="estimate-input" data-estimate="book">' + ['obstetri', 'ginekologi'].map(kind => '<option value="' + kind + '"' + (scenario.book === kind ? ' selected' : '') + '>' + esc(data.mandatory_costs.books[kind].label) + '</option>').join('') + '<option value="owned"' + (scenario.book === 'owned' ? ' selected' : '') + '>Sudah punya buku</option></select></label></div></section>' : '') +
-                (!result.ready ? '<div class="estimate-warning">' + (pending ? 'Isi jumlah kunjungan serta pengulangan resep dan setiap tarif pada periode yang dipilih untuk menghitung estimasi. Angka acuan mengikuti pengaturan klinik.' : 'Total belum tersedia. Lengkapi konfigurasi atau periksa angka pengulangan pada periode yang dipilih.') + '</div>' : '') +
-                '<div class="estimate-grand"><p>Total estimasi · ' + (scenario.trimester === 'all' ? 'seluruh semester' : 'trimester ' + scenario.trimester.slice(1)) + '</p><strong id="estimate-total">' + money(result.total, pending) + '</strong></div>' +
+                (calculated && !result.ready ? '<div class="estimate-warning">' + (pending ? 'Isi jumlah kunjungan serta pengulangan resep dan setiap tarif pada periode yang dipilih untuk menghitung estimasi. Angka acuan mengikuti pengaturan klinik.' : 'Total belum tersedia. Lengkapi konfigurasi atau periksa angka pengulangan pada periode yang dipilih.') + '</div>' : '') +
+                '<button type="button" class="estimate-button primary" data-estimate="calculate" style="width:100%;margin-top:22px;"><i class="fa-solid fa-calculator"></i> Hitung estimasi</button>' +
+                '<div class="estimate-grand" role="status" style="margin-top:12px;"><p>Total estimasi · ' + (scenario.trimester === 'all' ? 'seluruh semester' : 'trimester ' + scenario.trimester.slice(1)) + '</p><strong id="estimate-total">' + (calculated ? money(result.total, pending) : 'Belum dihitung') + '</strong>' +
+                (calculated ? '' : '<p style="margin:8px 0 0;">Tekan "Hitung estimasi" untuk melihat total.</p>') + '</div>' +
                 '<p class="estimate-note">Perkiraan ini hanya mencakup item yang tercantum, bukan tagihan atau instruksi pengobatan. Jumlah pengulangan bukan rekomendasi jadwal kontrol. Biaya persalinan dan item yang tidak tercantum belum termasuk. Nama item adalah label yang ditentukan klinik.</p>';
         }
         function help() {
             const previous = document.activeElement;
             shell.openModal('Cara Menggunakan', 'Estimasi biaya', '<div class="estimate-help"><ol>' +
                 '<li><strong>Pilih trimester.</strong><br>Lihat satu trimester atau seluruh periode yang sudah dikonfigurasi.</li>' +
-                '<li><strong>Atur pengulangan.</strong><br>Nilai awal jumlah kunjungan serta pengulangan resep dan tarif adalah 0. Ubah sesuai skenario pemeriksaan Anda. Lihat angka acuan resep di samping kolom dan acuan pemeriksaan setelah informasi harga dimuat. Total mengikuti angka yang Anda masukkan. Resep dan setiap tarif memiliki pengulangan terpisah. Isi 0 untuk tidak memasukkannya dalam simulasi.</li>' +
+                '<li><strong>Atur pengulangan.</strong><br>Nilai awal jumlah kunjungan serta pengulangan resep dan tarif adalah 0. Ubah sesuai skenario pemeriksaan Anda. Lihat angka acuan resep di samping kolom dan acuan pemeriksaan setelah informasi harga dimuat. Total mengikuti angka yang Anda masukkan dan muncul setelah Anda menekan “Hitung estimasi”; bila ada angka yang diubah, tekan lagi. Resep dan setiap tarif memiliki pengulangan terpisah. Isi 0 untuk tidak memasukkannya dalam simulasi.</li>' +
                 '<li><strong>Biaya wajib.</strong><br>Isi jumlah kunjungan untuk menghitung admin per pemeriksaan. Beberapa tarif pada kunjungan yang sama hanya dikenai satu biaya admin. Buku kontrol obstetri atau ginekologi wajib dimiliki; satu buku dihitung sekali untuk kedatangan pertama. Pilih “Sudah punya buku” jika sudah memilikinya agar tidak ada biaya buku.</li><li><strong>Baca rincian.</strong><br>Rincian item dan jumlahnya membantu Anda menyusun simulasi. Hanya total estimasi yang menampilkan nominal biaya. Nama item merupakan label yang ditentukan klinik.</li>' +
                 '<li><strong>Pahami batasnya.</strong><br>Ini perkiraan biaya, bukan tagihan atau petunjuk minum obat. Nilai akhir mengikuti pelayanan dan harga yang berlaku.</li></ol>' +
                 '<button class="estimate-button primary" id="estimate-help-done" type="button">Mengerti</button></div>');
@@ -78,10 +82,17 @@
             helpShown = true;
             try { sessionStorage.setItem(seenKey, '1'); } catch (_) {}
         }
-        container.addEventListener('click', event => { if (event.target.closest('[data-estimate="help"]')) help(); });
+        container.addEventListener('click', event => {
+            if (event.target.closest('[data-estimate="help"]')) help();
+            else if (data && event.target.closest('[data-estimate="calculate"]')) {
+                calculated = true; render();
+                container.querySelector('[data-estimate="calculate"]')?.focus();
+            }
+        });
         container.addEventListener('change', event => {
             const target = event.target, type = target.dataset.estimate;
-            if (!type || type === 'help') return;
+            if (!type || type === 'help' || type === 'calculate') return;
+            calculated = false;
             if (type === 'trimester') scenario.trimester = target.value;
             else if (type === 'book') scenario.book = target.value;
             else {
@@ -93,7 +104,7 @@
         });
         return {
             setData(value) {
-                data = value; scenario = initialScenario(data); render();
+                data = value; scenario = initialScenario(data); calculated = false; render();
                 let seen = false; try { seen = sessionStorage.getItem(seenKey) === '1'; } catch (_) {}
                 if (!helpShown && !seen) help();
             },
