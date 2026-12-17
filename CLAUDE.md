@@ -2087,5 +2087,5 @@ Spec: `docs/superpowers/specs/2026-12-17-obat-sediaan-design.md`. Test: `ObatUni
 - **Fixed list** (`constants/obatUnits.js`, same list in `kelola-obat.js`): tablet, kaplet, kapsul, sachet, strip, botol, tube, ampul, vial, kolf, ovula, suppositoria, patch, syringe, box, unit (fallback). `pcs` is no longer valid.
 - Kelola Obat form has a required "Sediaan" select (before: every save forced `pcs`). API: `unit` optional; outside the list → 400; POST without unit = `unit`; PUT without unit keeps the stored one.
 - Migration `20261217_obat_sediaan.sql` filled all 52 active drugs (user-checked) and the inactive ones whose name states the form; the rest became `unit`. Column default is `unit`.
-- **Kelola Obat table (v587):** columns Sediaan, Diskon, HNA+PPN. Harga Beli is the net price paid (user, 17 Dec 2026), so HNA+PPN = Harga Beli / (1 − discount %); no discount = Harga Beli; a non-% discount shows "-".
+- **Kelola Obat table (v587):** columns Sediaan, Diskon, HNA+PPN. Harga Beli is the net price paid, PPN included (user confirmed, 17 Dec 2026), so HNA+PPN = Harga Beli / (1 − discount %); no discount = Harga Beli; a non-% discount shows "-".
 - **Versions:** staff `v586`, table `v587`.
