@@ -4,10 +4,10 @@ const db = require('../db');
 const { verifyStaffToken, requirePermission } = require('../middleware/auth');
 const { DRAFT_KEY, normalizeDraft, buildPreview } = require('../services/EstimasiBiayaDraft');
 const { catalogFor } = require('../services/EstimasiBiayaCatalog');
-const { PublishError, publicationStatus, publishDraft } = require('../services/EstimasiBiayaPublish');
+const { PublishError, publicationStatus, publishDraft, publishedHealth } = require('../services/EstimasiBiayaPublish');
 const activityLogger = require('../services/activityLogger');
 const router = express.Router();
-router.use((req, res, next) => ['/draft', '/preview', '/publish'].includes(req.path.replace(/\/$/, '')) ? next() : next('router'));
+router.use((req, res, next) => ['/draft', '/preview', '/publish', '/published-status'].includes(req.path.replace(/\/$/, '')) ? next() : next('router'));
 router.use(verifyStaffToken);
 router.use((req, res, next) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -44,5 +44,10 @@ router.post('/publish', requirePermission('cost_estimates.publish'), async (req,
         if (error instanceof PublishError) return res.status(error.status).json({ success: false, message: error.message });
         res.status(500).json({ success: false, message: 'Estimasi biaya gagal diterbitkan. Coba lagi.' });
     }
+});
+// Staff warning: the published version stops working for patients when a medicine or tariff in it changes.
+router.get('/published-status', requirePermission('cost_estimates.view'), async (req, res) => {
+    try { res.json({ success: true, status: await publishedHealth() }); }
+    catch (_) { res.status(500).json({ success: false, message: 'Status estimasi belum dapat dimuat.' }); }
 });
 module.exports = router;

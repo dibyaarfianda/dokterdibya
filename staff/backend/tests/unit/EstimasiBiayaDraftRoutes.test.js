@@ -116,6 +116,38 @@ describe('publishing the staff draft to the patient portal', () => {
         expect((await publish({ updated_at: bad.updated_at })).status).toBe(400);
         expect(settings[PUBLISHED_KEY]).toBe('LIVE');
     });
+    test('reports whether the published version still matches the master lists', async () => {
+        let masters = { obatActive: 1, unit: 'pcs', bookActive: 1 };
+        const base = db.query.getMockImplementation();
+        db.query.mockImplementation(async (sql, params) => {
+            if (sql.includes('FROM obat')) return [[{ id: 7, name: 'Folavit', price: 1500, unit: masters.unit, is_active: masters.obatActive }]];
+            if (sql.includes('FROM tindakan')) return [[{ id: 9, name: 'USG', price: 100000, category: 'LAYANAN', is_active: 1 },
+                { id: 1, price: 15000, is_active: 1 }, { id: 4, price: 15000, is_active: masters.bookActive }, { id: 59, price: 15000, is_active: 1 }]];
+            return base(sql, params);
+        });
+        const status = async (role = 'viewer') => request(app).get('/api/estimasi-biaya/published-status').set('Authorization', role);
+        expect((await request(app).get('/api/estimasi-biaya/published-status')).status).toBe(401);
+        expect((await status('patient')).status).toBe(403);
+        // Nothing published yet: nothing to warn about.
+        expect((await status()).body.status).toEqual({ published_at: null, complete: true, problems: [] });
+        await publish({ updated_at: complete().updated_at });
+        const published = JSON.parse(settings[PUBLISHED_KEY]);
+        expect((await status()).body.status).toEqual({ published_at: published.published_at, complete: true, problems: [] });
+        // The medicine's unit changes and the book tariff is deactivated after publishing.
+        masters = { obatActive: 1, unit: 'tablet', bookActive: 0 };
+        const broken = (await status()).body.status;
+        expect(broken.complete).toBe(false);
+        expect(broken.problems).toEqual([
+            'Trimester 1: Obat 1 (Folavit, satuan master: tablet): satuan resep berbeda dari satuan master; periksa jumlah dan satuan.',
+            'Trimester 2: Obat 1 (Folavit, satuan master: tablet): satuan resep berbeda dari satuan master; periksa jumlah dan satuan.',
+            'Trimester 3: Obat 1 (Folavit, satuan master: tablet): satuan resep berbeda dari satuan master; periksa jumlah dan satuan.',
+            'Tarif "Buku Kontrol Obstetri" tidak aktif atau belum ada harganya.'
+        ]);
+        settings[PUBLISHED_KEY] = 'bad JSON';
+        const damaged = (await status()).body.status;
+        expect(damaged.complete).toBe(false);
+        expect(damaged.problems).toHaveLength(1);
+    });
     test('a damaged published row never blocks loading the draft', async () => {
         settings[PUBLISHED_KEY] = 'bad JSON';
         const result = await request(app).get('/api/estimasi-biaya/draft').set('Authorization', 'viewer');

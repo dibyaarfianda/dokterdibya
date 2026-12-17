@@ -111,6 +111,7 @@ async function load() {
         saveButton.style.display = hasAccountPermission('cost_estimates.write') ? '' : 'none';
         status(draft.updated_at ? 'Draft tersimpan: ' + DibyaDateTime.dateTime(new Date(draft.updated_at), { timeZone: 'Asia/Jakarta' }) + ' WIB.' : 'Belum ada draft tersimpan. Template belum dipilih.');
         send({ type: 'estimate-unavailable', message: 'Perbarui pratinjau untuk memuat draft ini.' });
+        window.refreshCostEstimateAlert?.();
     } catch (error) { if (error.name !== 'AbortError') status('Gagal memuat data. Klik Muat Ulang untuk mencoba lagi.', 'danger'); }
 }
 export async function showEstimasiBiayaPage() {
@@ -143,7 +144,7 @@ export async function publishEstimasiBiaya() {
         status(result.message, 'success');
     } catch (error) {
         status(error.status === 400 || error.status === 409 ? error.message : 'Belum dipastikan terbit. Muat ulang halaman untuk memeriksa, lalu coba lagi.', 'danger');
-    } finally { publishing = false; renderPublication(); }
+    } finally { publishing = false; renderPublication(); window.refreshCostEstimateAlert?.(); }
 }
 export async function reloadEstimasiBiayaConfig() {
     if (publishing) return;

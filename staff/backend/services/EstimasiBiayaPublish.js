@@ -27,16 +27,35 @@ async function publicationStatus(draft) {
     return { published_at: null, up_to_date: false };
 }
 // Goes by `issues`: the calculator clears `ready` on every trimester until visits are filled in.
-function incompleteMessage(preview, draft, catalog) {
+function trimesterProblems(preview, draft, catalog) {
     const named = (key, issue) => issue.replace(/^Obat (\d+):/, (text, number) => {
         const row = draft.trimesters[key].medications[number - 1];
         const master = catalog.medications.find(item => Number(item.id) === row?.obat_id);
         const name = master?.name || row?.name;
         return name ? 'Obat ' + number + ' (' + name + (master?.unit ? ', satuan master: ' + master.unit : '') + '):' : text;
     });
-    const missing = ['t1', 't2', 't3'].map((key, index) => !preview.trimesters[key].issues.length ? null
+    return ['t1', 't2', 't3'].map((key, index) => !preview.trimesters[key].issues.length ? null
         : 'Trimester ' + (index + 1) + ': ' + preview.trimesters[key].issues.map(issue => named(key, issue)).join(' ')).filter(Boolean);
-    return 'Belum bisa diterbitkan. ' + (missing.join(' ') || 'Harga biaya admin atau buku kontrol belum tersedia.');
+}
+function incompleteMessage(preview, draft, catalog) {
+    return 'Belum bisa diterbitkan. ' + (trimesterProblems(preview, draft, catalog).join(' ') || 'Harga biaya admin atau buku kontrol belum tersedia.');
+}
+// Whether the version patients see still matches the master lists. Patients get no total while it does not.
+async function publishedHealth() {
+    const raw = await readSetting(PUBLISHED_KEY);
+    if (!raw) return { published_at: null, complete: true, problems: [] };
+    let published = null;
+    try { published = JSON.parse(raw); } catch (_) { /* reported below */ }
+    if (!published || published.version !== 2 || !published.trimesters) {
+        return { published_at: null, complete: false, problems: ['Data estimasi yang terbit tidak dapat dibaca. Terbitkan ulang.'] };
+    }
+    const draft = normalizeDraft(published);
+    const catalog = await catalogFor(draft);
+    const preview = buildPreview(draft, catalog);
+    const fees = preview.mandatory_costs;
+    const problems = trimesterProblems(preview, draft, catalog).concat([fees.admin, fees.books.obstetri, fees.books.ginekologi]
+        .filter(fee => !fee.ready).map(fee => 'Tarif "' + fee.label + '" tidak aktif atau belum ada harganya.'));
+    return { published_at: published.published_at || null, complete: preview.configuration_ready, problems };
 }
 // expectedUpdatedAt: the saved version the staff member has on screen. The CLI leaves it undefined.
 async function publishDraft({ expectedUpdatedAt } = {}) {
@@ -54,4 +73,4 @@ async function publishDraft({ expectedUpdatedAt } = {}) {
     if (!result.affectedRows) throw new PublishError(409, CONFLICT_MESSAGE);
     return { draft, publication: { published_at: published.published_at, up_to_date: true } };
 }
-module.exports = { PublishError, publicationStatus, publishDraft };
+module.exports = { PublishError, publicationStatus, publishDraft, publishedHealth };

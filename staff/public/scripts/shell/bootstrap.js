@@ -270,6 +270,11 @@ async function bootstrapStaffShell() {
             () => import('./staff-announcements-card.js').then(module => module.initStaffAnnouncementsCard()),
             1500
         );
+        // Warning when the cost estimate published to the patient portal is no longer complete.
+        scheduleDeferredStartup(
+            () => import('./cost-estimate-alert.js').then(module => module.initCostEstimateAlert()),
+            2500
+        );
         runIdle(() => {
             try {
                 initSessionManager();
