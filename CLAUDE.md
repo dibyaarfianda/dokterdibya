@@ -1988,6 +1988,8 @@ Spec: `docs/superpowers/specs/2026-12-15-whatsapp-patient-notifications-design.m
 - **Stopped broadcasts:** leftover `queued` rows make the rollback check non-zero; set them to `failed` by hand if needed.
 - **Not verified yet:** the staff and portal UI were not exercised in a browser; nothing was sent to Meta.
 - **Versions:** staff `v574`, patient `20261215wa1`.
+- **Meta account (17 December 2026):** app SisiWanita `964203123080637` (business portfolio "SisiWanita" `1894736555230680`, NOT "Dokter Dibya"), WABA `1886027469199010`, phone number id `1536514392876963` (`WHATSAPP_CLOUD_PHONE_NUMBER_ID` must be this id, never the phone number). Four templates APPROVED; display name "Sisiwanita"; limit 250 recipients/day; business verification not passed yet (health_status LIMITED).
+- **Pilot live since 17 Dec 2026 15:09 WIB (user decision):** `WA_NOTIFY_LIVE=true`, `WA_NOTIFY_PATIENTS=P2026510` (Alicia, the user's own number; consent source `staff_test`). All three real flows delivered: the 18:00 job (`runKonfirmasiHadir`), cancel-date on an empty future date, and bill confirm (DRD1834, bill cancelled afterwards). Open to all = remove `WA_NOTIFY_PATIENTS` + `pm2 reload ... --update-env`.
 
 ### 77. Stok Opname (16 December 2026)
 
