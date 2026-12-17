@@ -28,6 +28,29 @@ function fillUnitOptions() {
     select.dataset.filled = '1';
 }
 
+// Diskon distributor dalam persen ("30%", "1,5%"); selain itu null.
+function parseDiscountPercent(text) {
+    const match = String(text || '').trim().match(/^(\d+(?:[.,]\d+)?)\s*%$/);
+    if (!match) return null;
+    const value = parseFloat(match[1].replace(',', '.'));
+    return value >= 0 && value < 100 ? value : null;
+}
+
+// Harga Beli = harga bersih yang dibayar (sudah diskon, sudah PPN; keputusan user 17 Des 2026),
+// jadi HNA+PPN = harga bersih / (1 - diskon). Tanpa diskon: sama dengan harga bersih.
+function hnaPlusPpn(costPrice, discountText) {
+    const cost = parseFloat(costPrice) || 0;
+    if (cost <= 0) return null;
+    if (!String(discountText || '').trim()) return Math.round(cost);
+    const percent = parseDiscountPercent(discountText);
+    if (percent === null) return null;
+    return Math.round(cost / (1 - percent / 100));
+}
+
+function rupiahCell(value) {
+    return value === null ? '-' : `Rp ${value.toLocaleString('id-ID')}`;
+}
+
 let allObat = [];
 let allSuppliers = [];
 let isEditMode = false;
@@ -293,7 +316,7 @@ async function loadObat() {
         if (tbody) {
             tbody.innerHTML = `
                 <tr>
-                    <td colspan="8" class="text-center text-danger py-4">
+                    <td colspan="10" class="text-center text-danger py-4">
                         <i class="fas fa-exclamation-triangle fa-2x mb-2"></i>
                         <p class="mb-0"><strong>Error: ${error.message}</strong></p>
                         <small>Silakan refresh halaman atau login kembali</small>
@@ -350,7 +373,7 @@ function renderObatTable(obat) {
     if (activeItems.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="7" class="text-center text-muted py-4">
+                <td colspan="10" class="text-center text-muted py-4">
                     <i class="fas fa-inbox fa-2x mb-2"></i>
                     <p class="mb-0">Tidak ada data obat aktif</p>
                 </td>
@@ -358,10 +381,9 @@ function renderObatTable(obat) {
         `;
     } else {
         tbody.innerHTML = activeItems.map((item, index) => {
-            const unitLabel = item.unit ? ` ${escapeAttr(item.unit)}` : '';
             const stockBadge = item.stock <= item.min_stock
-                ? `<span class="badge badge-danger">${item.stock}${unitLabel}</span>`
-                : `<span class="badge badge-success">${item.stock}${unitLabel}</span>`;
+                ? `<span class="badge badge-danger">${item.stock}</span>`
+                : `<span class="badge badge-success">${item.stock}</span>`;
             const purchaseButton = hasAccountPermission('inventory.purchase') ? `
                         <button class="btn btn-xs btn-success mr-1" data-obat-id="${escapeAttr(item.id)}" data-obat-name="${escapeAttr(item.name || '')}" onclick="window.openPurchaseModal(this.dataset.obatId, this.dataset.obatName)" title="Tambah Stok">
                             <i class="fas fa-plus"></i>
@@ -383,7 +405,10 @@ function renderObatTable(obat) {
                     <td>${escapeAttr(item.name || '-')}</td>
                     <td><span class="badge ${catBadge(item.category)}">${escapeAttr(item.category || '-')}</span></td>
                     <td>${supBadge(item)}</td>
+                    <td>${escapeAttr(item.unit || '-')}</td>
                     <td>Rp ${(parseFloat(item.price) || 0).toLocaleString('id-ID')}</td>
+                    <td>${escapeAttr(item.discount || '-')}</td>
+                    <td>${rupiahCell(hnaPlusPpn(item.default_cost_price, item.discount))}</td>
                     <td class="text-center">${stockBadge}</td>
                     <td class="text-center">
                         ${purchaseButton}${adjustmentButton}${editButtons}
@@ -422,7 +447,10 @@ function renderObatTable(obat) {
                         <td class="text-muted">${escapeAttr(item.name || '-')}</td>
                         <td><span class="badge ${catBadge(item.category)}">${escapeAttr(item.category || '-')}</span></td>
                         <td>${supBadge(item)}</td>
+                        <td class="text-muted">${escapeAttr(item.unit || '-')}</td>
                         <td class="text-muted">Rp ${(parseFloat(item.price) || 0).toLocaleString('id-ID')}</td>
+                        <td class="text-muted">${escapeAttr(item.discount || '-')}</td>
+                        <td class="text-muted">${rupiahCell(hnaPlusPpn(item.default_cost_price, item.discount))}</td>
                         <td class="text-center">${stockBadge}</td>
                         <td class="text-center">
                             ${editButtons}${deleteButton}

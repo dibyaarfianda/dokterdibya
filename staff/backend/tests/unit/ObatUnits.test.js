@@ -61,3 +61,27 @@ describe('sediaan obat', () => {
         expect(sql).toMatch(/WHERE id IN \(95\);/); // Diane-35 per box
     });
 });
+
+describe('tabel kelola obat: sediaan, diskon, HNA+PPN', () => {
+    const script = read('staff', 'public', 'scripts', 'kelola-obat.js');
+    const pick = name => script.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
+    const hnaPlusPpn = new Function(`${pick('parseDiscountPercent')}${pick('hnaPlusPpn')}return hnaPlusPpn;`)();
+
+    test('HNA+PPN = harga bersih / (1 - diskon %)', () => {
+        expect(hnaPlusPpn(4163, '30%')).toBe(5947);
+        expect(hnaPlusPpn(671, '1,5%')).toBe(681);
+        expect(hnaPlusPpn(92740, '33%')).toBe(138418);
+        expect(hnaPlusPpn(3480, null)).toBe(3480);
+        expect(hnaPlusPpn(0, '5%')).toBeNull();
+        expect(hnaPlusPpn(5000, 'Rp 5.000')).toBeNull();
+        expect(hnaPlusPpn(5000, '100%')).toBeNull();
+    });
+
+    test('both tables show Sediaan, Diskon and HNA+PPN columns', () => {
+        const fragment = read('staff', 'public', 'fragments', 'pages', 'kelola-obat-page.html');
+        expect(fragment.match(/>Sediaan<\/th>/g)).toHaveLength(2);
+        expect(fragment.match(/>Diskon<\/th>/g)).toHaveLength(2);
+        expect(fragment.match(/>HNA\+PPN<\/th>/g)).toHaveLength(2);
+        expect(script.match(/hnaPlusPpn\(item\.default_cost_price, item\.discount\)/g)).toHaveLength(2);
+    });
+});
