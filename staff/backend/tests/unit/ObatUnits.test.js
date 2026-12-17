@@ -79,10 +79,10 @@ describe('tabel kelola obat: sediaan, diskon, HNA+PPN', () => {
 
     test('both tables show Sediaan, Diskon and HNA+PPN columns', () => {
         const fragment = read('staff', 'public', 'fragments', 'pages', 'kelola-obat-page.html');
-        expect(fragment.match(/>Sediaan<\/th>/g)).toHaveLength(2);
-        expect(fragment.match(/>Diskon<\/th>/g)).toHaveLength(2);
-        expect(fragment.match(/>HNA\+PPN<\/th>/g)).toHaveLength(2);
-        expect(script.match(/hnaPlusPpn\(item\.default_cost_price, item\.discount\)/g)).toHaveLength(2);
+        expect(fragment.match(/>Sediaan <i class=\"fas fa-sort/g)).toHaveLength(2);
+        expect(fragment.match(/>Diskon <i class=\"fas fa-sort/g)).toHaveLength(2);
+        expect(fragment.match(/>HNA\+PPN <i class=\"fas fa-sort/g)).toHaveLength(2);
+        expect(script.match(/rupiahCell\(hnaPlusPpn\(item\.default_cost_price, item\.discount\)\)/g)).toHaveLength(2);
     });
 });
 
@@ -111,5 +111,40 @@ describe('kategori obat: hanya Obat dan Alkes', () => {
         expect(pdf).toContain("['Obat', 'Alkes', 'LAINNYA']");
         const sql = read('staff', 'backend', 'migrations', '20261217_obat_kategori.sql');
         expect(sql).toContain("SET category = 'Obat' WHERE category IN ('Obat-obatan', 'Ampul & Vial')");
+    });
+});
+
+describe('sort tabel kelola obat', () => {
+    const script = read('staff', 'public', 'scripts', 'kelola-obat.js');
+    const pick = name => script.match(new RegExp(`function ${name}\\([\\s\\S]*?\\n}\\n`))[0];
+    const sortObatItems = new Function(`const TEXT_SORT_KEYS = new Set(['name', 'category', 'supplier', 'unit']);
+        ${pick('parseDiscountPercent')}${pick('hnaPlusPpn')}${pick('sortValue')}${pick('sortObatItems')}return sortObatItems;`)();
+    const items = [
+        { name: 'vosea', price: '1000', stock: 75, discount: null, default_cost_price: 393, supplier_name: 'PT B' },
+        { name: 'Amoxsan', price: '5000', stock: 0, discount: '5%', default_cost_price: 3480, supplier_name: null },
+        { name: 'Cetirgi', price: '6000', stock: 10, discount: '30%', default_cost_price: 0, supplier_name: 'PT A' }
+    ];
+    const names = list => list.map(i => i.name);
+
+    test('text sorts ignore case, numbers sort by value, both directions', () => {
+        expect(names(sortObatItems(items, 'name', 'asc'))).toEqual(['Amoxsan', 'Cetirgi', 'vosea']);
+        expect(names(sortObatItems(items, 'price', 'desc'))).toEqual(['Cetirgi', 'Amoxsan', 'vosea']);
+        expect(names(sortObatItems(items, 'stock', 'asc'))).toEqual(['Amoxsan', 'Cetirgi', 'vosea']);
+        expect(sortObatItems(items, null, 'asc')).toBe(items);
+    });
+
+    test('empty values stay at the bottom in both directions', () => {
+        expect(names(sortObatItems(items, 'discount', 'asc'))).toEqual(['Amoxsan', 'Cetirgi', 'vosea']);
+        expect(names(sortObatItems(items, 'discount', 'desc'))).toEqual(['Cetirgi', 'Amoxsan', 'vosea']);
+        expect(names(sortObatItems(items, 'hna', 'desc'))).toEqual(['Amoxsan', 'vosea', 'Cetirgi']);
+        expect(names(sortObatItems(items, 'supplier', 'desc'))).toEqual(['vosea', 'Cetirgi', 'Amoxsan']);
+    });
+
+    test('every sortable header has a known key in both tables', () => {
+        const fragment = read('staff', 'public', 'fragments', 'pages', 'kelola-obat-page.html');
+        const keys = [...fragment.matchAll(/data-sort="([a-z]+)"/g)].map(m => m[1]);
+        expect(keys).toHaveLength(16);
+        for (const key of keys) expect(script).toContain(`case '${key}':`);
+        expect(script).toContain('bindSortHeaders();');
     });
 });

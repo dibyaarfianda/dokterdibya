@@ -51,6 +51,75 @@ function rupiahCell(value) {
     return value === null ? '-' : `Rp ${value.toLocaleString('id-ID')}`;
 }
 
+// Sort lewat klik judul kolom. Klik lagi = balik arah. Nilai kosong selalu di bawah.
+let sortKey = null;
+let sortDir = 'asc';
+const TEXT_SORT_KEYS = new Set(['name', 'category', 'supplier', 'unit']);
+
+function sortValue(item, key) {
+    switch (key) {
+        case 'name': return item.name || '';
+        case 'category': return item.category || '';
+        case 'supplier': return item.supplier_name || '';
+        case 'unit': return item.unit || '';
+        case 'price': return parseFloat(item.price) || 0;
+        case 'discount': return parseDiscountPercent(item.discount);
+        case 'hna': return hnaPlusPpn(item.default_cost_price, item.discount);
+        case 'stock': return Number(item.stock) || 0;
+        default: return null;
+    }
+}
+
+function sortObatItems(items, key = sortKey, dir = sortDir) {
+    if (!key) return items;
+    const factor = dir === 'desc' ? -1 : 1;
+    return [...items].sort((a, b) => {
+        const va = sortValue(a, key);
+        const vb = sortValue(b, key);
+        const emptyA = va === null || va === '';
+        const emptyB = vb === null || vb === '';
+        if (emptyA || emptyB) return emptyA === emptyB ? 0 : (emptyA ? 1 : -1);
+        const cmp = TEXT_SORT_KEYS.has(key)
+            ? String(va).localeCompare(String(vb), 'id', { sensitivity: 'base', numeric: true })
+            : va - vb;
+        return cmp * factor;
+    });
+}
+
+function updateSortIcons() {
+    document.querySelectorAll('#kelola-obat-page th[data-sort]').forEach(th => {
+        const icon = th.querySelector('.kelola-obat-sort-icon');
+        if (!icon) return;
+        icon.classList.remove('fa-sort', 'fa-sort-up', 'fa-sort-down');
+        icon.classList.add(th.dataset.sort !== sortKey ? 'fa-sort' : (sortDir === 'asc' ? 'fa-sort-up' : 'fa-sort-down'));
+        icon.style.opacity = th.dataset.sort === sortKey ? '1' : '0.5';
+    });
+}
+
+function applyCurrentFilters() {
+    const searchTerm = document.getElementById('kelola-obat-search')?.value.toLowerCase().trim() || '';
+    const category = document.getElementById('kelola-obat-filter-category')?.value || '';
+    filterObat(searchTerm, category);
+}
+
+function bindSortHeaders() {
+    const page = document.getElementById('kelola-obat-page');
+    if (!page || page.dataset.sortBound === '1') return;
+    page.dataset.sortBound = '1';
+    page.addEventListener('click', (event) => {
+        const th = event.target.closest('th[data-sort]');
+        if (!th || !page.contains(th)) return;
+        const key = th.dataset.sort;
+        if (sortKey === key) {
+            sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+        } else {
+            sortKey = key;
+            sortDir = 'asc';
+        }
+        applyCurrentFilters();
+    });
+}
+
 let allObat = [];
 let allSuppliers = [];
 let isEditMode = false;
@@ -98,6 +167,7 @@ export function initKelolaObat() {
     console.log('   - Search input:', !!searchInput);
 
     fillUnitOptions();
+    bindSortHeaders();
     bindFormSubmit();
     bindSearchFilter();
     loadSuppliers(); // Load suppliers for dropdown
@@ -352,8 +422,9 @@ function renderObatTable(obat) {
     const tbody = document.getElementById('kelola-obat-list-body');
     if (!tbody) return;
 
-    const activeItems = obat.filter(item => Number(item.is_active) === 1);
-    const inactiveItems = obat.filter(item => Number(item.is_active) !== 1);
+    const activeItems = sortObatItems(obat.filter(item => Number(item.is_active) === 1));
+    const inactiveItems = sortObatItems(obat.filter(item => Number(item.is_active) !== 1));
+    updateSortIcons();
 
     // Helper: category badge class
     function catBadge(cat) {

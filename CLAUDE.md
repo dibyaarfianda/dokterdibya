@@ -2089,4 +2089,5 @@ Spec: `docs/superpowers/specs/2026-12-17-obat-sediaan-design.md`. Test: `ObatUni
 - Migration `20261217_obat_sediaan.sql` filled all 52 active drugs (user-checked) and the inactive ones whose name states the form; the rest became `unit`. Column default is `unit`.
 - **Kelola Obat table (v587):** columns Sediaan, Diskon, HNA+PPN. Harga Beli is the net price paid, PPN included (user confirmed, 17 Dec 2026), so HNA+PPN = Harga Beli / (1 − discount %); no discount = Harga Beli; a non-% discount shows "-".
 - **Categories (v588):** only "Obat" and "Alkes" (`OBAT_CATEGORIES`); "Obat-obatan" and "Ampul & Vial" were merged into "Obat" by `20261217_obat_kategori.sql` (`obat.category` is an ENUM: widen, update, narrow; a plain UPDATE fails with "Data truncated"). The API refuses other names (400). The old "Obat & Alkes" billing page maps Obat to drugs, so injections there now also ask for cara pakai.
-- **Versions:** staff `v586`, table `v587`, categories `v588`.
+- **Sort (v589):** click a column header (Nama, Kategori, Supplier, Sediaan, Harga Jual, Diskon, HNA+PPN, Stok) to sort both tables; click again to reverse; empty values stay at the bottom. Not remembered after reload.
+- **Versions:** staff `v586`, table `v587`, categories `v588`, sort `v589`.
