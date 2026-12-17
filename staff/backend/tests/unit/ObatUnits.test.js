@@ -38,7 +38,7 @@ describe('sediaan obat', () => {
     });
 
     test('API refuses a sediaan outside the list and allows none', async () => {
-        const base = { code: 'OB1', name: 'X', category: 'Obat-obatan', price: 1000 };
+        const base = { code: 'OB1', name: 'X', category: 'Obat', price: 1000 };
         expect(await errorsFor(validateObat, { ...base, unit: 'pcs' })).toContain('unit');
         expect(await errorsFor(validateObat, { ...base, unit: 'kapsul' })).toEqual([]);
         expect(await errorsFor(validateObat, { ...base })).toEqual([]);
@@ -83,5 +83,33 @@ describe('tabel kelola obat: sediaan, diskon, HNA+PPN', () => {
         expect(fragment.match(/>Diskon<\/th>/g)).toHaveLength(2);
         expect(fragment.match(/>HNA\+PPN<\/th>/g)).toHaveLength(2);
         expect(script.match(/hnaPlusPpn\(item\.default_cost_price, item\.discount\)/g)).toHaveLength(2);
+    });
+});
+
+describe('kategori obat: hanya Obat dan Alkes', () => {
+    const { OBAT_CATEGORIES } = require('../../constants/obatUnits');
+
+    test('API accepts only Obat and Alkes', async () => {
+        expect([...OBAT_CATEGORIES]).toEqual(['Obat', 'Alkes']);
+        const base = { code: 'OB1', name: 'X', price: 1000 };
+        expect(await errorsFor(validateObat, { ...base, category: 'Obat' })).toEqual([]);
+        expect(await errorsFor(validateObat, { ...base, category: 'Alkes' })).toEqual([]);
+        expect(await errorsFor(validateObat, { ...base, category: 'Obat-obatan' })).toContain('category');
+        expect(await errorsFor(validateObatUpdate, { name: 'X', price: 1, category: 'Ampul & Vial' })).toContain('category');
+    });
+
+    test('pages, billing and price list use the new names only', () => {
+        const fragment = read('staff', 'public', 'fragments', 'pages', 'kelola-obat-page.html');
+        const script = read('staff', 'public', 'scripts', 'kelola-obat.js');
+        const billing = read('staff', 'public', 'scripts', 'billing-obat.js');
+        const pdf = read('staff', 'backend', 'utils', 'pdf-generator.js');
+        for (const text of [fragment, script, billing]) {
+            expect(text).not.toMatch(/Obat-obatan|Ampul & Vial/);
+        }
+        expect(fragment.match(/<option value="Obat">Obat<\/option>/g)).toHaveLength(2);
+        expect(billing).toContain("'Obat': 'drugs'");
+        expect(pdf).toContain("['Obat', 'Alkes', 'LAINNYA']");
+        const sql = read('staff', 'backend', 'migrations', '20261217_obat_kategori.sql');
+        expect(sql).toContain("SET category = 'Obat' WHERE category IN ('Obat-obatan', 'Ampul & Vial')");
     });
 });

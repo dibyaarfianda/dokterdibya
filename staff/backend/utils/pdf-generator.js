@@ -641,7 +641,7 @@ class PDFGenerator {
                     categories[cat].push(item);
                 });
 
-                const categoryOrder = ['OBAT-OBATAN', 'AMPUL & VIAL', 'ALKES', 'LAINNYA'];
+                const categoryOrder = ['Obat', 'Alkes', 'LAINNYA'];
 
                 // Also include any categories not in the order
                 Object.keys(categories).forEach(cat => {

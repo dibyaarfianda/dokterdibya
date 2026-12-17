@@ -1,5 +1,5 @@
 const { body, validationResult } = require('express-validator');
-const { OBAT_UNITS } = require('../constants/obatUnits');
+const { OBAT_UNITS, OBAT_CATEGORIES } = require('../constants/obatUnits');
 
 /**
  * Middleware to handle validation errors
@@ -118,7 +118,10 @@ const validateObat = [
     body('category')
         .trim()
         .notEmpty()
-        .withMessage('Category is required'),
+        .withMessage('Category is required')
+        .bail()
+        .isIn(OBAT_CATEGORIES)
+        .withMessage('Kategori harus Obat atau Alkes. Muat ulang halaman lalu pilih lagi.'),
     
     body('price')
         .isFloat({ min: 0 })
@@ -156,7 +159,10 @@ const validateObatUpdate = [
     body('category')
         .trim()
         .notEmpty()
-        .withMessage('Category is required'),
+        .withMessage('Category is required')
+        .bail()
+        .isIn(OBAT_CATEGORIES)
+        .withMessage('Kategori harus Obat atau Alkes. Muat ulang halaman lalu pilih lagi.'),
     
     body('price')
         .isFloat({ min: 0 })

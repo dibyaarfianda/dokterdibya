@@ -357,9 +357,7 @@ function renderObatTable(obat) {
 
     // Helper: category badge class
     function catBadge(cat) {
-        return cat === 'Obat-obatan' ? 'badge-primary'
-             : cat === 'Ampul & Vial' ? 'badge-info'
-             : 'badge-secondary';
+        return cat === 'Obat' ? 'badge-primary' : 'badge-secondary';
     }
 
     // Helper: supplier badge

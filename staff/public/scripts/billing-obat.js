@@ -25,8 +25,7 @@ let obatTotalEl = null;
 
 // Category mapping
 const categoryMap = {
-    'Obat-obatan': 'drugs',
-    'Ampul & Vial': 'ampuls',
+    'Obat': 'drugs',
     'Alkes': 'consumables'
 };
 
