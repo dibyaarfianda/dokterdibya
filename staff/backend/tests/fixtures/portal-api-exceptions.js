@@ -40,11 +40,6 @@ module.exports = {
     '/api/patient-documents': unused('prototype-modern-ui.html, linked from nowhere'),
     '/api/patient/profile': unused('only an example in a comment of patient-utils.js'),
     '/api/patients/me': unused('getCurrentUser in patient-utils.js; initPage, its only caller, is called by no page'),
-
-    '/api/patients/update-birthdate': bug('complete-birthdate.html sends the patient login; the route exists in patients-auth.js but is not allowed by the guard'),
-    '/api/subscriptions/status': bug('subscription.html (linked from gallery-kenangan.html) sends the patient login; /api/subscriptions is not allowed for patients'),
-    '/api/subscriptions/create': bug('subscription.html sends the patient login; /api/subscriptions is not allowed for patients'),
-    '/api/subscriptions/check/x1': bug('subscription-success.html sends the patient login; /api/subscriptions is not allowed for patients'),
-    '/api/auth/me': bug('feedback.html and identitas-awal.html load the staff login module vps-auth-v2.js; refused for a patient login'),
-    '/api/users/x1/permissions': bug('same staff login module on feedback.html and identitas-awal.html; refused for a patient login')
+    '/api/auth/me': unused('public/scripts/vps-auth-v2.js is a copy of the staff login module; no portal page loads it since 17 Dec 2026'),
+    '/api/users/x1/permissions': unused('same unloaded copy of the staff login module in public/scripts/vps-auth-v2.js'),
 };
