@@ -213,6 +213,41 @@ test.each([
     expect(context.isCommunityChatVisible()).toBe(expected);
 });
 
+function readHarness({ embed, frameFocus, pageFocus }) {
+    const html = fs.readFileSync(path.join(root, 'public/community-chat.html'), 'utf8');
+    const source = html.slice(html.indexOf('    function isCommunityChatVisible()'), html.indexOf('    function scrollLatest('));
+    const timers = [], api = jest.fn(() => Promise.resolve({ success: true }));
+    const context = {
+        isPatientEmbed: embed, previewMode: false, activeRoom: { slug: 'lobby' }, contextMode: false,
+        contextRequestPending: false, pendingDeepLink: false, readTimer: null, nearBottom: () => true,
+        readAcknowledged: new Map(), readingRooms: new Set(), api, Event: class {},
+        el: { messages: { querySelector: () => ({ dataset: { id: '108' } }) } },
+        document: { hidden: false, hasFocus: () => frameFocus },
+        window: { frameElement: { dataset: { communityChatVisible: 'true' } }, dispatchEvent() {},
+            location: { origin: 'https://sisiwanita.id' },
+            parent: { postMessage: jest.fn(), document: { hasFocus: () => pageFocus } } },
+        setTimeout: fn => { timers.push(fn); return timers.length; }, clearTimeout() {}
+    };
+    vm.createContext(context); vm.runInContext(source, context);
+    return { api, context, run: async () => { context.scheduleRead(); for (const fn of timers.splice(0)) await fn(); } };
+}
+
+test('an opened patient panel marks the chat read while focus stays on the panel close button', async () => {
+    const chat = readHarness({ embed: true, frameFocus: false, pageFocus: true });
+    await chat.run();
+    expect(chat.api).toHaveBeenCalledWith('/rooms/lobby/read', { method: 'POST', body: JSON.stringify({ message_id: 108 }) });
+    expect(chat.context.window.parent.postMessage).toHaveBeenCalledWith({ type: 'PATIENT_COMMUNITY_CHAT_READ' }, 'https://sisiwanita.id');
+});
+
+test.each([
+    [true, false, false],
+    [false, false, true]
+])('chat is not marked read without focus: embed=%s, frameFocus=%s, pageFocus=%s', async (embed, frameFocus, pageFocus) => {
+    const chat = readHarness({ embed, frameFocus, pageFocus });
+    await chat.run();
+    expect(chat.api).not.toHaveBeenCalled();
+});
+
 test('opening a patient profile uses replacement navigation to keep Back owned by the panel', () => {
     const html = fs.readFileSync(path.join(root, 'public/community-chat.html'), 'utf8');
     const source = html.slice(html.indexOf('    function bindPatientEmbedProfileLink('), html.indexOf('    function buildMessageNode('));

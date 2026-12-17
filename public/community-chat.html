@@ -3543,10 +3543,15 @@
         return !document.hidden && (!isPatientEmbed || window.frameElement?.dataset.communityChatVisible === 'true');
     }
 
+    // The patient panel keeps focus on its own close button, outside this frame.
+    function hasReaderFocus() {
+        return (isPatientEmbed ? window.parent.document : document).hasFocus();
+    }
+
     function scheduleRead() {
         clearTimeout(readTimer);
         readTimer = setTimeout(async () => {
-            if (previewMode || !activeRoom || !isCommunityChatVisible() || !document.hasFocus() || contextMode || contextRequestPending || pendingDeepLink || !nearBottom()) return;
+            if (previewMode || !activeRoom || !isCommunityChatVisible() || !hasReaderFocus() || contextMode || contextRequestPending || pendingDeepLink || !nearBottom()) return;
             const slug = activeRoom.slug;
             const last = el.messages.querySelector('.msg-row:last-child');
             const id = Number(last?.dataset.id || 0);
