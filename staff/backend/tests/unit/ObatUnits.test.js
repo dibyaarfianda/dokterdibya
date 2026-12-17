@@ -143,8 +143,48 @@ describe('sort tabel kelola obat', () => {
     test('every sortable header has a known key in both tables', () => {
         const fragment = read('staff', 'public', 'fragments', 'pages', 'kelola-obat-page.html');
         const keys = [...fragment.matchAll(/data-sort="([a-z]+)"/g)].map(m => m[1]);
-        expect(keys).toHaveLength(16);
+        expect(keys).toHaveLength(20);
         for (const key of keys) expect(script).toContain(`case '${key}':`);
         expect(script).toContain('bindSortHeaders();');
+    });
+});
+
+describe('kolom HET dan urutan harga', () => {
+    const script = read('staff', 'public', 'scripts', 'kelola-obat.js');
+    const fragment = read('staff', 'public', 'fragments', 'pages', 'kelola-obat-page.html');
+
+    test('both tables show HNA+PPN, Diskon, Harga Beli, Harga Jual, HET in that order', () => {
+        const order = ['hna', 'discount', 'cost', 'price', 'het'];
+        const heads = [...fragment.matchAll(/<thead[\s\S]*?<\/thead>/g)].map(m => m[0]);
+        expect(heads).toHaveLength(2);
+        for (const head of heads) {
+            const keys = [...head.matchAll(/data-sort="([a-z]+)"/g)].map(m => m[1]);
+            expect(keys.filter(k => order.includes(k))).toEqual(order);
+        }
+        const rows = [...script.matchAll(/rupiahCell\(hnaPlusPpn[\s\S]*?rupiahCell\(sortValue\(item, 'het'\)\)/g)];
+        expect(rows).toHaveLength(2);
+        for (const row of rows) {
+            const text = row[0];
+            expect(text.indexOf('item.discount ||')).toBeLessThan(text.indexOf("sortValue(item, 'cost')"));
+            expect(text.indexOf("sortValue(item, 'cost')")).toBeLessThan(text.indexOf('item.price'));
+        }
+        expect(fragment).toContain('id="kelola-obat-het"');
+    });
+
+    test('API accepts an empty or positive HET and refuses text', async () => {
+        const base = { code: 'OB1', name: 'X', category: 'Obat', price: 1000 };
+        expect(await errorsFor(validateObat, { ...base, het: 12500 })).toEqual([]);
+        expect(await errorsFor(validateObat, { ...base, het: null })).toEqual([]);
+        expect(await errorsFor(validateObat, { ...base, het: '' })).toEqual([]);
+        expect(await errorsFor(validateObatUpdate, { name: 'X', category: 'Obat', price: 1, het: 'mahal' })).toContain('het');
+        expect(await errorsFor(validateObatUpdate, { name: 'X', category: 'Obat', price: 1, het: -1 })).toContain('het');
+    });
+
+    test('an update without het keeps the stored one; the migration adds the column once', () => {
+        const route = read('staff', 'backend', 'routes', 'obat.js');
+        expect(route).toContain('het = CASE WHEN ? THEN ? ELSE het END');
+        const sql = read('staff', 'backend', 'migrations', '20261217_obat_het.sql');
+        expect(sql).toContain("COLUMN_NAME = 'het'");
+        expect(sql).toContain('ADD COLUMN het DECIMAL(12,2) NULL');
     });
 });

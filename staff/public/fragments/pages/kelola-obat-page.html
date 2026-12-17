@@ -82,9 +82,11 @@
                                                 </div>
                                             </div>
                                             <div class="col-md-3">
-                                                <small class="text-muted d-block mt-4">
-                                                    <i class="fas fa-info-circle"></i> Harga beli & diskon untuk referensi, tidak mempengaruhi perhitungan penjualan.
-                                                </small>
+                                                <div class="form-group">
+                                                    <label>HET per sediaan (Rp)</label>
+                                                    <input type="number" id="kelola-obat-het" class="form-control" placeholder="Kosong jika belum tahu" min="0" step="any" title="Harga Eceran Tertinggi untuk 1 sediaan">
+                                                    <small class="text-muted">Harga beli, diskon &amp; HET untuk referensi, tidak mengubah harga jual.</small>
+                                                </div>
                                             </div>
                                         </div>
                                     </form>
@@ -123,9 +125,11 @@
                                                     <th width="120" data-sort="category" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Kategori <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="120" data-sort="supplier" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Supplier <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="80" data-sort="unit" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Sediaan <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
-                                                    <th width="100" data-sort="price" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Harga Jual <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
-                                                    <th width="70" data-sort="discount" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Diskon <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="100" data-sort="hna" class="kelola-obat-sortable" style="cursor:pointer" title="Harga Beli / (1 - diskon). Klik untuk mengurutkan">HNA+PPN <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="70" data-sort="discount" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Diskon <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="100" data-sort="cost" class="kelola-obat-sortable" style="cursor:pointer" title="Harga setelah diskon, sudah termasuk PPN. Klik untuk mengurutkan">Harga Beli <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="100" data-sort="price" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Harga Jual <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="100" data-sort="het" class="kelola-obat-sortable" style="cursor:pointer" title="Harga Eceran Tertinggi per sediaan. Klik untuk mengurutkan">HET <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="80" data-sort="stock" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Stok <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="240" class="text-center">Aksi</th>
                                                 </tr>
@@ -167,9 +171,11 @@
                                                     <th width="120" data-sort="category" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Kategori <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="120" data-sort="supplier" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Supplier <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="80" data-sort="unit" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Sediaan <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
-                                                    <th width="100" data-sort="price" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Harga Jual <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
-                                                    <th width="70" data-sort="discount" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Diskon <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="100" data-sort="hna" class="kelola-obat-sortable" style="cursor:pointer" title="Harga Beli / (1 - diskon). Klik untuk mengurutkan">HNA+PPN <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="70" data-sort="discount" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Diskon <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="100" data-sort="cost" class="kelola-obat-sortable" style="cursor:pointer" title="Harga setelah diskon, sudah termasuk PPN. Klik untuk mengurutkan">Harga Beli <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="100" data-sort="price" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Harga Jual <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
+                                                    <th width="100" data-sort="het" class="kelola-obat-sortable" style="cursor:pointer" title="Harga Eceran Tertinggi per sediaan. Klik untuk mengurutkan">HET <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="80" data-sort="stock" class="kelola-obat-sortable" style="cursor:pointer" title="Klik untuk mengurutkan">Stok <i class="fas fa-sort kelola-obat-sort-icon"></i></th>
                                                     <th width="200" class="text-center">Aksi</th>
                                                 </tr>

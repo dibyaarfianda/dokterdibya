@@ -142,6 +142,11 @@ const validateObat = [
         .isIn(OBAT_UNITS)
         .withMessage('Sediaan tidak dikenal. Muat ulang halaman lalu pilih sediaan dari daftar.'),
     
+    body('het')
+        .optional({ nullable: true, checkFalsy: true })
+        .isFloat({ min: 0 })
+        .withMessage('HET harus angka 0 atau lebih.'),
+    
     handleValidationErrors
 ];
 
@@ -182,6 +187,11 @@ const validateObatUpdate = [
         .optional()
         .isIn(OBAT_UNITS)
         .withMessage('Sediaan tidak dikenal. Muat ulang halaman lalu pilih sediaan dari daftar.'),
+    
+    body('het')
+        .optional({ nullable: true, checkFalsy: true })
+        .isFloat({ min: 0 })
+        .withMessage('HET harus angka 0 atau lebih.'),
     
     handleValidationErrors
 ];

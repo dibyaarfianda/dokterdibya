@@ -88,13 +88,20 @@ router.get('/api/obat/:id', verifyToken, requirePermission('obat_alkes.view'), a
     }
 });
 
+// HET (Harga Eceran Tertinggi) per sediaan. undefined = tidak dikirim (biarkan), null = kosongkan.
+function normalizeHet(value) {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    return Number(value);
+}
+
 // ==================== PROTECTED ENDPOINTS (WRITE) ====================
 // Note: Add authentication middleware here if needed
 
 // ADD NEW OBAT
 router.post('/api/obat', verifyToken, requirePermission('obat_alkes.create'), validateObat, async (req, res) => {
     try {
-        const { code, name, category, price, unit, min_stock, default_supplier_id } = req.body;
+        const { code, name, category, price, unit, min_stock, default_supplier_id, het } = req.body;
 
         if (!code || !name || !category || price === undefined) {
             return res.status(400).json({
@@ -105,8 +112,8 @@ router.post('/api/obat', verifyToken, requirePermission('obat_alkes.create'), va
 
         // Stok awal selalu 0; stok hanya berubah lewat pembelian/penyesuaian yang tercatat di ledger.
         const [result] = await db.query(
-            'INSERT INTO obat (code, name, category, price, stock, unit, min_stock, default_supplier_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [code, name, category, price, 0, unit || DEFAULT_OBAT_UNIT, min_stock || 10, default_supplier_id || null]
+            'INSERT INTO obat (code, name, category, price, het, stock, unit, min_stock, default_supplier_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [code, name, category, price, normalizeHet(het) ?? null, 0, unit || DEFAULT_OBAT_UNIT, min_stock || 10, default_supplier_id || null]
         );
 
         // Invalidate obat cache
@@ -138,7 +145,8 @@ router.post('/api/obat', verifyToken, requirePermission('obat_alkes.create'), va
 // UPDATE OBAT
 router.put('/api/obat/:id', verifyToken, requirePermission('obat_alkes.edit'), validateObatUpdate, async (req, res) => {
     try {
-        const { name, category, price, stock, unit, min_stock, is_active, default_supplier_id, default_cost_price, discount } = req.body;
+        const { name, category, price, stock, unit, min_stock, is_active, default_supplier_id, default_cost_price, discount, het } = req.body;
+        const hetValue = normalizeHet(het);
 
         const [currentRows] = await db.query('SELECT stock FROM obat WHERE id = ?', [req.params.id]);
         if (!currentRows || currentRows.length === 0) {
@@ -156,8 +164,8 @@ router.put('/api/obat/:id', verifyToken, requirePermission('obat_alkes.edit'), v
         }
 
         const [result] = await db.query(
-            `UPDATE obat SET name = ?, category = ?, price = ?, unit = COALESCE(?, unit), min_stock = ?, is_active = ?, default_supplier_id = ?, default_cost_price = ?, discount = ? WHERE id = ?`,
-            [name, category, price, unit || null, min_stock, is_active, default_supplier_id || null, default_cost_price || 0, discount || null, req.params.id]
+            `UPDATE obat SET name = ?, category = ?, price = ?, unit = COALESCE(?, unit), min_stock = ?, is_active = ?, default_supplier_id = ?, default_cost_price = ?, discount = ?, het = CASE WHEN ? THEN ? ELSE het END WHERE id = ?`,
+            [name, category, price, unit || null, min_stock, is_active, default_supplier_id || null, default_cost_price || 0, discount || null, hetValue !== undefined ? 1 : 0, hetValue ?? null, req.params.id]
         );
 
         if (result.affectedRows === 0) {

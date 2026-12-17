@@ -65,6 +65,8 @@ function sortValue(item, key) {
         case 'price': return parseFloat(item.price) || 0;
         case 'discount': return parseDiscountPercent(item.discount);
         case 'hna': return hnaPlusPpn(item.default_cost_price, item.discount);
+        case 'cost': { const v = parseFloat(item.default_cost_price); return v > 0 ? v : null; }
+        case 'het': { const v = parseFloat(item.het); return v > 0 ? v : null; }
         case 'stock': return Number(item.stock) || 0;
         default: return null;
     }
@@ -202,6 +204,8 @@ function bindFormSubmit() {
         const costPrice = parseFloat(costPriceInput?.value || 0);
         const discount = discountInput?.value?.trim() || null;
         const unit = document.getElementById('kelola-obat-unit')?.value || '';
+        const hetText = document.getElementById('kelola-obat-het')?.value?.trim() || '';
+        const het = hetText === '' ? null : parseFloat(hetText);
 
         if (!name || !category || price < 0) {
             showWarning('Mohon lengkapi semua field dengan benar');
@@ -209,6 +213,10 @@ function bindFormSubmit() {
         }
         if (!OBAT_UNITS.includes(unit)) {
             showWarning('Pilih sediaan obat (satuan yang dihitung sebagai 1 stok).');
+            return;
+        }
+        if (het !== null && !(het >= 0)) {
+            showWarning('HET harus angka 0 atau lebih.');
             return;
         }
 
@@ -239,7 +247,8 @@ function bindFormSubmit() {
                         is_active: editingObatActive,
                         default_supplier_id: supplierId,
                         default_cost_price: costPrice,
-                        discount: discount
+                        discount: discount,
+                        het
                     })
                 });
             } else {
@@ -255,7 +264,8 @@ function bindFormSubmit() {
                         price,
                         unit,
                         min_stock: 10,
-                        default_supplier_id: supplierId
+                        default_supplier_id: supplierId,
+                        het
                     })
                 });
             }
@@ -386,7 +396,7 @@ async function loadObat() {
         if (tbody) {
             tbody.innerHTML = `
                 <tr>
-                    <td colspan="10" class="text-center text-danger py-4">
+                    <td colspan="12" class="text-center text-danger py-4">
                         <i class="fas fa-exclamation-triangle fa-2x mb-2"></i>
                         <p class="mb-0"><strong>Error: ${error.message}</strong></p>
                         <small>Silakan refresh halaman atau login kembali</small>
@@ -442,7 +452,7 @@ function renderObatTable(obat) {
     if (activeItems.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="10" class="text-center text-muted py-4">
+                <td colspan="12" class="text-center text-muted py-4">
                     <i class="fas fa-inbox fa-2x mb-2"></i>
                     <p class="mb-0">Tidak ada data obat aktif</p>
                 </td>
@@ -475,9 +485,11 @@ function renderObatTable(obat) {
                     <td><span class="badge ${catBadge(item.category)}">${escapeAttr(item.category || '-')}</span></td>
                     <td>${supBadge(item)}</td>
                     <td>${escapeAttr(item.unit || '-')}</td>
-                    <td>Rp ${(parseFloat(item.price) || 0).toLocaleString('id-ID')}</td>
-                    <td>${escapeAttr(item.discount || '-')}</td>
                     <td>${rupiahCell(hnaPlusPpn(item.default_cost_price, item.discount))}</td>
+                    <td>${escapeAttr(item.discount || '-')}</td>
+                    <td>${rupiahCell(sortValue(item, 'cost'))}</td>
+                    <td>Rp ${(parseFloat(item.price) || 0).toLocaleString('id-ID')}</td>
+                    <td>${rupiahCell(sortValue(item, 'het'))}</td>
                     <td class="text-center">${stockBadge}</td>
                     <td class="text-center">
                         ${purchaseButton}${adjustmentButton}${editButtons}
@@ -517,9 +529,11 @@ function renderObatTable(obat) {
                         <td><span class="badge ${catBadge(item.category)}">${escapeAttr(item.category || '-')}</span></td>
                         <td>${supBadge(item)}</td>
                         <td class="text-muted">${escapeAttr(item.unit || '-')}</td>
-                        <td class="text-muted">Rp ${(parseFloat(item.price) || 0).toLocaleString('id-ID')}</td>
-                        <td class="text-muted">${escapeAttr(item.discount || '-')}</td>
                         <td class="text-muted">${rupiahCell(hnaPlusPpn(item.default_cost_price, item.discount))}</td>
+                        <td class="text-muted">${escapeAttr(item.discount || '-')}</td>
+                        <td class="text-muted">${rupiahCell(sortValue(item, 'cost'))}</td>
+                        <td class="text-muted">Rp ${(parseFloat(item.price) || 0).toLocaleString('id-ID')}</td>
+                        <td class="text-muted">${rupiahCell(sortValue(item, 'het'))}</td>
                         <td class="text-center">${stockBadge}</td>
                         <td class="text-center">
                             ${editButtons}${deleteButton}
@@ -567,6 +581,8 @@ function editObat(obatId) {
     document.getElementById('kelola-obat-stock-group')?.classList.remove('d-none');
     if (costPriceInput) costPriceInput.value = parseFloat(obat.default_cost_price) || 0;
     if (discountInput) discountInput.value = obat.discount || '';
+    const hetInput = document.getElementById('kelola-obat-het');
+    if (hetInput) hetInput.value = parseFloat(obat.het) > 0 ? parseFloat(obat.het) : '';
 
     if (submitBtn) {
         submitBtn.innerHTML = '<i class="fas fa-save mr-1"></i>Update';
@@ -702,6 +718,8 @@ function resetForm() {
 
     const discountInput = document.getElementById('kelola-obat-discount');
     if (discountInput) discountInput.value = '';
+    const hetInput = document.getElementById('kelola-obat-het');
+    if (hetInput) hetInput.value = '';
 
     const submitBtn = document.querySelector('#kelola-obat-form button[type="submit"]');
     if (submitBtn) {
