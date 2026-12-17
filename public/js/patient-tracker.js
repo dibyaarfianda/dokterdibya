@@ -38,8 +38,6 @@
         '/patient-visit-history.html': 'Portal Pasien - Riwayat Visit',
         '/riwayat-medis.html': 'Portal Pasien - Riwayat Medis',
         '/booking-appointment.html': 'Portal Pasien - Booking Appointment',
-        '/gallery-kenangan.html': 'Portal Pasien - Galeri Kenangan',
-        '/subscription.html': 'Portal Pasien - Subscription',
         '/bantuan.html': 'Portal Pasien - Bantuan'
     };
 

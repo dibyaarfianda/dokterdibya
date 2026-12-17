@@ -17,22 +17,9 @@ describe('portal pages that called addresses a patient may not use', () => {
         expect(page('feedback.html')).not.toMatch(/vps-auth-v2\.js/);
     });
 
-    test('the Gallery Kenangan gate asks to log in, not to subscribe (the gallery is free for patients)', () => {
-        const gallery = page('gallery-kenangan.html');
-        expect(gallery).not.toMatch(/href="\/subscription\.html"/);
-        expect(gallery).not.toMatch(/Berlangganan Sekarang/);
-        expect(gallery).toMatch(/class="gate-cta"[^>]*href="\/index\.html#masuk"|href="\/index\.html#masuk"[^>]*class="gate-cta"/);
-    });
-
-    test.each([
-        ['subscription.html', '/gallery-kenangan.html'],
-        ['subscription-success.html', '/gallery-kenangan.html'],
-        ['identitas-awal.html', '/complete-profile.html']
-    ])('%s only forwards to %s', (name, target) => {
-        const html = page(name);
-        expect(html).toContain(`location.replace('${target}')`);
-        expect(html).toContain(`href="${target}"`);
-        expect(html).not.toMatch(/\/api\//);
-        expect(html).toMatch(/maximum-scale=1\.0, user-scalable=no/);
-    });
+    test.each(['gallery-kenangan.html', 'subscription.html', 'subscription-success.html', 'identitas-awal.html'])(
+        'removed page %s is gone and nothing links to it', name => {
+            expect(fs.existsSync(path.join(publicRoot, name))).toBe(false);
+            expect(fs.readFileSync(path.join(publicRoot, 'js/patient-tracker.js'), 'utf8')).not.toContain('/' + name);
+        });
 });

@@ -516,14 +516,6 @@ describe('staff panel stabilization sources', () => {
         expect(medicalExam).toContain('Analisis AI langsung dari browser dinonaktifkan');
     });
 
-    test('gallery memory page uses the current patient profile contract', () => {
-        const gallery = readNormalizedFile('public', 'gallery-kenangan.html');
-
-        expect(gallery).toContain('/api/patients/profile?_t=');
-        expect(gallery).toContain('getPatientProfileFromResponse');
-        expect(gallery).not.toContain('/api/patients-auth/me');
-    });
-
     test('Klinik Privat embedded mobile polish stays scoped to Staff PWA mode', () => {
         const sundayClinicCss = readNormalizedFile('staff', 'public', 'styles', 'sunday-clinic-pwa.css');
         const html = readNormalizedFile('staff', 'public', 'index-adminlte.html');

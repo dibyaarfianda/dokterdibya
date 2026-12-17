@@ -46,10 +46,6 @@ location = /complete-birthdate.html {
     return 301 https://sisiwanita.id/complete-birthdate.html$is_args$args;
 }
 
-location = /identitas-awal.html {
-    return 301 https://sisiwanita.id/identitas-awal.html$is_args$args;
-}
-
 location = /patient-intake.html {
     return 301 https://sisiwanita.id/patient-intake.html$is_args$args;
 }
@@ -104,10 +100,6 @@ location = /practice-locations.html {
 
 location = /practice-schedule.html {
     return 301 https://sisiwanita.id/jadwal-rs.html$is_args$args;
-}
-
-location = /gallery-kenangan.html {
-    return 301 https://sisiwanita.id/gallery-kenangan.html$is_args$args;
 }
 
 location = /privacy-policy.html {
@@ -178,11 +170,11 @@ location = /community-profile.html {
     add_header Expires "0" always;
 }
 
-location ~ ^/(album-usg|antrian|artikel-kesehatan|artikel|bantuan|booking-klinik|community-chat|community-profile|dokumen-medis|estimasi-biaya-kehamilan|feedback|fertility-calendar|hasil-lab|info-terbaru|jadwal-rs|jadwal-vitamin|kelas-persalinan|kick-counter|konfirmasi-hadir|my-corner-visit|notifikasi|perjalanan-ibu|pregnancy-tracker|profil|riwayat-kunjungan|subscription|subscription-success|tanya-dokter)\.html$ {
+location ~ ^/(album-usg|antrian|artikel-kesehatan|artikel|bantuan|booking-klinik|community-chat|community-profile|dokumen-medis|estimasi-biaya-kehamilan|feedback|fertility-calendar|hasil-lab|info-terbaru|jadwal-rs|jadwal-vitamin|kelas-persalinan|kick-counter|konfirmasi-hadir|my-corner-visit|notifikasi|perjalanan-ibu|pregnancy-tracker|profil|riwayat-kunjungan|subscription|tanya-dokter)\.html$ {
     return 301 https://sisiwanita.id/$1.html$is_args$args;
 }
 
-location ~ ^/(album-usg|antrian|artikel-kesehatan|artikel|bantuan|booking-klinik|community-chat|community-profile|dokumen-medis|estimasi-biaya-kehamilan|feedback|fertility-calendar|hasil-lab|info-terbaru|jadwal-rs|jadwal-vitamin|kelas-persalinan|kick-counter|konfirmasi-hadir|my-corner-visit|notifikasi|perjalanan-ibu|pregnancy-tracker|profil|riwayat-kunjungan|subscription|subscription-success|tanya-dokter)-trial\.html$ {
+location ~ ^/(album-usg|antrian|artikel-kesehatan|artikel|bantuan|booking-klinik|community-chat|community-profile|dokumen-medis|estimasi-biaya-kehamilan|feedback|fertility-calendar|hasil-lab|info-terbaru|jadwal-rs|jadwal-vitamin|kelas-persalinan|kick-counter|konfirmasi-hadir|my-corner-visit|notifikasi|perjalanan-ibu|pregnancy-tracker|profil|riwayat-kunjungan|subscription|tanya-dokter)-trial\.html$ {
     return 301 https://sisiwanita.id/$1.html$is_args$args;
 }
 
