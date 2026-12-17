@@ -1154,7 +1154,7 @@ router.get('/profile', verifyToken, async (req, res) => {
 
     try {
         const [patients] = await db.query(
-            `SELECT id, full_name, email, phone, photo_url,
+            `SELECT id, full_name, email, phone, photo_url, home_photo_url,
                     DATE_FORMAT(birth_date, '%Y-%m-%d') as birth_date,
                     age, registration_date, profile_completed, email_verified, google_id, intake_completed, password
              FROM patients WHERE id = ?`,
