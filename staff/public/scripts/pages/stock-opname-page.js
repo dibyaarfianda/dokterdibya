@@ -2,6 +2,7 @@
 // this page never shows or implies whether a count matched. Routes: /api/stock-opname/*.
 import { isSuperadminUser } from '../role-constants.js';
 import { createImageCache } from '../protected-media.js';
+import { shrinkPhoto } from '../shrink-photo.js';
 
 const MAX_QTY = 1000000;
 const KIND_LABELS = { spot: 'Cek acak mingguan', full: 'Hitung penuh', doctor: 'Cek dokter' };
@@ -375,7 +376,7 @@ function photosHtml(item) {
             <button type="button" class="so-photo-remove" data-so-photo-remove="${id}" data-so-photo-id="${escapeHtml(photo.id)}" aria-label="Hapus foto">&times;</button>
         </div>`).join('');
     const progress = busy
-        ? `<div class="so-photo so-photo-busy" data-so-photo-progress="${id}">Mengunggah ${escapeHtml(upload.percent || 0)}%</div>`
+        ? `<div class="so-photo so-photo-busy" data-so-photo-progress="${id}">${upload.preparing ? 'Menyiapkan foto' : `Mengunggah ${escapeHtml(upload.percent || 0)}%`}</div>`
         : '';
     const add = !busy && photos.length < PHOTO_MAX_PER_ITEM
         ? `<label class="btn btn-outline-primary so-btn so-photo-add">Foto rak<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" class="so-photo-file" data-so-photo-input="${id}"></label>`
@@ -442,14 +443,21 @@ function uploadPhoto(itemId, file) {
         renderPhotos(item);
         return;
     }
-    const state = { percent: 0, error: '', file, active: true };
+    const state = { percent: 0, error: '', file, active: true, preparing: true };
     photoUploads.set(item.id, state);
     photoMessages.delete(item.id);
     renderPhotos(item);
-    const run = sendPhoto(owner.id, item.id, file, (percent) => {
+    const showProgress = (percent) => {
         state.percent = percent;
         const node = document.querySelector(`${rootSel()} [data-so-photo-progress="${CSS.escape(String(item.id))}"]`);
         if (node && session === owner) node.textContent = `Mengunggah ${percent}%`;
+    };
+    // The phone shrinks the photo first (a retry reuses the shrunk file); the server writes the final picture.
+    const run = shrinkPhoto(file).then((small) => {
+        state.file = small;
+        state.preparing = false;
+        showProgress(0);
+        return sendPhoto(owner.id, item.id, small, showProgress);
     });
     pendingUploads.add(run);
     updateProgress();
