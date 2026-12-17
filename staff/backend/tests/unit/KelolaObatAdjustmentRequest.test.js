@@ -27,7 +27,9 @@ describe('kelola obat adjustment request', () => {
     test('stock is read-only and only shown while editing', () => {
         const html = fragment();
         expect(html).toMatch(/id="kelola-obat-stock-group"[^>]*d-none|d-none[^>]*id="kelola-obat-stock-group"/);
-        expect(html).toContain('Stok (baca-saja)');
+        expect(html).toContain('>Stok</label>');
+        expect(html).toContain('id="kelola-obat-stock" class="form-control" placeholder="0" min="0" value="0" readonly title="Hanya bisa dibaca');
+        expect(html).toMatch(/<form id="kelola-obat-form" class="mb-4">\s*<div class="row align-items-end">/);
         expect(html).toMatch(/<input[^>]+id="kelola-obat-stock"[^>]*\breadonly\b/);
 
         const src = script();
