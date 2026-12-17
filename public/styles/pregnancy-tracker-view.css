@@ -233,6 +233,10 @@
 .pt-view .pt-d-half .pt-d-row { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 6px 0; }
 .pt-view .pt-d-half .pt-d-row-side { text-align: left; }
 .pt-view .pt-d-half .pt-d-btn { width: 100%; padding: 0 10px; }
+/* Side-by-side cards: the closing button sits at the bottom, so both buttons line up. */
+.pt-view .pt-d-wrap > .pt-d-half { display: flex; flex-direction: column; }
+.pt-view .pt-d-half > .pt-d-btn:last-child { margin-top: auto; }
+.pt-view .pt-d-half > :has(+ .pt-d-btn:last-child) { margin-bottom: 10px; }
 .pt-view .pt-d-card { color: var(--ink); }
 .pt-view .pt-d-date { margin-top: 6px; font-size: 11px; color: var(--muted); font-weight: 700; }
 .pt-view .pt-d-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
