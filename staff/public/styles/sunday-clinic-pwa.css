@@ -98,11 +98,12 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         display: flex !important;
         align-items: center !important;
         width: 100% !important;
-        min-height: 52px !important;
-        height: 52px !important;
-        max-height: 52px !important;
+        min-height: calc(52px + env(safe-area-inset-top, 0px)) !important;
+        height: calc(52px + env(safe-area-inset-top, 0px)) !important;
+        max-height: calc(52px + env(safe-area-inset-top, 0px)) !important;
         margin-left: 0 !important;
-        padding: var(--sc-pwa-space-1) var(--sc-pwa-gutter) !important;
+        box-sizing: border-box !important;
+        padding: calc(var(--sc-pwa-space-1) + env(safe-area-inset-top, 0px)) calc(var(--sc-pwa-gutter) + env(safe-area-inset-right, 0px)) var(--sc-pwa-space-1) calc(var(--sc-pwa-gutter) + env(safe-area-inset-left, 0px)) !important;
         background: #fff !important;
         box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12) !important;
     }
@@ -167,7 +168,7 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
     body.mobile-app-mode.sunday-clinic-embedded-active .content-wrapper {
         min-height: var(--sc-pwa-viewport-height) !important;
         margin-left: 0 !important;
-        padding-top: 52px !important;
+        padding-top: calc(52px + env(safe-area-inset-top, 0px)) !important;
         padding-bottom: calc(var(--sc-pwa-bottom-nav-height) + var(--sc-pwa-space-2) + env(safe-area-inset-bottom, 0px)) !important;
         overflow-x: hidden !important;
     }
@@ -302,7 +303,7 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         min-height: var(--sc-pwa-bottom-nav-height) !important;
         flex-wrap: nowrap !important;
         gap: var(--sc-pwa-space-0) !important;
-        padding: var(--sc-pwa-space-1) var(--sc-pwa-space-2) calc(var(--sc-pwa-space-1) + env(safe-area-inset-bottom, 0px)) !important;
+        padding: var(--sc-pwa-space-1) calc(var(--sc-pwa-space-2) + env(safe-area-inset-right, 0px)) calc(var(--sc-pwa-space-1) + env(safe-area-inset-bottom, 0px)) calc(var(--sc-pwa-space-2) + env(safe-area-inset-left, 0px)) !important;
         overflow-x: auto !important;
         overflow-y: hidden !important;
         background: #fff !important;
@@ -1037,6 +1038,9 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         max-width: 400px !important;
         height: var(--sc-pwa-viewport-height) !important;
         max-height: var(--sc-pwa-viewport-height) !important;
+        box-sizing: border-box !important;
+        padding-top: env(safe-area-inset-top, 0px) !important;
+        padding-bottom: env(safe-area-inset-bottom, 0px) !important;
         overflow: hidden !important;
         font-size: var(--sc-pwa-font-body) !important;
         transform: translateX(100%) !important;

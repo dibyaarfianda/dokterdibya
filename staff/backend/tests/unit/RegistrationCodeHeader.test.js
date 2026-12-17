@@ -24,7 +24,7 @@ describe('global registration code header', () => {
         expect(mobileCss).toContain('body.mobile-app-mode:not(.sunday-clinic-embedded-active) .main-header.navbar');
         expect(mobileCss).toContain('body.mobile-app-mode:not(.sunday-clinic-embedded-active) .navbar-registration-code-label');
         expect(mobileCss).toContain('body.mobile-app-mode:not(.sunday-clinic-embedded-active) .content-wrapper');
-        expect(mobileCss).toContain('padding-top: 44px !important;');
+        expect(mobileCss).toContain('padding-top: calc(44px + env(safe-area-inset-top, 0px)) !important;');
         expect(html).toContain("contentWrapper.style.removeProperty('padding-top');");
     });
 
