@@ -54,7 +54,7 @@ describe('staff estimate draft routes', () => {
         expect(result.status).toBe(200); expect(result.body.preview.total).toBeNull();
         expect(db.query.mock.calls).toHaveLength(1);
         expect(db.query.mock.calls[0][0]).toMatch(/^SELECT .* FROM tindakan WHERE id IN/);
-        expect(db.query.mock.calls[0][1]).toEqual([1, 3, 59]);
+        expect(db.query.mock.calls[0][1]).toEqual([1, 4, 59]);
     });
 });
 
@@ -74,7 +74,7 @@ describe('publishing the staff draft to the patient portal', () => {
             }
             if (sql.includes('FROM settings')) return [params.filter(key => settings[key]).map(key => ({ setting_key: key, setting_value: settings[key] }))];
             if (sql.includes('FROM obat')) return [[{ id: 7, name: 'Folavit', price: 1500, unit: 'pcs', is_active: 1 }]];
-            if (sql.includes('FROM tindakan')) return [[{ id: 9, name: 'USG', price: 100000, category: 'LAYANAN', is_active: 1 }, ...[1, 3, 59].map(id => ({ id, price: 15000, is_active: 1 }))]];
+            if (sql.includes('FROM tindakan')) return [[{ id: 9, name: 'USG', price: 100000, category: 'LAYANAN', is_active: 1 }, ...[1, 4, 59].map(id => ({ id, price: 15000, is_active: 1 }))]];
             if (sql.includes('FROM sunday_clinic_prescription_templates')) return [[{ id: 8, is_active: 1 }]];
             throw new Error('Unexpected query');
         });

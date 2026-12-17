@@ -1,6 +1,7 @@
 'use strict';
 const { TRIMESTERS, validRepeat, calculateEstimate } = require('../../../public/scripts/cost-estimate-engine');
-const MANDATORY_SERVICE_IDS = { admin: 1, obstetri: 3, ginekologi: 59 };
+// Tarif rows. The obstetri book is #4 since #3 was deactivated on 5 Dec 2026.
+const MANDATORY_SERVICE_IDS = { admin: 1, obstetri: 4, ginekologi: 59 };
 const PUBLISHED_KEY = 'pregnancy_cost_estimate_published_v2';
 const DRAFT_KEY = 'pregnancy_cost_estimate_staff_draft_v2';
 const text = value => typeof value === 'string' ? value.trim().slice(0, 160) : '';
@@ -34,7 +35,7 @@ function buildPreview(input, catalog, now = new Date()) {
     const mandatoryPrice = (id, label) => {
         const row = services.get(id);
         const ready = !!row && Number(row.is_active) === 1 && row.price != null && row.price !== '' && Number.isFinite(Number(row.price)) && Number(row.price) >= 0;
-        return { label, price: ready ? Number(row.price) : null, ready };
+        return { label: (ready && text(row.name)) || label, price: ready ? Number(row.price) : null, ready };
     };
     const mandatoryCosts = {
         admin: mandatoryPrice(MANDATORY_SERVICE_IDS.admin, 'Biaya Admin'),
@@ -43,12 +44,12 @@ function buildPreview(input, catalog, now = new Date()) {
             ginekologi: mandatoryPrice(MANDATORY_SERVICE_IDS.ginekologi, 'Buku Kontrol Ginekologi')
         }
     };
-    const templateIds = new Set(catalog.templates.map(item => Number(item.id)));
     const trimesters = {};
     TRIMESTERS.forEach(key => {
         const phase = draft.trimesters[key], issues = [], items = [];
         let medicationReady = true, serviceReady = true;
-        if (phase.template_id && !templateIds.has(phase.template_id)) issues.push('Template sumber tidak tersedia. Pilih ulang di pengaturan staff.');
+        // The medicines are copied into the draft, so a template deactivated later does not block it.
+        // A deactivated medicine still does (validateItem).
         if (phase.medications.length && !phase.template_id) issues.push('Template sumber belum dipilih.');
         if (!validRepeat(phase.repeats)) issues.push('Jumlah pengulangan resep harus bilangan bulat nol atau lebih.');
         if (issues.length) medicationReady = false;

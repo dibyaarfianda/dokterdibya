@@ -13,7 +13,7 @@ let saved, price;
 beforeEach(()=>{saved=snapshot();price=1500;db.query.mockReset();db.query.mockImplementation(async(sql,params)=>{
  if(sql.includes('FROM settings'))return [[{setting_value:JSON.stringify(saved)}]];
  if(sql.includes('FROM obat'))return [[{id:7,name:'SECRET MEDICINE',price,unit:'pcs',is_active:1}]];
- if(sql.includes('FROM tindakan'))return [[{id:9,name:'USG',price:100000,category:'LAYANAN',is_active:1},{id:1,name:'Biaya Admin',price:15000,is_active:1},{id:3,name:'Buku Kontrol Obstetri',price:25000,is_active:1},{id:59,name:'Buku Kontrol Ginekologi',price:25000,is_active:1}]];
+ if(sql.includes('FROM tindakan'))return [[{id:9,name:'USG',price:100000,category:'LAYANAN',is_active:1},{id:1,name:'Biaya Admin',price:15000,is_active:1},{id:4,name:'Buku Panduan Lengkap & ANC',price:25000,is_active:1},{id:59,name:'Buku Kontrol Ginekologi',price:25000,is_active:1}]];
  if(sql.includes('FROM sunday_clinic_prescription_templates'))return [[{id:8,is_active:1}]];
  throw Error('Unexpected query');
 });});

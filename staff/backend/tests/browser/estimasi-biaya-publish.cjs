@@ -11,7 +11,7 @@ fs.mkdirSync(output, { recursive: true });
 const app = express(); app.use(express.json());
 const meds = [{ id: 7, name: 'SECRET MEDICINE', price: 1500, unit: 'tablet', is_active: 1 }];
 const services = [{ id: 9, name: 'Konsultasi', price: 100000, category: 'LAYANAN', is_active: 1 }];
-services.push({id:1,name:'Biaya Admin',price:15000,is_active:1},{id:3,name:'Buku Kontrol Obstetri',price:25000,is_active:1},{id:59,name:'Buku Kontrol Ginekologi',price:25000,is_active:1});
+services.push({id:1,name:'Biaya Admin',price:15000,is_active:1},{id:4,name:'Buku Panduan Lengkap & ANC',price:25000,is_active:1},{id:59,name:'Buku Kontrol Ginekologi',price:25000,is_active:1});
 const templates = [{ id: 1, name: 'SECRET TEMPLATE', items: [{ obatId: 7, name: 'SECRET MEDICINE', quantity: 30, unit: 'tablet', caraPakai: 'SECRET DIRECTIONS' }] }];
 let saved = normalizeDraft(), failPreview = false, failSave = false, saveDelay = 0;
 let published = null, failPublish = null;

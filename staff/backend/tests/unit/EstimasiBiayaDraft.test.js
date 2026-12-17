@@ -41,14 +41,13 @@ describe('draft estimasi pasien', () => {
         const prices = catalog(); prices.medications[0].price = 2000;
         expect(itemOnlyPreview(config(), prices).total).toBe(220000);
     });
-    test.each(['alias', 'inactive', 'missing', 'price', 'unit', 'template', 'negative', 'fraction-repeat', 'blank-repeat', 'blank-service-repeat'])('incomplete %s has no misleading total or leaked names', reason => {
+    test.each(['alias', 'inactive', 'missing', 'price', 'unit', 'negative', 'fraction-repeat', 'blank-repeat', 'blank-service-repeat'])('incomplete %s has no misleading total or leaked names', reason => {
         const draft = config(); const prices = catalog();
         if (reason === 'alias') draft.aliases = {};
         if (reason === 'inactive') prices.medications[0].is_active = 0;
         if (reason === 'missing') prices.medications = [];
         if (reason === 'price') prices.medications[0].price = null;
         if (reason === 'unit') draft.trimesters.t1.medications[0].unit = 'strip';
-        if (reason === 'template') prices.templates = [];
         if (reason === 'negative') draft.trimesters.t1.repeats = -1;
         if (reason === 'fraction-repeat') draft.trimesters.t1.repeats = 1.5;
         if (reason === 'blank-repeat') draft.trimesters.t1.repeats = null;
@@ -57,6 +56,18 @@ describe('draft estimasi pasien', () => {
         expect(result.ready).toBe(false);
         expect(result.total).toBeNull();
         expect(JSON.stringify(result)).not.toMatch(/RAHASIA/);
+    });
+    test('a source template that was deactivated later does not block the estimate', () => {
+        const prices = catalog(); prices.templates = [];
+        const result = itemOnlyPreview(config(), prices);
+        expect(result.trimesters.t1.issues).toEqual([]);
+        expect(result.total).toBe(190000);
+    });
+    test('the obstetri book takes the label of its tariff row', () => {
+        const prices = catalog();
+        prices.services.push({ id: 4, name: 'Buku Panduan Lengkap & ANC', price: '30000.00', is_active: 1 });
+        expect(api.buildPreview(config(), prices).mandatory_costs.books.obstetri)
+            .toEqual({ label: 'Buku Panduan Lengkap & ANC', price: 30000, ready: true });
     });
     test('snapshot quantities remain intact when source template changes', () => {
         const prices = catalog(); prices.templates[0].items = [{ quantity: 99 }];
@@ -108,7 +119,7 @@ describe('mandatory master prices', () => {
     test('loads active admin and both control books at their current prices', () => {
         const prices = catalog();
         prices.services.push({id:1,name:'Biaya Admin',price:'15000.00',is_active:1},
-            {id:3,name:'Buku Kontrol Obstetri',price:'25000.00',is_active:1},
+            {id:4,name:'Buku Panduan Lengkap & ANC',price:'25000.00',is_active:1},
             {id:59,name:'Buku Kontrol Ginekologi',price:'25000.00',is_active:1});
         const result = api.buildPreview(config(), prices);
         expect(result.configuration_ready).toBe(true);
@@ -116,7 +127,7 @@ describe('mandatory master prices', () => {
         expect(result.mandatory_costs.admin).toEqual({label:'Biaya Admin',price:15000,ready:true});
         expect(result.mandatory_costs.books.obstetri.price).toBe(25000);
         expect(result.mandatory_costs.books.ginekologi.price).toBe(25000);
-        prices.services.find(row => row.id === 3).price = '30000.00';
+        prices.services.find(row => row.id === 4).price = '30000.00';
         expect(api.buildPreview(config(), prices).mandatory_costs.books.obstetri.price).toBe(30000);
     });
     test('missing or inactive mandatory price stays unavailable, never zero', () => {
@@ -134,7 +145,7 @@ describe('mandatory first-visit and administration costs', () => {
     const calculate = require('../../../../public/scripts/cost-estimate-engine').calculateEstimate;
     function source() {
         const prices = catalog();
-        prices.services.push({id:1,price:15000,is_active:1},{id:3,price:25000,is_active:1},{id:59,price:25000,is_active:1});
+        prices.services.push({id:1,price:15000,is_active:1},{id:4,price:25000,is_active:1},{id:59,price:25000,is_active:1});
         return api.buildPreview(config(),prices);
     }
     test('one control book is charged once for all selected trimesters', () => {
@@ -159,7 +170,7 @@ describe('mandatory first-visit and administration costs', () => {
         expect(zero.book_total).toBe(0); expect(zero.total).toBe(0);
     });
     test('mandatory services already in draft are not duplicated as optional services', () => {
-        const draft=config();draft.trimesters.t1.services.push({tindakan_id:1,quantity:1,repeats:3},{tindakan_id:3,quantity:1,repeats:1});
+        const draft=config();draft.trimesters.t1.services.push({tindakan_id:1,quantity:1,repeats:3},{tindakan_id:4,quantity:1,repeats:1});
         const preview=api.buildPreview(draft,catalog());
         expect(preview.trimesters.t1.items.filter(i=>i.kind==='service')).toHaveLength(1);
     });
