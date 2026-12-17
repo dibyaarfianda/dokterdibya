@@ -86,10 +86,11 @@ async function canAskNewQuestion(patientId) {
         const questionsPerWeek = sub?.questions_per_week || 1; // Default free tier
         const tier = sub?.tier || 'free';
 
-        // 2. Check if has open thread (not closed)
+        // 2. Only a thread still waiting for the doctor blocks a new question.
+        //    An answered thread does not: staff rarely close threads, and the weekly quota still applies.
         const [openThreads] = await db.query(
             `SELECT id FROM patient_questions
-             WHERE patient_id = ? AND status != 'closed'`,
+             WHERE patient_id = ? AND status = 'open'`,
             [patientId]
         );
 
@@ -285,7 +286,7 @@ router.post('/', verifyPatientToken, upload.single('image'), async (req, res) =>
         if (!quota.canAsk) {
             let message = 'Anda tidak dapat mengajukan pertanyaan saat ini.';
             if (quota.reason === 'thread_open') {
-                message = 'Anda masih memiliki percakapan yang belum selesai.';
+                message = 'Anda masih memiliki pertanyaan yang belum dijawab. Silakan tunggu jawaban dari dokter.';
             } else if (quota.reason === 'weekly_quota') {
                 message = `Kuota pertanyaan minggu ini sudah habis (${quota.used}/${quota.limit}). `;
                 if (quota.nextAvailable) {
