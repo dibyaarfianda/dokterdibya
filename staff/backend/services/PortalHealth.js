@@ -23,7 +23,10 @@ ON DUPLICATE KEY UPDATE count = count + VALUES(count), last_seen_at = VALUES(las
                         sample = COALESCE(sample, VALUES(sample))`;
 
 let counters = new Map();
-let keysOfDay = { day: '', keys: new Set() };
+// Two key budgets, so a flood of successful or probing paths cannot push real problems into /other.
+const QUIET_KINDS = new Set([KINDS.OK, KINDS.REFUSED_OTHER]);
+const freshKeys = day => ({ day, quiet: new Set(), problem: new Set() });
+let keysOfDay = freshKeys('');
 let warned = false;
 let timer = null;
 const listeners = [];
@@ -60,18 +63,19 @@ function isFromPortal(req) {
 
 function refererPath(req) {
     const source = headerUrl(req && req.headers && req.headers.referer);
-    return source ? source.pathname.slice(0, MAX_SAMPLE_LENGTH) : null;
+    return source ? routeKey(source.pathname) : null;
 }
 
 function record(kind, method, url, sample = null) {
     try {
         const now = new Date();
         const day = wibDay(now);
-        if (keysOfDay.day !== day) keysOfDay = { day, keys: new Set() };
+        if (keysOfDay.day !== day) keysOfDay = freshKeys(day);
+        const known = QUIET_KINDS.has(kind) ? keysOfDay.quiet : keysOfDay.problem;
         let key = routeKey(url);
-        if (!keysOfDay.keys.has(key)) {
-            if (keysOfDay.keys.size >= MAX_KEYS_PER_DAY) key = OTHER_KEY;
-            else keysOfDay.keys.add(key);
+        if (!known.has(key)) {
+            if (known.size >= MAX_KEYS_PER_DAY) key = OTHER_KEY;
+            else known.add(key);
         }
         const verb = String(method || '-').toUpperCase().slice(0, 8);
         const id = `${day}|${kind}|${verb}|${key}`;
@@ -136,13 +140,13 @@ function stop() {
 
 function _reset() {
     counters = new Map();
-    keysOfDay = { day: '', keys: new Set() };
+    keysOfDay = freshKeys('');
     warned = false;
     listeners.length = 0;
     stop();
 }
 
 module.exports = {
-    KINDS, PORTAL_HOSTS, FLUSH_MS, MAX_KEYS_PER_DAY,
+    KINDS, PORTAL_HOSTS, FLUSH_MS, MAX_KEYS_PER_DAY, OTHER_KEY,
     routeKey, wibDay, isFromPortal, refererPath, record, flush, onFlush, start, stop, _tick, _reset
 };

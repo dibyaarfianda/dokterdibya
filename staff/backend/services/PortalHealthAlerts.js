@@ -8,6 +8,8 @@ const DAILY_ALERT_LIMIT = 10;
 const THRESHOLD = 3;
 const RETENTION_DAYS = 90;
 const SUMMARY_MAX_LINES = 30;
+const TELEGRAM_SAFE_LENGTH = 3900; // Telegram refuses a message over 4096 characters
+const CUT_NOTE = '\n(daftar dipotong)';
 const MORE_TEXT = 'Portal pasien: ada peringatan lain hari ini. Sisanya ada di ringkasan besok pagi.';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 const SUMMARY_LABELS = {
@@ -19,7 +21,7 @@ const SUMMARY_LABELS = {
 
 const CANDIDATES_SQL = `SELECT h.id, h.kind, h.method, h.route_key, h.count, h.first_seen_at, h.sample
 FROM portal_health_daily h
-WHERE h.day = ? AND h.alerted_at IS NULL
+WHERE h.day = ? AND h.alerted_at IS NULL AND h.route_key <> '/other'
   AND ((h.kind = 'refused' AND NOT EXISTS (
           SELECT 1 FROM portal_health_daily e
           WHERE e.kind = h.kind AND e.method = h.method AND e.route_key = h.route_key AND e.day < h.day))
@@ -115,7 +117,10 @@ function summaryText(day, rows) {
         const from = row.sample ? ` (dari ${row.sample})` : '';
         return `${SUMMARY_LABELS[row.kind] || row.kind}: ${row.method} ${row.route_key}, ${row.count} kali${from}`;
     });
-    return [`Ringkasan portal pasien ${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`, ...lines].join('\n');
+    const text = [`Ringkasan portal pasien ${day.getDate()} ${MONTHS[day.getMonth()]} ${day.getFullYear()}`, ...lines].join('\n');
+    if (text.length <= TELEGRAM_SAFE_LENGTH) return text;
+    const room = TELEGRAM_SAFE_LENGTH - CUT_NOTE.length;
+    return text.slice(0, text.lastIndexOf('\n', room)) + CUT_NOTE;
 }
 
 async function sendDailySummary({ db = require('../db'), now = new Date(), send = sendTelegram, env = process.env } = {}) {

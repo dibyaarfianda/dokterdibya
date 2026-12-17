@@ -98,6 +98,7 @@ describe('portal health alerts', () => {
         expect(select.sql).toMatch(/NOT EXISTS/);
         expect(select.sql).toMatch(/e\.day < h\.day/);
         expect(select.sql).not.toMatch(/refused_other/);
+        expect(select.sql).toMatch(/h\.route_key <> '\/other'/);
         expect(select.params).toEqual(['2026-12-18', 3]);
     });
 
@@ -132,6 +133,17 @@ describe('portal health alerts', () => {
             'Server gagal: POST /api/y/:id, 2 kali',
             'Ditolak, bukan dari halaman portal: GET /api/users, 1 kali'
         ].join('\n'));
+    });
+
+    test('summary: a very long list is cut to fit one Telegram message', async () => {
+        const summaryRows = Array.from({ length: 30 }, (_, i) => ({
+            kind: 'refused', method: 'GET', route_key: '/api/' + 'k'.repeat(180) + i, count: 30 - i, sample: '/' + 's'.repeat(290)
+        }));
+        const db = fakeDb({ summaryRows });
+        const send = jest.fn().mockResolvedValue(true);
+        expect(await alerts.sendDailySummary({ db, send, env: ON, now: at(7, 0) })).toBe(true);
+        expect(send.mock.calls[0][0].length).toBeLessThanOrEqual(3900);
+        expect(send.mock.calls[0][0]).toMatch(/\n\(daftar dipotong\)$/);
     });
 
     test('summary: the second caller loses the claim', async () => {

@@ -88,6 +88,22 @@ describe('portal health recorder', () => {
         expect(refererPath(reqWith({ referer: 'garbage' }))).toBeNull();
     });
 
+    test('the source page path is cleaned like a route key', () => {
+        expect(refererPath(reqWith({ referer: 'https://sisiwanita.id/riwayat/DRD1234/siti%40mail.com?x=1' }))).toBe('/riwayat/:id/:id');
+    });
+
+    test('a flood of successful or probing paths cannot use up the keys for real problems', async () => {
+        const word = i => String.fromCharCode(97 + (i % 26)) + String.fromCharCode(97 + Math.floor(i / 26));
+        for (let i = 0; i < 400; i += 1) record(KINDS.OK, 'GET', `/api/flood-${word(i)}`);
+        for (let i = 0; i < 400; i += 1) record(KINDS.REFUSED_OTHER, 'GET', `/api/probe-${word(i)}`);
+        record(KINDS.REFUSED, 'GET', '/api/patient-notifications/popup-pending');
+        record(KINDS.SERVER_ERROR, 'GET', '/api/patient/visits');
+        await flush(db);
+        const rows = db.query.mock.calls[0][1][0];
+        expect(rows.find(row => row[1] === 'refused')[3]).toBe('/api/patient-notifications/popup-pending');
+        expect(rows.find(row => row[1] === 'server_error')[3]).toBe('/api/patient/visits');
+    });
+
     test('records made during a write are kept for the next flush', async () => {
         let release;
         db.query.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve([{}]); }));
