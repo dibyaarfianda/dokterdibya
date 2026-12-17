@@ -63,8 +63,8 @@ Five stages. Each stage is deployed and useful on its own. Stages 1 and 2 are bu
   the table in one batch (insert, on duplicate add the count and move `last_seen_at`). Nothing is written per request.
 - It never throws into the caller. If the table is missing or the write fails, it logs one warning per process start
   and drops the counts.
-- Route key = method + path without query string, with changing parts replaced by `:id`: all-digit segments,
-  `DRD` + digits, order references (`PRM-…`, `DPK-…`), and any segment of 16 or more characters. At most 300 different
+- Route key = method + path without query string, with changing parts replaced by `:id`: any segment that contains a digit
+  (ids, `DRD` numbers, order references, tokens), an `@` or a `%`, or is 40 or more characters long. At most 300 different
   keys per process per day; further ones are counted under `/other` (protects against made-up paths).
 - Kinds: `refused` (guard answered 403 because the route is not allowed for patients), `not_found` (no route
   matched the address), `server_error` (500 and above, except 503), `ok` (2xx and 3xx, count only), and later `client_error` (stage 3) and `pulse`
