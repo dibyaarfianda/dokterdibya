@@ -428,6 +428,52 @@ router.get('/:id', verifyPatientToken, async (req, res) => {
     }
 });
 
+/**
+ * POST /api/patient-questions/:id/reply
+ * Patient adds a message to her own thread. An answered thread waits for the doctor again.
+ */
+router.post('/:id/reply', verifyPatientToken, async (req, res) => {
+    try {
+        const questionId = req.params.id;
+        const patientId = req.patient.id;
+        const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+
+        if (!message) {
+            return res.status(400).json({ success: false, message: 'Balasan tidak boleh kosong' });
+        }
+        if (message.length > 2000) {
+            return res.status(400).json({ success: false, message: 'Balasan terlalu panjang (maksimal 2000 karakter)' });
+        }
+
+        const [questions] = await db.query(
+            'SELECT id, status FROM patient_questions WHERE id = ? AND patient_id = ?',
+            [questionId, patientId]
+        );
+        if (questions.length === 0) {
+            return res.status(404).json({ success: false, message: 'Pertanyaan tidak ditemukan' });
+        }
+        if (questions[0].status === 'closed') {
+            return res.status(400).json({ success: false, message: 'Percakapan ini sudah selesai' });
+        }
+
+        await db.query(
+            `INSERT INTO question_replies (question_id, sender_type, sender_id, message, image_url, created_at)
+             VALUES (?, 'patient', ?, ?, NULL, NOW())`,
+            [questionId, patientId, message]
+        );
+        await db.query(
+            `UPDATE patient_questions SET status = 'open' WHERE id = ? AND status = 'answered'`,
+            [questionId]
+        );
+        pqCountCache.del('open-count');
+
+        res.json({ success: true, message: 'Balasan berhasil dikirim' });
+    } catch (error) {
+        console.error('Error sending patient reply:', error);
+        res.status(500).json({ success: false, message: 'Server error' });
+    }
+});
+
 // ==================== STAFF ENDPOINTS ====================
 
 /**

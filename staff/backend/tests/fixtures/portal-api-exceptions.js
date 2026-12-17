@@ -41,7 +41,6 @@ module.exports = {
     '/api/patient/profile': unused('only an example in a comment of patient-utils.js'),
     '/api/patients/me': unused('getCurrentUser in patient-utils.js; initPage, its only caller, is called by no page'),
 
-    '/api/patient-questions/x1/reply': bug('tanya-dokter.html shows a reply box on every open thread; POST is refused and no patient route exists (only /staff/:id/reply)'),
     '/api/patients/update-birthdate': bug('complete-birthdate.html sends the patient login; the route exists in patients-auth.js but is not allowed by the guard'),
     '/api/subscriptions/status': bug('subscription.html (linked from gallery-kenangan.html) sends the patient login; /api/subscriptions is not allowed for patients'),
     '/api/subscriptions/create': bug('subscription.html sends the patient login; /api/subscriptions is not allowed for patients'),

@@ -49,6 +49,7 @@ const PATIENT_ROUTE_RULES = [
 
     createRule('GET', /^\/api\/patient-questions\/(?:can-ask|[^/]+)$/),
     createRule(['GET', 'POST'], /^\/api\/patient-questions$/),
+    createRule('POST', /^\/api\/patient-questions\/(?!staff\/)[^/]+\/reply$/),
 
     createRule('GET', /^\/api\/sunday-appointments\/(?:available|sundays|my-bookings|patient|my-pending-confirmation)$/),
     createRule('POST', /^\/api\/sunday-appointments\/(?:book|[^/]+\/(?:confirm-attendance|cancel-attendance))$/),
