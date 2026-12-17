@@ -33,8 +33,8 @@ export function formatAnnouncementDate(value) {
 }
 
 function priorityBadge(priority) {
-    if (priority === 'urgent') return '<span class="badge badge-danger ml-2">Urgent</span>';
-    if (priority === 'important') return '<span class="badge badge-warning ml-2">Penting</span>';
+    if (priority === 'urgent') return '<span class="badge badge-danger ml-2" style="font-size: 10px;">Urgent</span>';
+    if (priority === 'important') return '<span class="badge badge-warning ml-2" style="font-size: 10px;">Penting</span>';
     return '';
 }
 
@@ -52,11 +52,11 @@ export function renderStaffAnnouncementItems(items) {
         return `
             <div class="staff-ann-item${index > 0 ? ' border-top pt-3 mt-3' : ''}" data-announcement-id="${escapeHtml(item.id)}">
                 <div class="d-flex align-items-center flex-wrap">
-                    <strong style="font-size: 1rem;">${escapeHtml(item.title)}</strong>${priorityBadge(item.priority)}
+                    <strong style="font-size: 14px; line-height: 1.35;">${escapeHtml(item.title)}</strong>${priorityBadge(item.priority)}
                 </div>
-                <div class="text-muted" style="font-size: 0.85rem;">${escapeHtml(meta)}</div>
-                <div class="staff-ann-message mt-2" style="white-space: pre-wrap; font-size: 0.95rem; line-height: 1.55; max-height: ${CLAMP_PX}px; overflow: hidden;">${escapeHtml(item.message)}</div>
-                <button type="button" class="btn btn-link btn-sm p-0 mt-1 staff-ann-toggle d-none">Selengkapnya</button>
+                <div class="text-muted mt-1" style="font-size: 11px;">${escapeHtml(meta)}</div>
+                <div class="staff-ann-message mt-2" style="white-space: pre-wrap; font-size: 13px; line-height: 1.5; max-height: ${CLAMP_PX}px; overflow: hidden;">${escapeHtml(item.message)}</div>
+                <button type="button" class="btn btn-link btn-sm p-0 mt-1 staff-ann-toggle d-none" style="font-size: 12px;">Selengkapnya</button>
             </div>`;
     }).join('');
 }
