@@ -34,6 +34,8 @@ const {
 } = require('./security/patientRouteAccess');
 const { createAccountModeAccessBoundary } = require('./security/accountModeAccess');
 const { enforcePatientAccountSuspension } = require('./security/patientAccountSuspension');
+const portalHealth = require('./services/PortalHealth');
+const { KINDS, isFromPortal, refererPath } = portalHealth;
 
 const app = express();
 const server = http.createServer(app);
@@ -446,6 +448,16 @@ app.use('/api', async (req, res, next) => {
 
             if (await enforcePatientAccountSuspension(req, res, payload.id)) return;
 
+            // Portal health: count how this patient request ends (no patient data, nothing awaited).
+            req.isPatientRequest = true;
+            res.on('finish', () => {
+                if (res.statusCode >= 500 && res.statusCode !== 503) {
+                    portalHealth.record(KINDS.SERVER_ERROR, req.method, fullPath);
+                } else if (res.statusCode < 400) {
+                    portalHealth.record(KINDS.OK, req.method, fullPath);
+                }
+            });
+
             // Check if route is whitelisted for patients
             const isAllowed = isPatientAllowedRoute(req.method, fullPath);
 
@@ -458,6 +470,7 @@ app.use('/api', async (req, res, next) => {
                     path: fullPath,
                     ip: req.ip
                 }));
+                portalHealth.record(isFromPortal(req) ? KINDS.REFUSED : KINDS.REFUSED_OTHER, req.method, fullPath, refererPath(req));
                 return res.status(403).json({
                     success: false,
                     message: 'Akses ditolak. Anda tidak memiliki izin untuk mengakses halaman ini.'
@@ -913,6 +926,12 @@ app.use('/api/pdf/queue', pdfQueueRoutes);
 const sloRoutes = require('./routes/slo');
 app.use('/api/slo', sloRoutes);
 
+// Portal health: a patient request that no route matched (the page calls an address that does not exist).
+app.use((req, res, next) => {
+    if (req.isPatientRequest) portalHealth.record(KINDS.NOT_FOUND, req.method, req.originalUrl || req.url);
+    next();
+});
+
 // 404 handler - must be after all routes
 app.use(notFoundHandler);
 
@@ -940,6 +959,9 @@ require('./services/PremiumPaymentScheduler').initScheduler();
 
 // Stok Opname: weekly spot session, opening of due sessions, missed sessions
 require('./services/StockOpnameScheduler').initScheduler();
+
+// Patient portal health: flush recorded request outcomes every minute, alerts, daily summary
+require('./services/PortalHealthScheduler').initScheduler();
 
 const usgBulkUploadBotScheduler = require('./services/UsgBulkUploadBotScheduler');
 usgBulkUploadBotScheduler.initScheduler();
