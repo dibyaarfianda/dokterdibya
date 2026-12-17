@@ -332,6 +332,7 @@ dokterdibya-patient-app/
 2. Run actual commands/tests to verify functionality
 3. If the test fails, fix the issue first
 4. Only mark a task as complete when the test passes without errors
+5. A patient feature that saves something is tested by saving, closing the page and opening it again as that patient in a fresh session (the Beranda photo was lost on every reload for six months because it was only checked right after the upload)
 
 **Examples of proper testing:**
 
@@ -2095,3 +2096,15 @@ Spec: `docs/superpowers/specs/2026-12-17-obat-sediaan-design.md`. Test: `ObatUni
 - **Price columns and HET (v590):** price columns are HNA+PPN, Diskon, Harga Beli, Harga Jual, HET (user order). `obat.het` (migration `20261217_obat_het.sql`, nullable) = Harga Eceran Tertinggi per sediaan, reference only (never changes the selling price or bills); a PUT without `het` keeps the stored value. Branded drugs have no public HET on the web. User decision 17 Dec 2026: HET holds the lowest online pharmacy price per sediaan found that day (36 active drugs; 16 left empty because product or strength was unclear). Replace with the price on the pack or the distributor list when known.
 - **Prices from the Urfi MEL chat (17 Dec 2026):** 19 drugs got cost/discount from the chat; first values of the 6 conflicting ones are in table `backup_obat_harga_20261217`, full table backup `/root/backups/obat-pre-hna-chat-20261217.sql`. A direct DB price change needs a backend reload (the obat list is cached 30 min in memory).
 - **Versions:** staff `v586`, table `v587`, categories `v588`, sort `v589`, price columns + HET `v590`.
+
+### 85. Portal Problem Detection (17 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-17-portal-problem-detection-design.md`. Plan: `docs/superpowers/plans/2026-12-17-portal-problem-detection-stage1-2.md`. QA: `staff/backend/scripts/verify-portal-health-isolated.js` (scratch DB on the VPS).
+
+- **Why:** silent portal failures were found months late. Three causes: the guard refuses the address (403), the page reads data the server does not send, a page error. Stages 1 and 2 (built) cover the first; stages 3 to 5 (page errors, weekly pulse, daily robot) are designed, not built.
+- **Recorder** `services/PortalHealth.js`: the patient access blocker in `server.js` counts, for patient tokens only, `refused` / `refused_other` (route not allowed; "other" = not from a portal page), `not_found` (no route matched), `server_error` (500+, not 503), `ok`. Counted in memory, written to `portal_health_daily` once a minute, 90 days kept. No patient data: the key is method + path with every segment that has a digit, `@` or `%` replaced by `:id`. Never `await` it and never let it throw into a request.
+- **Alerts** `services/PortalHealthAlerts.js` (Telegram): a `refused` key the first time it is ever seen; `server_error` / `not_found` at 3 a day; once per key per day; at most 10 a day; summary 07:00 WIB. Only with `PORTAL_HEALTH_ALERTS=true` + `PORTAL_ALERT_TELEGRAM_BOT_TOKEN` + `PORTAL_ALERT_TELEGRAM_CHAT_ID` (set by the user on the VPS). Recording is always on.
+- **CLI:** `node scripts/portal-health.js show [--days N] [--ok]`, `node scripts/portal-health.js telegram-test`.
+- **Test** `PortalApiAddresses.test.js`: every `/api/…` address a page under `public/` calls must be allowed by `security/patientRouteAccess.js`, or be listed with a reason in `tests/fixtures/portal-api-exceptions.js` (`public`, `prefix`, `unused page`, `known bug`). A new patient route: add the rule to `patientRouteAccess.js`, never an exception.
+- **Known bugs found by the test (reported 17 Dec 2026, not fixed):** patient reply in Tanya Dokter (`/api/patient-questions/:id/reply` has no patient route), `complete-birthdate.html` (`/api/patients/update-birthdate` not allowed), `subscription.html` and `subscription-success.html` (`/api/subscriptions/*` not allowed), `feedback.html` and `identitas-awal.html` (staff login module). All from reading code; none tried in the live portal.
+- **Migration** `20261218_portal_health.sql` before the code. Without the table the recorder logs one warning and drops the counts. Rollback: older code ignores the table.
