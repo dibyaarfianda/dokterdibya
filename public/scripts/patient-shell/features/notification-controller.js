@@ -74,6 +74,7 @@ export function createPatientNotificationController(options = {}) {
     }
 
     const BILL_LINK_PREFIX = '/riwayat-kunjungan.html?tagihan=';
+    const ANNOUNCEMENT_LINK = '/info-terbaru.html';
     const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261214ketuban1';
     let billModalLoading = null;
 
@@ -155,11 +156,23 @@ export function createPatientNotificationController(options = {}) {
             }
             const bookingLink = link === '/booking-klinik.html'
                 ? '<button type="button" class="primary-action soundable" data-shell-action="book-after-patient-popup" data-notification-id="' + escapeHtml(item.id) + '">Booking ulang</button>'
-                : '';
+                : link === ANNOUNCEMENT_LINK
+                    ? '<button type="button" class="primary-action soundable" data-announcement-popup="' + escapeHtml(item.id) + '">Baca selengkapnya</button>'
+                    : '';
             openTopbarModal(item.title || 'Pemberitahuan Klinik', 'Klinik Privat',
                 '<p style="white-space:pre-line;line-height:1.6;">' + escapeHtml(item.message || '') + '</p>' +
                 '<div class="modal-actions">' + bookingLink +
                 '<button type="button" class="ghost-action soundable" data-shell-action="dismiss-patient-popup" data-notification-id="' + escapeHtml(item.id) + '">Saya mengerti</button></div>');
+            const readMore = document.querySelector('[data-announcement-popup]');
+            if (readMore) {
+                // Clinic announcement: the pop up holds the first 200 characters; the full text is on Info Terbaru.
+                readMore.addEventListener('click', async event => {
+                    stopEvent(event);
+                    readMore.disabled = true;
+                    await dismissPopup(item.id);
+                    window.location.assign(ANNOUNCEMENT_LINK);
+                });
+            }
         } catch (_error) {}
     }
 

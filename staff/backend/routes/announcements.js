@@ -631,18 +631,19 @@ async function sendAnnouncementToAllPatients(announcement) {
                 p.id,
                 'announcement',
                 announcement.title,
-                announcement.message.substring(0, 200),
+                announcement.message.length > 200 ? announcement.message.substring(0, 199).trimEnd() + '…' : announcement.message,
                 '/info-terbaru.html',
                 icon,
-                iconColor
+                iconColor,
+                1 // popup_on_open: shown once as a pop up on the patient's next portal open
             ]);
 
-            const placeholders = values.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
+            const placeholders = values.map(() => '(?, ?, ?, ?, ?, ?, ?, ?)').join(', ');
             const flatValues = values.flat();
 
             await db.query(`
                 INSERT INTO patient_notifications
-                (patient_id, type, title, message, link, icon, icon_color)
+                (patient_id, type, title, message, link, icon, icon_color, popup_on_open)
                 VALUES ${placeholders}
             `, flatValues);
         }
