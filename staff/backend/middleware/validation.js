@@ -1,4 +1,5 @@
 const { body, validationResult } = require('express-validator');
+const { OBAT_UNITS } = require('../constants/obatUnits');
 
 /**
  * Middleware to handle validation errors
@@ -133,6 +134,11 @@ const validateObat = [
         .isInt({ min: 0 })
         .withMessage('Minimum stock must be a non-negative integer'),
     
+    body('unit')
+        .optional()
+        .isIn(OBAT_UNITS)
+        .withMessage('Sediaan tidak dikenal. Muat ulang halaman lalu pilih sediaan dari daftar.'),
+    
     handleValidationErrors
 ];
 
@@ -165,6 +171,11 @@ const validateObatUpdate = [
         .optional()
         .isInt({ min: 0 })
         .withMessage('Minimum stock must be a non-negative integer'),
+    
+    body('unit')
+        .optional()
+        .isIn(OBAT_UNITS)
+        .withMessage('Sediaan tidak dikenal. Muat ulang halaman lalu pilih sediaan dari daftar.'),
     
     handleValidationErrors
 ];

@@ -15,6 +15,19 @@ const ORIGIN_BASE = ['localhost', '127.0.0.1'].includes(window.location.hostname
 const API_BASE = `${ORIGIN_BASE}/api`; // Protected endpoint for write operations
 const PUBLIC_API = `${ORIGIN_BASE}/public`; // Public endpoint for read operations
 
+// Sediaan = satuan hitung 1 stok (bukan kemasan beli). Harus sama dengan
+// staff/backend/constants/obatUnits.js (dicek oleh ObatUnits.test.js).
+const OBAT_UNITS = ['tablet', 'kaplet', 'kapsul', 'sachet', 'strip', 'botol', 'tube',
+    'ampul', 'vial', 'kolf', 'ovula', 'suppositoria', 'patch', 'syringe', 'box', 'unit'];
+
+function fillUnitOptions() {
+    const select = document.getElementById('kelola-obat-unit');
+    if (!select || select.dataset.filled === '1') return;
+    select.innerHTML = '<option value="">Pilih Sediaan</option>'
+        + OBAT_UNITS.map(unit => `<option value="${unit}">${unit}</option>`).join('');
+    select.dataset.filled = '1';
+}
+
 let allObat = [];
 let allSuppliers = [];
 let isEditMode = false;
@@ -61,6 +74,7 @@ export function initKelolaObat() {
     console.log('   - Table body:', !!tbody);
     console.log('   - Search input:', !!searchInput);
 
+    fillUnitOptions();
     bindFormSubmit();
     bindSearchFilter();
     loadSuppliers(); // Load suppliers for dropdown
@@ -94,10 +108,14 @@ function bindFormSubmit() {
         const price = parseFloat(priceInput?.value || 0);
         const costPrice = parseFloat(costPriceInput?.value || 0);
         const discount = discountInput?.value?.trim() || null;
-        const unit = 'pcs'; // Default unit
+        const unit = document.getElementById('kelola-obat-unit')?.value || '';
 
         if (!name || !category || price < 0) {
             showWarning('Mohon lengkapi semua field dengan benar');
+            return;
+        }
+        if (!OBAT_UNITS.includes(unit)) {
+            showWarning('Pilih sediaan obat (satuan yang dihitung sebagai 1 stok).');
             return;
         }
 
@@ -123,7 +141,7 @@ function bindFormSubmit() {
                         name,
                         category,
                         price,
-                        unit: 'pcs',
+                        unit,
                         min_stock: 10,
                         is_active: editingObatActive,
                         default_supplier_id: supplierId,
@@ -142,7 +160,7 @@ function bindFormSubmit() {
                         name,
                         category,
                         price,
-                        unit: 'pcs',
+                        unit,
                         min_stock: 10,
                         default_supplier_id: supplierId
                     })
@@ -340,9 +358,10 @@ function renderObatTable(obat) {
         `;
     } else {
         tbody.innerHTML = activeItems.map((item, index) => {
+            const unitLabel = item.unit ? ` ${escapeAttr(item.unit)}` : '';
             const stockBadge = item.stock <= item.min_stock
-                ? `<span class="badge badge-danger">${item.stock}</span>`
-                : `<span class="badge badge-success">${item.stock}</span>`;
+                ? `<span class="badge badge-danger">${item.stock}${unitLabel}</span>`
+                : `<span class="badge badge-success">${item.stock}${unitLabel}</span>`;
             const purchaseButton = hasAccountPermission('inventory.purchase') ? `
                         <button class="btn btn-xs btn-success mr-1" data-obat-id="${escapeAttr(item.id)}" data-obat-name="${escapeAttr(item.name || '')}" onclick="window.openPurchaseModal(this.dataset.obatId, this.dataset.obatName)" title="Tambah Stok">
                             <i class="fas fa-plus"></i>
@@ -444,6 +463,9 @@ function editObat(obatId) {
     if (categoryInput) categoryInput.value = obat.category || '';
     if (supplierInput) supplierInput.value = obat.supplier_id || obat.default_supplier_id || '';
     if (priceInput) priceInput.value = parseFloat(obat.price) || 0;
+    fillUnitOptions();
+    const unitInput = document.getElementById('kelola-obat-unit');
+    if (unitInput) unitInput.value = OBAT_UNITS.includes(obat.unit) ? obat.unit : '';
     if (stockInput) stockInput.value = obat.stock || 0;
     document.getElementById('kelola-obat-stock-group')?.classList.remove('d-none');
     if (costPriceInput) costPriceInput.value = parseFloat(obat.default_cost_price) || 0;

@@ -2078,3 +2078,13 @@ User confirmed with "berhasil" after the "Pengumuman Staff" card text was shrunk
 - **Why it looked too big:** the card used `rem` sizes (~16px) while the mobile staff theme uses 11-13px (`mobile-responsive.css`: `.table` 11px).
 - **Rule:** text inside a staff card injected by JS uses px sizes that match the theme, never `rem`: title 14px, body 13px (line-height 1.5), meta 11px, badge 10px, link button 12px.
 - File: `staff/public/scripts/shell/staff-announcements-card.js`. **Versions:** staff `v584`.
+
+### 84. Sediaan Obat (17 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-17-obat-sediaan-design.md`. Test: `ObatUnits.test.js`.
+
+- **Sediaan = `obat.unit` = what is counted as ONE stock** (not the purchase pack). Changing it is only a label; it never changes stock numbers. Diane-35 is `box` (stock and price are per box of 21).
+- **Fixed list** (`constants/obatUnits.js`, same list in `kelola-obat.js`): tablet, kaplet, kapsul, sachet, strip, botol, tube, ampul, vial, kolf, ovula, suppositoria, patch, syringe, box, unit (fallback). `pcs` is no longer valid.
+- Kelola Obat form has a required "Sediaan" select (before: every save forced `pcs`). API: `unit` optional; outside the list → 400; POST without unit = `unit`; PUT without unit keeps the stored one.
+- Migration `20261217_obat_sediaan.sql` filled all 52 active drugs (user-checked) and the inactive ones whose name states the form; the rest became `unit`. Column default is `unit`.
+- **Versions:** staff `v586`.

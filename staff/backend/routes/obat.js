@@ -9,6 +9,7 @@ const cache = require('../utils/cache');
 const { verifyToken, requireMenuAccess, requireSuperadmin, requirePermission } = require('../middleware/auth');
 const { validateObat, validateObatUpdate } = require('../middleware/validation');
 const { assertNoDirectStockEdit } = require('../services/StockLedgerService');
+const { DEFAULT_OBAT_UNIT } = require('../constants/obatUnits');
 
 // ==================== OBAT ENDPOINTS ====================
 
@@ -105,7 +106,7 @@ router.post('/api/obat', verifyToken, requirePermission('obat_alkes.create'), va
         // Stok awal selalu 0; stok hanya berubah lewat pembelian/penyesuaian yang tercatat di ledger.
         const [result] = await db.query(
             'INSERT INTO obat (code, name, category, price, stock, unit, min_stock, default_supplier_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            [code, name, category, price, 0, unit || 'tablet', min_stock || 10, default_supplier_id || null]
+            [code, name, category, price, 0, unit || DEFAULT_OBAT_UNIT, min_stock || 10, default_supplier_id || null]
         );
 
         // Invalidate obat cache
@@ -155,8 +156,8 @@ router.put('/api/obat/:id', verifyToken, requirePermission('obat_alkes.edit'), v
         }
 
         const [result] = await db.query(
-            `UPDATE obat SET name = ?, category = ?, price = ?, unit = ?, min_stock = ?, is_active = ?, default_supplier_id = ?, default_cost_price = ?, discount = ? WHERE id = ?`,
-            [name, category, price, unit, min_stock, is_active, default_supplier_id || null, default_cost_price || 0, discount || null, req.params.id]
+            `UPDATE obat SET name = ?, category = ?, price = ?, unit = COALESCE(?, unit), min_stock = ?, is_active = ?, default_supplier_id = ?, default_cost_price = ?, discount = ? WHERE id = ?`,
+            [name, category, price, unit || null, min_stock, is_active, default_supplier_id || null, default_cost_price || 0, discount || null, req.params.id]
         );
 
         if (result.affectedRows === 0) {

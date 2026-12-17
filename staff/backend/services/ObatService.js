@@ -8,6 +8,7 @@ const cache = require('../utils/cache');
 const logger = require('../utils/logger');
 const { AppError } = require('../middleware/errorHandler');
 const { assertNoDirectStockEdit } = require('./StockLedgerService');
+const { DEFAULT_OBAT_UNIT } = require('../constants/obatUnits');
 
 class ObatService {
     /**
@@ -96,7 +97,7 @@ class ObatService {
             category,
             price,
             stock: 0, // stok awal selalu 0; hanya ledger yang boleh mengubah stok
-            unit: unit || 'tablet',
+            unit: unit || DEFAULT_OBAT_UNIT,
             min_stock: min_stock || 10,
             is_active: 1
         };
@@ -133,7 +134,7 @@ class ObatService {
             name,
             category,
             price,
-            unit,
+            unit: unit || current.unit,
             min_stock,
             is_active
         };
