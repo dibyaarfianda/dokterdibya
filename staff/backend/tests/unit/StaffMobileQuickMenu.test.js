@@ -40,7 +40,7 @@ test('catalog preserves Lab without a sidebar node and follows granted account p
     const menu = load([nav('nav-community-chat', 'Chat Komunitas'), nav('nav-tanya-dokter', 'Tanya Dokter')]);
     expect(menu.catalog({ id: 'staff', navigation: ['nav-community-chat'], permissions: ['lab_exam.view'] }).map(item => item.key))
         .toEqual(['community', 'laboratorium', 'profile']);
-    expect(menu.catalog({ id: 'staff', navigation: [], permissions: [] }).map(item => item.key)).toEqual(['laboratorium', 'profile']);
+    expect(menu.catalog({ id: 'staff', navigation: [], permissions: [] }).map(item => item.key)).toEqual(['profile']);
 });
 
 test('selection caps at five and rejects duplicates, More, and unknown entries', () => {
