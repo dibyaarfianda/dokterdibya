@@ -39,18 +39,36 @@ describe('homeLines', () => {
         expect(overdue.action.href).toBe('/booking-klinik.html');
     });
 
-    test('cycle with no data gives the invitation', () => {
+    test('cycle with no data is a card with the invitation and the calendar button', () => {
         const line = byId(mod.homeLines(base({ cycle: { source: null, can_log: 'page' } })), 'cycle');
-        expect(line.desc).toBe('Catat hari pertama haid terakhir Anda');
-        expect(line.action).toEqual({ label: 'Lihat', href: '/kesehatan-saya.html' });
+        expect(line.card).toBe(true);
+        expect(line.title).toBe('Siklus haid');
+        expect(line.value).toBeNull();
+        expect(line.details).toEqual(['Catat hari pertama haid terakhir Anda']);
+        expect(line.action).toEqual({ label: 'Kalender Kesuburan', href: '/fertility-calendar.html' });
+        expect(line.log).toBe(false);
     });
 
-    test('cycle with data', () => {
+    test('cycle with data is a card tied to Kalender Kesuburan', () => {
         const cycle = { source: 'patient', source_date: '2027-01-01', last_period: '2027-01-01', cycle_day: 9, next_period: '2027-01-29', average_days: 28, predict: true, can_log: 'page' };
-        expect(byId(mod.homeLines(base({ cycle })), 'cycle').desc).toMatch(/^Hari ke-9 · perkiraan haid ± 29 /);
-        const noNext = byId(mod.homeLines(base({ cycle: { ...cycle, next_period: null } })), 'cycle');
-        expect(noNext.desc).toContain('Hari ke-9');
-        expect(noNext.desc).not.toContain('perkiraan');
+        const line = byId(mod.homeLines(base({ cycle })), 'cycle');
+        expect(line.value).toBe('Hari ke-9');
+        expect(line.details).toEqual(['Haid terakhir 1 Januari 2027', 'Perkiraan haid berikutnya ± 29 Januari 2027', 'Rata-rata siklus 28 hari']);
+        expect(line.action).toEqual({ label: 'Kalender Kesuburan', href: '/fertility-calendar.html' });
+        const noNext = byId(mod.homeLines(base({ cycle: { ...cycle, next_period: null, average_days: null } })), 'cycle');
+        expect(noNext.details).toEqual(['Haid terakhir 1 Januari 2027']);
+    });
+
+    test('cycle from the clinic names its source', () => {
+        const cycle = { source: 'clinic', source_date: '2027-01-03', last_period: '2027-01-01', cycle_day: 9, next_period: null, average_days: null, predict: false, can_log: 'page' };
+        expect(byId(mod.homeLines(base({ cycle })), 'cycle').details).toContain('Menurut catatan klinik 3 Januari 2027');
+    });
+
+    test('under 20 logs on the card and never gets the calendar link', () => {
+        const line = byId(mod.homeLines(base({ cycle: { source: null, can_log: 'inline' } })), 'cycle');
+        expect(line.log).toBe(true);
+        expect(line.action).toBeNull();
+        expect(JSON.stringify(line)).not.toContain('fertility-calendar');
     });
 
     test('usg line only when there is a latest entry', () => {

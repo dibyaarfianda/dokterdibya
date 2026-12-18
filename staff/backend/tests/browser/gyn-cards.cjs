@@ -213,7 +213,10 @@ app.use(express.static(path.join(root, 'public')));
                 title: section.firstElementChild.textContent,
                 panels: Array.from(section.querySelectorAll('.status-panel')).map((p) => p.id),
                 text: section.textContent,
-                booking: section.querySelector('#home-gyn-kontrol-panel a').getAttribute('href')
+                booking: section.querySelector('#home-gyn-kontrol-panel a').getAttribute('href'),
+                calendar: section.querySelector('#home-gyn-cycle-panel a').getAttribute('href'),
+                calendarLabel: section.querySelector('#home-gyn-cycle-panel a').textContent,
+                cycleText: section.querySelector('#home-gyn-cycle-panel').textContent
             };
         });
         assert.ok(placed.after, 'the section must come after the visit panel');
@@ -224,9 +227,33 @@ app.use(express.static(path.join(root, 'public')));
         }
         assert.ok(!/echo|septa|dinding/i.test(placed.text));
         assert.equal(placed.booking, '/booking-klinik.html');
+        // The cycle is its own card on Beranda, tied to Kalender Kesuburan (user decision 19 Dec 2026).
+        assert.equal(placed.calendar, '/fertility-calendar.html');
+        assert.equal(placed.calendarLabel, 'Kalender Kesuburan');
+        assert.match(placed.cycleText, /Haid terakhir \d+ \w+ \d{4}/);
         assert.ok(await overflow(home) <= 0, 'Beranda overflows horizontally');
         await home.screenshot({ path: path.join(output, '6-beranda-with-section.png'), fullPage: true });
+        await home.waitForTimeout(800); // let the Beranda intro animation finish before the close-up
+        await (await home.$('#home-gyn-cards-section')).screenshot({ path: path.join(output, '6a-beranda-section.png') });
         await home.close();
+
+        // Under 20 on Beranda: date field and Simpan on the card, no calendar link; saving redraws the card.
+        saved.length = 0;
+        const homeYoung = await beranda('under20');
+        await homeYoung.waitForSelector('#home-gyn-cycle-panel #home-gyn-period-date');
+        assert.equal(await homeYoung.$('#home-gyn-cycle-panel a[href="/fertility-calendar.html"]'), null);
+        await homeYoung.waitForTimeout(800);
+        await (await homeYoung.$('#home-gyn-cards-section')).screenshot({ path: path.join(output, '6b-beranda-under-20.png') });
+        await homeYoung.fill('#home-gyn-period-date', yesterday);
+        await homeYoung.click('#home-gyn-cycle-panel [data-gyn-save]');
+        await homeYoung.waitForFunction(() => /Hari ke-2/.test((document.getElementById('home-gyn-cycle-panel') || {}).textContent || ''));
+        assert.equal(saved.length, 1);
+        assert.deepEqual(saved[0].body, { period_start_date: yesterday });
+        assert.equal(saved[0].authorization, 'Bearer test-only');
+        assert.ok(await overflow(homeYoung) <= 0, 'Beranda (under 20) overflows horizontally');
+        await homeYoung.waitForTimeout(800);
+        await (await homeYoung.$('#home-gyn-cards-section')).screenshot({ path: path.join(output, '6c-beranda-under-20-saved.png') });
+        await homeYoung.close();
 
         const homeNone = await beranda('unavailable');
         await homeNone.waitForFunction(() => document.getElementById('home-visit-section'));

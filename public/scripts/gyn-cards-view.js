@@ -42,11 +42,6 @@ export function formatDayDate(ymd) {
     return `${day}, ${formatDate(ymd)}`;
 }
 
-function shortDate(ymd) {
-    const p = parts(ymd);
-    return p ? `${p.d} ${MONTHS[p.m - 1].slice(0, 3)}` : '';
-}
-
 function todayLocal() {
     const n = new Date();
     return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
@@ -69,16 +64,30 @@ function kontrolTitle(kontrol) {
     return kontrol.state === 'overdue' ? 'Jadwal kontrol sudah lewat' : 'Kontrol berikutnya';
 }
 
-function cycleHomeDesc(cycle) {
-    if (cycle.source && Number(cycle.cycle_day) > 0) {
-        const next = cycle.next_period ? ` · perkiraan haid ± ${shortDate(cycle.next_period)}` : '';
-        return `Hari ke-${cycle.cycle_day}${next}`;
+// Beranda shows the cycle as its own card (user decision 19 Dec 2026), tied to Kalender Kesuburan.
+// Under 20 the patient logs the date on the card itself and never gets the calendar link.
+function cycleHomeCard(cycle) {
+    const details = [];
+    let value = null;
+    if (!cycle.source) {
+        details.push(INVITATION);
+    } else {
+        if (Number(cycle.cycle_day) > 0) value = `Hari ke-${cycle.cycle_day}`;
+        if (filled(cycle.last_period)) details.push(`Haid terakhir ${formatDate(cycle.last_period)}`);
+        if (cycle.next_period) details.push(`Perkiraan haid berikutnya ± ${formatDate(cycle.next_period)}`);
+        if (Number(cycle.average_days) > 0) details.push(`Rata-rata siklus ${cycle.average_days} hari`);
+        if (cycle.source === 'clinic' && filled(cycle.source_date)) {
+            details.push(`Menurut catatan klinik ${formatDate(cycle.source_date)}`);
+        }
     }
-    if (cycle.source && filled(cycle.last_period)) return `Haid terakhir ${formatDate(cycle.last_period)}`;
-    return INVITATION;
+    const log = cycle.can_log === 'inline';
+    let action = null;
+    if (cycle.can_log === 'page') action = { label: 'Kalender Kesuburan', href: CALENDAR_URL };
+    else if (!log) action = { label: 'Lihat', href: PAGE_URL };
+    return { id: 'cycle', card: true, title: 'Siklus haid', value, details, action, log };
 }
 
-/** 0 to 3 compact lines for the Beranda status panel. */
+/** 0 to 3 Beranda entries: Kontrol and USG are compact lines, the cycle is a card (`card: true`). */
 export function homeLines(data) {
     if (!data || !data.available) return [];
     const lines = [];
@@ -95,7 +104,7 @@ export function homeLines(data) {
         });
     }
     if (data.cycle) {
-        lines.push({ id: 'cycle', title: 'Siklus haid', desc: cycleHomeDesc(data.cycle), action: seeAction });
+        lines.push(cycleHomeCard(data.cycle));
     }
     const latest = data.usg && data.usg.latest;
     if (latest) {
