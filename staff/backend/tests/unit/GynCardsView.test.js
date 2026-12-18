@@ -103,6 +103,32 @@ describe('renderPage', () => {
         expect(mod.renderPage(base({ cycle }), { linkAttrs: attrs })).not.toContain('gyn-note');
     });
 
+    test('booked with no booking date prints no colon', () => {
+        const line = byId(mod.homeLines(base({ kontrol: { date: '2027-01-02', state: 'booked', days: -3, booking_date: null } })), 'kontrol');
+        expect(line.desc).toContain('Sudah booking');
+        expect(line.desc).not.toContain('Sudah booking:');
+        const html = mod.renderPage(base({ kontrol: { date: '2027-01-02', state: 'booked', days: -3, booking_date: null } }), { linkAttrs: attrs });
+        expect(html).toContain('Sudah booking');
+        expect(html).not.toContain('Sudah booking:');
+    });
+
+    test('empty data renders nothing; history alone is still shown', () => {
+        expect(mod.renderPage(base(), { linkAttrs: attrs })).toBe('');
+        const html = mod.renderPage(base({ usg: { latest: null, history: [entry({ mr_id: 'DRD0555' })] } }), { linkAttrs: attrs });
+        expect(html).toContain('DRD0555');
+    });
+
+    test('location_label, mr_id and line value are escaped', () => {
+        const html = mod.renderPage(base({ usg: { latest: entry({
+            location_label: '<script>a</script>', mr_id: '<script>b</script>',
+            lines: [{ key: 'k', label: 'L', value: '<script>c</script>', previous: null }]
+        }), history: [] } }), { linkAttrs: attrs });
+        expect(html).not.toContain('<script>');
+        expect(html).toContain('&lt;script&gt;a');
+        expect(html).toContain('&lt;script&gt;b');
+        expect(html).toContain('&lt;script&gt;c');
+    });
+
     test('kontrol card copy and cycle details', () => {
         const html = mod.renderPage(base({
             kontrol: { date: '2027-01-09', state: 'upcoming', days: 3, booking_date: null },
@@ -132,10 +158,17 @@ describe('saveFirstPeriod', () => {
 
     test('failure and thrown errors give a message', async () => {
         const bad = await mod.saveFirstPeriod('2027-01-01', { token: 'T', fetchImpl: async () => ({ json: async () => ({ success: false, message: 'Salah' }) }) });
-        expect(bad).toEqual({ ok: false, message: 'Salah' });
+        expect(bad).toEqual({ ok: false, success: false, message: 'Salah' });
         const err = await mod.saveFirstPeriod('2027-01-01', { token: 'T', fetchImpl: async () => { throw new Error('x'); } });
         expect(err.ok).toBe(false);
         expect(err.message).toBeTruthy();
         expect((await mod.saveFirstPeriod('', { token: 'T', fetchImpl: jest.fn() })).ok).toBe(false);
+    });
+
+    test('no token: session message and no request', async () => {
+        const fetchImpl = jest.fn();
+        const result = await mod.saveFirstPeriod('2027-01-01', { fetchImpl });
+        expect(result).toEqual({ ok: false, success: false, message: 'Sesi berakhir. Silakan masuk lagi.' });
+        expect(fetchImpl).not.toHaveBeenCalled();
     });
 });

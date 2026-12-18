@@ -57,7 +57,10 @@ function filled(value) {
 }
 
 function dayText(kontrol) {
-    if (kontrol.state === 'booked') return `Sudah booking: ${formatDate(kontrol.booking_date)}`;
+    if (kontrol.state === 'booked') {
+        const when = formatDate(kontrol.booking_date);
+        return when ? `Sudah booking: ${when}` : 'Sudah booking';
+    }
     if (kontrol.state === 'upcoming') return Number(kontrol.days) === 0 ? 'Hari ini' : `${kontrol.days} hari lagi`;
     return '';
 }
@@ -172,24 +175,29 @@ function entryHtml(entry, title) {
 }
 
 function usgCards(usg, linkAttrs) {
-    if (!usg || !usg.latest) return '';
-    let html = entryHtml(usg.latest, 'Hasil USG terakhir');
-    (usg.history || []).forEach((entry) => { html += entryHtml(entry, null); });
+    const history = usg && Array.isArray(usg.history) ? usg.history : [];
+    const latest = usg && usg.latest;
+    if (!latest && !history.length) return '';
+    let html = latest ? entryHtml(latest, 'Hasil USG terakhir') : '';
+    history.forEach((entry) => { html += entryHtml(entry, null); });
     return html + link(linkAttrs, ALBUM_URL, 'Lihat');
 }
 
 /** Full cards for kesehatan-saya.html. Every value is escaped. */
 export function renderPage(data, { linkAttrs, today } = {}) {
     if (!data || !data.available) return '';
-    return `<div class="gyn-cards">${kontrolCard(data.kontrol, linkAttrs)}`
-        + `${cycleCard(data.cycle, linkAttrs, today || todayLocal())}${usgCards(data.usg, linkAttrs)}</div>`;
+    const inner = kontrolCard(data.kontrol, linkAttrs)
+        + cycleCard(data.cycle, linkAttrs, today || todayLocal()) + usgCards(data.usg, linkAttrs);
+    return inner ? `<div class="gyn-cards">${inner}</div>` : '';
 }
 
-/** Records the first day of the last period (inline cycle logging). */
+/** Records the first day of the last period (inline cycle logging). `ok` and `success` carry the same value. */
 export async function saveFirstPeriod(dateYmd, { token, fetchImpl } = {}) {
-    if (!parts(dateYmd)) return { ok: false, message: 'Tanggal belum diisi.' };
+    const done = (ok, message) => ({ ok, success: ok, message });
+    if (!parts(dateYmd)) return done(false, 'Tanggal belum diisi.');
+    if (!token) return done(false, 'Sesi berakhir. Silakan masuk lagi.');
     const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
-    if (!doFetch) return { ok: false, message: 'Tidak dapat menyimpan saat ini.' };
+    if (!doFetch) return done(false, 'Tidak dapat menyimpan saat ini.');
     try {
         const response = await doFetch(SAVE_URL, {
             method: 'POST',
@@ -197,9 +205,9 @@ export async function saveFirstPeriod(dateYmd, { token, fetchImpl } = {}) {
             body: JSON.stringify({ period_start_date: dateYmd })
         });
         const result = await response.json();
-        if (result && result.success) return { ok: true, message: 'Tersimpan.' };
-        return { ok: false, message: (result && result.message) || 'Gagal menyimpan.' };
+        if (result && result.success) return done(true, 'Tersimpan.');
+        return done(false, (result && result.message) || 'Gagal menyimpan.');
     } catch (error) {
-        return { ok: false, message: 'Gagal menyimpan. Coba lagi.' };
+        return done(false, 'Gagal menyimpan. Coba lagi.');
     }
 }
