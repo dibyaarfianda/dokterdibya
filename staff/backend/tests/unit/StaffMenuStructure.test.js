@@ -77,6 +77,42 @@ describe('staff sidebar structure', () => {
         expect(labelOf('management-nav-block-list')).toBe('Daftar Blokir');
     });
 
+    test('every setTitleAndActive nav id exists in the sidebar or is a known non-sidebar page', () => {
+        const main = fs.readFileSync(path.resolve(__dirname, '../../../public/scripts/main.js'), 'utf8');
+        const used = new Set();
+        const callPattern = /setTitleAndActive\(\s*'[^']*'\s*,\s*'([^']+)'/g;
+        let call;
+        while ((call = callPattern.exec(main))) used.add(call[1]);
+        const sidebarIds = new Set(entries.filter(e => e.id).map(e => e.id));
+        // Ids passed to setTitleAndActive that have no sidebar item.
+        const NON_SIDEBAR = {
+            'nav-patient': 'old page, opened from other screens',
+            'nav-record-history': 'removed sidebar item, page opened from elsewhere',
+            'nav-anamnesa': 'record section opened from Kelola Pasien / Private Clinic',
+            'nav-physical': 'record section opened from Kelola Pasien / Private Clinic',
+            'nav-usg': 'record section opened from Kelola Pasien / Private Clinic',
+            'nav-lab': 'record section opened from Kelola Pasien / Private Clinic',
+            'nav-laboratorium': 'laboratorium page opened from elsewhere',
+            'nav-pengaturan': 'removed wrapper item',
+            'nav-import-fields': 'removed dead item',
+            'nav-profile-settings': 'profile settings opened from the navbar user menu',
+            'nav-cashier': 'billing detail page opened from Klinik Privat',
+            'nav-admin': 'Stok Opname is injected after login by stock-opname-nav.js',
+            'nav-obat': 'old Obat & Alkes billing page, opened from elsewhere',
+            'nav-tindakan': 'old Tarif billing page, opened from elsewhere',
+            'nav-logs': 'old log page, no sidebar item',
+            'nav-appointments': 'old appointment page, no sidebar item',
+            'nav-analytics': 'old analytics page, no sidebar item',
+            'nav-finance': 'old finance page, no sidebar item',
+            'management-nav-kelola-pasien': 'CONCERN (Task 8): sidebar item is nav-kelola-pasien',
+            'management-nav-kelola-appointment': 'old page, no sidebar item',
+            'management-nav-email-settings': 'email settings opened from elsewhere'
+        };
+        const unknown = [...used].filter(id => !sidebarIds.has(id) && !(id in NON_SIDEBAR));
+        expect(unknown).toEqual([]);
+        expect(NON_SIDEBAR).not.toHaveProperty('nav-jadwal');
+    });
+
     test('menu-groups loads before the sidebar scripts', () => {
         const groups = html.indexOf('scripts/shell/menu-groups.js?v=');
         expect(groups).toBeGreaterThan(-1);
