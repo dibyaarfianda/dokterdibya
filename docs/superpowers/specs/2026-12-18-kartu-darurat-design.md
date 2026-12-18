@@ -1,6 +1,6 @@
 # Kartu Darurat (Patient Emergency Card) — Design
 
-Date: 2026-12-18. Status: draft, waiting for approval. Mockup: `docs/design/kartu-darurat-contoh.html`.
+Date: 2026-12-18. Status: approved by dr. Dibya on 2026-12-18 (decisions at the end). Mockup: `docs/design/kartu-darurat-contoh.html`.
 
 ## Why
 
@@ -13,8 +13,7 @@ this. The card puts it on one screen that the patient shows, with no typing.
 
 - One portal page, `public/kartu-darurat.html`, that shows the patient's medical summary from data the
   clinic already recorded. The patient enters nothing.
-- A QR code the patient chooses to show. The midwife or doctor on duty scans it and reads the same summary plus the
-  newest resume medis, without a login.
+- A QR code the patient chooses to show. The midwife or doctor on duty scans it and reads the same card, without a login.
 - Every line shows where it comes from and its date, so old data is never read as current.
 
 ## Non-goals
@@ -42,7 +41,7 @@ this. The card puts it on one screen that the patient shows, with no typing.
    meant to remove, and its content is unverified. Dropped.
 
 For no signal in an emergency, approach 1 gets one addition: "Simpan sebagai gambar" saves the card as an
-image on the patient's own phone, with the date printed on it and without the QR code. (My call.)
+image on the patient's own phone, with the date printed on it and without the QR code. (Kept by dr. Dibya, 18 Dec 2026.)
 
 ## What the card shows
 
@@ -57,11 +56,13 @@ Order is fixed: what changes the first decision in an emergency room comes first
 | Pregnancy | number of fetuses, presentation, placenta, amniotic fluid, last blood pressure and weight | newest USG and physical examination of the ongoing pregnancy, same reading rules as `services/PregnancyTrackerDetails.js` |
 | Gyn and promil | last operation and date, hari pertama haid terakhir, medicines of the newest visit | surgery schedule, newest gyn anamnesa, newest therapy |
 | General | blood group and rhesus, medicines of the newest visit, diseases in the history | newest anamnesa (blood group also from the intake form), newest therapy |
-| Footer | "Data dari kunjungan terakhir <date>, <location>" and the treating doctor | newest finalized record |
+| Footer | "Data dari kunjungan terakhir <date>, Klinik Privat" and the treating doctor | newest finalized Klinik Privat record |
 
 Rules:
 
-- Only finalized or amended records. `medical_records` is always filtered by `patient_id` as well as `mr_id`.
+- Only finalized or amended records of Klinik Privat visits (`visit_location = 'klinik_private'`).
+  Hospital visits are not read. The surgery schedule is still read for operations marked done.
+- `medical_records` is always filtered by `patient_id` as well as `mr_id`.
 - Each line carries the date of the record that last stated it (not the date of the event).
 - "Data lama" marks only lines that change over time (blood pressure, weight, USG findings, medicines,
   headline diagnosis) when their record is older than 6 months. Allergy, operations, blood group and
@@ -94,8 +95,8 @@ Empty and "none" (my calls, chosen so the card never claims more than the record
 - Token: 32 random bytes. Only its SHA-256 is stored (new table `emergency_card_links`: patient id, token
   hash, created, expires, revoked, open count, last opened). One active link per patient; a new one
   revokes the old one.
-- Valid 24 hours. "Cabut akses" ends it at once.
-- The public page shows identity (name, date of birth), the card, and the text of the newest resume medis.
+- Valid 6 hours. "Cabut akses" ends it at once.
+- The public page shows identity (name, date of birth) and the card only. No resume medis text.
   It is read-only, `noindex`, `no-store`, rate limited per token and per IP, and answers the same 404 for
   a wrong, expired or revoked token.
 - The patient sees "Dibuka 2 kali, terakhir 01.14". No push or WhatsApp is sent.
@@ -151,14 +152,13 @@ other features. Browser check: save, close, open again as the patient in a fresh
 File and function names, the QR library (must render on the device, no third-party request with the
 token), exact rate limits, the image export method.
 
-## Open for dr. Dibya
+## Decisions by dr. Dibya (18 December 2026)
 
-1. Should the public page show the full text of the newest resume medis, or the card only?
-2. Is 24 hours the right validity, or shorter (for example 6 hours)?
-3. "Simpan sebagai gambar" leaves a picture with medical data on the phone with no expiry. Keep it, or
-   leave it out of the first version?
-4. Visits at the three hospitals are in the same record table. The design uses the newest finalized
-   record of any location. Confirm, or limit it to Klinik Privat.
+1. The public page shows the card only, no resume medis text.
+2. The QR link is valid 6 hours.
+3. "Simpan sebagai gambar" stays in the first version.
+4. Data comes from Klinik Privat visits only.
+5. Wording: "Tunjukkan ke bidan/dokter jaga", "Kode untuk bidan/dokter jaga".
 
 ## Not verified
 
