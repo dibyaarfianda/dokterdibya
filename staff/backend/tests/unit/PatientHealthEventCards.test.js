@@ -97,8 +97,8 @@ test('RF2: lepas pasang on the same day shows the new device', () => {
 test('anamnesa says IUD but no event: missing date; events win over anamnesa', () => {
     expect(kbCard([], { metodeKb: 'iud', ...T })).toMatchObject({ missing_date: true, device: null });
     expect(kbCard([], { metodeKb: 'pil', ...T })).toBeNull();
-    const lo = kbCard([ev('kb_lepas', '2026-05-01', { replaced: false })], { metodeKb: 'implant', ...T });
-    expect(lo).toMatchObject({ missing_date: true, family: 'implan', device: null });
+    const lo = kbCard([ev('kb_lepas', '2026-05-01', { replaced: false })], { metodeKb: 'iud', ...T });
+    expect(lo).toMatchObject({ missing_date: false, family: 'iud', device: null, check: null, life: null });
     expect(lo.removed.date).toBe('2026-05-01');
 });
 

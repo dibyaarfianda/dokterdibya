@@ -242,7 +242,7 @@ function kbCard(events, { metodeKb, today, approved } = {}) {
         if (/^implan/.test(kind || '')) return 'implan';
         return null;
     };
-    const missingDate = !device && !endedDevice && (Boolean(removed) || Boolean(metodeFamily));
+    const missingDate = !device && !removed && Boolean(metodeFamily);
     if (!device && !removed && !missingDate) return null;
     const family = familyOf(device) || familyOf(endedDevice) || metodeFamily;
     const removedView = removed ? eventView(removed) : null;
