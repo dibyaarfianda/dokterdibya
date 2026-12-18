@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kartu Darurat, contoh desain</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+    --paper: #ffffff;
+    --desk: #f7f7f4;
+    --ink: #111111;
+    --label: #6e6e6e;
+    --rule: #e3e3e3;
+    --accent: #1f6f64;
+    --signal: #8a2f2f;
+    --value: 'Barlow Semi Condensed', 'Arial Narrow', sans-serif;
+    --text: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #e9e9e4; color: var(--ink); font-family: var(--text); font-size: 13px; line-height: 1.45; }
+
+.sheet-head { max-width: 1240px; margin: 0 auto; padding: 36px 24px 8px; }
+.sheet-head h1 { font-family: var(--value); font-weight: 600; font-size: 30px; line-height: 1.1; margin: 0 0 6px; }
+.sheet-head p { margin: 0; max-width: 62ch; color: #3f3f3f; }
+
+.frames { max-width: 1240px; margin: 0 auto; padding: 24px; display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.frame { width: 380px; max-width: 100%; }
+.frame-note { margin: 0 0 10px; color: #3f3f3f; }
+.frame-note b { color: var(--ink); font-weight: 600; }
+.screen { background: var(--desk); padding: 14px 12px 18px; border: 1px solid #d4d4cf; }
+
+/* The document */
+.doc { background: var(--paper); border-left: 6px solid var(--accent); padding: 22px 18px 18px 20px; }
+.doc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.doc-title { font-family: var(--value); font-weight: 600; font-size: 34px; line-height: 1; margin: 0; letter-spacing: -0.01em; }
+.doc-sub { margin: 6px 0 0; color: var(--label); font-size: 11.5px; }
+.brand { font-family: var(--value); font-weight: 600; font-size: 15px; color: var(--accent); white-space: nowrap; padding-top: 4px; }
+
+.rule { height: 0; border: 0; border-top: 1px solid var(--rule); margin: 16px 0; }
+.rule.strong { border-top-color: var(--ink); }
+
+.who-name { font-family: var(--value); font-weight: 600; font-size: 22px; line-height: 1.15; margin: 0; }
+.who-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 0; color: var(--label); font-size: 11.5px; }
+.who-meta span b { color: var(--ink); font-weight: 500; }
+
+.state { font-size: 11.5px; color: var(--accent); font-weight: 600; margin: 0 0 2px; }
+.big { font-family: var(--value); font-weight: 600; font-size: 44px; line-height: 1; margin: 0; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
+.big.long { font-size: 28px; line-height: 1.1; }
+.pair { display: flex; gap: 26px; margin: 12px 0 0; }
+.pair dt { font-size: 11px; color: var(--label); }
+.pair dd { margin: 1px 0 0; font-family: var(--value); font-weight: 600; font-size: 22px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+
+.first { border: 1.5px solid var(--signal); padding: 12px 12px 4px; margin: 16px 0 0; }
+.first-title { margin: 0 0 8px; font-size: 11.5px; font-weight: 600; color: var(--signal); }
+
+.field { display: grid; grid-template-columns: 18px 1fr; column-gap: 6px; margin: 0 0 12px; }
+.field .no { font-size: 11px; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; padding-top: 1px; }
+.first .field .no { color: var(--signal); }
+.field .name { font-size: 11px; color: var(--label); }
+.field .val { font-family: var(--value); font-weight: 500; font-size: 19px; line-height: 1.2; margin-top: 1px; }
+.field .val.empty { color: var(--label); font-weight: 500; }
+.field .src { font-size: 10.5px; color: #9a9a9a; margin-top: 2px; }
+.field .old { color: var(--signal); font-weight: 600; }
+
+.grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; }
+.grid .wide { grid-column: 1 / -1; }
+
+.foot { font-size: 11px; color: var(--label); margin: 0; }
+.foot b { color: var(--ink); font-weight: 500; }
+
+.actions { display: grid; gap: 8px; margin-top: 16px; }
+.btn { font: 600 13.5px/1 var(--text); border-radius: 10px; padding: 14px 16px; border: 1.5px solid var(--ink); background: var(--ink); color: #fff; text-align: center; cursor: pointer; }
+.btn.quiet { background: transparent; color: var(--ink); border-color: #cfcfca; }
+.btn.stop { background: transparent; color: var(--signal); border-color: var(--signal); }
+.btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* QR sheet */
+.qr-wrap { display: grid; justify-items: start; gap: 12px; margin-top: 4px; }
+.qr { width: 216px; height: 216px; border: 1px solid var(--rule); padding: 10px; background: #fff; }
+.qr svg { display: block; width: 100%; height: 100%; }
+.lead { font-family: var(--value); font-weight: 600; font-size: 22px; line-height: 1.15; margin: 0; }
+.plain { margin: 0; color: #3f3f3f; font-size: 12.5px; }
+.facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.facts li { display: grid; grid-template-columns: 96px 1fr; font-size: 12px; }
+.facts li span:first-child { color: var(--label); }
+.facts li span:last-child { font-weight: 500; }
+
+/* Public view */
+.notice { background: var(--ink); color: #fff; padding: 10px 14px; font-size: 11.5px; line-height: 1.4; }
+.notice b { font-weight: 600; }
+.resume { font-size: 12.5px; color: #2b2b2b; white-space: pre-line; margin: 0; }
+.resume-title { font-family: var(--value); font-weight: 600; font-size: 18px; margin: 0 0 6px; }
+
+@media (max-width: 420px) {
+    .frames { padding: 16px 10px; }
+    .big { font-size: 40px; }
+}
+</style>
+</head>
+<body>
+
+<header class="sheet-head">
+    <h1>Kartu Darurat, contoh desain</h1>
+    <p>Tiga layar. Semua data di halaman ini rekaan untuk contoh, bukan data pasien.</p>
+</header>
+
+<main class="frames">
+
+    <!-- 1. Patient view, pregnant -->
+    <section class="frame" aria-label="Layar pasien hamil">
+        <p class="frame-note"><b>1. Yang dilihat pasien hamil.</b> Dibuka dari Beranda, tanpa mengisi apa pun.</p>
+        <div class="screen">
+            <article class="doc">
+                <div class="doc-top">
+                    <div>
+                        <h2 class="doc-title">Kartu darurat.</h2>
+                        <p class="doc-sub">Ringkasan medis untuk dokter jaga</p>
+                    </div>
+                    <div class="brand">Sisiwanita</div>
+                </div>
+
+                <hr class="rule strong">
+
+                <p class="who-name">Ny. Contoh Pasien</p>
+                <p class="who-meta">
+                    <span>Lahir <b>14 Mar 1996</b> (30 tahun)</span>
+                    <span>No. pasien <b>P2026000</b></span>
+                </p>
+
+                <hr class="rule">
+
+                <p class="state">Sedang hamil, usia kehamilan hari ini</p>
+                <p class="big">31 minggu 4 hari</p>
+                <dl class="pair">
+                    <div><dt>HPL</dt><dd>15 Feb 2027</dd></div>
+                    <div><dt>Gravida, para, abortus</dt><dd>G2 P1 A0</dd></div>
+                </dl>
+
+                <div class="first">
+                    <p class="first-title">Baca dulu</p>
+                    <div class="field">
+                        <span class="no">1</span>
+                        <div>
+                            <div class="name">Alergi obat</div>
+                            <div class="val">Amoksisilin, ruam kulit</div>
+                            <div class="src">Anamnesa 12 Des 2026</div>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <span class="no">2</span>
+                        <div>
+                            <div class="name">Riwayat operasi</div>
+                            <div class="val">SC 1 kali, 2024, letak sungsang</div>
+                            <div class="src">Riwayat kehamilan, dicatat 3 Jul 2026</div>
+                        </div>
+                    </div>
+                </div>
+
+                <hr class="rule">
+
+                <div class="grid">
+                    <div class="field">
+                        <span class="no">3</span>
+                        <div><div class="name">Jumlah janin</div><div class="val">Tunggal</div><div class="src">USG 12 Des 2026</div></div>
+                    </div>
+                    <div class="field">
+                        <span class="no">4</span>
+                        <div><div class="name">Letak janin</div><div class="val">Kepala</div><div class="src">USG 12 Des 2026</div></div>
+                    </div>
+                    <div class="field wide">
+                        <span class="no">5</span>
+                        <div><div class="name">Plasenta</div><div class="val">Korpus belakang, tidak menutupi jalan lahir</div><div class="src">USG 12 Des 2026</div></div>
+                    </div>
+                    <div class="field">
+                        <span class="no">6</span>
+                        <div><div class="name">Air ketuban</div><div class="val">Cukup</div><div class="src">USG 12 Des 2026</div></div>
+                    </div>
+                    <div class="field">
+                        <span class="no">7</span>
+                        <div><div class="name">Tensi terakhir</div><div class="val">118/76 mmHg</div><div class="src">12 Des 2026</div></div>
+                    </div>
+                    <div class="field">
+                        <span class="no">8</span>
+                        <div><div class="name">Golongan darah</div><div class="val">O, rhesus positif</div><div class="src">Anamnesa 3 Jul 2026</div></div>
+                    </div>
+                    <div class="field">
+                        <span class="no">9</span>
+                        <div><div class="name">Berat terakhir</div><div class="val">64 kg</div><div class="src">12 Des 2026</div></div>
+                    </div>
+                    <div class="field wide">
+                        <span class="no">10</span>
+                        <div><div class="name">Obat dari kunjungan terakhir</div><div class="val">Tablet tambah darah, kalsium</div><div class="src">Terapi 12 Des 2026</div></div>
+                    </div>
+                    <div class="field wide">
+                        <span class="no">11</span>
+                        <div><div class="name">Riwayat penyakit</div><div class="val">Asma, terkontrol</div><div class="src">Anamnesa 3 Jul 2026</div></div>
+                    </div>
+                </div>
+
+                <hr class="rule">
+                <p class="foot">Data dari kunjungan terakhir <b>12 Des 2026</b>, Klinik Privat. Dokter yang merawat <b>dr. Dibya</b>.</p>
+
+                <div class="actions">
+                    <button class="btn" type="button">Tunjukkan ke dokter jaga</button>
+                    <button class="btn quiet" type="button">Simpan sebagai gambar</button>
+                </div>
+            </article>
+        </div>
+    </section>
+
+    <!-- 2. QR sheet -->
+    <section class="frame" aria-label="Layar kode QR">
+        <p class="frame-note"><b>2. Setelah menekan "Tunjukkan ke dokter jaga".</b> Pasien yang membuat kodenya, pasien juga yang bisa mencabutnya.</p>
+        <div class="screen">
+            <article class="doc">
+                <div class="doc-top">
+                    <div>
+                        <h2 class="doc-title">Kode untuk dokter jaga.</h2>
+                        <p class="doc-sub">Ny. Contoh Pasien</p>
+                    </div>
+                </div>
+
+                <hr class="rule strong">
+
+                <div class="qr-wrap">
+                    <div class="qr" id="qr" role="img" aria-label="Contoh kode QR"></div>
+                    <p class="lead">Minta dokter jaga memindai kode ini dengan kamera ponsel.</p>
+                    <p class="plain">Dokter akan melihat kartu ini dan resume medis terakhir Anda. Tidak perlu akun, dan tidak bisa mengubah apa pun.</p>
+                </div>
+
+                <hr class="rule">
+
+                <ul class="facts">
+                    <li><span>Berlaku sampai</span><span>Sabtu, 19 Des 2026 pukul 01.52</span></li>
+                    <li><span>Sudah dibuka</span><span>1 kali, terakhir pukul 01.58</span></li>
+                </ul>
+
+                <div class="actions">
+                    <button class="btn stop" type="button">Cabut akses sekarang</button>
+                    <button class="btn quiet" type="button">Kembali ke kartu</button>
+                </div>
+            </article>
+        </div>
+    </section>
+
+    <!-- 3. Public view, promil patient -->
+    <section class="frame" aria-label="Layar dokter jaga">
+        <p class="frame-note"><b>3. Yang dilihat dokter jaga.</b> Contoh pasien promil, termasuk baris yang datanya belum ada.</p>
+        <div class="screen">
+            <div class="notice"><b>Dibuka dengan kode dari pasien.</b> Hanya untuk dibaca. Berlaku sampai 19 Des 2026 pukul 01.52.</div>
+            <article class="doc">
+                <div class="doc-top">
+                    <div>
+                        <h2 class="doc-title">Kartu darurat.</h2>
+                        <p class="doc-sub">Ringkasan medis dari Klinik Privat dr. Dibya, Kediri</p>
+                    </div>
+                    <div class="brand">Sisiwanita</div>
+                </div>
+
+                <hr class="rule strong">
+
+                <p class="who-name">Ny. Contoh Kedua</p>
+                <p class="who-meta">
+                    <span>Lahir <b>2 Sep 1994</b> (32 tahun)</span>
+                    <span>No. pasien <b>P2026001</b></span>
+                </p>
+
+                <hr class="rule">
+
+                <p class="state">Tidak sedang hamil, diagnosis terakhir</p>
+                <p class="big long">Infertilitas primer 3 tahun, sindrom ovarium polikistik</p>
+                <dl class="pair">
+                    <div><dt>Haid terakhir</dt><dd>7 Des 2026</dd></div>
+                    <div><dt>Hari siklus</dt><dd>Hari ke-12</dd></div>
+                </dl>
+
+                <div class="first">
+                    <p class="first-title">Baca dulu</p>
+                    <div class="field">
+                        <span class="no">1</span>
+                        <div>
+                            <div class="name">Alergi obat</div>
+                            <div class="val empty">Belum tercatat</div>
+                            <div class="src">Tanyakan langsung ke pasien</div>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <span class="no">2</span>
+                        <div>
+                            <div class="name">Riwayat operasi</div>
+                            <div class="val">Laparoskopi kistektomi, 14 Agu 2026</div>
+                            <div class="src">Jadwal operasi RSIA Melinda</div>
+                        </div>
+                    </div>
+                </div>
+
+                <hr class="rule">
+
+                <div class="grid">
+                    <div class="field wide">
+                        <span class="no">3</span>
+                        <div><div class="name">Obat dari kunjungan terakhir</div><div class="val">Letrozole 2,5 mg, 1 kali sehari, hari ke-3 sampai ke-7</div><div class="src">Terapi 9 Des 2026</div></div>
+                    </div>
+                    <div class="field">
+                        <span class="no">4</span>
+                        <div><div class="name">Golongan darah</div><div class="val empty">Belum tercatat</div></div>
+                    </div>
+                    <div class="field">
+                        <span class="no">5</span>
+                        <div><div class="name">Tensi terakhir</div><div class="val">110/70 mmHg</div><div class="src"><span class="old">Data lama.</span> 3 Mar 2026</div></div>
+                    </div>
+                </div>
+
+                <hr class="rule">
+
+                <p class="resume-title">Resume medis terakhir, 9 Des 2026</p>
+                <p class="resume">Keluhan utama: ingin hamil, haid tidak teratur.
+USG: folikel dominan belum tampak, endometrium 6 mm.
+Rencana: stimulasi ovulasi, USG folikel hari ke-12.</p>
+
+                <hr class="rule">
+                <p class="foot">Data dari kunjungan terakhir <b>9 Des 2026</b>, Klinik Privat. Dokter yang merawat <b>dr. Dibya</b>.</p>
+            </article>
+        </div>
+    </section>
+
+</main>
+
+<script>
+// Draws a sample QR-like pattern. It is a picture for the mockup, not a real code.
+(function () {
+    var n = 29, cell = 1, seed = 20261218, rects = '';
+    function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+    function inFinder(x, y) {
+        return (x < 8 && y < 8) || (x >= n - 8 && y < 8) || (x < 8 && y >= n - 8);
+    }
+    function finder(ox, oy) {
+        rects += '<rect x="' + ox + '" y="' + oy + '" width="7" height="7"/>' +
+            '<rect x="' + (ox + 1) + '" y="' + (oy + 1) + '" width="5" height="5" fill="#fff"/>' +
+            '<rect x="' + (ox + 2) + '" y="' + (oy + 2) + '" width="3" height="3"/>';
+    }
+    for (var y = 0; y < n; y++) {
+        for (var x = 0; x < n; x++) {
+            if (!inFinder(x, y) && rnd() > 0.52) rects += '<rect x="' + x + '" y="' + y + '" width="' + cell + '" height="' + cell + '"/>';
+        }
+    }
+    finder(0, 0); finder(n - 7, 0); finder(0, n - 7);
+    document.getElementById('qr').innerHTML =
+        '<svg viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" fill="#111111" aria-hidden="true">' + rects + '</svg>';
+})();
+</script>
+</body>
+</html>
