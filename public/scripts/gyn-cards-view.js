@@ -180,7 +180,7 @@ function usgCards(usg, linkAttrs) {
     if (!latest && !history.length) return '';
     let html = latest ? entryHtml(latest, 'Hasil USG terakhir') : '';
     history.forEach((entry) => { html += entryHtml(entry, null); });
-    return html + link(linkAttrs, ALBUM_URL, 'Lihat');
+    return html + link(linkAttrs, ALBUM_URL, 'Lihat foto di Album USG');
 }
 
 /** Full cards for kesehatan-saya.html. Every value is escaped. */
@@ -192,9 +192,10 @@ export function renderPage(data, { linkAttrs, today } = {}) {
 }
 
 /** Records the first day of the last period (inline cycle logging). `ok` and `success` carry the same value. */
-export async function saveFirstPeriod(dateYmd, { token, fetchImpl } = {}) {
+export async function saveFirstPeriod(dateYmd, { token, fetchImpl, today } = {}) {
     const done = (ok, message) => ({ ok, success: ok, message });
     if (!parts(dateYmd)) return done(false, 'Tanggal belum diisi.');
+    if (dateYmd > (today || todayLocal())) return done(false, 'Tanggal tidak boleh di masa depan.');
     if (!token) return done(false, 'Sesi berakhir. Silakan masuk lagi.');
     const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
     if (!doFetch) return done(false, 'Tidak dapat menyimpan saat ini.');

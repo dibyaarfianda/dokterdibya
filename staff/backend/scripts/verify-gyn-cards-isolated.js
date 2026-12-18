@@ -273,14 +273,22 @@ async function main() {
 
         // 6. A second patient sharing an mr_id never sees the first one's data ----------------------
         // sunday_clinic_records.mr_id is not unique across patients; medical_records is filtered by patient_id.
-        await patient('QAGC-LEAK', 'QA Bocor', adult);
-        await visit('QAGC-LEAK', 'QAGCD-UNEW', 'gyn_repro', daysAgo(2), 'klinik_private');
-        await visit('QAGC-LEAK', 'QAGCD-UOLD', 'gyn_special', daysAgo(1), 'rsia_melinda');
-        const leak = await cardsOf('QAGC-LEAK');
-        const leakJson = JSON.stringify(leak);
-        check('6a shared mr_id: no USG entry from the other patient', leak.usg.latest === null && leak.usg.history.length === 0, leakJson);
-        check('6b shared mr_id: no kontrol from the other patient', leak.kontrol === null, leakJson);
-        check('6c shared mr_id: nothing of the other patient in the answer', !/QAGCD-U|Mioma|ukuran/.test(leakJson), leakJson);
+        try {
+            await patient('QAGC-LEAK', 'QA Bocor', adult);
+            await visit('QAGC-LEAK', 'QAGCD-UNEW', 'gyn_repro', daysAgo(2), 'klinik_private');
+            await visit('QAGC-LEAK', 'QAGCD-UOLD', 'gyn_special', daysAgo(1), 'rsia_melinda');
+            const leak = await cardsOf('QAGC-LEAK');
+            const leakJson = JSON.stringify(leak);
+            check('6a shared mr_id: no USG entry from the other patient', leak.usg.latest === null && leak.usg.history.length === 0, leakJson);
+            check('6b shared mr_id: no kontrol from the other patient', leak.kontrol === null, leakJson);
+            check('6c shared mr_id: nothing of the other patient in the answer', !/QAGCD-U|Mioma|ukuran/.test(leakJson), leakJson);
+        } catch (error) {
+            if (error && (error.code === 'ER_DUP_ENTRY' || /duplicate entry/i.test(String(error.message)))) {
+                console.log('skipped: mr_id is unique here (6a, 6b, 6c)');
+            } else {
+                throw error;
+            }
+        }
         const usgAgain = await cardsOf(USG);
         check('6d the first patient is unchanged by the second one', JSON.stringify(usgAgain.usg) === JSON.stringify(u.usg));
     } catch (error) {

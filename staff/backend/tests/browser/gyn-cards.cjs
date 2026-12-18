@@ -85,6 +85,12 @@ app.post('/api/fertility-calendar', (req, res) => {
     mode = 'under20_logged'; // the next read returns what was saved
     res.json({ success: true });
 });
+// The Beranda shell asks for a nickname with window.prompt when none is stored, which would stop the boot.
+app.get('/api/patients/portal-settings', (req, res) => res.json({
+    success: true,
+    settings: { nickname: 'Contoh', notification_sound: 'default' },
+    data: { nickname: 'Contoh', notification_sound: 'default' }
+}));
 app.get('/api/patients/profile', (req, res) => res.json({ success: true, user: PROFILE }));
 app.get('/api/patient/visits', (req, res) => res.json({
     success: true,
@@ -106,12 +112,14 @@ app.use(express.static(path.join(root, 'public')));
         await context.addInitScript((profile) => {
             localStorage.setItem('vps_auth_token', 'test-only');
             localStorage.setItem('patient_user', JSON.stringify(profile));
+            localStorage.setItem('patient_portal_settings', JSON.stringify({ nickname: 'Contoh', notification_sound: 'default' }));
         }, PROFILE);
         const overflow = (page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         const rootText = (page) => page.textContent('#gyn-cards-root');
         const open = async (mockMode) => {
             mode = mockMode;
             const page = await context.newPage();
+            page.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
             page.on('pageerror', (error) => errors.push(`${mockMode}: ${error.message}`));
             await page.goto(`${base}/kesehatan-saya.html`, { waitUntil: 'networkidle' });
             return page;
@@ -190,6 +198,7 @@ app.use(express.static(path.join(root, 'public')));
             mode = mockMode;
             calls.length = 0;
             const page = await context.newPage();
+            page.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
             page.on('pageerror', (error) => errors.push(`beranda ${mockMode}: ${error.message}`));
             await page.goto(`${base}/patient-menu.html`, { waitUntil: 'networkidle' });
             return page;

@@ -11,10 +11,10 @@ const { createPatientGynCardsRouter } = require('../../routes/patient-gyn-cards'
 const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 const CARDS = {
     available: true,
-    age_group: 'produktif',
+    age_group: '20_39',
     kontrol: { state: 'none' },
     cycle: null,
-    usg: []
+    usg: { latest: null, history: [] }
 };
 
 function patientAuth(req, res, next) {
@@ -70,7 +70,7 @@ describe('GET /api/patient/gyn-cards', () => {
         expect(res.headers.pragma).toBe('no-cache');
         expect(res.headers.expires).toBe('0');
         expect(f.getCards).toHaveBeenCalledWith('P1');
-        expect(res.body).toEqual({ success: true, available: true, age_group: 'produktif', kontrol: { state: 'none' }, cycle: null, usg: [] });
+        expect(res.body).toEqual({ success: true, available: true, age_group: '20_39', kontrol: { state: 'none' }, cycle: null, usg: { latest: null, history: [] } });
     });
 
     test('a failure answers 500 with a plain message and no details', async () => {

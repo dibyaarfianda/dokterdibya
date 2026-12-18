@@ -104,6 +104,19 @@ describe('getCards', () => {
         expect(out.cycle).toMatchObject({ source: 'clinic', source_date: '2026-12-10', last_period: '2026-12-05', predict: true });
     });
 
+    test('the clinic cycle source is the newest gyn visit that HAS an anamnesa, not the newest gyn visit', async () => {
+        const db = makeDb({
+            visits: [visit({ mr_id: 'DRD3', visit_date: '2026-12-12' }), visit({ mr_id: 'DRD2', visit_date: '2026-12-05' })],
+            records: [
+                rec('DRD3', 'usg', { usg: {} }),
+                rec('DRD2', 'anamnesa', { anamnesa: { hpht: '2026-12-01', siklus_mens: '28', metode_kb: 'suntik_3bln' } })
+            ],
+            cycles: [{ period_start_date: '2026-11-03' }, { period_start_date: '2026-10-06' }]
+        });
+        const out = await svc(db).getCards('P1');
+        expect(out.cycle).toMatchObject({ source: 'clinic', source_date: '2026-12-05', last_period: '2026-12-01', predict: false, next_period: null });
+    });
+
     test('the end of the newest ended pregnancy hides the cycle card for 6 months', async () => {
         const db = makeDb({ pregnancies: [{ status: 'ended', ended_on: '2020-02-01' }, { status: 'ended', ended_on: '2026-10-20' }] });
         expect((await svc(db).getCards('P1')).cycle).toBeNull();
@@ -141,6 +154,19 @@ describe('getCards', () => {
             records: [rec('DRD5', 'planning', { kontrol_date: '2027-02-01' }), rec('DRD1', 'planning', { kontrol_date: '2027-01-09' })]
         });
         expect((await svc(db).getCards('P1')).kontrol.date).toBe('2027-02-01');
+    });
+
+    test('no kontrol card from an obstetri visit dated on or before the end of her pregnancy', async () => {
+        const planning = rec('DRD5', 'planning', { kontrol_date: '2027-01-09' });
+        const ended = (date) => [{ status: 'ended', ended_on: date }];
+        const before = await svc(makeDb({ pregnancies: ended('2026-12-10'), visits: [visit({ mr_id: 'DRD5', mr_category: 'obstetri', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
+        expect(before.kontrol).toBeNull();
+        const sameDay = await svc(makeDb({ pregnancies: ended('2026-12-05'), visits: [visit({ mr_id: 'DRD5', mr_category: 'obstetri', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
+        expect(sameDay.kontrol).toBeNull();
+        const after = await svc(makeDb({ pregnancies: ended('2026-12-01'), visits: [visit({ mr_id: 'DRD5', mr_category: 'obstetri', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
+        expect(after.kontrol).toMatchObject({ date: '2027-01-09', state: 'upcoming' });
+        const gyn = await svc(makeDb({ pregnancies: ended('2026-12-10'), visits: [visit({ mr_id: 'DRD5', mr_category: 'gyn_repro', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
+        expect(gyn.kontrol).toMatchObject({ date: '2027-01-09' });
     });
 
     test('a hospital visit is a USG entry labelled with its place and never a kontrol source', async () => {

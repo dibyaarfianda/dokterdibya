@@ -1,6 +1,6 @@
 # Kartu Kesehatan untuk Pasien Tidak Hamil, Stage 1
 
-Date: 2026-12-19. Status: draft, waiting for the user's approval.
+Date: 2026-12-19. Status: approved by the user 19 December 2026.
 
 ## 1. Intent
 
@@ -115,6 +115,8 @@ newest visit of any status.
 Active booking = `sunday_appointments` status confirmed, pending or pending_confirmation, dated
 today or later, walk-ins included. The "Sudah booking" row applies only when the card would be shown
 anyway (a date that is upcoming or 1 to 90 days past); a booking alone never creates the card.
+No Kontrol card when its source visit is an obstetri visit dated on or before the `ended_on` of the
+patient's newest ended pregnancy (controller ruling); a gyn source visit is unaffected.
 "A visit since" = any Klinik Privat record of any status created after `kontrol_date`.
 
 ### 7.2 Siklus haid
@@ -177,8 +179,7 @@ Lines of an entry, each printed only when filled:
   (user decision 19 Dec 2026: they are the lines most easily misread without the doctor).
 - Kesan: the doctor's text as written.
 
-Beranda shows only the newest entry in short form (date, place, Kesan or the first two filled
-lines) and "Lihat" to the page. The page shows the newest entry in full and the older ones below
+Beranda shows only the newest entry in short form (date, place and DRD number) and "Lihat" to the page. The page shows the newest entry in full and the older ones below
 it, each as its own block.
 
 Comparison across visits: when an older entry has a value for the same line (mioma size, mass
@@ -253,7 +254,7 @@ to all on the user's word. Rollback = `GYN_CARDS_LIVE=false`.
 1. **USG findings without the doctor's explanation.** A patient may read "massa padat" or "dinding
    irregular" alone at home. The resume medis already shows the same words, but a card on Beranda
    is more visible. Decided: all filled lines are shown except the echo, septa and dinding of a
-   mass. Beranda shows only date, place and Kesan.
+   mass. Beranda shows only date, place and DRD number.
 2. **Kontrol dates set long ago.** A date in Planning that was never meant as a promise now becomes
    a visible reminder. The 90-day limit keeps old ones away.
 3. **Cycle data is thin.** Many patients have never used Kalender Kesuburan; their card rests on one

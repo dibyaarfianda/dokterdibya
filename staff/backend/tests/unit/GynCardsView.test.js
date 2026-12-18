@@ -147,7 +147,7 @@ describe('renderPage', () => {
 describe('saveFirstPeriod', () => {
     test('posts the date with the token', async () => {
         const fetchImpl = jest.fn(async () => ({ json: async () => ({ success: true }) }));
-        const result = await mod.saveFirstPeriod('2027-01-01', { token: 'T', fetchImpl });
+        const result = await mod.saveFirstPeriod('2027-01-01', { token: 'T', fetchImpl, today: '2027-01-02' });
         expect(result.ok).toBe(true);
         const [url, init] = fetchImpl.mock.calls[0];
         expect(url).toBe('/api/fertility-calendar');
@@ -157,18 +157,28 @@ describe('saveFirstPeriod', () => {
     });
 
     test('failure and thrown errors give a message', async () => {
-        const bad = await mod.saveFirstPeriod('2027-01-01', { token: 'T', fetchImpl: async () => ({ json: async () => ({ success: false, message: 'Salah' }) }) });
+        const bad = await mod.saveFirstPeriod('2027-01-01', { token: 'T', today: '2027-01-02', fetchImpl: async () => ({ json: async () => ({ success: false, message: 'Salah' }) }) });
         expect(bad).toEqual({ ok: false, success: false, message: 'Salah' });
-        const err = await mod.saveFirstPeriod('2027-01-01', { token: 'T', fetchImpl: async () => { throw new Error('x'); } });
+        const err = await mod.saveFirstPeriod('2027-01-01', { token: 'T', today: '2027-01-02', fetchImpl: async () => { throw new Error('x'); } });
         expect(err.ok).toBe(false);
         expect(err.message).toBeTruthy();
-        expect((await mod.saveFirstPeriod('', { token: 'T', fetchImpl: jest.fn() })).ok).toBe(false);
+        expect((await mod.saveFirstPeriod('', { token: 'T', fetchImpl: jest.fn(), today: '2027-01-02' })).ok).toBe(false);
     });
 
     test('no token: session message and no request', async () => {
         const fetchImpl = jest.fn();
-        const result = await mod.saveFirstPeriod('2027-01-01', { fetchImpl });
+        const result = await mod.saveFirstPeriod('2027-01-01', { fetchImpl, today: '2027-01-02' });
         expect(result).toEqual({ ok: false, success: false, message: 'Sesi berakhir. Silakan masuk lagi.' });
         expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    test('a date after today is refused without a request; today itself is allowed', async () => {
+        const fetchImpl = jest.fn(async () => ({ json: async () => ({ success: true }) }));
+        const future = await mod.saveFirstPeriod('2027-01-03', { token: 'T', fetchImpl, today: '2027-01-02' });
+        expect(future).toEqual({ ok: false, success: false, message: 'Tanggal tidak boleh di masa depan.' });
+        expect(fetchImpl).not.toHaveBeenCalled();
+        const same = await mod.saveFirstPeriod('2027-01-02', { token: 'T', fetchImpl, today: '2027-01-02' });
+        expect(same.ok).toBe(true);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
     });
 });

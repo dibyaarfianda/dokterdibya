@@ -11,8 +11,6 @@
 const rules = require('./PatientGynCardsRules');
 const { locationDisplay } = require('../constants/visitLocations');
 
-const COUNTED_STATUSES = ['finalized', 'amended'];
-const ACTIVE_BOOKING_STATUSES = ['confirmed', 'pending', 'pending_confirmation'];
 const GYN_CATEGORIES = ['gyn_repro', 'gyn_special'];
 const RECORD_TYPES = ['planning', 'anamnesa', 'usg'];
 const CLINIC_LOCATION = 'klinik_private';
@@ -107,7 +105,10 @@ function createPatientGynCards({ db, env = process.env, now = () => new Date() }
         const record = (visit, type) => (visit ? records.get(`${visit.mr_id}|${type}`) || null : null);
 
         // Kontrol berikutnya
-        const planning = record(kontrolVisit, 'planning');
+        // After an ended pregnancy, a kontrol set at an obstetri visit on or before the end date is finished business.
+        const afterEndedPregnancy = Boolean(kontrolVisit && kontrolVisit.mr_category === 'obstetri'
+            && lastPregnancyEnd && kontrolVisit.visit_date <= lastPregnancyEnd);
+        const planning = afterEndedPregnancy ? null : record(kontrolVisit, 'planning');
         let visitSince = false;
         let bookingDates = [];
         const kontrolDate = planning ? rules.validYmd(planning.kontrol_date) : null;
@@ -137,12 +138,14 @@ function createPatientGynCards({ db, env = process.env, now = () => new Date() }
             [patientId]
         );
         const logged = (cycleRows || []).map((c) => c.period_start_date);
-        const anamnesaRaw = record(gynVisits[0], 'anamnesa');
+        // The newest gyn visit that HAS an anamnesa record is the clinic's cycle source (a visit with only a USG is skipped).
+        const cycleVisit = gynVisits.find((v) => record(v, 'anamnesa')) || null;
+        const anamnesaRaw = record(cycleVisit, 'anamnesa');
         const anamnesa = anamnesaRaw
             ? { ...anamnesaRaw, ...(anamnesaRaw.anamnesa && typeof anamnesaRaw.anamnesa === 'object' ? anamnesaRaw.anamnesa : {}) }
             : null;
         const clinic = anamnesa
-            ? { hpht: anamnesa.hpht, siklus_mens: anamnesa.siklus_mens, metode_kb: anamnesa.metode_kb, record_date: gynVisits[0].visit_date }
+            ? { hpht: anamnesa.hpht, siklus_mens: anamnesa.siklus_mens, metode_kb: anamnesa.metode_kb, record_date: cycleVisit.visit_date }
             : null;
         const cycle = rules.cycleCard({ age, logged, clinic, lastPregnancyEnd, today });
 
