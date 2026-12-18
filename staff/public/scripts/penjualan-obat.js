@@ -368,6 +368,9 @@ function renderPage() {
                         <button type="button" class="btn btn-primary" id="btn-save-sale">
                             <i class="fas fa-save"></i> Simpan Draft
                         </button>
+                        <button type="button" class="btn btn-success d-none" id="btn-save-sale-paid" title="Simpan dan langsung tandai lunas (Tunai)">
+                            <i class="fas fa-check"></i> Lunas
+                        </button>
                     </div>
                 </div>
             </div>
@@ -414,7 +417,8 @@ function setupEventListeners() {
     document.getElementById('btn-add-obat-item')?.addEventListener('click', addObatItemRow);
 
     // Save sale
-    document.getElementById('btn-save-sale')?.addEventListener('click', saveSale);
+    document.getElementById('btn-save-sale')?.addEventListener('click', () => saveSale());
+    document.getElementById('btn-save-sale-paid')?.addEventListener('click', () => saveSale({ markPaid: true }));
 }
 
 // Load sales list
@@ -585,6 +589,8 @@ function openSaleModal(saleData = null) {
 
     document.getElementById('modal-sale-title').textContent = saleData ? 'Edit Penjualan' : 'Penjualan Baru';
     document.getElementById('sale-id').value = saleData?.id || '';
+    document.getElementById('btn-save-sale-paid')?.classList
+        .toggle('d-none', !hasAccountPermission('billing.finalize'));
     document.getElementById('hospital-source').value = saleData?.hospital_source || '';
 
     // Clear items and patient form
@@ -713,7 +719,10 @@ function updateGrandTotal() {
 }
 
 // Save sale
-async function saveSale() {
+let saleSaving = false;
+
+async function saveSale({ markPaid = false } = {}) {
+    if (saleSaving) return;
     const patientName = document.getElementById('patient-name').value.trim();
     const patientAge = document.getElementById('patient-age').value.trim();
     const hospitalSource = document.getElementById('hospital-source').value;
@@ -751,6 +760,19 @@ async function saveSale() {
         return;
     }
 
+    if (markPaid) {
+        const total = items.reduce((sum, item) => sum + item.quantity * item.price, 0);
+        const ok = await showConfirm('Simpan sebagai Lunas?',
+            `Total ${formatRupiah(total)} dibayar tunai. Stok obat langsung dikurangi dan penjualan tidak bisa diubah lagi.`);
+        if (!ok) return;
+    }
+
+    saleSaving = true;
+    const saveButtons = ['btn-save-sale', 'btn-save-sale-paid']
+        .map(id => document.getElementById(id)).filter(Boolean);
+    saveButtons.forEach(btn => { btn.disabled = true; });
+
+    let savedId = saleId;
     try {
         const payload = {
             patient_name: patientName,
@@ -764,21 +786,47 @@ async function saveSale() {
                 method: 'PUT',
                 body: JSON.stringify(payload)
             });
-            showAlert('success', 'Penjualan berhasil diperbarui');
         } else {
-            await apiRequest('/obat-sales', {
+            const created = await apiRequest('/obat-sales', {
                 method: 'POST',
                 body: JSON.stringify(payload)
             });
-            showAlert('success', 'Penjualan berhasil disimpan');
+            savedId = created?.data?.id;
+            // Later clicks edit this draft instead of creating a second one.
+            if (savedId) document.getElementById('sale-id').value = savedId;
         }
-
-        $('#modal-obat-sale').modal('hide');
-        loadSales();
     } catch (error) {
         console.error('Failed to save sale:', error);
         showAlert('error', error.message);
+        saleSaving = false;
+        saveButtons.forEach(btn => { btn.disabled = false; });
+        return;
     }
+
+    if (markPaid) {
+        try {
+            if (!savedId) throw new Error('Nomor penjualan tidak diterima dari server');
+            await apiRequest(`/obat-sales/${savedId}/confirm`, {
+                method: 'POST',
+                body: JSON.stringify({ payment_method: 'cash' })
+            });
+            showAlert('success', 'Penjualan disimpan dan ditandai lunas');
+        } catch (error) {
+            console.error('Failed to mark sale paid:', error);
+            showAlert('error', `Penjualan tersimpan sebagai draft, tetapi belum lunas: ${error.message}`);
+            saleSaving = false;
+            saveButtons.forEach(btn => { btn.disabled = false; });
+            loadSales();
+            return;
+        }
+    } else {
+        showAlert('success', saleId ? 'Penjualan berhasil diperbarui' : 'Penjualan berhasil disimpan');
+    }
+
+    saleSaving = false;
+    saveButtons.forEach(btn => { btn.disabled = false; });
+    $('#modal-obat-sale').modal('hide');
+    loadSales();
 }
 
 // View sale
