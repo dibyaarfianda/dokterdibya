@@ -54,6 +54,10 @@ function hasText(value) {
     return (typeof value === 'string' || typeof value === 'number') && String(value).trim() !== '';
 }
 
+const CAESAREAN_METHOD = 'SC (Caesar)';
+const CARRIED_ANAMNESA_FIELDS = ['alergi_obat', 'golongan_darah', 'blood_type', 'rhesus', 'rhesus_factor',
+    'detail_riwayat_penyakit', 'riwayat_penyakit_dahulu'];
+
 function createEmergencyCard({ db, env = process.env, now = () => new Date(), reviewAccounts } = {}) {
     function pilotList() {
         return String(env.EMERGENCY_CARD_PATIENTS || '').split(',').map((id) => id.trim()).filter(Boolean);
@@ -72,20 +76,79 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
         return !(await accounts.isActiveReviewPatient(patientId));
     }
 
-    async function loadOperations(patientId, today) {
+    /**
+     * Operations from the surgery schedule: rows marked completed (dated today or earlier), and confirmed
+     * rows whose date has passed (nobody closed them; the card prints those with a doubt mark).
+     * A caesarean that the pregnancy history already holds (ended within 14 days of it) is not repeated.
+     */
+    async function loadOperations(patientId, today, pregnancies) {
         const [rows] = await db.query(
-            `SELECT DATE_FORMAT(s.surgery_date, '%Y-%m-%d') AS surgery_date, s.operation_type_other,
+            `SELECT DATE_FORMAT(s.surgery_date, '%Y-%m-%d') AS surgery_date, s.status, s.operation_type_other,
                     ot.code AS op_code, ot.name AS op_name, ot.name_id AS op_name_id
                FROM surgery_schedules s
                LEFT JOIN surgery_operation_types ot ON ot.id = s.operation_type_id
-              WHERE s.status = 'confirmed' AND s.surgery_date < ?
+              WHERE ((s.status = 'completed' AND s.surgery_date <= ?) OR (s.status = 'confirmed' AND s.surgery_date < ?))
                 AND ${schedulePatientLinkSql('?')}
               ORDER BY s.surgery_date`,
-            [today, patientId, patientId, patientId]
+            [today, today, patientId, patientId, patientId]
         );
+        const knownCaesareans = (pregnancies || [])
+            .filter((p) => p.status !== 'ongoing' && p.delivery_method === CAESAREAN_METHOD && p.ended_on)
+            .map((p) => p.ended_on);
+        const dayNumber = (ymd) => Math.round(Date.parse(`${ymd}T00:00:00Z`) / 86400000);
         return (rows || [])
-            .filter((row) => !isCaesareanOperation([row.op_code, row.op_name, row.op_name_id, row.operation_type_other]))
-            .map((row) => ({ name: row.operation_type_other || row.op_name_id || row.op_name || row.op_code, date: localYmd(row.surgery_date) }));
+            .map((row) => ({ ...row, surgery_date: localYmd(row.surgery_date) }))
+            .filter((row) => {
+                if (!isCaesareanOperation([row.op_code, row.op_name, row.op_name_id, row.operation_type_other])) return true;
+                return !knownCaesareans.some((ended) => Math.abs(dayNumber(ended) - dayNumber(row.surgery_date)) <= 14);
+            })
+            .map((row) => ({
+                name: row.operation_type_other || row.op_name_id || row.op_name || row.op_code,
+                date: row.surgery_date,
+                done: row.status === 'completed'
+            }));
+    }
+
+    /** Medicines of one visit: what was prescribed through billing (Input Terapi), then the typed therapy text. */
+    async function loadMedicines(patientId, visitRow, planning) {
+        const [rows] = await db.query(
+            `SELECT bi.item_name, bi.item_data
+               FROM sunday_clinic_billing_items bi
+               JOIN sunday_clinic_billings b ON bi.billing_id = b.id
+              WHERE b.mr_id = ? AND b.patient_id = ? AND bi.item_type = 'obat'
+              ORDER BY bi.id`,
+            [visitRow.mr_id, patientId]
+        );
+        const parts = (rows || []).filter((row) => hasText(row.item_name)).map((row) => {
+            const data = parseJson(row.item_data, {}) || {};
+            const sig = hasText(data.caraPakai) ? data.caraPakai : (hasText(data.latinSig) ? data.latinSig : null);
+            return sig ? `${String(row.item_name).trim()} (${String(sig).trim()})` : String(row.item_name).trim();
+        });
+        let typed = planning ? (planning.data.terapi || planning.data.obat) : null;
+        if (Array.isArray(typed)) {
+            typed = typed.map((item) => (item && typeof item === 'object' ? (item.item_name || item.name || '') : item))
+                .filter(hasText).map((item) => String(item).trim()).join(', ');
+        }
+        if (hasText(typed)) parts.push(String(typed).trim());
+        return parts.length ? parts.join(', ') : null;
+    }
+
+    /** Blood group as the patient wrote it on the intake form. Never stops the card. */
+    async function loadIntake(patientId) {
+        try {
+            const [rows] = await db.query(
+                `SELECT payload, DATE_FORMAT(created_at, '%Y-%m-%d') AS received_on
+                   FROM patient_intake_submissions
+                  WHERE patient_id = ? ORDER BY created_at DESC LIMIT 1`,
+                [patientId]
+            );
+            const row = rows && rows[0];
+            if (!row) return null;
+            const payload = parseJson(row.payload, {}) || {};
+            return { blood_type: payload.blood_type || null, rhesus: payload.rhesus || null, date: localYmd(row.received_on) };
+        } catch (_) {
+            return null;
+        }
     }
 
     /** -> Card, or null when the patient does not exist. */
@@ -156,7 +219,20 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
         // The anamnesa form may nest its fields under `anamnesa`.
         const flat = (data) => ({ ...data, ...(data.anamnesa && typeof data.anamnesa === 'object' ? data.anamnesa : {}) });
         const anamnesaFound = newest(visits, 'anamnesa', (data) => Object.keys(flat(data)).length > 0);
-        const anamnesa = anamnesaFound ? { data: flat(anamnesaFound.data), date: anamnesaFound.date } : null;
+        let anamnesa = anamnesaFound ? { data: flat(anamnesaFound.data), date: anamnesaFound.date, fieldDates: {} } : null;
+        // A field left blank (or '-') at the newest visit is taken from the newest earlier visit that has it:
+        // an allergy the clinic wrote down once must not disappear because a later form skipped the box.
+        if (anamnesa) {
+            const written = (value) => hasText(value) && !/^[-\s.]*$/.test(String(value));
+            for (const key of CARRIED_ANAMNESA_FIELDS) {
+                if (written(anamnesa.data[key])) continue;
+                const earlier = newest(visits, 'anamnesa', (data) => written(flat(data)[key]));
+                if (earlier) {
+                    anamnesa.data = { ...anamnesa.data, [key]: flat(earlier.data)[key] };
+                    anamnesa.fieldDates[key] = earlier.date;
+                }
+            }
+        }
 
         let scope = visits;
         if (ongoing) {
@@ -173,11 +249,11 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
             ? { text: hasText(diagnosisFound.data.diagnosis_utama) ? diagnosisFound.data.diagnosis_utama : diagnosisFound.data.diagnosis, date: diagnosisFound.date }
             : null;
 
-        const planning = record(newestVisit, 'planning');
-        const therapyText = planning ? (hasText(planning.data.terapi) ? planning.data.terapi : planning.data.obat) : null;
-        const therapy = hasText(therapyText) ? { text: therapyText, date: newestVisit.visit_date } : null;
+        const therapyText = newestVisit ? await loadMedicines(patientId, newestVisit, record(newestVisit, 'planning')) : null;
+        const therapy = therapyText ? { text: therapyText, date: newestVisit.visit_date } : null;
 
-        const operations = await loadOperations(patientId, today);
+        const operations = await loadOperations(patientId, today, pregnancies);
+        const intake = await loadIntake(patientId);
 
         return buildCard({
             patient: { id: patient.id, full_name: patient.full_name, birth_date: localYmd(patient.birth_date) },
@@ -190,7 +266,8 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
             exam,
             diagnosis,
             therapy,
-            operations
+            operations,
+            intake
         }, today);
     }
 

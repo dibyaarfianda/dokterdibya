@@ -3448,7 +3448,7 @@
     <script type="module" src="/scripts/patient-menu-shell.js?v=20261218darurat1"></script>
     <script type="module">
         // Pre-visit anamnesa: Beranda line + portal lock (the lock waits for the identity-form gate).
-        import { runPreAnamnesaLock, intakeGatePassed } from '/scripts/patient-shell/pre-anamnesa-lock.js?v=20261214ketuban1';
+        import { runPreAnamnesaLock, intakeGatePassed } from '/scripts/patient-shell/pre-anamnesa-lock.js?v=20261218darurat1';
         import { mountHomePreAnamnesa } from '/scripts/patient-shell/home-pre-anamnesa.js?v=20261214ketuban1';
         import { mountHomeConsentPrompt } from '/scripts/wa-consent.js?v=20261218darurat1';
         intakeGatePassed().then(function (passed) { if (passed) runPreAnamnesaLock(); });

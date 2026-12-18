@@ -166,9 +166,27 @@ token), exact rate limits, the image export method.
   instead of `/kartu/<token>` with `GET /api/emergency-card/:token`. A fragment is never sent to a
   server, so the code cannot end up in an nginx log, a proxy log or a Referer header. The page removes
   the fragment from the address as soon as it has read it.
-- **Operations from the schedule.** `surgery_schedules.status` has no "done" value. The card lists rows
-  with status `confirmed` and `surgery_date` before today, with the source text "Menurut jadwal operasi
-  <date>", so the reader sees that it comes from a schedule and not from an operation report.
+- **Operations from the schedule.** Approved on 18 Dec on a wrong statement by the builder ("the table
+  has no done status"). The branch review found that `surgery_schedules.status` does have `completed`
+  (set by staff and by the RSIA Melinda import). Corrected the same day: the card lists rows marked
+  `completed` (dated today or earlier) as fact, source "Jadwal operasi, selesai <date>". Rows still
+  `confirmed` with a date before today stay on the card, as approved, but with "(belum ditandai
+  selesai)" after the name and the source "Menurut jadwal operasi <date>". Whether those unclosed rows
+  should stay is open for dr. Dibya.
+
+Fixes after the branch review (18 December 2026):
+
+- A caesarean found only in the schedule (pregnancy not closed yet) is printed in "Riwayat operasi"; one
+  already in the pregnancy history (ended within 14 days of it) is not repeated.
+- "Obat dari kunjungan terakhir" = medicines prescribed through billing (name and cara pakai), then the
+  typed therapy text.
+- Allergy, blood group and disease history left blank or `-` at the newest visit are taken from the
+  newest earlier Klinik Privat anamnesa that has them, with that visit's date.
+- Blood group also comes from the intake form (as the first design said), printed with "Menurut pasien,
+  formulir identitas <date>"; "Tidak tahu" is not a blood group.
+- The pre-visit form lock never redirects `/kartu-darurat.html`.
+- A server failure on the public page is a 503 "Kartu belum dapat dibuka. Coba lagi." with a retry
+  button, not "Kode tidak berlaku".
 
 Calls made by the builder (not asked):
 

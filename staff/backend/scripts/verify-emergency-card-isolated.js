@@ -4,6 +4,9 @@
 // database, runs migration 20261218_emergency_card_links.sql twice inside it, writes synthetic patients
 // there, calls the real card and link services, then drops that database (also on failure).
 // Never reads or writes data in dibyaklinik.
+// NOT RUN at build time (no MySQL there). The insert column lists for billing items and intake
+// submissions were written from the code that uses those tables, not from the real schema: if an
+// insert fails on a missing NOT NULL column, fix the insert here, not the service.
 const fs = require('fs');
 const path = require('path');
 const Module = require('module');
@@ -20,7 +23,8 @@ if (!safeName()) {
     process.exit(1);
 }
 const socket = '/run/mysqld/mysqld.sock';
-const TABLES = ['patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'surgery_schedules', 'surgery_operation_types'];
+const TABLES = ['patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'surgery_schedules', 'surgery_operation_types',
+    'sunday_clinic_billings', 'sunday_clinic_billing_items', 'patient_intake_submissions'];
 
 process.env.NODE_ENV = 'test';
 const { createEmergencyCard } = require('../services/EmergencyCard');
@@ -109,11 +113,28 @@ async function main() {
         await visit(GYN, 'QADRD4', 'gyn_special', daysAgo(250), 'klinik_private');
         await record(GYN, 'QADRD4', 'anamnesa', { alergi_obat: '-' });
         await record(GYN, 'QADRD4', 'physical_exam', { tekanan_darah: '110/70' });
+        // operation_type_id is NOT NULL: one synthetic type row serves every schedule row here.
+        const [type] = await pool.query("INSERT INTO surgery_operation_types (code, name, name_id) VALUES ('QA', 'QA operation', 'Operasi QA')");
+        const schedule = (name, date, status) => pool.query(
+            `INSERT INTO surgery_schedules (patient_name, patient_id, mr_id, diagnosis, operation_type_id, operation_type_other, location, surgery_date, status, created_by)
+             VALUES ('QA Gyn', ?, 'QADRD4', 'kista', ?, ?, 'rsia_melinda', ?, ?, 'qa')`,
+            [GYN, type.insertId, name, date, status]);
+        await schedule('Miomektomi', daysAgo(400), 'completed');
+        await schedule('Laparoskopi kistektomi', daysAgo(120), 'confirmed');
+        await schedule('Operasi yang belum terjadi', daysAgo(-20), 'confirmed');
+        await schedule('Operasi yang dibatalkan', daysAgo(60), 'cancelled');
+
+        // Medicines prescribed through billing, and the blood group the patient wrote on the intake form.
+        const [bill] = await pool.query(
+            `INSERT INTO sunday_clinic_billings (mr_id, patient_id, subtotal, total, status, billing_data, created_at, updated_at)
+             VALUES ('QADRD4', ?, 0, 0, 'draft', '{}', NOW(), NOW())`, [GYN]);
         await pool.query(
-            `INSERT INTO surgery_schedules (patient_name, patient_id, mr_id, diagnosis, operation_type_other, location, surgery_date, status, created_by)
-             VALUES ('QA Gyn', ?, 'QADRD4', 'kista', 'Laparoskopi kistektomi', 'rsia_melinda', ?, 'confirmed', 'qa'),
-                    ('QA Gyn', ?, 'QADRD4', 'kista', 'Operasi yang belum terjadi', 'rsia_melinda', DATE_ADD(CURDATE(), INTERVAL 20 DAY), 'confirmed', 'qa')`,
-            [GYN, daysAgo(120), GYN]);
+            `INSERT INTO sunday_clinic_billing_items (billing_id, item_type, item_code, item_name, quantity, price, total, item_data)
+             VALUES (?, 'obat', 'QA', 'Letrozole 2,5 mg', 5, 0, 0, ?)`, [bill.insertId, JSON.stringify({ caraPakai: '1x1' })]);
+        await pool.query(
+            `INSERT INTO patient_intake_submissions (submission_id, quick_id, patient_id, full_name, phone, status, payload)
+             VALUES ('qa-ec-1', 'QAEC', ?, 'QA Gyn', '0800000000', 'verified', ?)`,
+            [GYN, JSON.stringify({ blood_type: 'O', rhesus: 'positive' })]);
 
         await visit(HOSPITAL_ONLY, 'QADRD5', 'obstetri', daysAgo(3), 'rsud_gambiran');
         await record(HOSPITAL_ONLY, 'QADRD5', 'anamnesa', { alergi_obat: 'DATA RUMAH SAKIT' });
@@ -137,8 +158,11 @@ async function main() {
         const allergy = lineOf(gynCard, 'drug_allergy');
         check('3a gyn: "-" is "Belum tercatat", never "Tidak ada"', allergy.empty && allergy.value === 'Belum tercatat' && /Tanyakan/.test(allergy.source || ''), all(allergy));
         const operations = lineOf(gynCard, 'operations');
-        check('3b gyn: past confirmed operation is listed with its source', /Laparoskopi kistektomi/.test(operations.value) && /Menurut jadwal operasi/.test(operations.source || ''), all(operations));
-        check('3c gyn: a future operation is not listed', !/belum terjadi/.test(all(gynCard)));
+        check('3b gyn: a completed operation is listed', /Miomektomi, /.test(operations.value) && !/Miomektomi[^;]*belum ditandai/.test(operations.value), all(operations));
+        check('3b2 gyn: a past confirmed operation carries the doubt mark', /Laparoskopi kistektomi[^;]*\(belum ditandai selesai\)/.test(operations.value) && /Menurut jadwal operasi/.test(operations.source || ''), all(operations));
+        check('3c gyn: future and cancelled operations are not listed', !/belum terjadi|dibatalkan/.test(all(gynCard)));
+        check('3g gyn: medicines prescribed through billing are listed', !!lineOf(gynCard, 'medicines') && /Letrozole 2,5 mg \(1x1\)/.test(lineOf(gynCard, 'medicines').value), all(lineOf(gynCard, 'medicines')));
+        check('3h gyn: blood group from the intake form, named as told by the patient', /^O, rhesus positif$/.test(lineOf(gynCard, 'blood_group').value) && /Menurut pasien/.test(lineOf(gynCard, 'blood_group').source || ''), all(lineOf(gynCard, 'blood_group')));
         check('3d gyn: blood pressure older than 6 months is marked old', lineOf(gynCard, 'blood_pressure').old === true);
         check('3e gyn: allergy and operations are never marked old', allergy.old === false && operations.old === false);
         check('3f gyn: not pregnant', /^Tidak sedang hamil/.test(gynCard.headline.state));

@@ -5,16 +5,27 @@ const { createEmergencyCard } = require('../../services/EmergencyCard');
 const NOW = () => new Date(2026, 11, 18, 21, 40, 0); // 18 Dec 2026 local
 
 function makeDb({ patient = { id: 'P1', full_name: 'Ny. Contoh', birth_date: '1996-03-14', allergy: null },
-    pregnancies = [], visits = [], records = [], schedules = [] } = {}) {
+    pregnancies = [], visits = [], records = [], schedules = [], billingItems = [], intakes = [] } = {}) {
     const state = { sql: [], params: [] };
     async function query(sql, params = []) {
         state.sql.push(sql);
         state.params.push(params);
         // First: the schedule query also names sunday_clinic_records in its patient link.
         if (/FROM surgery_schedules/.test(sql)) {
+            if (state.failSchedules) throw new Error('schedule down');
             const today = params[0];
-            return [schedules.filter((s) => (!/s\.status = 'confirmed'/.test(sql) || s.status === 'confirmed')
-                && (!/s\.surgery_date < \?/.test(sql) || s.surgery_date < today))];
+            // Same conditions as the SQL must carry: done on or before today, or confirmed and already past.
+            const wantsDone = /s\.status = 'completed' AND s\.surgery_date <= \?/.test(sql);
+            const wantsPast = /s\.status = 'confirmed' AND s\.surgery_date < \?/.test(sql);
+            return [schedules.filter((s) => (wantsDone && s.status === 'completed' && s.surgery_date <= today)
+                || (wantsPast && s.status === 'confirmed' && s.surgery_date < today)).map((s) => ({ ...s }))];
+        }
+        if (/FROM sunday_clinic_billing_items/.test(sql)) {
+            return [billingItems.filter((b) => b.mr_id === params[0] && (b.patient_id || 'P1') === params[1]).map((b) => ({ ...b }))];
+        }
+        if (/FROM patient_intake_submissions/.test(sql)) {
+            if (state.failIntake) throw new Error('intake down');
+            return [intakes.filter((i) => i.patient_id === params[0]).map((i) => ({ ...i, payload: JSON.stringify(i.payload) }))];
         }
         if (/FROM patients/.test(sql)) return [patient && patient.id === params[0] ? [{ ...patient }] : []];
         if (/FROM pregnancies/.test(sql)) return [pregnancies.map((p) => ({ ...p }))];
@@ -164,7 +175,7 @@ describe('getCard', () => {
         expect(line(card.warnings, 'operations').value).toBe('SC 1 kali, 2024, letak sungsang');
     });
 
-    test('schedule operations: confirmed and already past only, caesareans left out', async () => {
+    test('schedule operations: not-closed ones must be past; a caesarean already in the pregnancy history is not repeated', async () => {
         const db = makeDb({
             schedules: [
                 { surgery_date: '2026-08-14', status: 'confirmed', op_code: 'LAP', op_name: 'Laparoscopy', op_name_id: 'Laparoskopi kistektomi', operation_type_other: null },
@@ -172,15 +183,15 @@ describe('getCard', () => {
                 { surgery_date: '2026-09-01', status: 'planned', op_code: 'HT', op_name: 'Hysterectomy', op_name_id: 'Histerektomi', operation_type_other: null },
                 { surgery_date: '2026-10-01', status: 'cancelled', op_code: 'HT', op_name: 'Hysterectomy', op_name_id: 'Histerektomi', operation_type_other: null },
                 { surgery_date: '2024-05-02', status: 'confirmed', op_code: 'SC', op_name: 'Caesarean Section', op_name_id: 'Sectio Caesarea', operation_type_other: null }
-            ]
+            ],
+            pregnancies: [{ id: 1, sequence: 1, status: 'ended', outcome: 'lahir_hidup', hpht: '2023-07-26', hpl: null, ended_on: '2024-05-02', delivery_method: 'SC (Caesar)', delivery_indication: null, babies: null }]
         });
         const card = await svc(db).getCard('P1');
         expect(line(card.warnings, 'operations')).toMatchObject({
-            value: 'Laparoskopi kistektomi, 14 Agu 2026', source: 'Menurut jadwal operasi 14 Agu 2026'
+            value: 'SC 1 kali, 2024; Laparoskopi kistektomi, 14 Agu 2026 (belum ditandai selesai)'
         });
         const sql = db.state.sql.find((s) => /FROM surgery_schedules/.test(s));
-        expect(sql).toMatch(/s\.status = 'confirmed'/);
-        expect(sql).toMatch(/s\.surgery_date < \?/);
+        expect(sql).toMatch(/s\.status = 'confirmed' AND s\.surgery_date < \?/);
         expect(db.state.params[db.state.sql.indexOf(sql)][0]).toBe('2026-12-18');
     });
 
@@ -200,5 +211,92 @@ describe('getCard', () => {
             : original(sql, params));
         const card = await svc(db).getCard('P1');
         expect(line(card.warnings, 'drug_allergy').value).toBe('Belum tercatat');
+    });
+});
+
+describe('fixes after the branch review', () => {
+    const op = (over) => ({ surgery_date: '2026-08-14', status: 'completed', op_code: 'MIO', op_name: 'Myomectomy', op_name_id: 'Miomektomi', operation_type_other: null, ...over });
+
+    test('an operation marked completed in the schedule is on the card', async () => {
+        const card = await svc(makeDb({ schedules: [op()] })).getCard('P1');
+        expect(line(card.warnings, 'operations')).toMatchObject({ value: 'Miomektomi, 14 Agu 2026', source: 'Jadwal operasi, selesai 14 Agu 2026' });
+    });
+
+    test('a completed operation dated today counts, a completed one dated tomorrow does not', async () => {
+        const today = await svc(makeDb({ schedules: [op({ surgery_date: '2026-12-18' })] })).getCard('P1');
+        expect(line(today.warnings, 'operations').value).toBe('Miomektomi, 18 Des 2026');
+        const tomorrow = await svc(makeDb({ schedules: [op({ surgery_date: '2026-12-19' })] })).getCard('P1');
+        expect(line(tomorrow.warnings, 'operations').value).toBe('Tidak ada yang tercatat di klinik');
+    });
+
+    test('a caesarean known only from the schedule is printed (pregnancy still open)', async () => {
+        const db = makeDb({
+            pregnancies: [{ id: 5, sequence: 1, status: 'ongoing', outcome: null, hpht: '2026-03-20', hpl: null, ended_on: null, delivery_method: null, delivery_indication: null, babies: null }],
+            schedules: [op({ surgery_date: '2026-12-11', op_code: 'SC', op_name: 'Caesarean Section', op_name_id: 'Sectio Caesarea' })]
+        });
+        const card = await svc(db).getCard('P1');
+        expect(line(card.warnings, 'operations')).toMatchObject({ value: 'Sectio Caesarea, 11 Des 2026', empty: false });
+    });
+
+    test('medicines of the last visit include what was prescribed through billing, then the typed text', async () => {
+        const db = makeDb({
+            visits: [visit({})],
+            records: [{ mr_id: 'DRD1', record_type: 'planning', record_data: { terapi: 'Asam folat 1x1' } }],
+            billingItems: [
+                { mr_id: 'DRD1', item_name: 'Metildopa 250 mg', quantity: 30, item_data: JSON.stringify({ caraPakai: '3x1' }) },
+                { mr_id: 'DRD1', item_name: 'Kalsium', quantity: 30, item_data: null },
+                { mr_id: 'DRD1', patient_id: 'P9', item_name: 'OBAT PASIEN LAIN', quantity: 1, item_data: null }
+            ]
+        });
+        const card = await svc(db).getCard('P1');
+        expect(line(card.fields, 'medicines')).toMatchObject({ value: 'Metildopa 250 mg (3x1), Kalsium, Asam folat 1x1', source: 'Terapi 12 Des 2026' });
+        const sql = db.state.sql.find((s) => /FROM sunday_clinic_billing_items/.test(s));
+        expect(sql).toMatch(/b\.patient_id = \?/);
+        expect(sql).toMatch(/item_type = 'obat'/);
+    });
+
+    test('a therapy saved as a list is read too', async () => {
+        const db = makeDb({
+            visits: [visit({})],
+            records: [{ mr_id: 'DRD1', record_type: 'planning', record_data: { terapi: [{ item_name: 'Letrozole 2,5 mg' }, 'Asam folat'] } }]
+        });
+        expect(line((await svc(db).getCard('P1')).fields, 'medicines').value).toBe('Letrozole 2,5 mg, Asam folat');
+    });
+
+    test('an allergy left blank at the newest visit is taken from the earlier visit that has it', async () => {
+        const db = makeDb({
+            visits: [visit({}), visit({ mr_id: 'DRD0', visit_date: '2025-02-01' })],
+            records: [
+                { mr_id: 'DRD1', record_type: 'anamnesa', record_data: { alergi_obat: '-', keluhan_utama: 'kontrol' } },
+                { mr_id: 'DRD0', record_type: 'anamnesa', record_data: { alergi_obat: 'Penisilin', detail_riwayat_penyakit: 'Asma' } }
+            ]
+        });
+        const card = await svc(db).getCard('P1');
+        expect(line(card.warnings, 'drug_allergy')).toMatchObject({ value: 'Penisilin', source: 'Anamnesa 1 Feb 2025' });
+        expect(line(card.fields, 'history')).toMatchObject({ value: 'Asma', source: 'Anamnesa 1 Feb 2025' });
+    });
+
+    test('the newest written allergy wins over an older one', async () => {
+        const db = makeDb({
+            visits: [visit({}), visit({ mr_id: 'DRD0', visit_date: '2025-02-01' })],
+            records: [
+                { mr_id: 'DRD1', record_type: 'anamnesa', record_data: { alergi_obat: 'Tidak ada' } },
+                { mr_id: 'DRD0', record_type: 'anamnesa', record_data: { alergi_obat: 'Penisilin' } }
+            ]
+        });
+        expect(line((await svc(db).getCard('P1')).warnings, 'drug_allergy').value).toMatch(/^Tidak ada/);
+    });
+
+    test('blood group comes from the intake form when the anamnesa has none', async () => {
+        const db = makeDb({ intakes: [{ patient_id: 'P1', payload: { blood_type: 'O', rhesus: 'positive' }, received_on: '2026-07-03' }] });
+        expect(line((await svc(db).getCard('P1')).fields, 'blood_group')).toMatchObject({
+            value: 'O, rhesus positif', source: 'Menurut pasien, formulir identitas 3 Jul 2026'
+        });
+    });
+
+    test('a failing intake query leaves the blood group unrecorded and the card opens', async () => {
+        const db = makeDb();
+        db.state.failIntake = true;
+        expect(line((await svc(db).getCard('P1')).fields, 'blood_group')).toMatchObject({ value: 'Belum tercatat', empty: true });
     });
 });

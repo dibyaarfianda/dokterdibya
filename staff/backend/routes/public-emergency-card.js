@@ -42,8 +42,9 @@ function createPublicEmergencyCardRouter({ cards, links, logger = defaultLogger,
             if (!card) return res.status(404).json(NOT_FOUND);
             return res.json({ success: true, card, expires_at: link ? link.expires_at : null });
         } catch (error) {
+            // Not "invalid code": the reader would ask for a new code that fails the same way. No data, retry.
             logger.error('[PublicEmergencyCard] Unexpected error', { message: error.message });
-            return res.status(404).json(NOT_FOUND);
+            return res.status(503).json({ success: false, message: 'Kartu belum dapat dibuka. Coba lagi.' });
         }
     });
 

@@ -184,13 +184,15 @@ describe('operations', () => {
             operations: [{ name: 'Laparoskopi kistektomi', date: '2026-08-14' }]
         }), TODAY);
         const ops = line(card.warnings, 'operations');
-        expect(ops.value).toBe('SC 1 kali, 2024, letak sungsang; Laparoskopi kistektomi, 14 Agu 2026');
+        expect(ops.value).toBe('SC 1 kali, 2024, letak sungsang; Laparoskopi kistektomi, 14 Agu 2026 (belum ditandai selesai)');
         expect(ops.source).toContain('Menurut jadwal operasi 14 Agu 2026');
     });
 
     test('a schedule operation alone', () => {
         const card = buildCard(input({ operations: [{ name: 'Laparoskopi kistektomi', date: '2026-08-14' }] }), TODAY);
-        expect(line(card.warnings, 'operations')).toMatchObject({ value: 'Laparoskopi kistektomi, 14 Agu 2026', source: 'Menurut jadwal operasi 14 Agu 2026' });
+        expect(line(card.warnings, 'operations')).toMatchObject({
+            value: 'Laparoskopi kistektomi, 14 Agu 2026 (belum ditandai selesai)', source: 'Menurut jadwal operasi 14 Agu 2026'
+        });
     });
 });
 
@@ -318,5 +320,57 @@ describe('other fields', () => {
         }), TODAY);
         expect(line(card.warnings, 'drug_allergy').value).toBe('42');
         expect(line(card.fields, 'blood_group').value).toBe('Belum tercatat');
+    });
+});
+
+describe('fixes after the branch review', () => {
+    test('an operation marked done in the schedule is printed without a doubt mark', () => {
+        const card = buildCard(input({ operations: [{ name: 'Miomektomi', date: '2026-08-14', done: true }] }), TODAY);
+        expect(line(card.warnings, 'operations')).toMatchObject({
+            value: 'Miomektomi, 14 Agu 2026', source: 'Jadwal operasi, selesai 14 Agu 2026', empty: false
+        });
+    });
+
+    test('done and not-yet-closed operations together: only the open one carries the mark', () => {
+        const card = buildCard(input({ operations: [
+            { name: 'Miomektomi', date: '2025-03-02', done: true },
+            { name: 'Laparoskopi', date: '2026-08-14', done: false }
+        ] }), TODAY);
+        const ops = line(card.warnings, 'operations');
+        expect(ops.value).toBe('Miomektomi, 2 Mar 2025; Laparoskopi, 14 Agu 2026 (belum ditandai selesai)');
+        expect(ops.source).toBe('Menurut jadwal operasi 14 Agu 2026');
+    });
+
+    test('an allergy written at an earlier visit carries the date of that visit', () => {
+        const card = buildCard(input({
+            anamnesa: { date: '2026-12-12', data: { alergi_obat: 'Penisilin' }, fieldDates: { alergi_obat: '2025-02-01' } }
+        }), TODAY);
+        expect(line(card.warnings, 'drug_allergy')).toMatchObject({ value: 'Penisilin', source: 'Anamnesa 1 Feb 2025', old: false });
+    });
+
+    test('blood group from the intake form is printed as told by the patient', () => {
+        const card = buildCard(input({ intake: { blood_type: 'o', rhesus: 'positive', date: '2026-07-03' } }), TODAY);
+        expect(line(card.fields, 'blood_group')).toMatchObject({
+            value: 'O, rhesus positif', empty: false, source: 'Menurut pasien, formulir identitas 3 Jul 2026'
+        });
+    });
+
+    test.each([['unknown'], [''], [null], ['X']])('intake blood group %p is not a blood group', (value) => {
+        const card = buildCard(input({ intake: { blood_type: value, rhesus: 'unknown', date: '2026-07-03' } }), TODAY);
+        expect(line(card.fields, 'blood_group')).toMatchObject({ value: 'Belum tercatat', empty: true });
+    });
+
+    test('an unknown rhesus is left out, an English one is translated', () => {
+        expect(line(buildCard(input({ intake: { blood_type: 'AB', rhesus: 'unknown', date: '2026-07-03' } }), TODAY).fields, 'blood_group').value).toBe('AB');
+        const card = buildCard(input({ anamnesa: { date: '2026-12-12', data: { golongan_darah: 'B', rhesus: 'negative' } } }), TODAY);
+        expect(line(card.fields, 'blood_group')).toMatchObject({ value: 'B, rhesus negatif', source: 'Anamnesa 12 Des 2026' });
+    });
+
+    test('the anamnesa blood group wins over the intake form', () => {
+        const card = buildCard(input({
+            anamnesa: { date: '2026-12-12', data: { golongan_darah: 'A' } },
+            intake: { blood_type: 'O', rhesus: 'positive', date: '2026-07-03' }
+        }), TODAY);
+        expect(line(card.fields, 'blood_group').value).toBe('A');
     });
 });

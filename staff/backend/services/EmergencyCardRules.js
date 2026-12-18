@@ -127,6 +127,17 @@ function notPregnantHeadline(input, today) {
     return { state: 'Tidak sedang hamil, diagnosis terakhir', big: text, old: isOld(input.diagnosis.date, today), pairs };
 }
 
+const BLOOD_GROUPS = ['A', 'B', 'AB', 'O'];
+
+/** Rhesus as the card prints it; null for unknown. The forms save positive / negative. */
+function rhesusText(value) {
+    const text = String(value || '').trim().toLowerCase();
+    if (!text || /^(unknown|tidak tahu|-)$/.test(text)) return null;
+    if (/^(positive|positif|\+|rh\+)$/.test(text)) return 'positif';
+    if (/^(negative|negatif|rh-)$/.test(text)) return 'negatif';
+    return String(value).trim();
+}
+
 function operationsLine(pregnancies, operations) {
     const parts = [];
     const sources = [];
@@ -142,17 +153,20 @@ function operationsLine(pregnancies, operations) {
         parts.push(bits.join(', '));
         sources.push('Riwayat kehamilan');
     }
+    // `done`: the schedule row is marked completed. A confirmed row whose date has passed was never
+    // closed by anyone, so it is printed with a doubt mark instead of being stated as fact.
     const scheduled = (Array.isArray(operations) ? operations : [])
-        .map((op) => ({ name: clean(op && op.name), date: ymd(op && op.date) }))
+        .map((op) => ({ name: clean(op && op.name), date: ymd(op && op.date), done: Boolean(op && op.done) }))
         .filter((op) => op.name && op.date)
         .sort((a, b) => a.date.localeCompare(b.date));
     if (scheduled.length) {
-        scheduled.forEach((op) => parts.push(`${op.name}, ${dateLabel(op.date)}`));
+        scheduled.forEach((op) => parts.push(`${op.name}, ${dateLabel(op.date)}${op.done ? '' : ' (belum ditandai selesai)'}`));
         const newest = dateLabel(scheduled[scheduled.length - 1].date);
-        sources.push(sources.length ? `menurut jadwal operasi ${newest}` : `Menurut jadwal operasi ${newest}`);
+        const text = scheduled.every((op) => op.done) ? `jadwal operasi, selesai ${newest}` : `menurut jadwal operasi ${newest}`;
+        sources.push(sources.length ? text : text[0].toUpperCase() + text.slice(1));
     }
     if (!parts.length) return makeLine('operations', 'Riwayat operasi', 'Tidak ada yang tercatat di klinik', { empty: true });
-    const source = sources.length === 2 ? `${sources[0]}. M${sources[1].slice(1)}` : sources[0];
+    const source = sources.length === 2 ? `${sources[0]}. ${sources[1][0].toUpperCase()}${sources[1].slice(1)}` : sources[0];
     return makeLine('operations', 'Riwayat operasi', parts.join('; '), { source });
 }
 
@@ -176,14 +190,22 @@ function buildCard(input, today) {
     const pregnancies = Array.isArray(source.pregnancies) ? source.pregnancies : [];
     const pregnant = Boolean(source.ongoing);
     const anamnesa = source.anamnesa && source.anamnesa.data && typeof source.anamnesa.data === 'object' ? source.anamnesa : null;
-    const anamnesaDate = anamnesa ? dateLabel(anamnesa.date) : null;
-    const anamnesaSource = anamnesaDate ? `Anamnesa ${anamnesaDate}` : 'Anamnesa';
+    // A field left blank at the newest visit may come from an earlier one: `fieldDates` says which.
+    const fieldDate = (...keys) => {
+        const dates = anamnesa && anamnesa.fieldDates && typeof anamnesa.fieldDates === 'object' ? anamnesa.fieldDates : {};
+        const key = keys.find((k) => clean(anamnesa.data[k]) && dates[k]);
+        return key ? dates[key] : anamnesa.date;
+    };
+    const anamnesaSourceOf = (...keys) => {
+        const label = anamnesa ? dateLabel(fieldDate(...keys)) : null;
+        return label ? `Anamnesa ${label}` : 'Anamnesa';
+    };
 
     // Warnings: what changes the first decision.
     const warnings = [];
     const fromAnamnesa = anamnesa ? clean(anamnesa.data.alergi_obat) : null;
     warnings.push(fromAnamnesa
-        ? allergyLine(fromAnamnesa, anamnesa.date)
+        ? allergyLine(fromAnamnesa, fieldDate('alergi_obat'))
         : clean(source.identityAllergy)
             ? makeLine('drug_allergy', 'Alergi obat', clean(source.identityAllergy), { source: 'Formulir identitas' })
             : allergyLine(null));
@@ -228,10 +250,20 @@ function buildCard(input, today) {
         : null;
 
     const group = anamnesa ? (clean(anamnesa.data.golongan_darah) || clean(anamnesa.data.blood_type)) : null;
-    const rhesus = anamnesa ? (clean(anamnesa.data.rhesus) || clean(anamnesa.data.rhesus_factor)) : null;
+    const rhesus = anamnesa ? rhesusText(clean(anamnesa.data.rhesus) || clean(anamnesa.data.rhesus_factor)) : null;
+    // The intake form is filled in by the patient herself: say so, a blood group from memory is not a lab result.
+    const intake = source.intake && typeof source.intake === 'object' ? source.intake : null;
+    const intakeGroup = intake && BLOOD_GROUPS.includes(String(clean(intake.blood_type) || '').toUpperCase())
+        ? String(clean(intake.blood_type)).toUpperCase() : null;
+    const intakeRhesus = intakeGroup ? rhesusText(clean(intake.rhesus)) : null;
+    const intakeDate = intake ? dateLabel(intake.date) : null;
     const groupLine = group
-        ? makeLine('blood_group', 'Golongan darah', rhesus ? `${group}, rhesus ${rhesus}` : group, { source: anamnesaSource })
-        : makeLine('blood_group', 'Golongan darah', 'Belum tercatat', { empty: true });
+        ? makeLine('blood_group', 'Golongan darah', rhesus ? `${group}, rhesus ${rhesus}` : group,
+            { source: anamnesaSourceOf('golongan_darah', 'blood_type') })
+        : intakeGroup
+            ? makeLine('blood_group', 'Golongan darah', intakeRhesus ? `${intakeGroup}, rhesus ${intakeRhesus}` : intakeGroup,
+                { source: intakeDate ? `Menurut pasien, formulir identitas ${intakeDate}` : 'Menurut pasien, formulir identitas' })
+            : makeLine('blood_group', 'Golongan darah', 'Belum tercatat', { empty: true });
 
     const medicines = source.therapy ? oneLine(source.therapy.text) : null;
     const therapyDate = source.therapy ? dateLabel(source.therapy.date) : null;
@@ -243,7 +275,7 @@ function buildCard(input, today) {
 
     const history = anamnesa ? (oneLine(anamnesa.data.detail_riwayat_penyakit) || oneLine(anamnesa.data.riwayat_penyakit_dahulu)) : null;
     const historyLine = history && !NONE.test(history)
-        ? makeLine('history', 'Riwayat penyakit', history, { source: anamnesaSource, wide: true })
+        ? makeLine('history', 'Riwayat penyakit', history, { source: anamnesaSourceOf('detail_riwayat_penyakit', 'riwayat_penyakit_dahulu'), wide: true })
         : null;
 
     const rest = pregnant

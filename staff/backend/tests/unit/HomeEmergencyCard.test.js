@@ -129,6 +129,16 @@ describe('emergency card entry points', () => {
         expect(toolShell).toContain("'/kartu-darurat.html'");
     });
 
+    test('the pre-visit form lock never takes the card page away', () => {
+        const lock = read('public/scripts/patient-shell/pre-anamnesa-lock.js');
+        const list = /const NEVER_LOCKED = \[([\s\S]*?)\];/.exec(lock)[1];
+        expect(list).toContain("'/kartu-darurat'");
+        // Both importers must name the same file version, or a page keeps the old list.
+        const specifiers = [read('public/patient-menu.html'), read('public/scripts/patient-tool-shell.js')]
+            .map((src) => /pre-anamnesa-lock\.js\?v=([A-Za-z0-9]+)/.exec(src)[1]);
+        expect(specifiers).toEqual(['20261218darurat1', '20261218darurat1']);
+    });
+
     test('the old patient version is gone from every page and script', () => {
         const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
             const full = path.join(dir, entry.name);

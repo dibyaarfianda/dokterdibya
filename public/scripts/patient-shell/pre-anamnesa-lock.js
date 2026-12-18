@@ -4,6 +4,7 @@
 // It fails open: any error, timeout, non-200 or missing token leaves the page as it is.
 const NEVER_LOCKED = [
     '/siapkan-kunjungan', '/bayar-estimasi', '/riwayat-kunjungan', '/saldo-saya',
+    '/kartu-darurat', // an emergency does not wait for a form
     '/patient-intake', '/intake-status',
     '/patient-login', '/patient-demo-login', '/masuk-akun-uji', '/register', '/reset-password'
 ];

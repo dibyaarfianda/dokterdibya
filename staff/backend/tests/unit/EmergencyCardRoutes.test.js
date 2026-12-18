@@ -176,12 +176,21 @@ describe('public open', () => {
         expect(res.body).toEqual(NOT_FOUND);
     });
 
-    test('a failure inside answers 404 too and logs no token', async () => {
+    test('a failure inside is a retryable 503 with no data, not "invalid code", and logs no token', async () => {
         const f = fakes();
         f.cards.getCard.mockRejectedValue(new Error('boom'));
         const res = await open(buildApp(f));
-        expect(res.status).toBe(404);
+        expect(res.status).toBe(503);
+        expect(res.body).toEqual({ success: false, message: 'Kartu belum dapat dibuka. Coba lagi.' });
         expect(JSON.stringify(logger.error.mock.calls)).not.toContain(TOKEN);
+    });
+
+    test('a failing link lookup is a 503 too', async () => {
+        const f = fakes();
+        f.links.open.mockRejectedValue(new Error('db down'));
+        const res = await open(buildApp(f));
+        expect(res.status).toBe(503);
+        expect(res.body.card).toBeUndefined();
     });
 
     test('there is no GET with a token in the path', async () => {
