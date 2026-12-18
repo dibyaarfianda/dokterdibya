@@ -1236,7 +1236,8 @@
         }
 
         body.community-chat-active #community-chat-page {
-            height: var(--staff-community-chat-height, calc(100dvh - 72px)) !important;
+            /* The JS height is measured below the family tab bar; the fallback subtracts it. */
+            height: var(--staff-community-chat-height, calc(100dvh - 72px - var(--staff-family-tabs-height, 0px))) !important;
             min-height: 0 !important;
             overflow: hidden !important;
         }
@@ -1966,4 +1967,61 @@ body.sidebar-collapse:not(.sidebar-open) .main-sidebar:not(:hover) .nav-sidebar 
     body:has(#antrian-online-page:not(.d-none)) .content-wrapper > .content {
         padding-bottom: 0 !important;
     }
+}
+
+/* Menu families (shell/menu-families.js): members sit in a hidden nested list; the family opens a page. */
+.staff-menu-family:not(.menu-open) > .staff-menu-family-members { display: none !important; }
+
+/* Family tab bar (shell/menu-families.js): first child of .content-wrapper, one line, scrolls sideways. */
+.staff-family-tabs {
+    display: flex !important;
+    align-items: stretch;
+    gap: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    white-space: nowrap;
+    padding: 0 12px !important;
+    background: #fff !important;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08) !important;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+}
+.staff-family-tabs[hidden] {
+    display: none !important;
+}
+.staff-family-tab {
+    flex: 0 0 auto;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 6px;
+    margin: 0 !important;
+    padding: 10px 12px 8px !important;
+    font-size: 13px !important;
+    line-height: 1.3 !important;
+    color: #495057 !important;
+    background: transparent !important;
+    border: 0 !important;
+    border-bottom: 2px solid transparent !important;
+    border-radius: 0 !important;
+    cursor: pointer;
+}
+.staff-family-tab:hover {
+    color: #212529 !important;
+}
+.staff-family-tab[aria-selected="true"] {
+    color: var(--color-success, #28a745) !important;
+    border-bottom-color: var(--color-success, #28a745) !important;
+    font-weight: 600 !important;
+    cursor: default;
+}
+.staff-family-tab:focus-visible {
+    outline: 2px solid var(--color-success, #28a745) !important;
+    outline-offset: -2px;
+}
+.staff-family-tab > .staff-new-dot {
+    position: static !important;
+}
+/* Chat Bantuan sizes itself to the viewport (support-chat-staff.js); leave room for the tab bar. */
+#content-support-chat .sc-staff-layout {
+    height: calc(100vh - 200px - var(--staff-family-tabs-height, 0px)) !important;
 }

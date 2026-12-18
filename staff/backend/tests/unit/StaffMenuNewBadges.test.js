@@ -103,4 +103,79 @@ describe('global sidebar "new" red dots', () => {
         });
         expect(hidden).toBe(false);
     });
+
+    describe('families and tabs', () => {
+        const familiesPath = path.join(repoRoot, 'staff/public/scripts/shell/menu-families.js');
+
+        beforeEach(async () => {
+            await page.addScriptTag({ path: familiesPath });
+            await page.evaluate(() => {
+                // Tab bar buttons are plain mirrors of the member id.
+                document.body.insertAdjacentHTML('beforeend',
+                    '<nav id="staff-family-tabs"><button><span class="staff-new-dot" data-menu-dot="nav-support-chat" hidden></span></button></nav>');
+                window.staffMenuNewBadges.init();
+            });
+        });
+
+        const refreshWith = badges => page.evaluate(async value => {
+            window.__badges = value;
+            await window.__jobs.get('staff-menu-new-dots').run({});
+        }, badges);
+
+        const mirrors = () => page.evaluate(() => ({
+            family: document.querySelector('[data-menu-dot="family:percakapan"]').hidden,
+            tab: document.querySelector('#staff-family-tabs [data-menu-dot="nav-support-chat"]').hidden
+        }));
+
+        test('family dot follows any visible member', async () => {
+            await refreshWith({ 'nav-support-chat': true });
+            expect(await mirrors()).toEqual({ family: false, tab: false });
+        });
+
+        test('opening the tab clears tab and family dot', async () => {
+            await refreshWith({ 'nav-support-chat': true });
+            await page.evaluate(() => document.querySelector('#nav-support-chat > .nav-link').classList.add('active'));
+            await page.waitForFunction(() => document.querySelector('[data-menu-dot="family:percakapan"]').hidden);
+            expect(await mirrors()).toEqual({ family: true, tab: true });
+        });
+
+        test("a hidden member's dot never lights its family", async () => {
+            await page.evaluate(() => document.getElementById('nav-support-chat').classList.add('d-none'));
+            await refreshWith({ 'nav-support-chat': true });
+            expect((await mirrors()).family).toBe(true);
+        });
+
+        test('Lainnya reads navIds of a grouped entry', async () => {
+            await page.evaluate(() => {
+                window.staffMobileQuickMenu = { moreItems: () => [{ navIds: ['nav-support-chat', 'nav-voting'] }] };
+            });
+            await refreshWith({ 'nav-support-chat': true });
+            expect(await page.evaluate(() => document.querySelector('[data-menu-dot="more"]').hidden)).toBe(false);
+        });
+
+        test('tab dots appear when the tab bar is built after moving into the family', async () => {
+            await page.evaluate(() => {
+                document.getElementById('staff-family-tabs').remove();
+                document.body.insertAdjacentHTML('beforeend', '<div class="content-wrapper"></div>');
+            });
+            await refreshWith({ 'nav-support-chat': true });
+            await page.evaluate(() => {
+                document.querySelector('#nav-tanya-dokter > .nav-link').classList.add('active');
+            });
+            // The nav-link class change runs apply() first; the families observer builds the bar a tick later.
+            await page.waitForFunction(() => {
+                const dot = document.querySelector('#staff-family-tabs [data-menu-dot="nav-support-chat"]');
+                return dot && !dot.hidden;
+            });
+        });
+
+        test('families changing re-applies the dots', async () => {
+            await refreshWith({ 'nav-support-chat': true });
+            await page.evaluate(() => {
+                document.getElementById('nav-support-chat').classList.add('d-none');
+                window.dispatchEvent(new CustomEvent('staff:menu-families-changed'));
+            });
+            expect((await mirrors()).family).toBe(true);
+        });
+    });
 });

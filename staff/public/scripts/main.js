@@ -477,6 +477,8 @@ function bindCommunityChatViewportSync() {
     if (communityChatViewportSyncBound) return;
     communityChatViewportSyncBound = true;
     window.addEventListener('resize', syncCommunityChatFrameHeight, { passive: true });
+    // The family tab bar (shell/menu-families.js) appearing or leaving moves the page top.
+    window.addEventListener('staff:menu-family-tabs-resized', syncCommunityChatFrameHeight);
     if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', syncCommunityChatFrameHeight, { passive: true });
         window.visualViewport.addEventListener('scroll', syncCommunityChatFrameHeight, { passive: true });

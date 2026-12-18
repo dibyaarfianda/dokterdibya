@@ -60,3 +60,8 @@ test.each([{ active: false }, { present: false }])('inactive or absent chat does
     context.syncCommunityChatFrameHeight();
     expect(properties.size).toBe(0);
 });
+
+test('the chat height is measured again when the family tab bar appears or disappears', () => {
+    const bind = main.slice(main.indexOf('function bindCommunityChatViewportSync()'), main.indexOf('function sendCommunityChatStaffToken('));
+    expect(bind).toMatch(/addEventListener\('staff:menu-family-tabs-resized',\s*syncCommunityChatFrameHeight/);
+});
