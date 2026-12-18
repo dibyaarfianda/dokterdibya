@@ -68,7 +68,7 @@ function createTanyaDoctorInbound({
         return null;
     }
 
-    async function process(msg, phone) {
+    async function answer(msg) {
         if (msg.type !== 'text' || !msg.text || typeof msg.text.body !== 'string') {
             return { action: 'not_text' };
         }
@@ -118,12 +118,13 @@ function createTanyaDoctorInbound({
 
         let result;
         try {
-            result = await process(msg, phone);
+            result = await answer(msg);
         } catch (err) {
             log.error(`[TanyaDoctorInbound] answer failed code=${(err && err.code) || 'unknown'}`);
             result = { action: 'error' };
         }
-        await tell(phone, result.action === 'answered'
+        // Not awaited: a slow Graph API call must not delay the 200 to Meta (tell never rejects).
+        tell(phone, result.action === 'answered'
             ? `Jawaban untuk ${result.patientName} terkirim.`
             : REPLIES[result.action]);
         return { action: result.action };

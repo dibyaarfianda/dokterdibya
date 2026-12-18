@@ -374,3 +374,42 @@ describe('TanyaForwardStatus', () => {
         expect(route.slice(at, at + 400)).toContain('isProtectedAccount(req.user)');
     });
 });
+
+describe('review fixes', () => {
+    test('the confirmation to the doctor does not hold up the webhook', async () => {
+        const db = { query: jest.fn(async (sql, params) => {
+            if (/INSERT IGNORE/.test(sql)) return [{ affectedRows: 1 }];
+            return [[]];
+        }) };
+        let release;
+        const sendText = jest.fn(() => new Promise(r => { release = r; }));
+        const inbound = createTanyaDoctorInbound({ db, env: ON, sendText, formatPhone, logger: quiet });
+        const result = await Promise.race([
+            inbound.handle({ id: 'wamid.slow', from: DOCTOR, type: 'text', text: { body: 'Halo' } }, DOCTOR),
+            new Promise(r => setTimeout(() => r('blocked'), 200))
+        ]);
+        expect(result).toEqual({ action: 'need_reply' });
+        expect(sendText).toHaveBeenCalledTimes(1);
+        release({ success: true });
+    });
+
+    test('a doctor number that sent STOP is reported as a configuration problem', async () => {
+        const forward = { isEnabled: () => true, configProblem: () => null };
+        const db = { query: jest.fn(async (sql) => {
+            if (/wa_opt_outs/.test(sql)) return [[{ 1: 1 }]];
+            return [[]];
+        }) };
+        const status = await loadForwardStatus({ db, forward, env: { ...ON } });
+        const optQuery = db.query.mock.calls.find(c => /wa_opt_outs/.test(c[0]));
+        expect(optQuery[1]).toEqual([DOCTOR]);
+        expect(status.config_problem).toBe('Nomor WhatsApp dokter tercatat berhenti berlangganan (STOP). Pesan tidak dikirim.');
+    });
+
+    test('an existing configuration problem wins; no doctor phone, no opt-out query', async () => {
+        const db = { query: jest.fn(async () => [[]]) };
+        const forward = { isEnabled: () => true, configProblem: () => 'Nomor WhatsApp dokter belum diisi.' };
+        const status = await loadForwardStatus({ db, forward, env: { TANYA_WA_NOTIFY_ENABLED: 'true' } });
+        expect(status.config_problem).toBe('Nomor WhatsApp dokter belum diisi.');
+        expect(db.query.mock.calls.some(c => /wa_opt_outs/.test(c[0]))).toBe(false);
+    });
+});

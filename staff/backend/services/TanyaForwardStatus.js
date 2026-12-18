@@ -6,6 +6,7 @@
 const { PURPOSE_FORWARD, followUpRef } = require('./TanyaDoctorForward');
 
 const GRACE_MINUTES = 5;
+const OPTED_OUT_PROBLEM = 'Nomor WhatsApp dokter tercatat berhenti berlangganan (STOP). Pesan tidak dikirim.';
 const WINDOW_MINUTES = 7 * 24 * 60;
 const REACHED = new Set(['sent', 'delivered', 'read']);
 
@@ -29,6 +30,17 @@ function findProblems(questions, rows) {
         });
     }
     return problems;
+}
+
+// The template sender skips an opted-out number; a STOP sent earlier from the doctor's phone
+// (tested on 17 Dec 2026) would silently stop every forward.
+async function doctorOptedOut(db, env) {
+    const raw = String(env.TANYA_WA_DOCTOR_PHONE || '').trim();
+    if (!raw) return false;
+    const phone = require('./whatsappService').formatPhoneNumber(raw);
+    if (!phone) return false;
+    const [rows] = await db.query('SELECT 1 FROM wa_opt_outs WHERE phone = ? LIMIT 1', [phone]);
+    return Boolean(rows && rows.length > 0);
 }
 
 async function loadForwardStatus({ db = require('../db'), forward, env = process.env } = {}) {
@@ -65,7 +77,9 @@ async function loadForwardStatus({ db = require('../db'), forward, env = process
             [PURPOSE_FORWARD, refs]
         );
     }
-    return { enabled: true, config_problem: fwd.configProblem(), problems: findProblems(questions, rows) };
+    let configProblem = fwd.configProblem();
+    if (!configProblem && await doctorOptedOut(db, env)) configProblem = OPTED_OUT_PROBLEM;
+    return { enabled: true, config_problem: configProblem, problems: findProblems(questions, rows) };
 }
 
-module.exports = { loadForwardStatus, findProblems, GRACE_MINUTES, WINDOW_MINUTES };
+module.exports = { loadForwardStatus, findProblems, GRACE_MINUTES, WINDOW_MINUTES, OPTED_OUT_PROBLEM };
