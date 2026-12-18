@@ -310,6 +310,8 @@ export default {
                             </div>
                         </div>
 
+                        <div id="health-events-card"></div>
+
                         <div class="form-group mb-3">
                             <label class="font-weight-bold">Catatan Tambahan</label>
                             <textarea id="anamnesa-catatan" class="form-control" rows="2"
@@ -337,6 +339,9 @@ export default {
         import('../shared/pregnancy-history-card.js?v=' + encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev'))
             .then(mod => mod.default.mount(state, { category: 'gyn', readOnly: true }))
             .catch(error => console.error('[Anamnesa] Pregnancy history card failed:', error));
+        import('../shared/health-events-card.js?v=' + encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev'))
+            .then(mod => mod.default.mount(state))
+            .catch(error => console.error('[Anamnesa] Health events card failed:', error));
         const saveBtn = document.getElementById('anamnesa-save');
 
         if (saveBtn) {

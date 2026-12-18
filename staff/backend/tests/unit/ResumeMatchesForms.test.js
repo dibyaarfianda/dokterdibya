@@ -162,3 +162,28 @@ describe('other sections', () => {
         expect(resume).not.toContain('GMT');
     });
 });
+
+describe('Skrining, KB & Vaksin HPV card', () => {
+    // The staff card cannot import backend files, so it keeps its own label objects; they must equal the
+    // constants the resume prints with, or the card and the resume would use different words.
+    const card = read('shared/health-events-card.js');
+    const labelsOf = (name) => {
+        const m = new RegExp(`export const ${name} = (\\{[\\s\\S]*?\\});`).exec(card);
+        return new Function(`return ${m[1]};`)();
+    };
+    const HEALTH = require('../../constants/healthEvents');
+
+    test.each(['METHOD_LABELS', 'RESULT_LABELS', 'DEVICE_LABELS', 'DEVICE_LIFE_YEARS'])('%s equals constants/healthEvents.js', (name) => {
+        expect(labelsOf(name)).toEqual(HEALTH[name]);
+    });
+
+    test('the resume prints the words of the card', () => {
+        const events = [
+            { id: 1, kind: 'skrining_serviks', event_date: '2026-12-01', date_precision: 'day', detail: { method: 'hpv_dna', result: 'belum_keluar' } },
+            { id: 2, kind: 'kb_pasang', event_date: '2026-12-01', date_precision: 'day', detail: { device: 'implan_2', life_years: 5 } }
+        ];
+        const text = generateMedicalResume({}, { anamnesa: { keluhan_utama: 'Kontrol' } }, { obat: [], tindakan: [] }, events);
+        expect(text).toContain(`${labelsOf('METHOD_LABELS').hpv_dna} 1 Desember 2026: ${labelsOf('RESULT_LABELS').belum_keluar}`);
+        expect(text).toContain(`Pasang ${labelsOf('DEVICE_LABELS').implan_2} 1 Desember 2026 (masa pakai 5 tahun)`);
+    });
+});

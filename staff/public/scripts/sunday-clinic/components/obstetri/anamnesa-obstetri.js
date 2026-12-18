@@ -283,6 +283,7 @@ export default {
                             <label class="font-weight-bold">Jenis KB saat gagal</label>
                             <input type="text" class="form-control anamnesa-field" id="anamnesa-jenis-kb-gagal" value="${escapeHtml(jenisKbGagal)}">
                         </div>
+                        <div id="health-events-card"></div>
                 </div>
             </div>
             <div class="sc-mobile-only mt-3">
@@ -306,6 +307,7 @@ export default {
             this.setupSaveHandler();
             this.initRiwayatPersalinan(state);
             this.mountPregnancyHistory(state);
+            this.mountHealthEvents(state);
             this.prefillFromUsg(state);
         }, 100);
     },
@@ -364,6 +366,15 @@ export default {
         } catch (error) {
             console.warn('[AnamnesaObstetri] USG dating prefill skipped:', error);
         }
+    },
+
+    /**
+     * Load the card "Skrining, KB & Vaksin HPV" (saves on its own; never breaks the form on failure).
+     */
+    mountHealthEvents(state) {
+        import('../shared/health-events-card.js?v=' + encodeURIComponent(window.STAFF_CACHE_VERSION || 'dev'))
+            .then(mod => mod.default.mount(state))
+            .catch(error => console.error('[AnamnesaObstetri] Health events card failed:', error));
     },
 
     /**
