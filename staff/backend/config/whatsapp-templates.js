@@ -35,6 +35,12 @@ const WHATSAPP_TEMPLATES = Object.freeze({
         name: 'pengumuman_klinik',
         language: 'id',
         params: Object.freeze(['nama', 'judul'])
+    }),
+    // Tanya Dokter question or patient follow-up, sent to the DOCTOR's phone (not to a patient).
+    tanya_dokter_baru: Object.freeze({
+        name: 'tanya_dokter_baru',
+        language: 'id',
+        params: Object.freeze(['nama', 'kode', 'pertanyaan'])
     })
 });
 

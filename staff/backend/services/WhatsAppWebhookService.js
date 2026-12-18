@@ -20,8 +20,6 @@ function isOptOutText(text) {
     return OPT_OUT_WORDS.has(normalized);
 }
 
-const NO_DOCTOR_INBOUND = Object.freeze({ isDoctorPhone: () => false, handle: async () => ({ action: 'none' }) });
-
 function verifySignature(rawBody, header, appSecret) {
     if (!appSecret || !header || typeof header !== 'string' || !rawBody) return false;
     const expected = 'sha256=' + crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex');
@@ -37,7 +35,8 @@ function createWhatsAppWebhookService({
     formatPhone = (p) => require('./whatsappService').formatPhoneNumber(p),
     sendText = (phone, text) => require('./whatsappService').sendViaMetaCloud(phone, text),
     // Messages from the doctor's phone answer Tanya Dokter; they never reach the patient path.
-    doctorInbound = NO_DOCTOR_INBOUND
+    // (Only while TANYA_WA_NOTIFY_ENABLED=true; otherwise no number is a doctor's.)
+    doctorInbound = require('./TanyaDoctorInbound').createTanyaDoctorInbound({ db, logger, formatPhone, sendText })
 } = {}) {
     async function applyStatus(st) {
         if (!st || !st.id || !TRACKED_STATUSES.has(st.status)) return false;
