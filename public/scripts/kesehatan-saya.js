@@ -55,12 +55,12 @@ function start() {
         try {
             data = await fetchCards();
         } catch (error) {
-            message('Gagal memuat. Coba lagi.', load);
+            message('Data belum dapat dimuat. Coba lagi.', load);
             return;
         }
-        if (!data.available) { message('Kartu kesehatan belum tersedia untuk akun Anda.'); return; }
+        if (!data.available) { message('Belum ada data kesehatan untuk ditampilkan.'); return; }
         const html = renderPage(data);
-        if (!html) { message('Belum ada data untuk ditampilkan.'); return; }
+        if (!html) { message('Belum ada data kesehatan untuk ditampilkan.'); return; }
         root.innerHTML = html;
     }
 

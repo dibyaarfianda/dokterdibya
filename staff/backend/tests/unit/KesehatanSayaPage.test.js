@@ -41,9 +41,9 @@ describe('kesehatan-saya.html', () => {
     test('fetches the endpoint without cache and shows the four states', () => {
         expect(script).toContain('/api/patient/gyn-cards?_t=');
         expect(script).toContain("'Cache-Control': 'no-cache'");
-        expect(script).toContain('Kartu kesehatan belum tersedia untuk akun Anda.');
-        expect(script).toContain('Belum ada data untuk ditampilkan.');
-        expect(script).toContain('Gagal memuat. Coba lagi.');
+        expect(script).toContain('Belum ada data kesehatan untuk ditampilkan.');
+        expect(script).toContain('Belum ada data kesehatan untuk ditampilkan.');
+        expect(script).toContain('Data belum dapat dimuat. Coba lagi.');
         expect(script).toContain('Pilih tanggal dulu.');
     });
 
