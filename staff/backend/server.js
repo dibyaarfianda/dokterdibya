@@ -811,6 +811,8 @@ const { createPublicEmergencyCardRouter } = require('./routes/public-emergency-c
 app.use('/api/emergency-card', createPublicEmergencyCardRouter());
 const { createPatientGynCardsRouter } = require('./routes/patient-gyn-cards');
 app.use('/api/patient/gyn-cards', createPatientGynCardsRouter());
+const { createPatientHealthEventsRouter } = require('./routes/patient-health-events');
+app.use('/api/patient/health-events', createPatientHealthEventsRouter());
 const { createPatientPreAnamnesaRouter } = require('./routes/patient-pre-anamnesa');
 app.use('/api/patient/pre-anamnesa', createPatientPreAnamnesaRouter());
 const { createPatientWhatsAppConsentRouter } = require('./routes/patient-whatsapp-consent');

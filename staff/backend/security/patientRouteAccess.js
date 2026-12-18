@@ -103,6 +103,8 @@ const PATIENT_ROUTE_RULES = [
     createRule(['POST', 'DELETE'], /^\/api\/patient\/emergency-card\/link$/),
     createRule('POST', /^\/api\/emergency-card\/open$/),
     createRule('GET', /^\/api\/patient\/gyn-cards$/),
+    createRule('POST', /^\/api\/patient\/health-events$/),
+    createRule(['PUT', 'DELETE'], /^\/api\/patient\/health-events\/\d+$/),
 
     createRule('GET', /^\/api\/patient\/pre-anamnesa\/pending$/),
     createRule(['GET', 'PUT'], /^\/api\/patient\/pre-anamnesa\/\d+$/),

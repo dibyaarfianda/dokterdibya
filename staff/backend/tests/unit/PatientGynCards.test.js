@@ -41,7 +41,7 @@ function makeDb({
 
 const visit = (over) => ({ mr_id: 'DRD1', patient_id: 'P1', status: 'finalized', visit_location: 'klinik_private', mr_category: 'gyn_repro', visit_date: '2026-12-01', ...over });
 const rec = (mr_id, record_type, record_data, over) => ({ mr_id, record_type, record_data, ...over });
-const svc = (db, env = { GYN_CARDS_LIVE: 'true' }) => createPatientGynCards({ db, env, now: NOW });
+const svc = (db, env = { GYN_CARDS_LIVE: 'true' }, events = { listForPatient: async () => [] }) => createPatientGynCards({ db, env, now: NOW, events });
 
 describe('availability', () => {
     test('closed while the gate is not set', () => {
@@ -69,7 +69,7 @@ describe('getCards', () => {
 
     test('a patient with no data gets the four keys, only the cycle invitation', async () => {
         const out = await svc(makeDb()).getCards('P1');
-        expect(Object.keys(out).sort()).toEqual(['age_group', 'available', 'cycle', 'kontrol', 'usg']);
+        expect(Object.keys(out).sort()).toEqual(['age_group', 'available', 'cycle', 'hpv', 'kb', 'kontrol', 'screening', 'usg']);
         expect(out).toMatchObject({ available: true, age_group: '20_39', kontrol: null, usg: { latest: null, history: [] } });
         expect(out.cycle).toMatchObject({ source: null, last_period: null, can_log: 'page' });
     });
@@ -236,5 +236,36 @@ describe('getCards', () => {
         const db = makeDb({ visits: [visit()] });
         db.state.failOn = /FROM sunday_clinic_records/;
         await expect(svc(db).getCards('P1')).rejects.toThrow('db down');
+    });
+});
+
+describe('getCards: stage 2 health cards', () => {
+    const ev = (over) => ({ id: 1, source: 'staff', kind: 'skrining_serviks', event_date: '2024-05-10', date_precision: 'day', detail: { method: 'pap', result: 'normal' }, ...over });
+
+    test('events come from listForPatient with the patient id; approved is false so no next date', async () => {
+        const listForPatient = jest.fn(async () => [ev()]);
+        const out = await svc(makeDb(), undefined, { listForPatient }).getCards('P1');
+        expect(listForPatient).toHaveBeenCalledWith('P1');
+        expect(out.screening).toBeTruthy();
+        expect(out.screening.next || null).toBeNull();
+    });
+
+    test('kb gets metodeKb from the newest gyn anamnesa; null when there is none', async () => {
+        const events = { listForPatient: async () => [] };
+        const withKb = makeDb({
+            visits: [visit()],
+            records: [rec('DRD1', 'anamnesa', { metode_kb: 'iud' })]
+        });
+        const out = await svc(withKb, undefined, events).getCards('P1');
+        expect(out.kb).toMatchObject({ family: 'iud', missing_date: true });
+        const none = await svc(makeDb(), undefined, events).getCards('P1');
+        expect(none.kb).toBeNull();
+    });
+
+    test('a pregnant patient has no screening key and the events are never read', async () => {
+        const listForPatient = jest.fn(async () => []);
+        const out = await svc(makeDb({ pregnancies: [{ status: 'ongoing' }] }), undefined, { listForPatient }).getCards('P1');
+        expect(out).toEqual({ available: false });
+        expect(listForPatient).not.toHaveBeenCalled();
     });
 });

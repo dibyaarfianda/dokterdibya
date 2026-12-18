@@ -9,6 +9,8 @@
  */
 
 const rules = require('./PatientGynCardsRules');
+const eventRules = require('./PatientHealthEventRules');
+const { HEALTH_SCHEDULE_APPROVED } = require('../constants/healthEvents');
 const { locationDisplay } = require('../constants/visitLocations');
 
 const GYN_CATEGORIES = ['gyn_repro', 'gyn_special'];
@@ -35,7 +37,9 @@ function parseData(value) {
     }
 }
 
-function createPatientGynCards({ db, env = process.env, now = () => new Date() } = {}) {
+function createPatientGynCards({ db, env = process.env, now = () => new Date(), events } = {}) {
+    const eventService = () => events || require('./PatientHealthEvents').getPatientHealthEvents();
+
     function pilotList() {
         return String(env.GYN_CARDS_PATIENTS || '').split(',').map((id) => id.trim()).filter(Boolean);
     }
@@ -157,7 +161,14 @@ function createPatientGynCards({ db, env = process.env, now = () => new Date() }
             usg: record(v, 'usg')
         })));
 
-        return { available: true, age_group: rules.ageGroup(age), kontrol, cycle, usg };
+        // Stage 2: cervical screening, IUD/implant and HPV vaccine from the dated health events.
+        const healthEvents = await eventService().listForPatient(patientId);
+        const approved = HEALTH_SCHEDULE_APPROVED;
+        const screening = eventRules.screeningCard(healthEvents, { age, today, approved }) || null;
+        const kb = eventRules.kbCard(healthEvents, { metodeKb: anamnesa ? anamnesa.metode_kb : null, today, approved }) || null;
+        const hpv = eventRules.hpvCard(healthEvents, { age, today, approved }) || null;
+
+        return { available: true, age_group: rules.ageGroup(age), kontrol, cycle, usg, screening, kb, hpv };
     }
 
     return { availability, getCards };

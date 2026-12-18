@@ -63,6 +63,9 @@ describe('patient route access policy', () => {
         ['DELETE', '/api/patient/emergency-card/link'],
         ['POST', '/api/emergency-card/open'],
         ['GET', '/api/patient/gyn-cards'],
+        ['POST', '/api/patient/health-events'],
+        ['PUT', '/api/patient/health-events/12'],
+        ['DELETE', '/api/patient/health-events/12'],
         ['GET', '/api/patient/whatsapp-consent'],
         ['PUT', '/api/patient/whatsapp-consent'],
         ['POST', '/api/patient-billing/bill-7/create-payment'],
@@ -133,6 +136,9 @@ describe('patient route access policy', () => {
         ['POST', '/api/patient/emergency-card/link/extra'],
         ['GET', '/api/emergency-card/open'],
         ['POST', '/api/patient/gyn-cards'],
+        ['GET', '/api/patient/health-events'],
+        ['PUT', '/api/patient/health-events'],
+        ['DELETE', '/api/patient/health-events/abc'],
         ['GET', '/api/patient/checkup-prepay/checkout'],
         ['POST', '/api/patient/checkup-prepay/status'],
         ['DELETE', '/api/patient/checkup-prepay/orders/DPK-1'],
@@ -260,6 +266,18 @@ describe('patient route access policy', () => {
         expect(routes.length).toBeGreaterThan(0);
         for (const [, method, route] of routes) {
             const url = '/api/patient/pregnancy-tracker' + (route === '/' ? '' : route);
+            expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
+        }
+    });
+
+    test('every patient health-events route is reachable by a patient token', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const source = fs.readFileSync(path.join(__dirname, '../../routes/patient-health-events.js'), 'utf8');
+        const routes = [...source.matchAll(/router\.(get|post|put|patch|delete)\('([^']+)'/g)];
+        expect(routes.length).toBe(3);
+        for (const [, method, route] of routes) {
+            const url = '/api/patient/health-events' + (route === '/' ? '' : route.replace(':id', '12'));
             expect([method.toUpperCase(), url, isPatientAllowedRoute(method.toUpperCase(), url)]).toEqual([method.toUpperCase(), url, true]);
         }
     });
