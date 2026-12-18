@@ -29,9 +29,10 @@ These hold for all stages.
    record always wins over a patient entry. (Stage 2.)
 3. **IUD check: once a year.** (Stage 2.)
 4. **No breast screening card.** Not in any stage.
-5. **The USG result card is kept apart per DRD.** My reading of "dibedakan dari DRD": every visit
-   (DRD) is its own entry with its own date, place and DRD number; results of different visits are
-   never merged into one. **This reading needs the user's confirmation.**
+5. **The USG result card is kept apart per DRD.** Every visit (DRD) is its own entry with its own
+   date, place and DRD number; results of different visits are never merged into one (confirmed by
+   the user: "Per kunjungan").
+6. **The echo, septa and dinding of a mass are never shown to the patient.**
 
 ## 3. Goals, non-goals, anti-goals
 
