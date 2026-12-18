@@ -377,7 +377,6 @@
                 bar.querySelectorAll('button.staff-family-tab').forEach(button => {
                     const selected = button.dataset.navTarget === currentId;
                     button.setAttribute('aria-selected', selected ? 'true' : 'false');
-                    button.tabIndex = selected ? 0 : -1;
                 });
             }
             bar.hidden = !show;

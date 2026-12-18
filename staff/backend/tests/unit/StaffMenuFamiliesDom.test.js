@@ -394,6 +394,15 @@ describe('staff menu families in the sidebar', () => {
         expect(await page.evaluate(() => window.__clicked)).toEqual(['nav-pasien-baru']);
     });
 
+    test('every tab of a 3+ member family is keyboard reachable', async () => {
+        await asDoctor();
+        await openPage('nav-kelola-pasien', 'kelola-pasien');
+        const indexes = await page.evaluate(() => [...document.querySelectorAll('#staff-family-tabs button.staff-family-tab')]
+            .map(button => button.tabIndex));
+        expect(indexes).toHaveLength(3);
+        indexes.forEach(index => expect(index).toBeGreaterThanOrEqual(0));
+    });
+
     test('tab bar hides on a page outside any family and on a single-member family', async () => {
         await asDoctor();
         await openPage('nav-kelola-pasien', 'kelola-pasien');
