@@ -3,7 +3,10 @@ const crypto = require('crypto');
 const RANK_LIST = "'claimed','sent','delivered','read'";
 const TRACKED_STATUSES = new Set(['sent', 'delivered', 'read', 'failed']);
 const OPT_OUT_WORDS = new Set(['STOP', 'BERHENTI', 'UNSUBSCRIBE']);
-const AUTO_REPLY_TEXT = 'Nomor ini hanya untuk pemberitahuan otomatis dan tidak dipantau. Silakan gunakan portal Sisiwanita.';
+const AUTO_REPLY_TEXT = 'Pesan Anda kami terima dan dapat dibaca staf klinik, tetapi nomor ini tidak membalas chat. Untuk bertanya, gunakan Tanya Dokter di portal Sisiwanita. Untuk keadaan darurat, segera ke IGD.';
+// Longest patient text kept for the staff inbox (Pesan WhatsApp).
+const MAX_INBOUND_TEXT = 4096;
+const MAX_TYPE_LENGTH = 20;
 
 // 62812... -> ['62812...', '0812...', '812...'] (patients store either form).
 function numberForms(phone) {
@@ -16,6 +19,8 @@ function isOptOutText(text) {
     const normalized = String(text).trim().toUpperCase().replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
     return OPT_OUT_WORDS.has(normalized);
 }
+
+const NO_DOCTOR_INBOUND = Object.freeze({ isDoctorPhone: () => false, handle: async () => ({ action: 'none' }) });
 
 function verifySignature(rawBody, header, appSecret) {
     if (!appSecret || !header || typeof header !== 'string' || !rawBody) return false;
@@ -30,7 +35,9 @@ function createWhatsAppWebhookService({
     db = require('../db'),
     logger = require('../utils/logger'),
     formatPhone = (p) => require('./whatsappService').formatPhoneNumber(p),
-    sendText = (phone, text) => require('./whatsappService').sendViaMetaCloud(phone, text)
+    sendText = (phone, text) => require('./whatsappService').sendViaMetaCloud(phone, text),
+    // Messages from the doctor's phone answer Tanya Dokter; they never reach the patient path.
+    doctorInbound = NO_DOCTOR_INBOUND
 } = {}) {
     async function applyStatus(st) {
         if (!st || !st.id || !TRACKED_STATUSES.has(st.status)) return false;
@@ -54,11 +61,18 @@ function createWhatsAppWebhookService({
     }
 
     async function applyMessage(msg, counts) {
-        if (!msg || msg.type !== 'text' || !msg.id || !msg.text || typeof msg.text.body !== 'string') return;
+        if (!msg || !msg.id || !msg.from) return;
         const phone = formatPhone(msg.from);
         if (!phone) return;
-        const text = msg.text.body;
-        const isStop = isOptOutText(text);
+        if (doctorInbound.isDoctorPhone(phone)) {
+            await doctorInbound.handle(msg, phone);
+            counts.doctor++;
+            return;
+        }
+        // Photos, voice notes and the like are stored by type only; media is never downloaded.
+        const text = msg.type === 'text' && msg.text && typeof msg.text.body === 'string' ? msg.text.body : null;
+        const type = String(msg.type || 'unknown').slice(0, MAX_TYPE_LENGTH);
+        const isStop = text !== null && isOptOutText(text);
         // Opt-out first, in its own try/catch: a failing inbound insert must not lose a STOP.
         if (isStop) {
             try {
@@ -81,12 +95,13 @@ function createWhatsAppWebhookService({
                 logger.warn(`[WhatsAppWebhook] consent clear failed code=${(err && err.code) || 'unknown'}`);
             }
         }
-        // The text of a patient reply is never stored.
+        // Staff read the text in Pesan WhatsApp (read only). It never goes to a log.
+        const stored = text === null ? null : Array.from(text).slice(0, MAX_INBOUND_TEXT).join('');
         const [insert] = await db.query(
             `INSERT IGNORE INTO wa_messages
-                (direction, phone, wa_message_id, status, body_text)
-             VALUES ('inbound', ?, ?, 'received', ?)`,
-            [phone, msg.id, null]
+                (direction, phone, wa_message_id, status, body_text, message_type)
+             VALUES ('inbound', ?, ?, 'received', ?, ?)`,
+            [phone, msg.id, stored, type]
         );
         counts.inbound++;
         if (isStop) return;
@@ -122,7 +137,7 @@ function createWhatsAppWebhookService({
     }
 
     async function handlePayload(payload) {
-        const counts = { statuses: 0, inbound: 0, optOuts: 0, autoReplies: 0 };
+        const counts = { statuses: 0, inbound: 0, optOuts: 0, autoReplies: 0, doctor: 0 };
         const entries = payload && Array.isArray(payload.entry) ? payload.entry : [];
         for (const entry of entries) {
             const changes = entry && Array.isArray(entry.changes) ? entry.changes : [];
@@ -151,4 +166,7 @@ function createWhatsAppWebhookService({
     return { handlePayload };
 }
 
-module.exports = { verifySignature, createWhatsAppWebhookService };
+module.exports = {
+    verifySignature, createWhatsAppWebhookService,
+    isOptOutText, numberForms, AUTO_REPLY_TEXT, MAX_INBOUND_TEXT
+};
