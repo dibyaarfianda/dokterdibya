@@ -387,6 +387,8 @@
                         .map(buildTab));
                     bar.dataset.family = family.key;
                     bar.dataset.members = wanted;
+                    // New buttons start with hidden dots; the dot module paints them.
+                    win.dispatchEvent(new CustomEvent('staff:menu-family-tabs-rendered'));
                 }
                 bar.querySelectorAll('button.staff-family-tab').forEach(button => {
                     const selected = button.dataset.navTarget === currentId;
@@ -424,11 +426,9 @@
             attributes: true,
             attributeFilter: ['class', 'style', 'hidden']
         });
-        const wrapper = doc.querySelector('.content-wrapper');
-        if (wrapper) {
-            new MutationObserver(records => {
-                if (records.some(record => record.target.id === 'content-no-access-page')) scheduleTabs();
-            }).observe(wrapper, { attributes: true, attributeFilter: ['class', 'hidden'], subtree: true });
+        const noAccess = doc.getElementById('content-no-access-page');
+        if (noAccess) {
+            new MutationObserver(scheduleTabs).observe(noAccess, { attributes: true, attributeFilter: ['class', 'hidden'] });
         }
         win.addEventListener('staff:access-changed', scheduleSync);
         doc.addEventListener('page:changed', onPageChanged);

@@ -181,6 +181,7 @@ export function initMenuNewBadges() {
     observeActive();
     document.addEventListener('page:changed', () => setTimeout(syncActive, 0));
     window.addEventListener('staff:menu-families-changed', apply);
+    window.addEventListener('staff:menu-family-tabs-rendered', apply);
     window.addEventListener('focus', () => window.staffPollingCoordinator?.trigger(JOB_KEY));
     window.addEventListener('staff:auth-ready', () => window.staffPollingCoordinator?.trigger(JOB_KEY));
     window.addEventListener('staff:access-changed', () => {

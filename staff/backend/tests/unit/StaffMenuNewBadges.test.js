@@ -153,6 +153,22 @@ describe('global sidebar "new" red dots', () => {
             expect(await page.evaluate(() => document.querySelector('[data-menu-dot="more"]').hidden)).toBe(false);
         });
 
+        test('tab dots appear when the tab bar is built after moving into the family', async () => {
+            await page.evaluate(() => {
+                document.getElementById('staff-family-tabs').remove();
+                document.body.insertAdjacentHTML('beforeend', '<div class="content-wrapper"></div>');
+            });
+            await refreshWith({ 'nav-support-chat': true });
+            await page.evaluate(() => {
+                document.querySelector('#nav-tanya-dokter > .nav-link').classList.add('active');
+            });
+            // The nav-link class change runs apply() first; the families observer builds the bar a tick later.
+            await page.waitForFunction(() => {
+                const dot = document.querySelector('#staff-family-tabs [data-menu-dot="nav-support-chat"]');
+                return dot && !dot.hidden;
+            });
+        });
+
         test('families changing re-applies the dots', async () => {
             await refreshWith({ 'nav-support-chat': true });
             await page.evaluate(() => {
