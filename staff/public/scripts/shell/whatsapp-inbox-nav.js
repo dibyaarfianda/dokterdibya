@@ -4,7 +4,7 @@
  *
  * The markup is injected here (not in index-adminlte.html, which has a byte budget).
  * Shown only to staff holding `whatsapp_inbox.view` (doctors and protected accounts always hold it).
- * The page itself lives in pages/whatsapp-inbox-page.js (feature 'whatsappInbox').
+ * The page itself is the staff feature 'whatsappInbox' (loaded by the feature loader only).
  */
 const NAV_ID = 'nav-whatsapp-inbox';
 const CONTENT_ID = 'whatsapp-inbox-page';
