@@ -266,6 +266,8 @@
                     return;
                 }
                 if (record.attributeName === 'class' && target.classList?.contains('nav-link')) {
+                    // Desktop shortcut proxies (compact-sidebar.js) only mirror a member's state.
+                    if (target.closest('.staff-compact-shortcut-proxy')) return;
                     const navId = memberIdOf(target.parentElement);
                     if (!navId) {
                         // A page outside every family (family links excluded) took over: forget the family.

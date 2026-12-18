@@ -32,6 +32,9 @@
     const openGroups = new Set();
     const closedGroups = new Set();
     const searchOpenedItems = new Set();
+    // Shortcut members nested in a family (shell/menu-families.js) stay in their family;
+    // the shortcut list shows a proxy that opens the member's own nav link.
+    const proxies = new Map(); // member id -> { member, item, link, dot }
     let activeMenuIds = '';
     let attached = false;
     let currentUser = null;
@@ -177,6 +180,45 @@
         }
     }
 
+    function memberLinkOf(member) {
+        return member.querySelector(':scope > .nav-link');
+    }
+
+    function makeRailBadge() {
+        const railBadge = document.createElement('span');
+        railBadge.className = 'staff-compact-rail-badge';
+        railBadge.hidden = true;
+        return railBadge;
+    }
+
+    function makeProxy(member) {
+        const source = memberLinkOf(member);
+        const item = document.createElement('li');
+        item.className = 'nav-item staff-compact-shortcut-proxy';
+        item.dataset.shortcutFor = member.id;
+        const link = document.createElement('a');
+        link.href = '#';
+        link.className = 'nav-link';
+        const icon = source?.querySelector(':scope > .nav-icon');
+        if (icon) link.appendChild(icon.cloneNode(true));
+        const label = document.createElement('p');
+        label.textContent = menuLabel(member);
+        link.title = label.textContent;
+        const dot = document.createElement('span');
+        dot.className = 'staff-new-dot';
+        dot.dataset.menuDot = member.id;
+        dot.hidden = true;
+        dot.setAttribute('aria-label', 'Ada yang baru');
+        link.append(label, dot, makeRailBadge());
+        link.addEventListener('click', event => {
+            event.preventDefault();
+            memberLinkOf(member)?.click();
+        });
+        item.appendChild(link);
+        proxies.set(member.id, { member, item, link, dot });
+        return item;
+    }
+
     function attach() {
         if (attached) {
             revealSidebar();
@@ -220,14 +262,16 @@
             if (link) link.title = menuLabel(node);
             if (shortcuts.has(node.id)) {
                 shortcutList.appendChild(node);
-                if (link) {
-                    const railBadge = document.createElement('span');
-                    railBadge.className = 'staff-compact-rail-badge';
-                    railBadge.hidden = true;
-                    link.appendChild(railBadge);
-                }
-            } else {
-                groups.get(groupFor(header)).list.appendChild(node);
+                if (link) link.appendChild(makeRailBadge());
+                return;
+            }
+            groups.get(groupFor(header)).list.appendChild(node);
+            // A shortcut nested in a family keeps its place there and gets a proxy here,
+            // at the family's position in the sidebar order.
+            if (node.classList.contains('staff-menu-family')) {
+                node.querySelectorAll(':scope > .staff-menu-family-members > li.nav-item[id]').forEach(member => {
+                    if (shortcuts.has(member.id) && !proxies.has(member.id)) shortcutList.appendChild(makeProxy(member));
+                });
             }
         });
         badgeObserver = new MutationObserver(() => {
@@ -265,6 +309,11 @@
             badge.textContent = '';
             badge.setAttribute('aria-label', total ? 'Ada yang baru' : '');
         });
+        proxies.forEach(({ member, dot }) => {
+            // Same state as the member's own dot (shell/menu-new-badges.js paints both).
+            const memberDot = memberLinkOf(member)?.querySelector(`.staff-new-dot[data-menu-dot="${member.id}"]`);
+            dot.hidden = !memberDot || memberDot.hidden || memberDot.style.display === 'none';
+        });
         const shortcuts = document.getElementById('staff-compact-shortcuts');
         shortcuts?.querySelectorAll(':scope > .nav-item').forEach(item => {
             const badge = item.querySelector('.staff-compact-rail-badge');
@@ -278,13 +327,27 @@
 
     function refresh() {
         if (!attached) return;
+        // A family <li> has no id: name the active member instead, so moving between two
+        // pages of one family counts as a page change, as it does for top-level menus.
         const currentActiveMenuIds = originalItems
-            .filter(item => item.querySelector('.nav-link.active'))
-            .map(item => item.id).join(',');
+            .flatMap(item => Array.from(item.querySelectorAll('.nav-link.active'))
+                .map(link => link.parentElement?.id || item.dataset.family || item.id))
+            .join(',');
         if (currentActiveMenuIds !== activeMenuIds) {
             closedGroups.clear();
             activeMenuIds = currentActiveMenuIds;
         }
+        // Labels change (a family left with one page takes that page's name).
+        originalItems.forEach(item => {
+            const link = item.querySelector(':scope > .nav-link');
+            if (!link) return;
+            const label = menuLabel(item);
+            if (link.title !== label) link.title = label;
+        });
+        proxies.forEach(({ member, item, link }) => {
+            item.hidden = !isAllowed(member);
+            link.classList.toggle('active', Boolean(memberLinkOf(member)?.classList.contains('active')));
+        });
         const query = searchInput.value.trim().toLocaleLowerCase('id');
         let matches = 0;
         document.querySelectorAll('#staff-compact-shortcuts > .nav-item').forEach(item => {
@@ -346,6 +409,8 @@
         openGroups.clear();
         closedGroups.clear();
         searchOpenedItems.clear();
+        proxies.forEach(({ item }) => item.remove());
+        proxies.clear();
         activeMenuIds = '';
         originalItems.forEach(item => {
             item.classList.remove('staff-compact-filtered');
@@ -369,6 +434,8 @@
     window.staffCompactSidebar = {
         init(user) {
             currentUser = user;
+            // Families settle their visibility a moment after access changes; take it now.
+            window.staffMenuFamilies?.sync?.();
             const result = attach();
             if (attached) refresh();
             return result || attached;

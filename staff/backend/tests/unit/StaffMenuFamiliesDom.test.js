@@ -463,6 +463,29 @@ describe('staff menu families in the sidebar', () => {
         expect((await tabBar()).hidden).toBe(true);
     });
 
+    test('a shortcut proxy turning active keeps the tab bar on a family page', async () => {
+        await page.evaluate(() => {
+            window.staffRoleConstants = { isSuperadminUser: user => Number(user?.role_id) === 1 };
+        });
+        await page.addScriptTag({ path: path.join(shellDir, 'compact-sidebar.js') });
+        await asDoctor();
+        await page.evaluate(() => window.staffCompactSidebar.init(window.currentStaffUser));
+        await openPage('nav-tanya-dokter', 'nav-tanya-dokter');
+        await settle();
+        expect((await tabBar()).hidden).toBe(false);
+        // A page that clears every active link (Kelola Pasien style) keeps the remembered tab;
+        // the proxy then turning active must not count as a page outside the family.
+        await page.evaluate(() => {
+            document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active'));
+            document.querySelector('.staff-compact-shortcut-proxy[data-shortcut-for="nav-tanya-dokter"] > .nav-link')
+                .classList.add('active');
+        });
+        await settle();
+        const bar = await tabBar();
+        expect(bar.hidden).toBe(false);
+        expect(bar.tabs.filter(tab => tab.selected === 'true').map(tab => tab.target)).toEqual(['nav-tanya-dokter']);
+    });
+
     test('height variable is 0px when hidden', async () => {
         await asDoctor();
         expect((await tabBar()).height).toBe('0px');

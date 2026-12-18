@@ -7,6 +7,7 @@ const html = fs.readFileSync(path.join(repoRoot, 'staff/public/index-adminlte.ht
 const sidebar = html.match(/<aside class="main-sidebar[\s\S]*?<\/aside>/)?.[0];
 const scriptPath = path.join(repoRoot, 'staff/public/scripts/shell/compact-sidebar.js');
 const groupsPath = path.join(repoRoot, 'staff/public/scripts/shell/menu-groups.js');
+const familiesPath = path.join(repoRoot, 'staff/public/scripts/shell/menu-families.js');
 const shellCss = fs.readFileSync(path.join(repoRoot, 'staff/public/styles/staff-shell.css'), 'utf8');
 const accountAccessSource = fs.readFileSync(path.join(repoRoot, 'staff/public/scripts/shell/account-access.js'), 'utf8');
 
@@ -52,6 +53,7 @@ describe('compact desktop staff sidebar', () => {
             };
         });
         await page.addScriptTag({ path: groupsPath });
+        await page.addScriptTag({ path: familiesPath });
         if (fs.existsSync(scriptPath)) {
             await page.addScriptTag({ path: scriptPath });
         }
@@ -74,7 +76,7 @@ describe('compact desktop staff sidebar', () => {
                 initialized: Boolean(initialized),
                 originalIds,
                 currentIds: [...nav.querySelectorAll('.nav-item[id]')].map(item => item.id),
-                shortcuts: [...document.querySelectorAll('#staff-compact-shortcuts > .nav-item')].map(item => item.id),
+                shortcuts: [...document.querySelectorAll('#staff-compact-shortcuts > .nav-item')].map(item => item.id || item.dataset.shortcutFor),
                 groups: [...document.querySelectorAll('.staff-compact-group')].map(item => item.dataset.group),
                 badgeStillOnOriginalLink: Boolean(document.querySelector('#nav-klinik-private > .nav-link > .staff-new-dot')),
                 actionStillOnOriginalLink: document.querySelector('#nav-kelola-pasien .nav-link')?.dataset.shellAction
@@ -122,7 +124,7 @@ describe('compact desktop staff sidebar', () => {
             window.staffCompactSidebar?.init({ role_id: 25 });
             window.staffCompactSidebar?.refresh();
             const shortcuts = [...document.querySelectorAll('#staff-compact-shortcuts > .nav-item')]
-                .filter(item => getComputedStyle(item).display !== 'none').map(item => item.id);
+                .filter(item => getComputedStyle(item).display !== 'none').map(item => item.id || item.dataset.shortcutFor);
             const search = document.getElementById('staff-compact-search');
             search.value = 'Tanya Dokter';
             search.dispatchEvent(new Event('input', { bubbles: true }));
@@ -278,6 +280,7 @@ describe('compact desktop staff sidebar', () => {
         await page.addStyleTag({ content: '.d-none,[hidden]{display:none!important}' });
         await page.addStyleTag({ content: shellCss });
         await page.addScriptTag({ path: groupsPath });
+        await page.addScriptTag({ path: familiesPath });
         await page.addScriptTag({ path: scriptPath });
         const result = await page.evaluate(() => {
             const nav = document.querySelector('.nav-sidebar');
@@ -595,6 +598,180 @@ describe('compact desktop staff sidebar', () => {
             payrollVisible: true,
             emptyHidden: true
         });
+    });
+
+    test('doctor keeps Tanya Dokter as a shortcut and as a Percakapan tab', async () => {
+        const result = await page.evaluate(() => {
+            document.querySelectorAll('.dokter-only').forEach(item => item.classList.remove('d-none'));
+            window.staffCompactSidebar.init({ role_id: 1 });
+            const proxy = document.querySelector('#staff-compact-shortcuts > .staff-compact-shortcut-proxy[data-shortcut-for="nav-tanya-dokter"]');
+            const member = document.getElementById('nav-tanya-dokter');
+            const memberLabel = member.querySelector(':scope > .nav-link > p').childNodes[0].textContent.trim();
+            let clicked = 0;
+            member.querySelector(':scope > .nav-link').addEventListener('click', event => {
+                event.preventDefault();
+                clicked += 1;
+            });
+            proxy?.querySelector('.nav-link')?.click();
+            return {
+                proxyId: proxy?.id,
+                proxyLabel: proxy?.querySelector('.nav-link > p')?.textContent.trim(),
+                memberLabel,
+                proxyIcon: proxy?.querySelector('.nav-link > .nav-icon')?.className,
+                memberIcon: member.querySelector(':scope > .nav-link > .nav-icon')?.className,
+                proxyDot: Boolean(proxy?.querySelector('.staff-new-dot[data-menu-dot="nav-tanya-dokter"][hidden]')),
+                proxyRailBadge: Boolean(proxy?.querySelector('.staff-compact-rail-badge')),
+                memberFamily: member.closest('.staff-menu-family')?.dataset.family,
+                proxyVisible: proxy ? getComputedStyle(proxy).display !== 'none' : false,
+                clicked
+            };
+        });
+        expect(result.proxyId).toBe('');
+        expect(result.proxyLabel).toBe(result.memberLabel);
+        expect(result.proxyIcon).toBe(result.memberIcon);
+        expect(result.proxyDot).toBe(true);
+        expect(result.proxyRailBadge).toBe(true);
+        expect(result.memberFamily).toBe('percakapan');
+        expect(result.proxyVisible).toBe(true);
+        expect(result.clicked).toBe(1);
+    });
+
+    test('staff keeps Pasien Baru as a shortcut', async () => {
+        const result = await page.evaluate(() => {
+            window.staffCompactSidebar.init({ role_id: 25 });
+            const proxies = [...document.querySelectorAll('.staff-compact-shortcut-proxy')].map(item => item.dataset.shortcutFor);
+            const proxy = document.querySelector('.staff-compact-shortcut-proxy[data-shortcut-for="nav-pasien-baru"]');
+            return {
+                proxies,
+                visible: proxy ? getComputedStyle(proxy).display !== 'none' : false,
+                inShortcuts: proxy?.parentElement?.id,
+                memberFamily: document.getElementById('nav-pasien-baru').closest('.staff-menu-family')?.dataset.family
+            };
+        });
+        expect(result).toEqual({
+            proxies: ['nav-pasien-baru'],
+            visible: true,
+            inShortcuts: 'staff-compact-shortcuts',
+            memberFamily: 'pasien'
+        });
+    });
+
+    test('shortcut proxy follows access and active state', async () => {
+        const result = await page.evaluate(async () => {
+            window.staffCompactSidebar.init({ role_id: 25 });
+            const member = document.getElementById('nav-pasien-baru');
+            const memberLink = member.querySelector(':scope > .nav-link');
+            const proxy = document.querySelector('.staff-compact-shortcut-proxy[data-shortcut-for="nav-pasien-baru"]');
+            const proxyLink = proxy.querySelector('.nav-link');
+            const shown = () => getComputedStyle(proxy).display !== 'none';
+            const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+            member.classList.add('d-none');
+            window.staffCompactSidebar.refresh();
+            const deniedHidden = proxy.hidden && !shown();
+            member.classList.remove('d-none');
+            window.staffCompactSidebar.refresh();
+            const grantedShown = !proxy.hidden && shown();
+            memberLink.classList.add('active');
+            await tick();
+            const activeMirrored = proxyLink.classList.contains('active');
+            memberLink.classList.remove('active');
+            await tick();
+            const inactiveMirrored = !proxyLink.classList.contains('active');
+            const memberDot = document.createElement('span');
+            memberDot.className = 'staff-new-dot';
+            memberDot.dataset.menuDot = 'nav-pasien-baru';
+            memberLink.appendChild(memberDot);
+            window.dispatchEvent(new CustomEvent('staff:menu-dots-changed'));
+            const railBadge = proxy.querySelector('.staff-compact-rail-badge');
+            return { deniedHidden, grantedShown, activeMirrored, inactiveMirrored, railBadgeShown: !railBadge.hidden };
+        });
+        expect(result).toEqual({
+            deniedHidden: true, grantedShown: true, activeMirrored: true, inactiveMirrored: true, railBadgeShown: true
+        });
+    });
+
+    test('resize to phone and back keeps families, proxies and Stok Opname', async () => {
+        await useMousePointer(page);
+        const snapshot = () => page.evaluate(() => {
+            const nav = document.querySelector('.nav-sidebar');
+            return {
+                compact: document.querySelector('.main-sidebar').classList.contains('staff-compact-enabled'),
+                families: [...nav.querySelectorAll('li.staff-menu-family')].map(item => item.dataset.family),
+                proxies: [...document.querySelectorAll('.staff-compact-shortcut-proxy')].map(item => item.dataset.shortcutFor),
+                stockOpname: nav.querySelectorAll('#nav-stock-opname').length,
+                stockOpnameFamily: document.getElementById('nav-stock-opname')?.closest('.staff-menu-family')?.dataset.family,
+                tanyaFamily: document.getElementById('nav-tanya-dokter')?.closest('.staff-menu-family')?.dataset.family,
+                ids: [...nav.querySelectorAll('.nav-item[id]')].map(item => item.id).sort().join(',')
+            };
+        });
+        const setPhone = phone => page.evaluate(isPhone => {
+            document.documentElement.classList.toggle('mobile-app-mode', isPhone);
+            window.dispatchEvent(new Event('resize'));
+        }, phone);
+        await page.evaluate(() => {
+            document.querySelectorAll('.dokter-only,.doctor-role-only').forEach(item => item.classList.remove('d-none'));
+            window.staffCompactSidebar.init({ role_id: 1 });
+            // Stok Opname arrives after login, appended to the end of the sidebar.
+            const item = document.createElement('li');
+            item.className = 'nav-item';
+            item.id = 'nav-stock-opname';
+            item.innerHTML = '<a href="#" class="nav-link"><i class="nav-icon fas fa-clipboard-check"></i><p>Stok Opname</p></a>';
+            document.querySelector('.nav-sidebar').appendChild(item);
+            window.staffMenuFamilies.sync();
+        });
+        const desktop = await snapshot();
+        expect(desktop.compact).toBe(true);
+        expect(desktop.proxies).toEqual(['nav-tanya-dokter']);
+        expect(desktop.stockOpname).toBe(1);
+        expect(desktop.stockOpnameFamily).toBe('obat');
+        expect(desktop.families).toHaveLength(8);
+
+        await setPhone(true);
+        const phone = await snapshot();
+        expect(phone.compact).toBe(false);
+        expect(phone.proxies).toEqual([]);
+        expect(phone.families).toEqual(desktop.families);
+        expect(phone.stockOpname).toBe(1);
+        expect(phone.stockOpnameFamily).toBe('obat');
+        expect(phone.tanyaFamily).toBe('percakapan');
+        expect(phone.ids).toBe(desktop.ids);
+
+        await setPhone(false);
+        const back = await snapshot();
+        expect(back).toEqual(desktop);
+    });
+
+    test('switching between two pages of one family reopens a closed group', async () => {
+        const result = await page.evaluate(() => {
+            document.querySelectorAll('.dokter-only').forEach(item => item.classList.remove('d-none'));
+            window.staffCompactSidebar.init({ role_id: 1 });
+            const group = document.querySelector('[data-group="percakapan"]');
+            document.querySelector('#nav-support-chat > .nav-link').classList.add('active');
+            window.staffCompactSidebar.refresh();
+            group.querySelector('.staff-compact-group-button').click();
+            const closed = !group.classList.contains('menu-open');
+            document.querySelector('#nav-support-chat > .nav-link').classList.remove('active');
+            document.querySelector('#nav-community-chat > .nav-link').classList.add('active');
+            window.staffCompactSidebar.refresh();
+            return { closed, reopened: group.classList.contains('menu-open') };
+        });
+        expect(result).toEqual({ closed: true, reopened: true });
+    });
+
+    test('a family left with one page takes that page name as its tooltip', async () => {
+        const result = await page.evaluate(() => {
+            document.querySelectorAll('.dokter-only').forEach(item => item.classList.remove('d-none'));
+            window.staffCompactSidebar.init({ role_id: 1 });
+            const link = document.querySelector('[data-family="kelahiran"] > .nav-link');
+            const before = link.title;
+            document.getElementById('nav-birth-testimonials').classList.add('d-none');
+            window.staffMenuFamilies.sync();
+            window.staffCompactSidebar.refresh();
+            return { before, after: link.title, label: link.querySelector('p').textContent.trim() };
+        });
+        expect(result.before).toBe('Kelahiran');
+        expect(result.after).toBe(result.label);
+        expect(result.after).not.toBe('Kelahiran');
     });
 
     test('production shell loads the feature with the current cache version', () => {
