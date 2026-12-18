@@ -1,1 +1,1 @@
-importScripts('/sw.js?v=20261218darurat1');
+importScripts('/sw.js?v=20261219sehat1');
