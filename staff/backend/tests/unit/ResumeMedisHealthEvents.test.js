@@ -38,23 +38,13 @@ describe('health events in the resume', () => {
         expect(text).toContain('- Kontrol IUD/implan 1 April 2026\n- Lepas IUD/implan 2 Mei 2026\n- Lepas pasang IUD/implan 3 Juni 2026\n');
     });
 
-    test('note only for staff rows, patient rows are marked, month dates have no day', () => {
+    test('prints the note and a month date without a day', () => {
         const text = resume([
             ev('skrining_serviks', '2026-03-12', { method: 'iva', result: 'tidak_normal', note: 'Lesi di jam 6' }),
-            ev('skrining_serviks', '2024-01-01', { method: 'pap', result: 'tidak_tahu', note: 'rahasia' },
-                { source: 'patient', date_precision: 'month' })
+            ev('skrining_serviks', '2024-01-01', { method: 'pap', result: 'tidak_tahu' }, { date_precision: 'month' })
         ]);
         expect(text).toContain('- IVA 12 Maret 2026: Tidak normal\n  Catatan: Lesi di jam 6\n');
-        expect(text).toContain('- Pap smear Januari 2024: Tidak tahu (menurut pasien)\n');
-        expect(text).not.toContain('rahasia');
-    });
-
-    test('a patient row covered by a staff row of the same kind is not printed twice', () => {
-        const text = resume([
-            ev('skrining_serviks', '2026-03-12', { method: 'pap', result: 'normal' }),
-            ev('skrining_serviks', '2026-03-10', { method: 'pap', result: 'normal' }, { source: 'patient' })
-        ]);
-        expect(text.match(/Pap smear/g)).toHaveLength(1);
+        expect(text).toContain('- Pap smear Januari 2024: Tidak tahu\n');
         expect(text).not.toContain('menurut pasien');
     });
 
@@ -69,5 +59,27 @@ describe('health events in the resume', () => {
             expect(resume([ev('kb_pasang', '2026-03-12', { device, life_years: 7 })]))
                 .toContain(`- Pasang ${label} 12 Maret 2026 (masa pakai 7 tahun)\n`);
         }
+    });
+});
+
+describe('loadVisitHealthEvents', () => {
+    const db = require('../../db');
+    const { loadVisitHealthEvents } = require('../../routes/medical-records');
+
+    test('reads this visit only and hydrates rows', async () => {
+        db.query.mockResolvedValueOnce([[{ id: 1, kind: 'kb_kontrol', event_date: new Date(2026, 2, 12), detail: '{}' }]]);
+        const rows = await loadVisitHealthEvents(7, 'drd12');
+        expect(db.query.mock.calls[0][0]).toMatch(/patient_id = \? AND mr_id = \? AND voided_at IS NULL\s+ORDER BY event_date, id/);
+        expect(db.query.mock.calls[0][1]).toEqual([7, 'DRD12']);
+        expect(rows[0]).toMatchObject({ event_date: '2026-03-12', detail: {} });
+    });
+
+    test('a load failure gives no events and the resume is still generated without the block', async () => {
+        db.query.mockRejectedValueOnce(new Error('db down'));
+        const events = await loadVisitHealthEvents(7, 'DRD12');
+        expect(events).toEqual([]);
+        const text = resume(events);
+        expect(text).toContain('Metode KB:');
+        expect(text).not.toContain(HEADING);
     });
 });

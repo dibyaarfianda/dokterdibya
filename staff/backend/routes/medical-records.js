@@ -4,8 +4,7 @@ const {
 } = require('../constants/usgLabels');
 const { screeningTab } = require('../services/ScreeningTab');
 const HEALTH = require('../constants/healthEvents');
-const { countedEvents } = require('../services/PatientHealthEventRules');
-const { getPatientHealthEvents } = require('../services/PatientHealthEvents');
+const { hydrate: hydrateHealthEvent } = require('../services/PatientHealthEvents');
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
@@ -451,17 +450,7 @@ router.post('/api/medical-records/generate-resume', verifyToken, requirePermissi
             }
         }
 
-        // Health events never fail the resume
-        let healthEvents = [];
-        if (healthPatientId) {
-            try {
-                const all = await getPatientHealthEvents().listForPatient(healthPatientId);
-                healthEvents = HEALTH.KINDS.flatMap((kind) => countedEvents(all, kind));
-            } catch (e) {
-                logger.warn('Could not fetch health events:', e.message);
-                healthEvents = [];
-            }
-        }
+        const healthEvents = visitId ? await loadVisitHealthEvents(healthPatientId, visitId) : [];
 
         // Generate resume using AI-like logic
         const resume = generateMedicalResume(identitas, recordsByType, billingItems, healthEvents);
@@ -745,16 +734,32 @@ function healthEventDate(event) {
     return event.date_precision === 'month' ? `${MONTH_NAMES[m - 1]} ${y}` : `${d} ${MONTH_NAMES[m - 1]} ${y}`;
 }
 
+/** Events saved for this visit only. A failure never fails the resume: it logs the message and returns []. */
+async function loadVisitHealthEvents(patientId, mrId) {
+    if (!patientId || !mrId) return [];
+    try {
+        const [rows] = await db.query(
+            `SELECT * FROM patient_health_events
+              WHERE patient_id = ? AND mr_id = ? AND voided_at IS NULL
+              ORDER BY event_date, id`,
+            [patientId, String(mrId).toUpperCase()]
+        );
+        return (rows || []).map(hydrateHealthEvent);
+    } catch (e) {
+        logger.warn('Could not fetch health events:', e.message);
+        return [];
+    }
+}
+
 function healthEventLines(events) {
     const list = Array.isArray(events) ? events : [];
-    const asc = (kinds) => kinds.flatMap((kind) => countedEvents(list, kind)).reverse();
+    const asc = (kinds) => list.filter((e) => e && kinds.includes(e.kind));
     const byDate = (a, b) => (a.event_date === b.event_date ? Number(a.id) - Number(b.id) : (a.event_date < b.event_date ? -1 : 1));
-    const patientMark = (e) => (e.source === 'patient' ? ' (menurut pasien)' : '');
     const detailOf = (e) => (e.detail && typeof e.detail === 'object' ? e.detail : {});
     const lines = [];
     const push = (e, text) => {
-        lines.push(`- ${text}${patientMark(e)}`);
-        const note = e.source === 'staff' ? detailOf(e).note : '';
+        lines.push(`- ${text}`);
+        const note = detailOf(e).note;
         if (note) lines.push(`  Catatan: ${note}`);
     };
     for (const e of asc(['skrining_serviks']).sort(byDate)) {
@@ -1395,3 +1400,4 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
 
 module.exports = router;
 module.exports.generateMedicalResume = generateMedicalResume;
+module.exports.loadVisitHealthEvents = loadVisitHealthEvents;

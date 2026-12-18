@@ -254,4 +254,4 @@ function getPatientHealthEvents() {
     return shared;
 }
 
-module.exports = { createPatientHealthEvents, getPatientHealthEvents, HealthEventError };
+module.exports = { createPatientHealthEvents, getPatientHealthEvents, HealthEventError, hydrate };
