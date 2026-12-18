@@ -1,7 +1,9 @@
 const crypto = require('crypto');
 const {
     verifySignature,
-    createWhatsAppWebhookService
+    createWhatsAppWebhookService,
+    AUTO_REPLY_TEXT,
+    MAX_INBOUND_TEXT
 } = require('../../services/WhatsAppWebhookService');
 
 function fakeDb() {
