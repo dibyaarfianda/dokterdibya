@@ -502,6 +502,9 @@ app.use('/api/patients', patientsAuthRoutes);
 // Pregnancy episodes (staff only; /api/pregnancies is not shadowed by the patients routers)
 app.use('/api/pregnancies', require('./routes/pregnancies'));
 
+// Patient health events: screening, IUD/implant, HPV vaccine (staff only)
+app.use('/api/health-events', require('./routes/health-events'));
+
 // Legacy routes (keep for backward compatibility)
 app.use('/', tindakanRoutes);
 app.use('/', obatRoutes);
