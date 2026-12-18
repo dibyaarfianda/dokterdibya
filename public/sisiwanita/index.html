@@ -20,9 +20,9 @@
     </script>
 
     <!-- PWA Manifest -->
-    <link rel="manifest" href="/patient-portal.webmanifest?v=20261218masuk1">
+    <link rel="manifest" href="/patient-portal.webmanifest?v=20261218masuk2">
     <script src="/scripts/socket-credentials.js?v=20261214ketuban1"></script>
-    <script src="/scripts/patient-session.js?v=20261218masuk1"></script>
+    <script src="/scripts/patient-session.js?v=20261218masuk2"></script>
     <meta name="application-name" content="SISIwanita">
     <meta name="apple-mobile-web-app-title" content="SISIwanita">
 
@@ -33,7 +33,7 @@
     <!-- Fonts & Icons -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=DM+Sans:wght@400;500;700&family=Crimson+Text:wght@400;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-    <link rel="stylesheet" href="/styles/landing-checkup-estimates.css?v=20261218masuk1">
+    <link rel="stylesheet" href="/styles/landing-checkup-estimates.css?v=20261218masuk2">
 
     <!-- Keep portal landing visuals identical to patient-menu without global portal-theme overrides. -->
 
@@ -4916,9 +4916,38 @@
                 </div>
                 <script>
                 (function() {
+                    var actions = document.getElementById('hero-actions');
                     if (window.PatientSession?.getToken()) {
-                        document.getElementById('hero-actions').hidden = true;
+                        actions.hidden = true;
+                        return;
                     }
+                    // The hero text slides under the blurred topbar when the page scrolls; fade the
+                    // buttons out before they reach it so they never float alone above the empty hero.
+                    // Opacity goes on each button: the container's entrance animation holds its own.
+                    var FADE_START_PX = 220;
+                    var FADE_END_PX = 90;
+                    var buttons = actions.querySelectorAll('.hero-action');
+                    var ticking = false;
+                    function update() {
+                        ticking = false;
+                        var rect = actions.getBoundingClientRect();
+                        if (!rect.height) return; // content not shown yet
+                        var top = rect.top;
+                        var t = Math.max(0, Math.min(1, (top - FADE_END_PX) / (FADE_START_PX - FADE_END_PX)));
+                        for (var i = 0; i < buttons.length; i++) {
+                            buttons[i].style.opacity = t >= 1 ? '' : t.toFixed(3);
+                            buttons[i].style.visibility = t <= 0 ? 'hidden' : '';
+                        }
+                    }
+                    function schedule() {
+                        if (ticking) return;
+                        ticking = true;
+                        window.requestAnimationFrame(update);
+                    }
+                    window.addEventListener('scroll', schedule, { passive: true });
+                    window.addEventListener('touchmove', schedule, { passive: true });
+                    window.addEventListener('resize', schedule, { passive: true });
+                    update();
                 })();
                 </script>
             </section>
@@ -5889,7 +5918,7 @@
 
             // Register dedicated landing-domain service worker only on the final landing host.
             if ('serviceWorker' in navigator && window.location.protocol !== 'file:' && isSisiwanitaHost) {
-                navigator.serviceWorker.register('/sw.js?v=20261218masuk1', { scope: '/' }).then(function(registration) {
+                navigator.serviceWorker.register('/sw.js?v=20261218masuk2', { scope: '/' }).then(function(registration) {
                     // Always check remote SW script so updates apply without hard reload.
                     registration.update().catch(function() {});
 
@@ -8212,6 +8241,6 @@
 
     </div><!-- End app-wrapper -->
 
-    <script type="module" src="/scripts/landing/bootstrap.js?v=20261218masuk1"></script>
+    <script type="module" src="/scripts/landing/bootstrap.js?v=20261218masuk2"></script>
 </body>
 </html>
