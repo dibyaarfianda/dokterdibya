@@ -3,6 +3,9 @@ const {
     FETAL_LIE, FETAL_PRESENTATION, FETAL_GENDER, FETAL_COUNT, PLACENTA, IMPLANTATION, MEMBRANE_SWEEP, CONTRACEPTION
 } = require('../constants/usgLabels');
 const { screeningTab } = require('../services/ScreeningTab');
+const HEALTH = require('../constants/healthEvents');
+const { countedEvents } = require('../services/PatientHealthEventRules');
+const { getPatientHealthEvents } = require('../services/PatientHealthEvents');
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
@@ -384,6 +387,7 @@ router.post('/api/medical-records/generate-resume', verifyToken, requirePermissi
 
         // Fetch patient data from patients table
         let identitas = {};
+        let healthPatientId = null;
         try {
             const [patients] = await db.query(
                 'SELECT * FROM patients WHERE id = ? OR mr_id = ? OR new_id = ?',
@@ -392,6 +396,7 @@ router.post('/api/medical-records/generate-resume', verifyToken, requirePermissi
             
             if (patients.length > 0) {
                 const patient = patients[0];
+                healthPatientId = patient.id;
                 identitas = {
                     nama: patient.full_name || patient.nama || patient.name,
                     tanggal_lahir: patient.tanggal_lahir || patient.birth_date,
@@ -446,8 +451,20 @@ router.post('/api/medical-records/generate-resume', verifyToken, requirePermissi
             }
         }
 
+        // Health events never fail the resume
+        let healthEvents = [];
+        if (healthPatientId) {
+            try {
+                const all = await getPatientHealthEvents().listForPatient(healthPatientId);
+                healthEvents = HEALTH.KINDS.flatMap((kind) => countedEvents(all, kind));
+            } catch (e) {
+                logger.warn('Could not fetch health events:', e.message);
+                healthEvents = [];
+            }
+        }
+
         // Generate resume using AI-like logic
-        const resume = generateMedicalResume(identitas, recordsByType, billingItems);
+        const resume = generateMedicalResume(identitas, recordsByType, billingItems, healthEvents);
 
         res.json({
             success: true,
@@ -718,7 +735,53 @@ function screeningChecklist(scr) {
     return resume;
 }
 
-function generateMedicalResume(identitas, records, billingItems = { obat: [], tindakan: [] }) {
+
+// Kesehatan Saya events (screening, KB, HPV) printed in the resume. Words come from constants/healthEvents.js only.
+const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+function healthEventDate(event) {
+    const [y, m, d] = String(event.event_date || '').slice(0, 10).split('-').map(Number);
+    if (!y || !m || !MONTH_NAMES[m - 1]) return '';
+    return event.date_precision === 'month' ? `${MONTH_NAMES[m - 1]} ${y}` : `${d} ${MONTH_NAMES[m - 1]} ${y}`;
+}
+
+function healthEventLines(events) {
+    const list = Array.isArray(events) ? events : [];
+    const asc = (kinds) => kinds.flatMap((kind) => countedEvents(list, kind)).reverse();
+    const byDate = (a, b) => (a.event_date === b.event_date ? Number(a.id) - Number(b.id) : (a.event_date < b.event_date ? -1 : 1));
+    const patientMark = (e) => (e.source === 'patient' ? ' (menurut pasien)' : '');
+    const detailOf = (e) => (e.detail && typeof e.detail === 'object' ? e.detail : {});
+    const lines = [];
+    const push = (e, text) => {
+        lines.push(`- ${text}${patientMark(e)}`);
+        const note = e.source === 'staff' ? detailOf(e).note : '';
+        if (note) lines.push(`  Catatan: ${note}`);
+    };
+    for (const e of asc(['skrining_serviks']).sort(byDate)) {
+        const d = detailOf(e);
+        const method = HEALTH.METHOD_LABELS[d.method];
+        const result = HEALTH.RESULT_LABELS[d.result];
+        if (method && result) push(e, `${method} ${healthEventDate(e)}: ${result}`);
+    }
+    for (const e of asc(['kb_pasang', 'kb_kontrol', 'kb_lepas']).sort(byDate)) {
+        const d = detailOf(e);
+        if (e.kind === 'kb_pasang') {
+            const device = HEALTH.DEVICE_LABELS[d.device];
+            if (device) push(e, `Pasang ${device} ${healthEventDate(e)} (masa pakai ${d.life_years} tahun)`);
+        } else if (e.kind === 'kb_kontrol') {
+            push(e, `Kontrol IUD/implan ${healthEventDate(e)}`);
+        } else {
+            push(e, `${d.replaced ? 'Lepas pasang' : 'Lepas'} IUD/implan ${healthEventDate(e)}`);
+        }
+    }
+    for (const e of asc(['hpv_dosis']).sort(byDate)) {
+        const d = detailOf(e);
+        push(e, `Vaksin HPV dosis ${d.dose_no} dari ${d.planned_doses}: ${healthEventDate(e)}`);
+    }
+    return lines;
+}
+
+function generateMedicalResume(identitas, records, billingItems = { obat: [], tindakan: [] }, healthEvents = []) {
     // Handle legacy format (array) for backward compatibility
     if (Array.isArray(billingItems)) {
         billingItems = { obat: billingItems, tindakan: [] };
@@ -881,6 +944,9 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
                 kbFailed && `Kegagalan KB: ${kbFailed}${kbFailed === 'Pernah' && answer(anamnesa.jenis_kb_gagal) ? ` (${anamnesa.jenis_kb_gagal})` : ''}`
             ].filter(Boolean);
             if (kb.length > 0) resume += `${kb.join('\n')}\n\n`;
+
+            const healthLines = healthEventLines(healthEvents);
+            if (healthLines.length > 0) resume += `Skrining, KB & Vaksin HPV:\n${healthLines.join('\n')}\n\n`;
 
             if (answer(anamnesa.catatan)) resume += `Catatan Tambahan:\n${anamnesa.catatan}\n\n`;
         }
