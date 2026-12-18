@@ -1,0 +1,122 @@
+/* Kartu Darurat. One document look for the patient page (inside the portal shell) and for the page
+   a midwife or doctor on duty opens with the patient's code. Family of the invoice design B:
+   white paper, green left strip, hairline rules, condensed values. All sizes in px.
+   Text blocks are <div>, not <p>: the portal theme forces every <p> to 12px with !important. */
+:is(body.patient-tool-shell, body.ec-public) #emergency-card {
+    --ec-paper: #ffffff;
+    --ec-ink: #111111;
+    --ec-label: #6e6e6e;
+    --ec-rule: #e3e3e3;
+    --ec-accent: #1f6f64;
+    --ec-signal: #8a2f2f;
+    --ec-value: 'Barlow Semi Condensed', 'Arial Narrow', sans-serif;
+    --ec-text: 'Inter', -apple-system, 'Segoe UI', sans-serif;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 460px;
+    margin: 0 auto;
+    color: var(--ec-ink);
+    font-family: var(--ec-text);
+    font-size: 13px;
+    line-height: 1.45;
+    text-align: left;
+}
+:is(body.patient-tool-shell, body.ec-public) #emergency-card *,
+:is(body.patient-tool-shell, body.ec-public) #emergency-card *::before,
+:is(body.patient-tool-shell, body.ec-public) #emergency-card *::after { box-sizing: border-box; }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .doc {
+    background: var(--ec-paper);
+    border: 0;
+    border-left: 6px solid var(--ec-accent);
+    border-radius: 0;
+    padding: 22px 18px 18px 20px;
+    box-shadow: none;
+}
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .doc-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .doc-title { font-family: var(--ec-value); font-weight: 600; font-size: 34px; line-height: 1; margin: 0; letter-spacing: -0.01em; color: var(--ec-ink); }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .doc-sub { margin: 6px 0 0; color: var(--ec-label); font-size: 11.5px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .brand { display: block; font-family: var(--ec-value); font-weight: 600; font-size: 15px; color: var(--ec-accent); white-space: nowrap; padding-top: 4px; }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .rule { height: 0; border: 0; border-top: 1px solid var(--ec-rule); margin: 16px 0; background: none; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .rule.strong { border-top-color: var(--ec-ink); }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .who-name { font-family: var(--ec-value); font-weight: 600; font-size: 22px; line-height: 1.15; margin: 0; color: var(--ec-ink); overflow-wrap: anywhere; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .who-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 4px 0 0; color: var(--ec-label); font-size: 11.5px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .who-meta b { color: var(--ec-ink); font-weight: 500; }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .state { font-size: 11.5px; color: var(--ec-accent); font-weight: 600; margin: 0 0 2px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .big { font-family: var(--ec-value); font-weight: 600; font-size: 44px; line-height: 1; margin: 0; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; color: var(--ec-ink); overflow-wrap: anywhere; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .big.long { font-size: 28px; line-height: 1.1; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .big-note { margin: 4px 0 0; font-size: 10.5px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .pair { display: flex; flex-wrap: wrap; gap: 10px 26px; margin: 12px 0 0; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .pair dt { font-size: 11px; color: var(--ec-label); font-weight: 400; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .pair dd { margin: 1px 0 0; font-family: var(--ec-value); font-weight: 600; font-size: 22px; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--ec-ink); }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .first { border: 1.5px solid var(--ec-signal); border-radius: 0; padding: 12px 12px 4px; margin: 16px 0 0; background: transparent; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .first-title { margin: 0 0 8px; font-size: 11.5px; font-weight: 600; color: var(--ec-signal); }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .field { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 6px; margin: 0 0 12px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .field .no { font-size: 11px; font-weight: 600; color: var(--ec-accent); font-variant-numeric: tabular-nums; padding-top: 1px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .first .field .no { color: var(--ec-signal); }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .field .name { font-size: 11px; color: var(--ec-label); }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .field .val { font-family: var(--ec-value); font-weight: 500; font-size: 19px; line-height: 1.2; margin-top: 1px; color: var(--ec-ink); overflow-wrap: anywhere; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .field .val.empty { color: var(--ec-label); }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .field .src { font-size: 10.5px; color: #8a8a8a; margin-top: 2px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .old { color: var(--ec-signal); font-weight: 600; }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 14px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .grid .wide { grid-column: 1 / -1; }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .foot { font-size: 11px; color: var(--ec-label); margin: 0; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .foot b { color: var(--ec-ink); font-weight: 500; }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .actions { display: grid; gap: 8px; margin-top: 16px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .btn {
+    display: block; width: 100%; min-height: 46px; font: 600 13.5px/1.2 var(--ec-text); border-radius: 10px; padding: 14px 16px;
+    border: 1.5px solid var(--ec-ink); background: var(--ec-ink); color: #ffffff; text-align: center; cursor: pointer;
+    box-shadow: none; text-transform: none; letter-spacing: 0;
+}
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .btn.quiet { background: transparent; color: var(--ec-ink); border-color: #cfcfca; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .btn.stop { background: transparent; color: var(--ec-signal); border-color: var(--ec-signal); }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .btn:disabled { opacity: 0.55; cursor: default; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .btn:focus-visible { outline: 3px solid var(--ec-accent); outline-offset: 2px; }
+
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .active-code { margin: 14px 0 0; padding: 10px 12px; border: 1px solid var(--ec-rule); font-size: 12px; color: #3f3f3f; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .active-code b { color: var(--ec-ink); font-weight: 600; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .link-btn { display: inline; padding: 0; margin: 0; border: 0; background: none; color: var(--ec-signal); font: 600 12px/1.45 var(--ec-text); text-decoration: underline; cursor: pointer; min-height: 0; width: auto; box-shadow: none; }
+
+/* Code sheet */
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .qr-wrap { display: grid; justify-items: start; gap: 12px; margin-top: 4px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .qr { width: 216px; height: 216px; border: 1px solid var(--ec-rule); padding: 10px; background: #ffffff; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .qr svg { display: block; width: 100%; height: 100%; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .lead { font-family: var(--ec-value); font-weight: 600; font-size: 22px; line-height: 1.15; margin: 0; color: var(--ec-ink); }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .plain { margin: 0; color: #3f3f3f; font-size: 12.5px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .facts li { display: grid; grid-template-columns: 96px minmax(0, 1fr); font-size: 12px; margin: 0; padding: 0; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .facts li span:first-child { color: var(--ec-label); }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .facts li span:last-child { font-weight: 500; color: var(--ec-ink); }
+
+/* Messages: loading, not available, error */
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .message-title { font-family: var(--ec-value); font-weight: 600; font-size: 24px; line-height: 1.15; margin: 0 0 6px; color: var(--ec-ink); }
+
+/* Notice above the card on the page opened with a code */
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .notice { background: var(--ec-ink); color: #ffffff; padding: 10px 14px; font-size: 11.5px; line-height: 1.4; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .notice b { font-weight: 600; }
+
+/* The page a midwife or doctor on duty sees: no portal shell around it */
+body.ec-public { margin: 0; background: #f7f7f4; padding: 14px 12px 28px; -webkit-text-size-adjust: 100%; }
+
+/* Inside the portal the card sits below the fixed top bar and above the bottom bar */
+body.patient-tool-shell #emergency-card { margin-top: 4px; }
+
+@media (max-width: 360px) {
+    :is(body.patient-tool-shell, body.ec-public) #emergency-card .big { font-size: 38px; }
+    :is(body.patient-tool-shell, body.ec-public) #emergency-card .grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media print {
+    body.ec-public { background: #ffffff; padding: 0; }
+    :is(body.patient-tool-shell, body.ec-public) #emergency-card .actions,
+    :is(body.patient-tool-shell, body.ec-public) #emergency-card .notice { display: none; }
+}
