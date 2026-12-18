@@ -113,6 +113,22 @@ describe('staff sidebar structure', () => {
         expect(NON_SIDEBAR).not.toHaveProperty('nav-jadwal');
     });
 
+    test('finance-analysis hospital override marks its own sidebar item', async () => {
+        const vm = require('vm');
+        const src = fs.readFileSync(path.resolve(__dirname, '../../../public/scripts/pages/finance-analysis-page.js'), 'utf8');
+        const begin = src.indexOf('window.showHospitalAppointmentsPage = async function(location) {');
+        expect(begin).toBeGreaterThan(-1);
+        const end = src.indexOf('\n    };', begin);
+        const calls = [];
+        const window = { hideAllPages() {}, setTitleAndActive: (...a) => calls.push(a) };
+        const context = { window, console: { log() {} }, document: { getElementById: () => null } };
+        vm.runInNewContext('let currentHospitalLocation = "";\n' + src.slice(begin, end + 7), context);
+        await window.showHospitalAppointmentsPage('rsia_melinda');
+        await window.showHospitalAppointmentsPage('rsud_gambiran');
+        expect(calls[0]).toEqual(['RSIA Melinda - Janji Temu', 'nav-rsia-melinda', 'hospital-appointments']);
+        expect(calls[1]).toEqual(['GAMBIRAN - Janji Temu', 'nav-rsud-gambiran', 'hospital-appointments']);
+    });
+
     test('menu-groups loads before the sidebar scripts', () => {
         const groups = html.indexOf('scripts/shell/menu-groups.js?v=');
         expect(groups).toBeGreaterThan(-1);
