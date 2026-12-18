@@ -136,3 +136,80 @@ describe('staff sidebar structure', () => {
         expect(groups).toBeLessThan(html.indexOf('compact-sidebar.js?v='));
     });
 });
+
+describe('Kelola Akses locations (MODULE_INFO)', () => {
+    // MODULE_INFO is not exported by accessControlCatalog.js, so read the object literal from the source.
+    const vm = require('vm');
+    const catalogSource = fs.readFileSync(path.resolve(__dirname, '../../config/accessControlCatalog.js'), 'utf8');
+    const moduleInfoMatch = /const MODULE_INFO = (\{[\s\S]*?\n\});/.exec(catalogSource);
+    const MODULE_INFO = vm.runInNewContext(`(${moduleInfoMatch[1]})`);
+
+    const expected = {
+        access: 'Tim → Kelola Akses',
+        analytics: 'Keuangan → Analisa Keuangan (grafik pendapatan, kunjungan, obat)',
+        announcements: 'Percakapan → Pengumuman',
+        appointments: 'Klinik & Jadwal → Jadwal & Booking → Jadwal; riwayat janji di Klinik Privat',
+        articles: 'Konten Portal → Artikel',
+        billing: 'Klinik Privat → Tagihan; Keuangan → Invoice / Keuangan, Pembayaran di Muka',
+        birth_classes: 'Konten Portal → Kelas Dr. Dibya',
+        booking: 'Klinik & Jadwal → Jadwal & Booking → Pengaturan Booking',
+        checkup_prepay: 'Keuangan → Pembayaran di Muka → Paket',
+        community_chat: 'Percakapan → Chat Komunitas, Inbox Pasien',
+        cost_estimates: 'Obat & Tarif → Estimasi Biaya',
+        dashboard: 'Dashboard',
+        docboard: 'Klinik & Jadwal → DocBoard',
+        drug_audit: 'Obat & Tarif → Audit Obat',
+        stock_opname: 'Obat & Tarif → Obat → Stok Opname',
+        finance_analysis: 'Keuangan → Analisa Keuangan',
+        greeting_cards: 'Konten Portal → Kelahiran → Ucapan Kelahiran',
+        hospital_appointments: 'Klinik & Jadwal → Rumah Sakit (RSIA Melinda, RSUD Gambiran, RS Bhayangkara)',
+        integrations: 'Monitoring & Sistem → MEDIFY Sync',
+        inventory: 'Obat & Tarif → Obat → Daftar Obat (penyesuaian stok, pesanan); data Analisa Keuangan',
+        logs: 'Monitoring & Sistem → Aktivitas → Staff, Demo',
+        medical_import: 'Tombol Import di Klinik Privat',
+        medical_records: 'Klinik Privat, halaman RS, Pasien → Kelola Pasien',
+        medications: 'Obat & Tarif → Obat → Template Resep; Keuangan → Penjualan Obat; Klinik Privat → Resep',
+        obat_alkes: 'Obat & Tarif → Obat → Daftar Obat',
+        obat_logs: 'Obat & Tarif → Obat → Daftar Obat (riwayat keluar-masuk stok)',
+        online_queue: 'Klinik & Jadwal → Antrian Online; antrian di Klinik Privat',
+        patient_access: 'Pasien → Daftar Blokir, Perhatian Khusus',
+        patient_activity: 'Monitoring & Sistem → Aktivitas → Pasien',
+        patient_demo: 'Monitoring & Sistem → Aktivitas → Portal Pasien Dummy',
+        patient_feedback: 'Monitoring & Sistem → Troubleshooting (masukan pasien)',
+        patient_questions: 'Percakapan → Tanya Dokter',
+        patient_stories: 'Konten Portal → Ruang Cerita; Konten Portal → Kelahiran → Testimoni',
+        patients: 'Pasien → Kelola Pasien, Pasien Baru',
+        polls: 'Konten Portal → Voting',
+        practice_schedules: 'Klinik & Jadwal → Jadwal & Booking → Jadwal',
+        roles: 'Tim → Kelola Akses (khusus dokter)',
+        services: 'Obat & Tarif → Tarif; pilihan tarif di tagihan',
+        settings: 'Obat & Tarif → Tarif',
+        staff_briefing: 'Tim → Briefing',
+        staff_payroll: 'Keuangan → Gajian',
+        staff_workdesk: 'Tim → Kantor Saya',
+        stock: 'Obat & Tarif → Obat → Daftar Obat (ubah jumlah stok)',
+        sunday_clinic: 'Klinik & Jadwal → Klinik Privat',
+        suppliers: 'Obat & Tarif → Obat → Supplier',
+        support_chat: 'Percakapan → Chat Bantuan',
+        system: 'Monitoring & Sistem → Troubleshooting',
+        tanya_finance: 'Percakapan → Tanya Dokter (statistik dan langganan)',
+        users: 'Tim → Kelola Akses (khusus dokter)',
+        usg_exam: 'Klinik Privat dan halaman RS → bagian USG; Klinik & Jadwal → Upload USG',
+        whatsapp_inbox: 'Percakapan → Pesan WhatsApp'
+    };
+
+    test('no Kelola Akses location names an old menu', () => {
+        const oldNames = [/Operasional/, /Komunikasi/, /Beranda →/, /^Sistem →/, /Private/, /Booking Settings/, /Block List/, /Import Fields/, /Pengaturan;/];
+        Object.entries(MODULE_INFO).forEach(([name, info]) => {
+            oldNames.forEach(pattern => {
+                if (pattern.test(info.location)) throw new Error(`${name} still names an old menu: ${info.location}`);
+            });
+        });
+    });
+
+    test('changed modules show their new Group → Family → Tab location', () => {
+        Object.entries(expected).forEach(([name, location]) => {
+            expect({ name, location: MODULE_INFO[name].location }).toEqual({ name, location });
+        });
+    });
+});
