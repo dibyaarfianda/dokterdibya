@@ -757,11 +757,7 @@ function healthEventLines(events) {
     const byDate = (a, b) => (a.event_date === b.event_date ? Number(a.id) - Number(b.id) : (a.event_date < b.event_date ? -1 : 1));
     const detailOf = (e) => (e.detail && typeof e.detail === 'object' ? e.detail : {});
     const lines = [];
-    const push = (e, text) => {
-        lines.push(`- ${text}`);
-        const note = detailOf(e).note;
-        if (note) lines.push(`  Catatan: ${note}`);
-    };
+    const push = (e, text) => lines.push(`- ${text}`); // detail.note is never printed: the resume reaches the patient
     for (const e of asc(['skrining_serviks']).sort(byDate)) {
         const d = detailOf(e);
         const method = HEALTH.METHOD_LABELS[d.method];
@@ -771,8 +767,9 @@ function healthEventLines(events) {
     for (const e of asc(['kb_pasang', 'kb_kontrol', 'kb_lepas']).sort(byDate)) {
         const d = detailOf(e);
         if (e.kind === 'kb_pasang') {
-            const device = HEALTH.DEVICE_LABELS[d.device];
-            if (device) push(e, `Pasang ${device} ${healthEventDate(e)} (masa pakai ${d.life_years} tahun)`);
+            const device = HEALTH.DEVICE_LABELS[d.device] || 'IUD/implan';
+            const life = Number(d.life_years) > 0 ? ` (masa pakai ${d.life_years} tahun)` : '';
+            push(e, `Pasang ${device} ${healthEventDate(e)}${life}`);
         } else if (e.kind === 'kb_kontrol') {
             push(e, `Kontrol IUD/implan ${healthEventDate(e)}`);
         } else {
@@ -781,7 +778,8 @@ function healthEventLines(events) {
     }
     for (const e of asc(['hpv_dosis']).sort(byDate)) {
         const d = detailOf(e);
-        push(e, `Vaksin HPV dosis ${d.dose_no} dari ${d.planned_doses}: ${healthEventDate(e)}`);
+        const dose = d.dose_no ? ` dosis ${d.dose_no}${d.planned_doses ? ` dari ${d.planned_doses}` : ''}` : '';
+        push(e, `Vaksin HPV${dose}: ${healthEventDate(e)}`);
     }
     return lines;
 }

@@ -38,14 +38,30 @@ describe('health events in the resume', () => {
         expect(text).toContain('- Kontrol IUD/implan 1 April 2026\n- Lepas IUD/implan 2 Mei 2026\n- Lepas pasang IUD/implan 3 Juni 2026\n');
     });
 
-    test('prints the note and a month date without a day', () => {
+    test('never prints detail.note, and a month date has no day', () => {
         const text = resume([
             ev('skrining_serviks', '2026-03-12', { method: 'iva', result: 'tidak_normal', note: 'Lesi di jam 6' }),
             ev('skrining_serviks', '2024-01-01', { method: 'pap', result: 'tidak_tahu' }, { date_precision: 'month' })
         ]);
-        expect(text).toContain('- IVA 12 Maret 2026: Tidak normal\n  Catatan: Lesi di jam 6\n');
+        expect(text).toContain('- IVA 12 Maret 2026: Tidak normal\n');
+        expect(text).not.toContain('Lesi di jam 6');
+        expect(text).not.toContain('Catatan: ');
         expect(text).toContain('- Pap smear Januari 2024: Tidak tahu\n');
         expect(text).not.toContain('menurut pasien');
+    });
+
+    test('missing life_years, dose numbers or device never print "undefined"', () => {
+        const text = resume([
+            ev('kb_pasang', '2026-03-12', { device: 'implan_1' }),
+            ev('kb_pasang', '2026-03-13', {}),
+            ev('hpv_dosis', '2026-03-14', { dose_no: 2 }),
+            ev('hpv_dosis', '2026-03-15', {})
+        ]);
+        expect(text).not.toContain('undefined');
+        expect(text).toContain('- Pasang Implan 1 batang 12 Maret 2026\n');
+        expect(text).toContain('- Pasang IUD/implan 13 Maret 2026\n');
+        expect(text).toContain('- Vaksin HPV dosis 2: 14 Maret 2026\n');
+        expect(text).toContain('- Vaksin HPV: 15 Maret 2026\n');
     });
 
     test('every printed word comes from constants/healthEvents.js', () => {
