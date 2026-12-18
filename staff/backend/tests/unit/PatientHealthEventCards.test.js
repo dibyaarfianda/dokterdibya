@@ -132,3 +132,37 @@ test('dueItems keys and texts', () => {
     const implant = dueItems({ kb: { device: { device: 'implan_2' }, check: null, life: { date: '2030-01-01', state: 'overdue' } } });
     expect(implant).toEqual([{ key: 'kb_masa_pakai', due_date: '2030-01-01', text: 'Implan Anda mendekati batas masa pakai.' }]);
 });
+
+test('a removal on the same day as an insertion never ends it (both insert orders)', () => {
+    const pasang = () => ev('kb_pasang', '2026-05-01', { device: 'iud_tembaga', life_years: 10 });
+    const lepas = () => ev('kb_lepas', '2026-05-01', { replaced: false });
+    for (const list of [[lepas(), pasang()], [pasang(), lepas()]]) {
+        const k = kbCard(list, T);
+        expect(k.removed).toBeNull();
+        expect(k.device.device).toBe('iud_tembaga');
+        expect(k.life.date).toBe('2036-05-01');
+    }
+    const later = kbCard([pasang(), ev('kb_lepas', '2026-05-02', { replaced: false })], T);
+    expect(later.device).toBeNull();
+    expect(later.removed.date).toBe('2026-05-02');
+});
+
+test('HPV: a patient dose merges only with a staff row of the same dose number', () => {
+    const p1 = ev('hpv_dosis', '2026-09-01', { dose_no: 1, planned_doses: 3 }, { source: 'patient', date_precision: 'month' });
+    const s2 = ev('hpv_dosis', '2026-10-01', { dose_no: 2, planned_doses: 3 });
+    const both = hpvCard([p1, s2], { age: 20, ...T });
+    expect(both.doses.map((d) => [d.dose_no, d.source])).toEqual([[1, 'patient'], [2, 'staff']]);
+    const p2 = ev('hpv_dosis', '2026-09-01', { dose_no: 2, planned_doses: 3 }, { source: 'patient', date_precision: 'month' });
+    const merged = hpvCard([p2, s2], { age: 20, ...T });
+    expect(merged.doses.map((d) => [d.dose_no, d.source])).toEqual([[2, 'staff']]);
+});
+
+test('eventView carries life_years and planned_doses only when set', () => {
+    const k = kbCard([ev('kb_pasang', '2026-05-01', { device: 'iud_hormonal_lain', life_years: 6 })], T);
+    expect(k.device.life_years).toBe(6);
+    const h = hpvCard([ev('hpv_dosis', '2026-09-10', { dose_no: 1, planned_doses: 2 })], { age: 12, ...T });
+    expect(h.doses[0].planned_doses).toBe(2);
+    const s = screeningCard([ev('skrining_serviks', '2026-01-01', { method: 'pap', result: 'normal' })], { age: 40, ...T });
+    expect(s.latest).not.toHaveProperty('life_years');
+    expect(s.latest).not.toHaveProperty('planned_doses');
+});

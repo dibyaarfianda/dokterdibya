@@ -97,11 +97,14 @@ function validateEvent(input, { source, today } = {}) {
 
 function countedEvents(events, kind) {
     const live = (Array.isArray(events) ? events : []).filter((e) => e && e.kind === kind && !e.voided_at);
-    const staffDays = live.filter((e) => e.source === 'staff').map((e) => dayNumber(effectiveDay(e)));
+    // HPV doses merge only with a staff row of the same dose number.
+    const sameEvent = (a, b) => kind !== 'hpv_dosis'
+        || Number((a.detail || {}).dose_no) === Number((b.detail || {}).dose_no);
+    const staff = live.filter((e) => e.source === 'staff');
     const kept = live.filter((e) => {
         if (e.source === 'staff') return true;
         const day = dayNumber(effectiveDay(e));
-        return !staffDays.some((s) => Math.abs(s - day) <= C.SAME_EVENT_DAYS);
+        return !staff.some((s) => sameEvent(s, e) && Math.abs(dayNumber(effectiveDay(s)) - day) <= C.SAME_EVENT_DAYS);
     });
     return kept.sort((a, b) => {
         const da = effectiveDay(a);
@@ -186,7 +189,9 @@ function eventView(e) {
         view.device = detail.device;
         view.device_label = C.DEVICE_LABELS[detail.device] || null;
     }
+    if (detail.life_years) view.life_years = detail.life_years;
     if (detail.dose_no) view.dose_no = detail.dose_no;
+    if (detail.planned_doses) view.planned_doses = detail.planned_doses;
     return view;
 }
 
@@ -228,7 +233,8 @@ function kbCard(events, { metodeKb, today, approved } = {}) {
     let removed = null;
     if (device) {
         const from = effectiveDay(device);
-        removed = lepas.find((e) => (e.detail || {}).replaced !== true && effectiveDay(e) >= from) || null;
+        // A removal ends the device only when it is on a later day: same day never ends it.
+        removed = lepas.find((e) => (e.detail || {}).replaced !== true && effectiveDay(e) > from) || null;
     } else {
         removed = lepas.find((e) => (e.detail || {}).replaced !== true) || null;
     }

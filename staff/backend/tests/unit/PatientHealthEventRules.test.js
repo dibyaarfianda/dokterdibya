@@ -83,3 +83,17 @@ test('RF4: billSuggestion', () => {
   expect(billSuggestion('Injeksi Vaksin HPV')).toEqual({kind:'hpv_dosis', detail:{}});
   expect(billSuggestion('Injeksi KB 3 bulan')).toBeNull();
 });
+test('hpv_dosis: patient dose 1 and staff dose 2 one month later are both kept', () => {
+  const ev = [
+    {id:1, kind:'hpv_dosis', source:'patient', event_date:'2026-03-01', date_precision:'month', detail:{dose_no:1, planned_doses:3}},
+    {id:2, kind:'hpv_dosis', source:'staff', event_date:'2026-04-02', date_precision:'day', detail:{dose_no:2, planned_doses:3}}
+  ];
+  expect(countedEvents(ev, 'hpv_dosis').map(e => e.id)).toEqual([2, 1]);
+});
+test('hpv_dosis: same dose number within 30 days, staff wins', () => {
+  const ev = [
+    {id:1, kind:'hpv_dosis', source:'patient', event_date:'2026-03-01', date_precision:'month', detail:{dose_no:2, planned_doses:3}},
+    {id:2, kind:'hpv_dosis', source:'staff', event_date:'2026-04-02', date_precision:'day', detail:{dose_no:2, planned_doses:3}}
+  ];
+  expect(countedEvents(ev, 'hpv_dosis').map(e => e.id)).toEqual([2]);
+});

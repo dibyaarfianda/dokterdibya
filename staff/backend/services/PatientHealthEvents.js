@@ -156,6 +156,10 @@ function createPatientHealthEvents({ db, now = () => new Date() } = {}) {
             const row = await readOne(conn, id, patientId, { forUpdate: true });
             if (!row || row.source !== 'patient' || row.voided_at) throw new HealthEventError(404, NOT_FOUND);
             const body = input && typeof input === 'object' ? input : {};
+            // A month-only patient date is not a real day: staff must give the actual date.
+            if (row.date_precision === 'month' && !body.event_date) {
+                throw new HealthEventError(400, 'Isi tanggal pemeriksaan yang sebenarnya.');
+            }
             const merged = {
                 kind: body.kind || row.kind,
                 event_date: body.event_date || row.event_date,

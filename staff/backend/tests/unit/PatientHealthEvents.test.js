@@ -122,8 +122,8 @@ describe('PatientHealthEvents', () => {
 
     test('confirm: staff row inserted then patient row voided in one transaction', async () => {
         const { svc, state } = service({ events: [{ id: 5, patient_id: 'P1', kind: 'skrining_serviks', event_date: '2026-10-01', date_precision: 'month', detail: { method: 'pap', result: 'tidak_tahu' }, source: 'patient' }] });
-        const row = await svc.confirm(5, 'P1', { detail: { result: 'normal' } }, { actorId: 7, mrId: 'DRD9' });
-        expect(row).toMatchObject({ source: 'staff', mr_id: 'DRD9', event_date: '2026-10-01', date_precision: 'day' });
+        const row = await svc.confirm(5, 'P1', { event_date: '2026-10-07', detail: { result: 'normal' } }, { actorId: 7, mrId: 'DRD9' });
+        expect(row).toMatchObject({ source: 'staff', mr_id: 'DRD9', event_date: '2026-10-07', date_precision: 'day' });
         expect(row.detail).toEqual({ method: 'pap', result: 'normal' });
         expect(state.tx).toEqual(['begin', 'commit', 'release']);
         const tx = state.log.filter((l) => l.tag === 'tx').map((l) => l.sql.trim().split(/\s+/).slice(0, 2).join(' '));
@@ -131,6 +131,14 @@ describe('PatientHealthEvents', () => {
         const old = state.events.find((e) => e.id === 5);
         expect(old.voided_at).toBeTruthy();
         expect(old.void_reason).toBe('Dikonfirmasi klinik');
+    });
+
+    test('confirm of a month-only patient row without a date: 400, nothing written', async () => {
+        const { svc, state } = service({ events: [{ id: 5, patient_id: 'P1', kind: 'skrining_serviks', event_date: '2026-10-01', date_precision: 'month', detail: { method: 'pap', result: 'normal' }, source: 'patient' }] });
+        await expect(svc.confirm(5, 'P1', { detail: { result: 'normal' } }, { actorId: 7, mrId: 'DRD9' }))
+            .rejects.toMatchObject({ status: 400, message: 'Isi tanggal pemeriksaan yang sebenarnya.' });
+        expect(hasWrite(state)).toBe(false);
+        expect(state.events.find((e) => e.id === 5).voided_at).toBeNull();
     });
 
     test('confirm on a staff row or an invalid result: 404 / rollback', async () => {
