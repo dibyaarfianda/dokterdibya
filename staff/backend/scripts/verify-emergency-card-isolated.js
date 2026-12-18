@@ -99,7 +99,7 @@ async function main() {
             `INSERT INTO pregnancies (patient_id, sequence, source, hpht, status, created_by, updated_by)
              VALUES (?, 2, 'clinic', ?, 'ongoing', 'qa', 'qa')`, [PREGNANT, hpht]);
         await visit(PREGNANT, 'QADRD1', 'obstetri', daysAgo(6), 'klinik_private');
-        await record(PREGNANT, 'QADRD1', 'anamnesa', { alergi_obat: 'Amoksisilin, ruam kulit', golongan_darah: 'O', hpht }, 1);
+        // medical_records has UNIQUE (mr_id, record_type): one anamnesa row per visit.
         await record(PREGNANT, 'QADRD1', 'anamnesa', { alergi_obat: 'Amoksisilin, ruam kulit', golongan_darah: 'O', hpht, detail_riwayat_penyakit: 'Asma' }, 2);
         await record(PREGNANT, 'QADRD1', 'physical_exam', { tekanan_darah: '118/76', berat_badan: '64' });
         // A hospital visit and a draft visit, both newer: neither may reach the card.
@@ -150,7 +150,7 @@ async function main() {
         check('2b pregnant: allergy from the Klinik Privat anamnesa', lineOf(pregnantCard, 'drug_allergy').value === 'Amoksisilin, ruam kulit');
         check('2c pregnant: earlier caesarean is in the operations line', /SC/.test(lineOf(pregnantCard, 'operations').value), lineOf(pregnantCard, 'operations').value);
         check('2d pregnant: blood pressure and weight of the private visit', /118\/76/.test(lineOf(pregnantCard, 'blood_pressure').value) && /64/.test(lineOf(pregnantCard, 'weight').value));
-        check('2e pregnant: newest version of a record wins', !!lineOf(pregnantCard, 'history') && /Asma/.test(lineOf(pregnantCard, 'history').value));
+        check('2e pregnant: disease history from the anamnesa', !!lineOf(pregnantCard, 'history') && /Asma/.test(lineOf(pregnantCard, 'history').value));
         check('2f hospital and draft visits are ignored', !/DATA RUMAH SAKIT|DATA DRAFT|199\/99/.test(all(pregnantCard)));
         check('2g footer is the private visit date', pregnantCard.footer && pregnantCard.footer.visit_date === daysAgo(6), all(pregnantCard.footer));
 
