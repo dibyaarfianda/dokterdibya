@@ -134,4 +134,166 @@ function billSuggestion(itemName) {
     return null;
 }
 
-module.exports = { validateEvent, effectiveDay, countedEvents, defaultPlannedDoses, billSuggestion };
+// ---- Cards and due items (pure) ----
+
+function pad(n) {
+    return String(n).padStart(2, '0');
+}
+
+// mysql2 can return Date objects for DATE columns: read local components, never toISOString.
+function dateText(value) {
+    if (value instanceof Date) return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+    return String(value || '').slice(0, 10);
+}
+
+function normalized(events) {
+    return (Array.isArray(events) ? events : []).filter(Boolean).map((e) => ({ ...e, event_date: dateText(e.event_date) }));
+}
+
+function addMonths(ymd, months) {
+    const [y, m, d] = ymd.split('-').map(Number);
+    const total = (y * 12 + (m - 1)) + months;
+    const ny = Math.floor(total / 12);
+    const nm = total % 12;
+    const last = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+    return `${ny}-${pad(nm + 1)}-${pad(Math.min(d, last))}`;
+}
+
+function dueState(date, today) {
+    return { date, state: date < today ? 'overdue' : 'upcoming' };
+}
+
+function eventView(e) {
+    const detail = e.detail && typeof e.detail === 'object' ? e.detail : {};
+    const view = {
+        id: e.id,
+        kind: e.kind,
+        date: e.event_date,
+        date_precision: e.date_precision || 'day',
+        source: e.source,
+        place: e.place || null,
+        mr_id: e.mr_id || null
+    };
+    if (detail.method) {
+        view.method = detail.method;
+        view.method_label = C.METHOD_LABELS[detail.method] || null;
+    }
+    if (detail.result) {
+        view.result = detail.result;
+        view.result_label = C.RESULT_LABELS[detail.result] || null;
+    }
+    if (detail.device) {
+        view.device = detail.device;
+        view.device_label = C.DEVICE_LABELS[detail.device] || null;
+    }
+    if (detail.dose_no) view.dose_no = detail.dose_no;
+    return view;
+}
+
+function inAgeRange(age, min, max) {
+    return typeof age === 'number' && Number.isFinite(age) && age >= min && age <= max;
+}
+
+function screeningCard(events, { age, today, approved } = {}) {
+    const list = countedEvents(normalized(events), 'skrining_serviks');
+    if (!list.length) {
+        return inAgeRange(age, 30, 65) ? { latest: null, next: null, advice: null, empty: true } : null;
+    }
+    const top = list[0];
+    const detail = top.detail || {};
+    let advice = null;
+    if (detail.method === 'kolposkopi' || detail.result === 'tidak_normal') advice = 'Ikuti anjuran dokter';
+    else if (detail.result === 'belum_keluar') advice = 'Hasil belum keluar';
+    else if (detail.result === 'tidak_tahu') advice = 'Tanyakan hasilnya ke dokter';
+    let next = null;
+    const years = C.SCREENING_YEARS[detail.method];
+    if (approved && !advice && detail.result === 'normal' && years) {
+        next = dueState(addMonths(effectiveDay(top), years * 12), today);
+    }
+    return { latest: eventView(top), next, advice, empty: false };
+}
+
+function kbCard(events, { metodeKb, today, approved } = {}) {
+    const all = normalized(events);
+    const pasangs = countedEvents(all, 'kb_pasang');
+    const lepas = countedEvents(all, 'kb_lepas');
+    const kontrol = countedEvents(all, 'kb_kontrol');
+    let device = pasangs[0] || null;
+    let removed = null;
+    if (device) {
+        const from = effectiveDay(device);
+        removed = lepas.find((e) => (e.detail || {}).replaced !== true && effectiveDay(e) >= from) || null;
+    } else {
+        removed = lepas.find((e) => (e.detail || {}).replaced !== true) || null;
+    }
+    if (removed) device = null;
+    const missingDate = !device && !removed && /^(iud|implan|implant)$/i.test(String(metodeKb || '').trim());
+    if (!device && !removed && !missingDate) return null;
+
+    let check = null;
+    let life = null;
+    if (device && approved) {
+        const from = effectiveDay(device);
+        const kind = (device.detail || {}).device;
+        const years = Number((device.detail || {}).life_years) || C.DEVICE_LIFE_YEARS[kind];
+        if (years) life = dueState(addMonths(from, years * 12), today);
+        if (/^iud/.test(kind || '')) {
+            const lastCheck = kontrol.map(effectiveDay).filter((d) => d >= from)[0];
+            check = dueState(addMonths(lastCheck || from, C.IUD_CHECK_MONTHS), today);
+        }
+    }
+    return {
+        device: device ? eventView(device) : null,
+        removed: removed ? eventView(removed) : null,
+        check,
+        life,
+        missing_date: missingDate
+    };
+}
+
+function hpvCard(events, { age, today, approved } = {}) {
+    const list = countedEvents(normalized(events), 'hpv_dosis');
+    if (!list.length) return inAgeRange(age, 9, 26) ? { doses: [], planned: null, next: null, complete: false, empty: true } : null;
+    const byDose = (e) => Number((e.detail || {}).dose_no) || 0;
+    const newest = list.slice().sort((a, b) => byDose(b) - byDose(a) || (effectiveDay(a) < effectiveDay(b) ? 1 : -1))[0];
+    const planned = Number((newest.detail || {}).planned_doses) || null;
+    const lastNo = byDose(newest);
+    const complete = Boolean(planned) && lastNo >= planned;
+    const doses = list.slice().sort((a, b) => (effectiveDay(a) < effectiveDay(b) ? -1 : 1)).map(eventView);
+    let next = null;
+    const first = list.find((e) => byDose(e) === 1);
+    if (approved && planned && !complete && first) {
+        const offset = (C.HPV_DOSE_MONTHS[planned] || [])[lastNo];
+        if (offset !== undefined) next = { dose_no: lastNo + 1, ...dueState(addMonths(effectiveDay(first), offset), today) };
+    }
+    return { doses, planned, next, complete, empty: false };
+}
+
+function dueItems({ screening, kb, hpv } = {}) {
+    const items = [];
+    const due = (d) => d && (d.state === 'upcoming' || d.state === 'overdue') && d.date;
+    if (screening && due(screening.next)) {
+        items.push({ key: 'skrining', due_date: screening.next.date, text: 'Jadwal skrining leher rahim Anda sudah dekat.' });
+    }
+    if (kb && kb.device) {
+        const name = /^implan/.test(kb.device.device || '') ? 'Implan' : 'IUD';
+        if (due(kb.check)) items.push({ key: 'kb_kontrol', due_date: kb.check.date, text: 'Jadwal kontrol IUD Anda sudah dekat.' });
+        if (due(kb.life)) items.push({ key: 'kb_masa_pakai', due_date: kb.life.date, text: `${name} Anda mendekati batas masa pakai.` });
+    }
+    if (hpv && due(hpv.next)) {
+        items.push({ key: `hpv_dosis_${hpv.next.dose_no}`, due_date: hpv.next.date, text: 'Dosis vaksin HPV berikutnya sudah dekat.' });
+    }
+    return items;
+}
+
+module.exports = {
+    validateEvent,
+    effectiveDay,
+    countedEvents,
+    defaultPlannedDoses,
+    billSuggestion,
+    screeningCard,
+    kbCard,
+    hpvCard,
+    dueItems
+};

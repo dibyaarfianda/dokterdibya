@@ -1,0 +1,129 @@
+'use strict';
+
+const { screeningCard, kbCard, hpvCard, dueItems } = require('../../services/PatientHealthEventRules');
+
+let seq = 0;
+const ev = (kind, date, detail, extra) => ({
+    id: ++seq, kind, source: 'staff', event_date: date, date_precision: 'day', detail, ...extra
+});
+const T = { today: '2026-12-19', approved: true };
+
+test('screening normal pap: next 3 years, upcoming; overdue after', () => {
+    const s = screeningCard([ev('skrining_serviks', '2024-03-12', { method: 'pap', result: 'normal' })], { age: 35, ...T });
+    expect(s.next).toEqual({ date: '2027-03-12', state: 'upcoming' });
+    expect(screeningCard([ev('skrining_serviks', '2023-03-12', { method: 'iva', result: 'normal' })], { age: 35, ...T }).next.state).toBe('overdue');
+    expect(screeningCard([ev('skrining_serviks', '2024-03-12', { method: 'hpv_dna', result: 'normal' })], { age: 35, ...T }).next.date).toBe('2029-03-12');
+});
+
+test('no next date for abnormal, pending, unknown or kolposkopi', () => {
+    const adv = (d) => screeningCard([ev('skrining_serviks', '2026-01-05', d)], { age: 35, ...T });
+    expect(adv({ method: 'pap', result: 'tidak_normal' })).toMatchObject({ next: null, advice: 'Ikuti anjuran dokter' });
+    expect(adv({ method: 'pap', result: 'belum_keluar' })).toMatchObject({ next: null, advice: 'Hasil belum keluar' });
+    expect(adv({ method: 'pap', result: 'tidak_tahu' })).toMatchObject({ next: null, advice: 'Tanyakan hasilnya ke dokter' });
+    expect(adv({ method: 'kolposkopi', result: 'normal' })).toMatchObject({ next: null, advice: 'Ikuti anjuran dokter' });
+});
+
+test('not approved: dates only', () => {
+    const s = screeningCard([ev('skrining_serviks', '2024-03-12', { method: 'pap', result: 'normal' })], { age: 35, today: T.today, approved: false });
+    expect(s.next).toBeNull();
+    expect(s.latest.date).toBe('2024-03-12');
+    const k = kbCard([ev('kb_pasang', '2026-07-05', { device: 'iud_tembaga', life_years: 10 })], { today: T.today, approved: false });
+    expect(k).toMatchObject({ check: null, life: null });
+    expect(k.device.device).toBe('iud_tembaga');
+    const h = hpvCard([ev('hpv_dosis', '2026-09-10', { dose_no: 1, planned_doses: 3 })], { age: 20, today: T.today, approved: false });
+    expect(h.next).toBeNull();
+    expect(dueItems({ screening: s, kb: k, hpv: h })).toEqual([]);
+});
+
+test('empty screening card only for age 30-65', () => {
+    expect(screeningCard([], { age: 30, ...T })).toMatchObject({ empty: true, latest: null });
+    expect(screeningCard([], { age: 29, ...T })).toBeNull();
+    expect(screeningCard([], { age: 66, ...T })).toBeNull();
+    expect(screeningCard([], { age: null, ...T })).toBeNull();
+});
+
+test('RF1: month-only patient date next to a staff date 3 weeks later is one event, staff shown', () => {
+    const events = [
+        ev('skrining_serviks', '2026-03-01', { method: 'pap', result: 'normal' }, { source: 'patient', date_precision: 'month' }),
+        ev('skrining_serviks', '2026-03-22', { method: 'pap', result: 'normal' })
+    ];
+    const s = screeningCard(events, { age: 35, ...T });
+    expect(s.latest.source).toBe('staff');
+    expect(s.latest.date).toBe('2026-03-22');
+});
+
+test('Date objects from the driver are read with local components', () => {
+    const d = new Date(2024, 2, 12);
+    const s = screeningCard([ev('skrining_serviks', d, { method: 'pap', result: 'normal' })], { age: 35, ...T });
+    expect(s.latest.date).toBe('2024-03-12');
+    expect(s.next.date).toBe('2027-03-12');
+});
+
+test('month arithmetic clamps to month end', () => {
+    const s = screeningCard([ev('skrining_serviks', '2024-02-29', { method: 'iva', result: 'normal' })], { age: 35, ...T });
+    expect(s.next.date).toBe('2027-02-28');
+});
+
+test('IUD: yearly check from the newer of insertion and last check; life from device', () => {
+    const k = kbCard([ev('kb_pasang', '2026-07-05', { device: 'iud_tembaga', life_years: 10 }), ev('kb_kontrol', '2026-10-01', {})], { metodeKb: null, ...T });
+    expect(k.check).toEqual({ date: '2027-10-01', state: 'upcoming' });
+    expect(k.life).toEqual({ date: '2036-07-05', state: 'upcoming' });
+});
+
+test('implant: no yearly check', () => {
+    expect(kbCard([ev('kb_pasang', '2026-07-05', { device: 'implan_1', life_years: 3 })], T).check).toBeNull();
+});
+
+test('removed after insertion ends the schedule', () => {
+    const k = kbCard([ev('kb_pasang', '2020-01-01', { device: 'iud_tembaga', life_years: 10 }), ev('kb_lepas', '2026-05-01', { replaced: false })], T);
+    expect(k).toMatchObject({ check: null, life: null });
+    expect(k.removed.date).toBe('2026-05-01');
+});
+
+test('RF2: lepas pasang on the same day shows the new device', () => {
+    const k = kbCard([
+        ev('kb_pasang', '2018-01-01', { device: 'iud_tembaga', life_years: 10 }),
+        ev('kb_lepas', '2026-05-01', { replaced: true }),
+        ev('kb_pasang', '2026-05-01', { device: 'iud_hormonal_52', life_years: 8 })
+    ], T);
+    expect(k.removed).toBeNull();
+    expect(k.device.device).toBe('iud_hormonal_52');
+    expect(k.life.date).toBe('2034-05-01');
+});
+
+test('anamnesa says IUD but no event: missing date; events win over anamnesa', () => {
+    expect(kbCard([], { metodeKb: 'iud', ...T })).toMatchObject({ missing_date: true, device: null });
+    expect(kbCard([], { metodeKb: 'pil', ...T })).toBeNull();
+    expect(kbCard([ev('kb_lepas', '2026-05-01', { replaced: false })], { metodeKb: 'iud', ...T }).missing_date).toBe(false);
+});
+
+test('overdue IUD life and check', () => {
+    const k = kbCard([ev('kb_pasang', '2016-01-01', { device: 'implan_1', life_years: 3 })], T);
+    expect(k.life).toEqual({ date: '2019-01-01', state: 'overdue' });
+});
+
+test('HPV 3-dose plan counts from dose 1; complete after last; 2-dose plan', () => {
+    const h = hpvCard([ev('hpv_dosis', '2026-09-10', { dose_no: 1, planned_doses: 3 }), ev('hpv_dosis', '2026-12-01', { dose_no: 2, planned_doses: 3 })], { age: 20, ...T });
+    expect(h.next).toEqual({ dose_no: 3, date: '2027-03-10', state: 'upcoming' });
+    expect(h.planned).toBe(3);
+    expect(h.doses.map((d) => d.dose_no)).toEqual([1, 2]);
+    expect(hpvCard([ev('hpv_dosis', '2025-12-07', { dose_no: 1, planned_doses: 2 }), ev('hpv_dosis', '2026-06-07', { dose_no: 2, planned_doses: 2 })], { age: 12, ...T })).toMatchObject({ complete: true, next: null });
+    expect(hpvCard([], { age: 20, ...T })).toMatchObject({ empty: true });
+    expect(hpvCard([], { age: 27, ...T })).toBeNull();
+});
+
+test('dueItems keys and texts', () => {
+    const items = dueItems({
+        screening: { next: { date: '2027-01-10', state: 'upcoming' } },
+        kb: { device: { device: 'iud_tembaga' }, check: { date: '2027-01-05', state: 'upcoming' }, life: { date: '2036-01-01', state: 'upcoming' } },
+        hpv: { next: { dose_no: 2, date: '2027-01-02', state: 'upcoming' } }
+    });
+    expect(items).toEqual(expect.arrayContaining([
+        { key: 'skrining', due_date: '2027-01-10', text: 'Jadwal skrining leher rahim Anda sudah dekat.' },
+        { key: 'kb_kontrol', due_date: '2027-01-05', text: 'Jadwal kontrol IUD Anda sudah dekat.' },
+        { key: 'kb_masa_pakai', due_date: '2036-01-01', text: 'IUD Anda mendekati batas masa pakai.' },
+        { key: 'hpv_dosis_2', due_date: '2027-01-02', text: 'Dosis vaksin HPV berikutnya sudah dekat.' }
+    ]));
+    const implant = dueItems({ kb: { device: { device: 'implan_2' }, check: null, life: { date: '2030-01-01', state: 'overdue' } } });
+    expect(implant).toEqual([{ key: 'kb_masa_pakai', due_date: '2030-01-01', text: 'Implan Anda mendekati batas masa pakai.' }]);
+});
