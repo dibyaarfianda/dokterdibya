@@ -157,6 +157,11 @@ const USG_LINES = [
 const POSITION_WORDS = { anteverted: 'Anteverted', retroverted: 'Retroverted', anteflexed: 'Anteflexed', retroflexed: 'Retroflexed' };
 const PRESENCE_WORDS = { ada: 'Ada', tidak_ada: 'Tidak' };
 
+/** Own-property lookup, so "constructor" or "toString" never match. */
+function wordOf(map, key) {
+    return typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : '';
+}
+
 /** Same rule as the resume: blank or only dashes is empty. */
 function answer(value) {
     const text = String(value === undefined || value === null ? '' : value).trim();
@@ -174,15 +179,15 @@ function tickedWords(data, pairs) {
 
 function usgLineValues(usg) {
     const uterusSize = sizeOf(usg.uterus_length, usg.uterus_width, usg.uterus_depth);
-    const position = POSITION_WORDS[answer(usg.uterus_posisi)] || answer(usg.uterus_posisi);
+    const position = wordOf(POSITION_WORDS, answer(usg.uterus_posisi)) || answer(usg.uterus_posisi);
     const volume = answer(usg.uterus_volume);
     const rahim = [position, uterusSize && `${uterusSize} cm`, volume && `${volume} ml`].filter(Boolean).join(', ');
 
     const miomaTypes = tickedWords(usg, [['mioma_submukosa', 'Submukosa'], ['mioma_intramural', 'Intramural'], ['mioma_subserosa', 'Subserosa']]);
     const miomaSize = sizeOf(usg.mioma_size_1, usg.mioma_size_2, usg.mioma_size_3);
-    const mioma = PRESENCE_WORDS[usg.mioma]
+    const mioma = wordOf(PRESENCE_WORDS, usg.mioma)
         ? [
-            PRESENCE_WORDS[usg.mioma] + (usg.mioma === 'ada' && miomaTypes ? ` (${miomaTypes})` : ''),
+            wordOf(PRESENCE_WORDS, usg.mioma) + (usg.mioma === 'ada' && miomaTypes ? ` (${miomaTypes})` : ''),
             usg.mioma === 'ada' && miomaSize && `ukuran ${miomaSize} cm`,
             usg.mioma === 'ada' && usg.mioma_multiple === 'ya' && 'multiple'
         ].filter(Boolean).join(', ')
@@ -217,14 +222,14 @@ function usgLineValues(usg) {
     return {
         rahim,
         mioma,
-        adenomiosis: PRESENCE_WORDS[usg.adenomyosis] || '',
+        adenomiosis: wordOf(PRESENCE_WORDS, usg.adenomyosis),
         endometrium,
         ovarium_kanan: withPco(ovary('kanan')),
         ovarium_kiri: withPco(ovary('kiri')),
         massa,
         hasFinding: Boolean(
-            answer(usg.kesan) || sizeOf(usg.uterus_length, usg.uterus_width, usg.uterus_depth) || PRESENCE_WORDS[usg.mioma]
-            || PRESENCE_WORDS[usg.adenomyosis] || thickness
+            answer(usg.kesan) || sizeOf(usg.uterus_length, usg.uterus_width, usg.uterus_depth) || wordOf(PRESENCE_WORDS, usg.mioma)
+            || wordOf(PRESENCE_WORDS, usg.adenomyosis) || thickness
             || sizeOf(usg.ovarium_kanan_1, usg.ovarium_kanan_2, usg.ovarium_kanan_3)
             || sizeOf(usg.ovarium_kiri_1, usg.ovarium_kiri_2, usg.ovarium_kiri_3)
             || massSize
@@ -239,6 +244,11 @@ function usgEntry({ mr_id, date, location_label, usg } = {}) {
     const lines = USG_LINES
         .filter(([key]) => values[key])
         .map(([key, label]) => ({ key, label, value: values[key], previous: null }));
+    // PCO is normally appended to an ovary line; with no ovary line it stands alone, after the ovary position.
+    if (usg.ovarium_pco && !lines.some((l) => l.key === 'ovarium_kanan' || l.key === 'ovarium_kiri')) {
+        const at = lines.findIndex((l) => l.key === 'massa');
+        lines.splice(at === -1 ? lines.length : at, 0, { key: 'pco', label: 'PCO', value: 'Ya', previous: null });
+    }
     return {
         mr_id: mr_id || null,
         date: date || null,

@@ -51,4 +51,11 @@ describe('the card uses the words of the resume', () => {
         const text = generateMedicalResume({}, { usg: tidak });
         for (const l of e.lines) expect(text).toContain(`: ${l.value}\n`);
     });
+
+    test.each(['anteverted', 'retroverted', 'anteflexed', 'retroflexed'])('uterus position %s is printed the same way', (pos) => {
+        const u = { uterus_posisi: pos, uterus_length: '7' };
+        const e = r.usgEntry({ mr_id: 'D', date: '2026-12-01', location_label: '', usg: u });
+        const word = e.lines.find((l) => l.key === 'rahim').value.split(', ')[0];
+        expect(generateMedicalResume({}, { usg: u })).toContain(`- Posisi: ${word}\n`);
+    });
 });

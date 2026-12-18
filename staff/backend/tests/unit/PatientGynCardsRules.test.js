@@ -164,6 +164,23 @@ describe('usgEntry and usgCard', () => {
         expect(entry({ massa_size_1: '5' })).toBeNull();
     });
 
+    test('PCO with no ovary line gets its own line after the ovary position', () => {
+        const e = entry({ kesan: 'PCOS', ovarium_pco: true, ovarium_massa: true, massa_size_1: '3' });
+        expect(e.lines.map((l) => l.key)).toEqual(['pco', 'massa']);
+        expect(e.lines[0]).toEqual({ key: 'pco', label: 'PCO', value: 'Ya', previous: null });
+        const withKiri = entry({ kesan: 'x', ovarium_pco: true, ovarium_kiri_visible: true });
+        expect(withKiri.lines.map((l) => l.key)).toEqual(['ovarium_kiri']);
+    });
+
+    test('PCO alone is not an entry', () => {
+        expect(entry({ ovarium_pco: true })).toBeNull();
+    });
+
+    test('word maps ignore inherited keys', () => {
+        const e = entry({ uterus_posisi: 'constructor', mioma: 'toString', adenomyosis: 'constructor', uterus_length: '8' });
+        expect(e.lines.map((l) => [l.key, l.value])).toEqual([['rahim', 'constructor, 8 cm']]);
+    });
+
     describe('usgCard', () => {
         const visit = (mr_id, date, usg) => ({ mr_id, date, location_label: 'Klinik Privat', usg });
         test('previous on the latest line only, from the newest older entry that has the key', () => {
