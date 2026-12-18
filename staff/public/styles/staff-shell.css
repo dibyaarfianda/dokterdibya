@@ -1967,3 +1967,6 @@ body.sidebar-collapse:not(.sidebar-open) .main-sidebar:not(:hover) .nav-sidebar 
         padding-bottom: 0 !important;
     }
 }
+
+/* Menu families (shell/menu-families.js): members sit in a hidden nested list; the family opens a page. */
+.staff-menu-family:not(.menu-open) > .staff-menu-family-members { display: none !important; }

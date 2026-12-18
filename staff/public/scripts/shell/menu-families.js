@@ -77,4 +77,220 @@
     const api = { FAMILIES, familyOf, visibleMembers, pickTab, familyMode };
     global.staffMenuFamilies = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
+
+    if (typeof document !== 'undefined') installSidebarFamilies(global, api);
+
+    // DOM part: each family becomes one sidebar <li> (no id) at the place of its first
+    // member, holding the member <li>s (ids unchanged) in a hidden nested list.
+    function installSidebarFamilies(win, familiesApi) {
+        const doc = win.document;
+        const nav = doc.querySelector('.main-sidebar .nav-sidebar');
+        if (!nav) return;
+
+        const STORAGE_PREFIX = 'staff_menu_family_tab_v1:';
+        const SYNC_DELAY_MS = 50;
+        const nodes = new Map(); // family key -> { item, link, icon, label, list }
+        let signature = '';
+        let syncTimer = null;
+
+        function memberElement(id) {
+            const element = doc.getElementById(id);
+            return element && element.tagName === 'LI' ? element : null;
+        }
+
+        function isVisible(item) {
+            return Boolean(item) && !item.hidden && !item.classList.contains('d-none') &&
+                item.style.display !== 'none';
+        }
+
+        function textLabel(item) {
+            const label = item.querySelector(':scope > .nav-link > p');
+            if (!label) return '';
+            return Array.from(label.childNodes)
+                .filter(node => node.nodeType === 3)
+                .map(node => node.textContent).join(' ').trim() || label.textContent.trim();
+        }
+
+        function visibleMemberIds(key) {
+            const family = FAMILIES.find(entry => entry.key === key);
+            if (!family) return [];
+            return visibleMembers(family, id => isVisible(memberElement(id))).map(member => member.id);
+        }
+
+        function staffId() {
+            const user = win.currentStaffUser || win.auth?.currentUser || null;
+            return user && user.id != null ? String(user.id) : '';
+        }
+
+        function readLastTabs() {
+            const id = staffId();
+            if (!id) return {};
+            try {
+                const parsed = JSON.parse(win.localStorage.getItem(STORAGE_PREFIX + id) || '{}');
+                return parsed && typeof parsed === 'object' ? parsed : {};
+            } catch (error) {
+                return {};
+            }
+        }
+
+        function rememberTab(familyKey, navId) {
+            const id = staffId();
+            if (!id) return;
+            try {
+                const tabs = readLastTabs();
+                if (tabs[familyKey] === navId) return;
+                tabs[familyKey] = navId;
+                win.localStorage.setItem(STORAGE_PREFIX + id, JSON.stringify(tabs));
+            } catch (error) {
+                // Storage may be full or blocked; the family then opens its first tab.
+            }
+        }
+
+        function open(key) {
+            const family = FAMILIES.find(entry => entry.key === key);
+            if (!family) return false;
+            const visibleIds = visibleMemberIds(key);
+            const target = pickTab(family, visibleIds, readLastTabs()[key]);
+            const link = target ? memberElement(target)?.querySelector(':scope > .nav-link') : null;
+            if (!link) return false;
+            link.click();
+            return true;
+        }
+
+        function build(family) {
+            const item = doc.createElement('li');
+            item.className = 'nav-item staff-menu-family';
+            item.dataset.family = family.key;
+            const link = doc.createElement('a');
+            link.href = '#';
+            link.className = 'nav-link staff-menu-family-link';
+            const icon = doc.createElement('i');
+            const label = doc.createElement('p');
+            const dot = doc.createElement('span');
+            dot.className = 'staff-new-dot';
+            dot.dataset.menuDot = `family:${family.key}`;
+            dot.hidden = true;
+            link.append(icon, label, dot);
+            const list = doc.createElement('ul');
+            list.className = 'nav nav-treeview staff-menu-family-members';
+            item.append(link, list);
+            link.addEventListener('click', event => {
+                // Keep AdminLTE's treeview toggle away; the family opens a page, not a list.
+                event.preventDefault();
+                event.stopPropagation();
+                open(family.key);
+            });
+            const entry = { item, link, icon, label, list };
+            nodes.set(family.key, entry);
+            return entry;
+        }
+
+        // Put every existing member into its family list in table order. Moves only what is out
+        // of place, so the injected-item scripts (stock-opname-nav.js, whatsapp-inbox-nav.js),
+        // which skip work while their item exists, never see a reason to re-insert.
+        function placeMembers(family, entry) {
+            let moved = false;
+            const members = family.members.map(member => memberElement(member.id)).filter(Boolean);
+            members.forEach((member, index) => {
+                const current = entry.list.children[index] || null;
+                if (current === member) return;
+                entry.list.insertBefore(member, current);
+                moved = true;
+            });
+            return moved;
+        }
+
+        function render(family, entry) {
+            const visibleIds = visibleMemberIds(family.key);
+            const mode = familyMode(visibleIds.length);
+            entry.item.hidden = mode === 'hidden';
+            entry.item.dataset.mode = mode;
+            let iconClass = `nav-icon fas ${family.icon}`;
+            let labelText = family.label;
+            if (mode === 'single') {
+                const member = memberElement(visibleIds[0]);
+                const memberIcon = member?.querySelector(':scope > .nav-link > .nav-icon');
+                if (memberIcon) iconClass = memberIcon.className;
+                labelText = textLabel(member) || labelText;
+            }
+            if (entry.icon.className !== iconClass) entry.icon.className = iconClass;
+            if (entry.label.textContent !== labelText) entry.label.textContent = labelText;
+            return `${family.key}=${visibleIds.join(',')}`;
+        }
+
+        function sync() {
+            if (syncTimer) {
+                clearTimeout(syncTimer);
+                syncTimer = null;
+            }
+            let moved = false;
+            const parts = [];
+            FAMILIES.forEach(family => {
+                const entry = nodes.get(family.key);
+                if (!entry) return;
+                if (placeMembers(family, entry)) moved = true;
+                parts.push(render(family, entry));
+            });
+            const next = parts.join('|');
+            const changed = moved || next !== signature;
+            signature = next;
+            if (!changed) return false;
+            win.staffCompactSidebar?.refresh?.();
+            win.staffAccountAccess?.syncSidebarHeaders?.();
+            win.dispatchEvent(new CustomEvent('staff:menu-families-changed'));
+            return true;
+        }
+
+        function scheduleSync() {
+            if (syncTimer) return;
+            syncTimer = setTimeout(sync, SYNC_DELAY_MS);
+        }
+
+        function memberIdOf(node) {
+            return node && node.nodeType === 1 && node.tagName === 'LI' && node.id && familyOf(node.id)
+                ? node.id : '';
+        }
+
+        function onMutations(records) {
+            let resync = false;
+            records.forEach(record => {
+                if (record.type === 'childList') {
+                    // Only member <li>s arriving or leaving matter (late or removed injected items).
+                    if ([...record.addedNodes, ...record.removedNodes].some(memberIdOf)) resync = true;
+                    return;
+                }
+                const target = record.target;
+                if (memberIdOf(target)) {
+                    // Visibility is compared by signature in sync(), so compact filter toggles stay no-ops.
+                    resync = true;
+                    return;
+                }
+                if (record.attributeName === 'class' && target.classList?.contains('nav-link') &&
+                    target.classList.contains('active')) {
+                    const navId = memberIdOf(target.parentElement);
+                    if (navId) rememberTab(familyOf(navId).key, navId);
+                }
+            });
+            if (resync) scheduleSync();
+        }
+
+        // Wrap now, synchronously, before compact-sidebar.js captures the sidebar nodes.
+        FAMILIES.forEach(family => {
+            const first = family.members.map(member => memberElement(member.id)).find(Boolean);
+            if (!first || !nav.contains(first)) return;
+            const entry = build(family);
+            first.parentNode.insertBefore(entry.item, first);
+        });
+        sync();
+
+        new MutationObserver(onMutations).observe(nav, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class', 'style', 'hidden']
+        });
+        win.addEventListener('staff:access-changed', scheduleSync);
+
+        Object.assign(familiesApi, { visibleMemberIds, open, sync });
+    }
 })(typeof window !== 'undefined' ? window : globalThis);

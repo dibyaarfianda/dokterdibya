@@ -142,4 +142,4 @@ export function installAccountAccessListener(auth) {
     });
 }
 
-export { hasNoGrantedAccess, isAccountMode };
+export { hasNoGrantedAccess, isAccountMode, syncSidebarHeaders };
