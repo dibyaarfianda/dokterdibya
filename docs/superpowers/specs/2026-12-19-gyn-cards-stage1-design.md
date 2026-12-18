@@ -171,7 +171,8 @@ Lines of an entry, each printed only when filled:
 - Mioma: Ada / Tidak ada; when Ada: jenis, ukuran, jumlah. Adenomiosis: Ada / Tidak ada.
 - Endometrium: tebal (mm) and the ticked descriptions.
 - Ovarium kanan, ovarium kiri: ukuran; folikel; PCO when ticked.
-- Massa: jenis, ukuran, echo, septa, dinding.
+- Massa: jenis, ukuran. The echo, septa and dinding of a mass are never sent to the patient
+  (user decision 19 Dec 2026: they are the lines most easily misread without the doctor).
 - Kesan: the doctor's text as written.
 
 Beranda shows only the newest entry in short form (date, place, Kesan or the first two filled
@@ -249,8 +250,8 @@ to all on the user's word. Rollback = `GYN_CARDS_LIVE=false`.
 
 1. **USG findings without the doctor's explanation.** A patient may read "massa padat" or "dinding
    irregular" alone at home. The resume medis already shows the same words, but a card on Beranda
-   is more visible. Option if this worries dr. Dibya: show only date, place and Kesan on Beranda
-   (already so) and keep the detail lines on the page; or drop the mass description lines.
+   is more visible. Decided: all filled lines are shown except the echo, septa and dinding of a
+   mass. Beranda shows only date, place and Kesan.
 2. **Kontrol dates set long ago.** A date in Planning that was never meant as a promise now becomes
    a visible reminder. The 90-day limit keeps old ones away.
 3. **Cycle data is thin.** Many patients have never used Kalender Kesuburan; their card rests on one
