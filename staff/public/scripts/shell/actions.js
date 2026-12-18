@@ -161,10 +161,10 @@ function openMobileMenu() {
 
             link.appendChild(icon);
             link.appendChild(text);
-            if (item.navId) {
+            if (item.dotKey || item.navId) {
                 var dot = document.createElement('span');
                 dot.className = 'staff-new-dot';
-                dot.dataset.menuDot = item.navId;
+                dot.dataset.menuDot = item.dotKey || item.navId;
                 dot.hidden = true;
                 link.appendChild(dot);
             }

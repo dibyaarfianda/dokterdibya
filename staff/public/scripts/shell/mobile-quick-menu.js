@@ -21,7 +21,7 @@
         if (!api) return null;
         const compact = item.closest?.('.staff-compact-group')?.dataset?.group;
         if (compact) return compact;
-        let node = item.previousElementSibling;
+        let node = (item.closest?.('.staff-menu-family') || item).previousElementSibling;
         while (node) {
             if (node.classList?.contains('nav-header')) return api.groupKeyForHeader(node.textContent);
             node = node.previousElementSibling;
@@ -111,11 +111,34 @@
         item.run();
         return true;
     }
+    // Members of a family in tab mode collapse into one "Lainnya" entry; a single-member family stays a page entry.
+    function moreEntries(selection, user) {
+        const all = catalog(user);
+        const families = window.staffMenuFamilies;
+        const result = [];
+        const placed = new Set();
+        all.forEach(item => {
+            const family = families?.familyOf?.(item.navId);
+            const ids = family ? families.visibleMemberIds(family.key) : [];
+            const members = family ? all.filter(entry => entry.navId && families.familyOf(entry.navId)?.key === family.key
+                && ids.includes(entry.navId)) : [];
+            if (family && members.length > 1 && families.familyMode(ids.length) === 'tabs') {
+                if (placed.has(family.key) || !members.includes(item)) return;
+                placed.add(family.key);
+                result.push({ key: 'family:' + family.key, dotKey: 'family:' + family.key, text: family.label,
+                    iconClass: 'fas ' + family.icon, icon: family.icon, navIds: members.map(entry => entry.navId),
+                    group: members[0].group, run: () => families.open(family.key) });
+                return;
+            }
+            if (!selection.includes(item.key)) result.push(item);
+        });
+        return result.map(item => ({ ...item, color: '#0d6efd' }));
+    }
     function moreItems() {
-        return catalog().filter(item => !currentSelection.includes(item.key)).map(item => ({ ...item, color: '#0d6efd' }));
+        return moreEntries(currentSelection, currentUser);
     }
     function groupedMoreItems(selection = currentSelection, user = currentUser) {
-        const items = catalog(user).filter(item => !selection.includes(item.key)).map(item => ({ ...item, color: '#0d6efd' }));
+        const items = moreEntries(selection, user);
         const groups = window.staffMenuGroups?.GROUPS;
         if (!groups) return items.length ? [{ key: null, label: '', items }] : [];
         const sections = groups.map(group => ({ key: group.key, label: group.label,

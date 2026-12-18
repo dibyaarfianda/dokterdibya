@@ -2,9 +2,10 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-function load(items = [], { groups = true } = {}) {
+function load(items = [], { groups = true, families = null } = {}) {
     const document = { addEventListener() {}, querySelectorAll: () => items, getElementById: () => null };
     const window = { addEventListener() {}, document };
+    if (families) window.staffMenuFamilies = families;
     const groupsFile = path.resolve(__dirname, '../../../public/scripts/shell/menu-groups.js');
     if (groups && fs.existsSync(groupsFile)) vm.runInNewContext(fs.readFileSync(groupsFile, 'utf8'), { window, document });
     const file = path.resolve(__dirname, '../../../public/scripts/shell/mobile-quick-menu.js');
@@ -91,4 +92,58 @@ test('without staffMenuGroups the sheet falls back to one flat section', () => {
     expect(sections).toHaveLength(1);
     expect(sections[0].key).toBeNull();
     expect(sections[0].items.map(item => item.key)).toEqual(['nav-pengumuman', 'nav-staff-payroll', 'laboratorium', 'profile']);
+});
+
+const familyApi = (visible, opened = []) => {
+    const real = require('../../../public/scripts/shell/menu-families.js');
+    return { FAMILIES: real.FAMILIES, familyOf: real.familyOf, familyMode: real.familyMode,
+        visibleMemberIds: key => visible[key] || [], open: key => opened.push(key) };
+};
+const chatItems = () => [nav('nav-tanya-dokter', 'Tanya Dokter', { header: 'PERCAKAPAN' }),
+    nav('nav-community-chat', 'Chat Komunitas', { header: 'PERCAKAPAN' }), nav('nav-staff-payroll', 'Gajian', { sidebarGroup: 'keuangan' })];
+
+test('two visible Percakapan members give one Percakapan entry with both navIds', () => {
+    const opened = [];
+    const menu = load(chatItems(), { families: familyApi({ percakapan: ['nav-tanya-dokter', 'nav-community-chat'] }, opened) });
+    const entries = menu.groupedMoreItems([], doctor).flatMap(section => section.items);
+    const family = entries.filter(item => item.key === 'family:percakapan');
+    expect(family).toHaveLength(1);
+    expect(family[0]).toMatchObject({ text: 'Percakapan', iconClass: 'fas fa-comments', icon: 'fa-comments', group: 'percakapan',
+        navIds: ['nav-tanya-dokter', 'nav-community-chat'] });
+    family[0].run();
+    expect(opened).toEqual(['percakapan']);
+    expect(entries.map(item => item.navId)).not.toContain('nav-tanya-dokter');
+});
+
+test('a quick-menu member still leaves its family entry', () => {
+    const menu = load(chatItems(), { families: familyApi({ percakapan: ['nav-tanya-dokter', 'nav-community-chat'] }) });
+    const entries = menu.groupedMoreItems(['tanya'], doctor).flatMap(section => section.items);
+    const family = entries.find(item => item.key === 'family:percakapan');
+    expect(family.navIds).toEqual(['nav-tanya-dokter', 'nav-community-chat']);
+    expect(entries.map(item => item.key)).not.toContain('community');
+});
+
+test('a single-member family stays a page entry', () => {
+    const menu = load(chatItems(), { families: familyApi({ percakapan: ['nav-community-chat'] }) });
+    let entries = menu.groupedMoreItems([], doctor).flatMap(section => section.items);
+    expect(entries.map(item => item.key)).toContain('community');
+    expect(entries.map(item => item.key)).not.toContain('family:percakapan');
+    entries = menu.groupedMoreItems(['community'], doctor).flatMap(section => section.items);
+    expect(entries.map(item => item.key)).not.toContain('community');
+});
+
+test('editor catalog still lists single pages', () => {
+    const menu = load(chatItems(), { families: familyApi({ percakapan: ['nav-tanya-dokter', 'nav-community-chat'] }) });
+    const keys = menu.catalog(doctor).map(item => item.key);
+    expect(keys).toEqual(expect.arrayContaining(['tanya', 'community']));
+    expect(keys.some(key => key.startsWith('family:'))).toBe(false);
+});
+
+test('a member nested in a family on the phone sidebar gets its header group', () => {
+    const header = { classList: { contains: name => name === 'nav-header' }, textContent: 'PERCAKAPAN', previousElementSibling: null };
+    const familyLi = { classList: { contains: name => name === 'staff-menu-family' }, previousElementSibling: header };
+    const member = nav('nav-community-chat', 'Chat Komunitas');
+    member.closest = selector => selector === '.staff-menu-family' ? familyLi : null;
+    const menu = load([member]);
+    expect(menu.catalog(doctor).find(item => item.navId === 'nav-community-chat').group).toBe('percakapan');
 });
