@@ -2046,7 +2046,7 @@ async function showKelolaJadwalPage() {
     if (typeof window.ensureStaffFeature === 'function') await window.ensureStaffFeature('dataTables');
     if (!hideAllPages(navGen)) return;
     pages.kelolaJadwal?.classList.remove('d-none');
-    setTitleAndActive('Kelola Jadwal', 'nav-jadwal', 'kelola-jadwal');
+    setTitleAndActive('Kelola Jadwal', 'nav-jadwal-booking', 'kelola-jadwal');
 
     // Dynamically import and initialize the Kelola Jadwal module
     importWithVersion('./kelola-jadwal.js').then(module => {
@@ -2265,11 +2265,6 @@ async function showDrugAuditPage() {
     if (!hideAllPages(navGen)) return;
     pages.drugAudit?.classList.remove('d-none');
     setTitleAndActive('Audit Obat', 'nav-drug-audit', 'drug-audit');
-    const privateNav = document.getElementById('nav-private');
-    if (privateNav) {
-        privateNav.classList.add('menu-open');
-        privateNav.querySelector(':scope > .nav-link')?.classList.add('active');
-    }
     window.initDrugAuditPage?.();
 }
 
@@ -3306,6 +3301,7 @@ function resumeSavedPageIfRequested(params) {
         'management-nav-kelola-pasien':         () => showKelolaPasienPage(),
         'management-nav-kelola-appointment':    () => showKelolaAppointmentPage(),
         'nav-jadwal':                           () => showKelolaJadwalPage(),
+        'nav-jadwal-booking':                   () => showKelolaJadwalPage(),
         'management-nav-kelola-tindakan':       () => showKelolaTindakanPage(),
         'nav-template-resep':                   () => window.showTemplateResepPage?.(),
         'nav-estimasi-biaya':                   () => window.showEstimasiBiayaPage?.(),

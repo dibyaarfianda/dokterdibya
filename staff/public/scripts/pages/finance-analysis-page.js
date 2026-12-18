@@ -885,6 +885,21 @@
         // Hide all registered pages, including content containers without a -page suffix.
         window.hideAllPages?.();
 
+        // Mark the sidebar item and title exactly like main.js showHospitalAppointmentsPage
+        const pageHospitalNames = {
+            'klinik_private': 'Klinik Privat',
+            'rsia_melinda': 'RSIA Melinda',
+            'rsud_gambiran': 'RSUD Gambiran',
+            'rs_bhayangkara': 'RS Bhayangkara'
+        };
+        window.setTitleAndActive?.(
+            location === 'rsud_gambiran'
+                ? 'GAMBIRAN - Janji Temu'
+                : (pageHospitalNames[location] || location) + ' - Janji Temu',
+            `nav-${location.replace(/_/g, '-')}`,
+            'hospital-appointments'
+        );
+
         // Show hospital appointments page
         const hospitalPage = document.getElementById('hospital-appointments-page');
         if (hospitalPage) {

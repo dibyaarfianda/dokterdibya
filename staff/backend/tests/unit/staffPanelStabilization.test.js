@@ -590,8 +590,8 @@ describe('staff panel stabilization sources', () => {
         const mainJs = readRepoFile('staff', 'public', 'scripts', 'main.js');
         const shellActions = readRepoFile('staff', 'public', 'scripts', 'shell', 'actions.js');
 
-        expect(html.indexOf('<li class="nav-header">KLINIK</li>')).toBeLessThan(html.indexOf('id="nav-antrian-online"'));
-        expect(html.indexOf('id="nav-antrian-online"')).toBeLessThan(html.indexOf('<!-- PASIEN -->'));
+        expect(html.indexOf('<li class="nav-header">KLINIK &amp; JADWAL</li>')).toBeLessThan(html.indexOf('id="nav-antrian-online"'));
+        expect(html.indexOf('id="nav-antrian-online"')).toBeLessThan(html.indexOf('<li class="nav-header">PASIEN</li>'));
         expect(html).toContain('data-shell-action="show-antrian-online"');
         expect(html).toContain('<p>Antrian Online</p>');
         expect(html).toContain('id="antrian-online-page"');

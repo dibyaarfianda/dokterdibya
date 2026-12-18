@@ -1,40 +1,22 @@
 (function installStaffCompactSidebar() {
     'use strict';
 
-    const GROUPS = [
-        { key: 'klinik', label: 'Klinik & Jadwal', icon: 'fa-calendar-alt' },
-        { key: 'pasien', label: 'Pasien', icon: 'fa-users' },
-        { key: 'percakapan', label: 'Percakapan', icon: 'fa-comments' },
-        { key: 'konten', label: 'Konten Pasien', icon: 'fa-book-open' },
-        { key: 'operasional', label: 'Obat & Tarif', icon: 'fa-capsules' },
-        { key: 'keuangan', label: 'Keuangan & Tim', icon: 'fa-wallet' },
-        { key: 'monitoring', label: 'Monitoring', icon: 'fa-chart-line' },
-        { key: 'sistem', label: 'Sistem', icon: 'fa-cog' }
-    ];
     const SHORTCUTS = {
         dokter: ['nav-dashboard', 'nav-docboard', 'nav-klinik-private', 'nav-antrian-online', 'nav-tanya-dokter'],
         staff: ['nav-dashboard', 'nav-docboard', 'nav-klinik-private', 'nav-kantor-saya', 'nav-antrian-online', 'nav-pasien-baru']
     };
-    const HEADER_GROUPS = {
-        BERANDA: 'klinik', KLINIK: 'klinik', PASIEN: 'pasien',
-        KOMUNIKASI: 'percakapan', OPERASIONAL: 'operasional',
-        MONITORING: 'monitoring', SISTEM: 'sistem'
-    };
-    const CONTENT_IDS = new Set([
-        'nav-voting', 'nav-birth-class', 'nav-birth-congrats', 'nav-birth-testimonials',
-        'nav-artikel-kesehatan', 'nav-ruang-cerita', 'nav-estimasi-biaya',
-        'nav-bulk-upload-usg', 'management-nav-block-list'
-    ]);
-    const FINANCE_IDS = new Set([
-        'nav-invoice-history', 'nav-prepay', 'nav-finance-analysis', 'nav-staff-briefing',
-        'nav-private', 'nav-staff-activity'
-    ]);
-    const SYSTEM_IDS = new Set(['nav-jadwal-booking']);
-    const HIDDEN_GROUPS = new Set(['klinik']);
-
     function revealSidebar() {
         document.documentElement.classList.remove('staff-compact-pending');
     }
+
+    // One grouping for every menu surface: shell/menu-groups.js. Without it the
+    // original sidebar stays as it is, so the panel keeps working.
+    const menuGroups = window.staffMenuGroups;
+    if (!menuGroups || !Array.isArray(menuGroups.GROUPS) || typeof menuGroups.groupKeyForHeader !== 'function') {
+        revealSidebar();
+        return;
+    }
+    const GROUPS = menuGroups.GROUPS;
 
     const nav = document.querySelector('.main-sidebar .nav-sidebar');
     const sidebar = document.querySelector('.main-sidebar .sidebar');
@@ -88,11 +70,10 @@
             .map(node => node.textContent).join(' ').trim() || label.textContent.trim();
     }
 
-    function groupFor(item, header) {
-        if (CONTENT_IDS.has(item.id)) return 'konten';
-        if (FINANCE_IDS.has(item.id)) return 'keuangan';
-        if (SYSTEM_IDS.has(item.id)) return 'sistem';
-        return HEADER_GROUPS[header] || 'sistem';
+    function groupFor(header) {
+        // Only Dashboard sits before the first header; it is always a shortcut,
+        // but if it is not, it goes to the first group.
+        return menuGroups.groupKeyForHeader(header) || GROUPS[0].key;
     }
 
     function makeButton(id, label, icon) {
@@ -246,7 +227,7 @@
                     link.appendChild(railBadge);
                 }
             } else {
-                groups.get(groupFor(node, header)).list.appendChild(node);
+                groups.get(groupFor(header)).list.appendChild(node);
             }
         });
         badgeObserver = new MutationObserver(() => {
@@ -312,13 +293,6 @@
             if (match) matches++;
         });
         groups.forEach((group, key) => {
-            if (HIDDEN_GROUPS.has(key)) {
-                group.item.style.display = 'none';
-                group.item.classList.remove('menu-open');
-                group.list.style.display = 'none';
-                group.button.setAttribute('aria-expanded', 'false');
-                return;
-            }
             let visible = 0;
             let active = false;
             Array.from(group.list.children).forEach(item => {

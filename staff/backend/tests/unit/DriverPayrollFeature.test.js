@@ -8,13 +8,12 @@ function read(...parts) {
 }
 
 describe('protected private driver payroll feature', () => {
-    test('places Gajian under a doctor-only Private sidebar menu', () => {
+    test('places Gajian as its own doctor-only sidebar item under Keuangan', () => {
         const html = read('staff', 'public', 'index-adminlte.html');
 
-        expect(html).toContain('id="nav-private"');
-        expect(html).toMatch(/id="nav-private"[^>]*doctor-role-only/);
-        expect(html).toMatch(/<p>Private\s*<i class="right fas fa-angle-left"><\/i><\/p>/);
-        expect(html).toMatch(/id="nav-private"[\s\S]*nav-treeview[\s\S]*id="nav-staff-payroll"/);
+        expect(html).not.toContain('id="nav-private"');
+        expect(html).toMatch(/<li class="nav-item doctor-role-only d-none" id="nav-staff-payroll">/);
+        expect(html.indexOf('<li class="nav-header">KEUANGAN</li>')).toBeLessThan(html.indexOf('id="nav-staff-payroll"'));
     });
 
     test('exposes driver name, month, and absence-day inputs for driver payroll', () => {
