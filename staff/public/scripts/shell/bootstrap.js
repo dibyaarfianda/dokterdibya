@@ -265,6 +265,11 @@ async function bootstrapStaffShell() {
             () => import('./stock-opname-nav.js').then(module => module.initStockOpnameNav()),
             1500
         );
+        // Sidebar item + page "Pesan WhatsApp" (patient messages to the clinic number, read only).
+        scheduleDeferredStartup(
+            () => import('./whatsapp-inbox-nav.js').then(module => module.initWhatsAppInboxNav()),
+            1500
+        );
         // Dashboard card "Pengumuman Staff" (markup injected by the module, not in index-adminlte.html).
         scheduleDeferredStartup(
             () => import('./staff-announcements-card.js').then(module => module.initStaffAnnouncementsCard()),
