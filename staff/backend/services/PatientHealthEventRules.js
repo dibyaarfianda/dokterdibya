@@ -190,6 +190,12 @@ function eventView(e) {
     return view;
 }
 
+const cmpDay = (a, b) => {
+    const x = effectiveDay(a);
+    const y = effectiveDay(b);
+    return x === y ? 0 : (x < y ? -1 : 1);
+};
+
 function inAgeRange(age, min, max) {
     return typeof age === 'number' && Number.isFinite(age) && age >= min && age <= max;
 }
@@ -226,9 +232,25 @@ function kbCard(events, { metodeKb, today, approved } = {}) {
     } else {
         removed = lepas.find((e) => (e.detail || {}).replaced !== true) || null;
     }
+    const endedDevice = removed && device ? device : null;
     if (removed) device = null;
-    const missingDate = !device && !removed && /^(iud|implan|implant)$/i.test(String(metodeKb || '').trim());
+    const metodeFamily = /^iud$/i.test(String(metodeKb || '').trim()) ? 'iud'
+        : /^implan(t)?$/i.test(String(metodeKb || '').trim()) ? 'implan' : null;
+    const familyOf = (e) => {
+        const kind = e && (e.detail || {}).device;
+        if (/^iud/.test(kind || '')) return 'iud';
+        if (/^implan/.test(kind || '')) return 'implan';
+        return null;
+    };
+    const missingDate = !device && !endedDevice && (Boolean(removed) || Boolean(metodeFamily));
     if (!device && !removed && !missingDate) return null;
+    const family = familyOf(device) || familyOf(endedDevice) || metodeFamily;
+    const removedView = removed ? eventView(removed) : null;
+    if (removedView && endedDevice) {
+        const ended = eventView(endedDevice);
+        removedView.device = ended.device;
+        removedView.device_label = ended.device_label;
+    }
 
     let check = null;
     let life = null;
@@ -244,7 +266,8 @@ function kbCard(events, { metodeKb, today, approved } = {}) {
     }
     return {
         device: device ? eventView(device) : null,
-        removed: removed ? eventView(removed) : null,
+        removed: removedView,
+        family,
         check,
         life,
         missing_date: missingDate
@@ -255,11 +278,11 @@ function hpvCard(events, { age, today, approved } = {}) {
     const list = countedEvents(normalized(events), 'hpv_dosis');
     if (!list.length) return inAgeRange(age, 9, 26) ? { doses: [], planned: null, next: null, complete: false, empty: true } : null;
     const byDose = (e) => Number((e.detail || {}).dose_no) || 0;
-    const newest = list.slice().sort((a, b) => byDose(b) - byDose(a) || (effectiveDay(a) < effectiveDay(b) ? 1 : -1))[0];
+    const newest = list.slice().sort((a, b) => byDose(b) - byDose(a) || cmpDay(b, a) || Number(b.id) - Number(a.id))[0];
     const planned = Number((newest.detail || {}).planned_doses) || null;
     const lastNo = byDose(newest);
     const complete = Boolean(planned) && lastNo >= planned;
-    const doses = list.slice().sort((a, b) => (effectiveDay(a) < effectiveDay(b) ? -1 : 1)).map(eventView);
+    const doses = list.slice().sort((a, b) => cmpDay(a, b) || Number(a.id) - Number(b.id)).map(eventView);
     let next = null;
     const first = list.find((e) => byDose(e) === 1);
     if (approved && planned && !complete && first) {

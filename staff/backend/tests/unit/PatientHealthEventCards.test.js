@@ -78,6 +78,9 @@ test('removed after insertion ends the schedule', () => {
     const k = kbCard([ev('kb_pasang', '2020-01-01', { device: 'iud_tembaga', life_years: 10 }), ev('kb_lepas', '2026-05-01', { replaced: false })], T);
     expect(k).toMatchObject({ check: null, life: null });
     expect(k.removed.date).toBe('2026-05-01');
+    expect(k.removed).toMatchObject({ device: 'iud_tembaga', device_label: 'IUD tembaga' });
+    expect(k.family).toBe('iud');
+    expect(k.missing_date).toBe(false);
 });
 
 test('RF2: lepas pasang on the same day shows the new device', () => {
@@ -94,7 +97,9 @@ test('RF2: lepas pasang on the same day shows the new device', () => {
 test('anamnesa says IUD but no event: missing date; events win over anamnesa', () => {
     expect(kbCard([], { metodeKb: 'iud', ...T })).toMatchObject({ missing_date: true, device: null });
     expect(kbCard([], { metodeKb: 'pil', ...T })).toBeNull();
-    expect(kbCard([ev('kb_lepas', '2026-05-01', { replaced: false })], { metodeKb: 'iud', ...T }).missing_date).toBe(false);
+    const lo = kbCard([ev('kb_lepas', '2026-05-01', { replaced: false })], { metodeKb: 'implant', ...T });
+    expect(lo).toMatchObject({ missing_date: true, family: 'implan', device: null });
+    expect(lo.removed.date).toBe('2026-05-01');
 });
 
 test('overdue IUD life and check', () => {
