@@ -2265,11 +2265,6 @@ async function showDrugAuditPage() {
     if (!hideAllPages(navGen)) return;
     pages.drugAudit?.classList.remove('d-none');
     setTitleAndActive('Audit Obat', 'nav-drug-audit', 'drug-audit');
-    const privateNav = document.getElementById('nav-private');
-    if (privateNav) {
-        privateNav.classList.add('menu-open');
-        privateNav.querySelector(':scope > .nav-link')?.classList.add('active');
-    }
     window.initDrugAuditPage?.();
 }
 

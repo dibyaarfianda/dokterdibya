@@ -408,29 +408,14 @@
             </div>
             <nav class="mt-2">
                 <ul class="nav nav-pills nav-sidebar flex-column" data-widget="treeview" role="menu" data-accordion="false">
-                    <!-- BERANDA -->
-                    <li class="nav-header">BERANDA</li>
                     <li class="nav-item" id="nav-dashboard">
                         <a href="#" class="nav-link" data-shell-action="show-dashboard">
                             <i class="nav-icon fas fa-tachometer-alt"></i>
                             <p>Dashboard</p>
                         </a>
                     </li>
-                    <li class="nav-item" id="nav-kantor-saya">
-                        <a href="#" class="nav-link" data-shell-action="show-kantor-saya">
-                            <i class="nav-icon fas fa-briefcase"></i>
-                            <p>Kantor Saya</p>
-                        </a>
-                    </li>
 
-                    <!-- KLINIK -->
-                    <li class="nav-item" id="nav-docboard">
-                        <a href="#" class="nav-link" data-staff-call="showDocboardPage">
-                            <i class="nav-icon fas fa-procedures"></i>
-                            <p>DocBoard</p>
-                        </a>
-                    </li>
-                    <li class="nav-header">KLINIK</li>
+                    <li class="nav-header">KLINIK &amp; JADWAL</li>
                     <li class="nav-item" id="nav-klinik-private">
                         <a href="#" class="nav-link" data-shell-action="show-klinik-private">
                             <i class="nav-icon fas fa-calendar-check text-primary"></i>
@@ -441,6 +426,12 @@
                         <a href="#" class="nav-link" data-shell-action="show-antrian-online">
                             <i class="nav-icon fas fa-list-ol text-success"></i>
                             <p>Antrian Online</p>
+                        </a>
+                    </li>
+                    <li class="nav-item" id="nav-docboard">
+                        <a href="#" class="nav-link" data-staff-call="showDocboardPage">
+                            <i class="nav-icon fas fa-procedures"></i>
+                            <p>DocBoard</p>
                         </a>
                     </li>
                     <li class="nav-item dokter-only d-none" id="nav-rsia-melinda">
@@ -467,8 +458,19 @@
                             <p>Jadwal</p>
                         </a>
                     </li>
+                    <li class="nav-item dokter-only d-none" id="nav-booking-settings">
+                        <a href="#" class="nav-link" data-staff-call="showBookingSettingsPage">
+                            <i class="nav-icon fas fa-calendar-day"></i>
+                            <p>Pengaturan Booking</p>
+                        </a>
+                    </li>
+                    <li class="nav-item" id="nav-bulk-upload-usg" data-menu-key="bulk-upload-usg">
+                        <a href="#" class="nav-link" data-staff-call="showBulkUploadUSGPage">
+                            <i class="nav-icon fas fa-cloud-upload-alt text-primary"></i>
+                            <p>Upload USG</p>
+                        </a>
+                    </li>
 
-                    <!-- PASIEN -->
                     <li class="nav-header">PASIEN</li>
                     <li class="nav-item" id="nav-kelola-pasien">
                         <a href="#" class="nav-link" data-shell-action="show-manage-patients">
@@ -488,14 +490,14 @@
                             <p>Perhatian Khusus</p>
                         </a>
                     </li>
-                    <li class="nav-item" style="display: none !important;" id="nav-record-history">
-                        <a href="#" class="nav-link" data-staff-call="showRecordHistoryPage">
-                            <i class="nav-icon fas fa-notes-medical"></i>
-                            <p>Rekam / Riwayat</p>
+                    <li class="nav-item dokter-only d-none" id="management-nav-block-list">
+                        <a href="#" class="nav-link" data-staff-call="showPatientBlockListPage">
+                            <i class="nav-icon fas fa-ban"></i>
+                            <p>Daftar Blokir</p>
                         </a>
                     </li>
 
-                    <li class="nav-header">KOMUNIKASI</li>
+                    <li class="nav-header">PERCAKAPAN</li>
                     <li class="nav-item dokter-only d-none" id="nav-tanya-dokter">
                         <a href="#" class="nav-link" data-shell-action="show-tanya-dokter">
                             <i class="nav-icon fas fa-comments text-primary"></i>
@@ -526,16 +528,30 @@
                             <p>Pengumuman</p>
                         </a>
                     </li>
-                    <li class="nav-item dokter-only d-none" id="nav-voting">
-                        <a href="#" class="nav-link" data-staff-call="showVotingPage">
-                            <i class="nav-icon fas fa-poll text-warning"></i>
-                            <p>Voting Pasien</p>
+
+                    <li class="nav-header">KONTEN PORTAL</li>
+                    <li class="nav-item dokter-only d-none" id="nav-artikel-kesehatan">
+                        <a href="#" class="nav-link" data-staff-call="showArtikelKesehatanPage">
+                            <i class="nav-icon fas fa-book-reader"></i>
+                            <p>Artikel Kesehatan</p>
+                        </a>
+                    </li>
+                    <li class="nav-item dokter-only d-none" id="nav-ruang-cerita">
+                        <a href="#" class="nav-link" data-staff-call="showRuangCeritaPage">
+                            <i class="nav-icon fas fa-comment-medical text-info"></i>
+                            <p>Ruang Cerita</p>
                         </a>
                     </li>
                     <li class="nav-item dokter-only d-none" id="nav-birth-class">
                         <a href="#" class="nav-link" data-staff-call="showBirthClassPage">
                             <i class="nav-icon fas fa-baby-carriage text-info"></i>
                             <p>Kelas Dr. Dibya</p>
+                        </a>
+                    </li>
+                    <li class="nav-item dokter-only d-none" id="nav-voting">
+                        <a href="#" class="nav-link" data-staff-call="showVotingPage">
+                            <i class="nav-icon fas fa-poll text-warning"></i>
+                            <p>Voting Pasien</p>
                         </a>
                     </li>
                     <li class="nav-item dokter-only d-none" id="nav-birth-congrats">
@@ -550,30 +566,12 @@
                             <p>Testimoni Pasien</p>
                         </a>
                     </li>
-                    <li class="nav-item dokter-only d-none" id="nav-artikel-kesehatan">
-                        <a href="#" class="nav-link" data-staff-call="showArtikelKesehatanPage">
-                            <i class="nav-icon fas fa-book-reader"></i>
-                            <p>Artikel Kesehatan</p>
-                        </a>
-                    </li>
-                    <li class="nav-item dokter-only d-none" id="nav-ruang-cerita">
-                        <a href="#" class="nav-link" data-staff-call="showRuangCeritaPage">
-                            <i class="nav-icon fas fa-comment-medical text-info"></i>
-                            <p>Ruang Cerita</p>
-                        </a>
-                    </li>
 
-                    <!-- OPERASIONAL -->
-                    <li class="nav-header">OPERASIONAL</li>
+                    <li class="nav-header">OBAT &amp; TARIF</li>
                     <li class="nav-item" id="management-nav-kelola-obat">
                         <a href="#" class="nav-link" data-staff-call="showKelolaObatManagementPage">
                             <i class="nav-icon fas fa-capsules"></i>
                             <p>Obat</p>
-                        </a>
-                    </li>
-                    <li class="nav-item doctor-role-only d-none" id="nav-template-resep" hidden>
-                        <a href="#" class="nav-link" data-staff-call="showTemplateResepPage">
-                            <i class="nav-icon fas fa-prescription"></i><p>Template Resep</p>
                         </a>
                     </li>
                     <li class="nav-item" id="management-nav-kelola-supplier">
@@ -582,22 +580,35 @@
                             <p>Supplier</p>
                         </a>
                     </li>
+                    <li class="nav-item doctor-role-only d-none" id="nav-template-resep" hidden>
+                        <a href="#" class="nav-link" data-staff-call="showTemplateResepPage">
+                            <i class="nav-icon fas fa-prescription"></i><p>Template Resep</p>
+                        </a>
+                    </li>
+                    <li class="nav-item doctor-role-only d-none" id="nav-drug-audit">
+                        <a href="#" class="nav-link" data-staff-call="showDrugAuditPage">
+                            <i class="nav-icon fas fa-clipboard-check"></i>
+                            <p>Audit Obat</p>
+                        </a>
+                    </li>
                     <li class="nav-item" id="management-nav-kelola-tindakan">
                         <a href="#" class="nav-link" data-staff-call="showKelolaTindakanPage">
                             <i class="nav-icon fas fa-hand-holding-medical"></i>
                             <p>Tarif</p>
                         </a>
                     </li>
-                    <li class="nav-item" id="nav-penjualan-obat">
-                        <a href="#" class="nav-link" data-staff-call="showPenjualanObatPage">
-                            <i class="nav-icon fas fa-pills"></i>
-                            <p>Penjualan Obat</p>
-                        </a>
-                    </li>
                     <li class="nav-item" id="nav-estimasi-biaya">
                         <a href="#" class="nav-link" data-staff-call="showEstimasiBiayaPage">
                             <i class="nav-icon fas fa-calculator"></i>
                             <p>Estimasi Biaya</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">KEUANGAN</li>
+                    <li class="nav-item" id="nav-penjualan-obat">
+                        <a href="#" class="nav-link" data-staff-call="showPenjualanObatPage">
+                            <i class="nav-icon fas fa-pills"></i>
+                            <p>Penjualan Obat</p>
                         </a>
                     </li>
                     <li class="nav-item" id="nav-prepay">
@@ -618,47 +629,44 @@
                             <p>Analisa Keuangan</p>
                         </a>
                     </li>
+                    <li class="nav-item doctor-role-only d-none" id="nav-staff-payroll">
+                        <a href="#" class="nav-link" data-staff-call="showStaffPayrollPage">
+                            <i class="nav-icon fas fa-money-bill-wave"></i>
+                            <p>Gajian</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">TIM</li>
+                    <li class="nav-item" id="nav-kantor-saya">
+                        <a href="#" class="nav-link" data-shell-action="show-kantor-saya">
+                            <i class="nav-icon fas fa-briefcase"></i>
+                            <p>Kantor Saya</p>
+                        </a>
+                    </li>
                     <li class="nav-item dokter-only d-none" id="nav-staff-briefing">
                         <a href="#" class="nav-link" data-staff-call="showStaffBriefingPage">
                             <i class="nav-icon fas fa-clipboard-check text-info"></i>
                             <p>Briefing</p>
                         </a>
                     </li>
-                    <li class="nav-item" id="nav-bulk-upload-usg" data-menu-key="bulk-upload-usg">
-                        <a href="#" class="nav-link" data-staff-call="showBulkUploadUSGPage">
-                            <i class="nav-icon fas fa-cloud-upload-alt text-primary"></i>
-                            <p>Upload USG</p>
+                    <li class="nav-item dokter-only d-none" id="management-nav-kelola-roles">
+                        <a href="#" class="nav-link" data-staff-call="showKelolaRolesPage">
+                            <i class="nav-icon fas fa-user-shield"></i>
+                            <p>Kelola Akses</p>
                         </a>
                     </li>
 
-                    <!-- PRIVATE - literal doctor role only -->
-                    <li id="nav-private" class="nav-item has-treeview doctor-role-only d-none">
-                        <a href="#" class="nav-link">
-                            <i class="nav-icon fas fa-user-lock text-warning"></i>
-                            <p>Private <i class="right fas fa-angle-left"></i></p>
-                        </a>
-                        <ul class="nav nav-treeview">
-                            <li class="nav-item" id="nav-staff-payroll">
-                                <a href="#" class="nav-link" data-staff-call="showStaffPayrollPage">
-                                    <i class="far fa-circle nav-icon"></i>
-                                    <p>Gajian</p>
-                                </a>
-                            </li>
-                            <li class="nav-item doctor-role-only d-none" id="nav-drug-audit">
-                                <a href="#" class="nav-link" data-staff-call="showDrugAuditPage">
-                                    <i class="far fa-circle nav-icon"></i>
-                                    <p>Audit Obat</p>
-                                </a>
-                            </li>
-                        </ul>
-                    </li>
-
-                    <!-- MONITORING -->
-                    <li class="nav-header">MONITORING</li>
+                    <li class="nav-header">MONITORING &amp; SISTEM</li>
                     <li class="nav-item dokter-only d-none" id="nav-patient-activity">
                         <a href="#" class="nav-link" data-staff-call="showPatientActivityPage">
                             <i class="nav-icon fas fa-user-check"></i>
                             <p>Aktivitas Pasien</p>
+                        </a>
+                    </li>
+                    <li class="nav-item dokter-only d-none" id="nav-staff-activity">
+                        <a href="#" class="nav-link" data-staff-call="showStaffActivityPage">
+                            <i class="nav-icon fas fa-user-clock"></i>
+                            <p>Aktivitas Staff</p>
                         </a>
                     </li>
                     <li class="nav-item dokter-only d-none" id="nav-guest-activity">
@@ -673,49 +681,10 @@
                             <p>Portal Pasien Dummy</p>
                         </a>
                     </li>
-                    <li class="nav-item dokter-only d-none" id="nav-staff-activity">
-                        <a href="#" class="nav-link" data-staff-call="showStaffActivityPage">
-                            <i class="nav-icon fas fa-user-clock"></i>
-                            <p>Aktivitas Staff</p>
-                        </a>
-                    </li>
                     <li class="nav-item dokter-only d-none" id="nav-troubleshooting">
                         <a href="#" class="nav-link" data-staff-call="showTroubleshootingPage">
                             <i class="nav-icon fas fa-bug text-danger"></i>
                             <p>Troubleshooting</p>
-                        </a>
-                    </li>
-                    <li class="nav-item dokter-only d-none" id="management-nav-block-list">
-                        <a href="#" class="nav-link" data-staff-call="showPatientBlockListPage">
-                            <i class="nav-icon fas fa-ban"></i>
-                            <p>Block List</p>
-                        </a>
-                    </li>
-
-                    <!-- SISTEM -->
-                    <li class="nav-header">SISTEM</li>
-                    <li class="nav-item dokter-only d-none" id="management-nav-kelola-roles">
-                        <a href="#" class="nav-link" data-staff-call="showKelolaRolesPage">
-                            <i class="nav-icon fas fa-user-shield"></i>
-                            <p>Kelola Akses</p>
-                        </a>
-                    </li>
-                    <li class="nav-item dokter-only d-none" id="nav-booking-settings">
-                        <a href="#" class="nav-link" data-staff-call="showBookingSettingsPage">
-                            <i class="nav-icon fas fa-calendar-day"></i>
-                            <p>Booking Settings</p>
-                        </a>
-                    </li>
-                    <li class="nav-item dokter-only d-none" style="display: none !important;" id="nav-pengaturan">
-                        <a href="#" class="nav-link" data-staff-call="showPengaturanPage">
-                            <i class="nav-icon fas fa-cog"></i>
-                            <p>Pengaturan</p>
-                        </a>
-                    </li>
-                    <li class="nav-item dokter-only d-none" id="nav-import-fields" style="display: none !important;">
-                        <a href="#" class="nav-link" data-staff-call="showImportFieldsPage">
-                            <i class="nav-icon fas fa-i-cursor"></i>
-                            <p>Import Fields</p>
                         </a>
                     </li>
                     <li class="nav-item dokter-only d-none" id="nav-medify-sync">
@@ -3769,6 +3738,7 @@
 </div>
 
 <!-- Mobile Menu Functions - MUST be before the buttons -->
+<script defer src="scripts/shell/menu-groups.js?v=v598"></script>
 <script defer src="scripts/shell/mobile-quick-menu.js?v=v598"></script>
 <script defer src="scripts/shell/actions.js?v=v598"></script>
 <script defer src="scripts/shell/compact-sidebar.js?v=v598"></script>
@@ -4218,12 +4188,6 @@
      links.forEach(function(link) { link.classList.remove('active'); });
      var navLink = document.querySelector('#nav-staff-payroll .nav-link');
      if (navLink) navLink.classList.add('active');
-     var privateNav = document.getElementById('nav-private');
-     if (privateNav) {
-         privateNav.classList.add('menu-open');
-         var privateLink = privateNav.querySelector(':scope > .nav-link');
-         if (privateLink) privateLink.classList.add('active');
-     }
      if (typeof window.setPageTitle === 'function') window.setPageTitle('Gajian');
      try { sessionStorage.setItem('lastStaffNavId', 'nav-staff-payroll'); } catch (e) {}
      if (window.staffPayroll && typeof window.staffPayroll.init === 'function') window.staffPayroll.init();

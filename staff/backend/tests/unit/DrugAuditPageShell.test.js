@@ -12,9 +12,10 @@ const fragment = () => read('staff', 'public', 'fragments', 'pages', 'content-dr
 const moduleSource = () => read('staff', 'public', 'scripts', 'pages', 'drug-audit-page.js');
 
 describe('Audit Obat page shell', () => {
-    test('nav item lives inside the doctor-only Private group', () => {
+    test('nav item is a doctor-only item under Obat & Tarif', () => {
         const source = html();
-        const group = source.slice(source.indexOf('id="nav-private"'), source.indexOf('<!-- MONITORING -->'));
+        expect(source).not.toContain('id="nav-private"');
+        const group = source.slice(source.indexOf('<li class="nav-header">OBAT &amp; TARIF</li>'), source.indexOf('<li class="nav-header">KEUANGAN</li>'));
         expect(group).toMatch(/<li[^>]*id="nav-drug-audit"/);
         expect(group).toMatch(/<li[^>]*class="[^"]*doctor-role-only[^"]*"[^>]*id="nav-drug-audit"/);
         expect(group).toContain('data-staff-call="showDrugAuditPage"');

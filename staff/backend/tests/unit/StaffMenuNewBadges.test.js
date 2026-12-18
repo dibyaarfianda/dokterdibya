@@ -73,8 +73,8 @@ describe('global sidebar "new" red dots', () => {
         expect(counts.withDot).toBe(counts.items);
         expect(await dotVisible('nav-tanya-dokter')).toBe(true);
         expect(await dotVisible('nav-dashboard')).toBe(false);
-        // Treeview parent mirrors its child.
-        expect(await dotVisible('nav-private')).toBe(true);
+        // Gajian is a plain menu now (no Private treeview parent).
+        expect(await dotVisible('nav-staff-payroll')).toBe(true);
         // Old numeric badges are gone from the sidebar.
         expect(await page.$('#badge-tanya-dokter, #support-chat-badge, #badge-klinik-private, [data-conversation-badge]')).toBeNull();
     });
