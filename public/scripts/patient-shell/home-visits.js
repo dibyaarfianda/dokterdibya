@@ -59,11 +59,11 @@ export async function loadHomeVisits(token, { fetchImpl = (...args) => fetch(...
     if (!token) return hide();
     const headers = { 'Authorization': 'Bearer ' + token, 'Cache-Control': 'no-cache' };
     // The "Kartu darurat" line lives in its own module; it never delays or breaks the visit card.
-    import('./home-emergency-card.js?v=20261219siklus1')
+    import('./home-emergency-card.js?v=20261219sehat2')
         .then((mod) => mod.loadHomeEmergencyCard(doc, (url) => fetchImpl(url + '?_t=' + Date.now(), { headers }).then((r) => r.json())))
         .catch(() => {});
     // "Kesehatan saya" (patients without an ongoing pregnancy) is also its own module and fails silent.
-    import('./home-gyn-cards.js?v=20261219siklus1')
+    import('./home-gyn-cards.js?v=20261219sehat2')
         .then((mod) => mod.loadHomeGynCards(doc, (url) => fetchImpl(url + '?_t=' + Date.now(), { headers }).then((r) => r.json()), undefined, { token }))
         .catch(() => {});
     try {

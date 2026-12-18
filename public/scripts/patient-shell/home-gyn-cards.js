@@ -1,9 +1,9 @@
-// Beranda section "Kesehatan saya" (19 Dec 2026): Kontrol berikutnya and Hasil USG terakhir as compact
-// lines, Siklus haid as its own card with a "Kalender Kesuburan" button (under 20: a date field and Simpan
+// Beranda section "Kesehatan saya" (19 Dec 2026): Kontrol berikutnya, Hasil USG terakhir and the stage 2
+// lines (skrining, KB, vaksin HPV: only with a date ahead or overdue) as compact lines, Siklus haid as its own card with a "Kalender Kesuburan" button (under 20: a date field and Simpan
 // on the card instead), for a patient without an ongoing pregnancy. The server answers
 // available:false for everyone else, so nothing is shown then. Loaded by home-visits.js with a dynamic
 // import, so the home shell file does not grow. Any failure shows nothing.
-import { homeLines, saveFirstPeriod } from '../gyn-cards-view.js?v=20261219siklus1';
+import { homeLines, saveFirstPeriod } from '../gyn-cards-view.js?v=20261219sehat2';
 
 const SECTION_ID = 'home-gyn-cards-section';
 const TITLE_STYLE = 'font-size:14px;font-weight:700;margin:0 0 8px;';
@@ -25,7 +25,7 @@ function panel(line) {
     return `<div class="status-panel show" id="home-gyn-${esc(line.id)}-panel">`
         + '<div class="status-body">'
         + `<div style="${NAME_STYLE}">${esc(line.title)}</div>`
-        + `<div style="${DESC_STYLE}">${esc(line.desc)}</div></div>`
+        + (line.desc ? `<div style="${DESC_STYLE}">${esc(line.desc)}</div>` : '') + '</div>'
         + `<a class="home-visit-btn soundable" href="${esc(action.href)}">${esc(action.label)}</a></div>`;
 }
 

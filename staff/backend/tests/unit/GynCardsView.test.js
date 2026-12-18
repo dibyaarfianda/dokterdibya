@@ -3,7 +3,7 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '../../../../');
 const SRC = fs.readFileSync(path.join(root, 'public/scripts/gyn-cards-view.js'), 'utf8').replace(/^export /gm, '');
-const mod = new Function(`${SRC}; return { APPROVED_STATIC_CONTENT, homeLines, renderPage, saveFirstPeriod, formatDate, formatDayDate };`)();
+const mod = new Function(`${SRC}; return { APPROVED_STATIC_CONTENT, homeLines, renderPage, saveFirstPeriod, formatDate, formatDayDate, formatMonth, renderHealthCards, healthEntries };`)();
 
 const entry = (over = {}) => ({
     mr_id: 'DRD0101', date: '2027-01-09', location_label: 'Klinik Privat', kesan: 'Rahim normal',
@@ -198,5 +198,160 @@ describe('saveFirstPeriod', () => {
         const same = await mod.saveFirstPeriod('2027-01-02', { token: 'T', fetchImpl, today: '2027-01-02' });
         expect(same.ok).toBe(true);
         expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+});
+
+// ---- Stage 2: Skrining leher rahim, KB, Vaksin HPV ----
+
+describe('stage 2 health cards', () => {
+    const attrs = (href) => ` data-x="${href}"`;
+    const staffEv = (over = {}) => ({ id: 11, kind: 'skrining_serviks', date: '2026-03-12', date_precision: 'day', source: 'staff', place: null, mr_id: 'DRD1702', ...over });
+    const patientEv = (over = {}) => ({ id: 21, kind: 'skrining_serviks', date: '2026-03-01', date_precision: 'month', source: 'patient', place: 'Puskesmas Kota', mr_id: null, ...over });
+    const page = (over) => mod.renderPage(base(over), { linkAttrs: attrs });
+    const lines = (over) => mod.homeLines(base(over));
+
+    test('month format', () => {
+        expect(mod.formatMonth('2029-03-12')).toBe('Maret 2029');
+    });
+
+    test('screening card with next date, staff row without buttons', () => {
+        const screening = { latest: staffEv({ method: 'pap', method_label: 'Pap smear', result: 'normal', result_label: 'Normal' }), next: { date: '2029-03-12', state: 'upcoming' }, advice: null, empty: false };
+        const html = page({ screening });
+        expect(html).toContain('Skrining leher rahim');
+        expect(html).toContain('Pap smear · 12 Maret 2026 · Normal');
+        expect(html).toContain('Klinik Privat, DRD1702');
+        expect(html).toContain('Skrining berikutnya ± Maret 2029');
+        expect(html).toContain('Tambah riwayat');
+        expect(html).not.toContain('data-health-edit');
+        expect(html).not.toContain('data-health-delete');
+        expect(html).not.toContain('/booking-klinik.html');
+        const line = byId(lines({ screening }), 'skrining');
+        expect(line.title).toBe('Skrining leher rahim · ± Maret 2029');
+        expect(line.action).toEqual({ label: 'Lihat', href: '/kesehatan-saya.html' });
+    });
+
+    test('overdue screening: text, Booking button, Beranda line', () => {
+        const screening = { latest: staffEv({ method_label: 'IVA', result_label: 'Normal' }), next: { date: '2026-01-01', state: 'overdue' }, advice: null, empty: false };
+        const html = page({ screening });
+        expect(html).toContain('Sudah waktunya skrining');
+        expect(html).toContain('/booking-klinik.html');
+        expect(byId(lines({ screening }), 'skrining').title).toBe('Skrining leher rahim · Sudah waktunya skrining');
+    });
+
+    test('empty screening card and advice line', () => {
+        expect(page({ screening: { latest: null, next: null, advice: null, empty: true } })).toContain('Belum ada catatan skrining leher rahim');
+        const screening = { latest: staffEv({ method_label: 'Kolposkopi', result_label: 'Tidak normal' }), next: null, advice: 'Ikuti anjuran dokter', empty: false };
+        const html = page({ screening });
+        expect(html).toContain('Ikuti anjuran dokter');
+        expect(html).not.toContain('berikutnya');
+        expect(lines({ screening }).find((l) => l.id === 'skrining')).toBeUndefined();
+    });
+
+    test('patient row: month date, place escaped, Ubah and Hapus', () => {
+        const screening = { latest: patientEv({ place: '<b>Puskesmas</b>', method_label: 'Pap smear', result_label: 'Tidak tahu' }), next: null, advice: 'Tanyakan hasilnya ke dokter', empty: false };
+        const html = page({ screening });
+        expect(html).toContain('Pap smear · Maret 2026 · Tidak tahu');
+        expect(html).toContain('Menurut pasien, &lt;b&gt;Puskesmas&lt;/b&gt;');
+        expect(html).not.toContain('<b>Puskesmas');
+        expect(html).toContain('data-health-edit="21"');
+        expect(html).toContain('data-health-delete="21"');
+    });
+
+    test('no note is ever rendered', () => {
+        const screening = { latest: staffEv({ method_label: 'Pap smear', result_label: 'Normal', note: 'CATATAN-STAF', detail: { note: 'CATATAN-STAF' } }), next: null, advice: null, empty: false };
+        expect(page({ screening })).not.toContain('CATATAN-STAF');
+    });
+
+    test('KB device with check and life ahead; Beranda uses the earlier', () => {
+        const kb = {
+            device: staffEv({ id: 31, kind: 'kb_pasang', date: '2026-07-05', device: 'iud_tembaga', device_label: 'IUD tembaga' }),
+            removed: null, family: 'iud', missing_date: false,
+            check: { date: '2027-07-05', state: 'upcoming' }, life: { date: '2036-07-05', state: 'upcoming' }
+        };
+        const html = page({ kb });
+        expect(html).toContain('IUD tembaga · dipasang 5 Juli 2026');
+        expect(html).toContain('Kontrol berikutnya ± Juli 2027');
+        expect(html).toContain('Masa pakai sampai ± Juli 2036');
+        expect(byId(lines({ kb }), 'kb').title).toBe('KB · kontrol ± Juli 2027');
+        const implant = { ...kb, family: 'implan', check: null, life: { date: '2036-07-05', state: 'upcoming' } };
+        expect(byId(lines({ kb: implant }), 'kb').title).toBe('KB · masa pakai sampai ± Juli 2036');
+    });
+
+    test('KB overdue texts and Booking', () => {
+        const kb = {
+            device: staffEv({ id: 31, kind: 'kb_pasang', date: '2016-07-05', device: 'iud_tembaga', device_label: 'IUD tembaga' }),
+            removed: null, family: 'iud', missing_date: false,
+            check: { date: '2017-07-05', state: 'overdue' }, life: { date: '2026-07-05', state: 'overdue' }
+        };
+        const html = page({ kb });
+        expect(html).toContain('Sudah waktunya kontrol IUD');
+        expect(html).toContain('Masa pakai sudah habis');
+        expect(html).toContain('/booking-klinik.html');
+        expect(byId(lines({ kb }), 'kb').title).toBe('KB · Sudah waktunya kontrol IUD');
+        expect(byId(lines({ kb: { ...kb, check: null } }), 'kb').title).toBe('KB · Masa pakai sudah habis');
+    });
+
+    test('KB removed and missing date', () => {
+        const removed = { device: null, family: 'implan', missing_date: false, check: null, life: null,
+            removed: patientEv({ id: 41, kind: 'kb_lepas', date: '2026-02-10', date_precision: 'day', place: null }) };
+        const html = page({ kb: removed });
+        expect(html).toContain('Implan dilepas 10 Februari 2026');
+        expect(html).toContain('data-health-delete="41"');
+        expect(lines({ kb: removed }).find((l) => l.id === 'kb')).toBeUndefined();
+        const missing = { device: null, removed: null, family: 'iud', missing_date: true, check: null, life: null };
+        const m = page({ kb: missing });
+        expect(m).toContain('Tanggal pemasangan belum tercatat');
+        expect(m).toContain('Tambah riwayat');
+    });
+
+    test('HPV doses, next, complete and empty', () => {
+        const dose1 = staffEv({ id: 51, kind: 'hpv_dosis', date: '2025-12-07', dose_no: 1 });
+        const hpv = { doses: [dose1], planned: 2, next: { dose_no: 2, date: '2026-06-07', state: 'upcoming' }, complete: false, empty: false };
+        const html = page({ hpv });
+        expect(html).toContain('Vaksin HPV');
+        expect(html).toContain('Dosis 1 · 7 Desember 2025 (Klinik Privat)');
+        expect(html).toContain('Dosis 2 diperkirakan ± Juni 2026');
+        expect(byId(lines({ hpv }), 'hpv').title).toBe('Vaksin HPV · dosis 2 ± Juni 2026');
+        const late = { ...hpv, next: { dose_no: 2, date: '2026-06-07', state: 'overdue' } };
+        expect(page({ hpv: late })).toContain('Dosis 2 sudah waktunya');
+        expect(page({ hpv: late })).toContain('/booking-klinik.html');
+        expect(byId(lines({ hpv: late }), 'hpv').title).toBe('Vaksin HPV · Dosis 2 sudah waktunya');
+        const own = patientEv({ id: 52, kind: 'hpv_dosis', date: '2026-06-01', dose_no: 2 });
+        const done = { doses: [dose1, own], planned: 2, next: null, complete: true, empty: false };
+        const d = page({ hpv: done });
+        expect(d).toContain('Dosis 2 · Juni 2026 (Menurut pasien)');
+        expect(d).toContain('Vaksinasi HPV lengkap');
+        expect(d).toContain('data-health-edit="52"');
+        expect(d).not.toContain('data-health-edit="51"');
+        expect(page({ hpv: { doses: [], planned: null, next: null, complete: false, empty: true } })).toContain('Belum ada catatan vaksin HPV');
+    });
+
+    test('unapproved schedule (no next/check/life): no date-ahead or overdue lines, no Beranda lines', () => {
+        const data = {
+            screening: { latest: staffEv({ method_label: 'Pap smear', result_label: 'Normal' }), next: null, advice: null, empty: false },
+            kb: { device: staffEv({ id: 31, kind: 'kb_pasang', device_label: 'IUD tembaga' }), removed: null, family: 'iud', missing_date: false, check: null, life: null },
+            hpv: { doses: [staffEv({ id: 51, kind: 'hpv_dosis', dose_no: 1 })], planned: 2, next: null, complete: false, empty: false }
+        };
+        const html = page(data);
+        expect(html).not.toMatch(/berikutnya|±|sudah waktunya|Sudah waktunya|Masa pakai|diperkirakan/);
+        expect(html).not.toContain('/booking-klinik.html');
+        expect(lines(data)).toEqual([]);
+    });
+
+    test('older server without the keys draws nothing extra', () => {
+        expect(mod.renderHealthCards(base())).toBe('');
+        expect(page({})).toBe('');
+        expect(lines({})).toEqual([]);
+    });
+
+    test('healthEntries maps ids to their card', () => {
+        const map = mod.healthEntries({
+            screening: { latest: patientEv() },
+            kb: { device: null, removed: patientEv({ id: 41, kind: 'kb_lepas' }) },
+            hpv: { doses: [patientEv({ id: 52, kind: 'hpv_dosis' })] }
+        });
+        expect(map['21'].group).toBe('skrining_serviks');
+        expect(map['41'].group).toBe('kb');
+        expect(map['52'].group).toBe('hpv_dosis');
     });
 });

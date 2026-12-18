@@ -1,6 +1,9 @@
-// Portal page "Kesehatan saya": Kontrol berikutnya, Siklus haid and Hasil USG ginekologi for a patient
-// without an ongoing pregnancy. Data: GET /api/patient/gyn-cards. The cards are drawn by gyn-cards-view.js.
-import { renderPage, saveFirstPeriod } from './gyn-cards-view.js?v=20261219siklus1';
+// Portal page "Kesehatan saya": Kontrol berikutnya, Siklus haid, Hasil USG ginekologi and (stage 2)
+// Skrining leher rahim, KB, Vaksin HPV for a patient without an ongoing pregnancy.
+// Data: GET /api/patient/gyn-cards. The cards are drawn by gyn-cards-view.js; "Tambah riwayat" by
+// health-events-form.js. After a save or delete the cards are drawn again from a fresh GET.
+import { renderPage, saveFirstPeriod, healthEntries } from './gyn-cards-view.js?v=20261219sehat2';
+import { formHtml, readForm, saveEvent, deleteEvent, syncForm } from './health-events-form.js?v=20261219sehat2';
 
 const session = window.PatientSession;
 if (!session || !session.getToken()) {
@@ -61,10 +64,89 @@ function start() {
         if (!data.available) { message('Belum ada data kesehatan untuk ditampilkan.'); return; }
         const html = renderPage(data);
         if (!html) { message('Belum ada data kesehatan untuk ditampilkan.'); return; }
+        lastData = data;
         root.innerHTML = html;
     }
 
+    let lastData = null;
+    let busy = false;
+
+    async function redraw() {
+        try {
+            const data = await fetchCards();
+            const html = data.available ? renderPage(data) : '';
+            if (html) { lastData = data; root.innerHTML = html; } else { await load(); }
+        } catch (error) { /* the saved message stays; the next visit loads fresh data */ }
+    }
+
+    function closeForms() {
+        root.querySelectorAll('[data-health-form-slot]').forEach((slot) => { slot.innerHTML = ''; });
+    }
+
+    function openForm(card, group, entry) {
+        const slot = card && card.querySelector('[data-health-form-slot]');
+        if (!slot) return;
+        closeForms();
+        const planned = lastData && lastData.hpv ? lastData.hpv.planned : null;
+        slot.innerHTML = formHtml(group, { event: entry ? entry.event : null, planned });
+        const form = slot.querySelector('[data-health-form]');
+        syncForm(form);
+        form.addEventListener('change', () => syncForm(form));
+    }
+
+    function setBusy(state) {
+        busy = state;
+        root.querySelectorAll('[data-health-save], [data-health-delete], [data-health-edit], [data-health-add]')
+            .forEach((node) => { node.disabled = state; });
+    }
+
+    async function healthClick(event) {
+        const add = event.target.closest('[data-health-add]');
+        const edit = event.target.closest('[data-health-edit]');
+        const del = event.target.closest('[data-health-delete]');
+        const save = event.target.closest('[data-health-save]');
+        const cancel = event.target.closest('[data-health-cancel]');
+        if (!add && !edit && !del && !save && !cancel) return false;
+        if (busy) return true;
+        if (cancel) { closeForms(); return true; }
+        if (add) { openForm(add.closest('[data-health-card]'), add.getAttribute('data-health-add'), null); return true; }
+        if (edit) {
+            const entry = healthEntries(lastData)[edit.getAttribute('data-health-edit')];
+            if (entry) openForm(edit.closest('[data-health-card]'), entry.group, entry);
+            return true;
+        }
+        if (del) {
+            if (!window.confirm('Hapus catatan ini?')) return true;
+            setBusy(true);
+            let result;
+            try {
+                result = await deleteEvent(del.getAttribute('data-health-delete'), { token: session.getToken() });
+            } finally {
+                setBusy(false);
+            }
+            if (result.ok) await redraw();
+            else window.alert(result.message);
+            return true;
+        }
+        const form = save.closest('[data-health-form]');
+        const out = form && form.querySelector('[data-health-message]');
+        const say = (text) => { if (out) out.textContent = text; };
+        const input = readForm(form);
+        if (input.error) { say(input.error); return true; }
+        setBusy(true);
+        let result;
+        try {
+            result = await saveEvent(input, { token: session.getToken(), id: form.getAttribute('data-event-id') || undefined });
+        } finally {
+            setBusy(false);
+        }
+        say(result.message);
+        if (result.ok) await redraw();
+        return true;
+    }
+
     root.addEventListener('click', async (event) => {
+        if (await healthClick(event)) return;
         const button = event.target.closest('[data-gyn-save]');
         if (!button) return;
         const scope = button.closest('.gyn-log');
@@ -83,13 +165,7 @@ function start() {
             button.disabled = false;
         }
         setMessage(result.message);
-        if (result.ok) {
-            try {
-                const data = await fetchCards();
-                const html = data.available ? renderPage(data) : '';
-                if (html) root.innerHTML = html;
-            } catch (error) { /* the saved message stays; the next visit loads fresh data */ }
-        }
+        if (result.ok) await redraw();
     });
 
     load();

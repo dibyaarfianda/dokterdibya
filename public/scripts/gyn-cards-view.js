@@ -1,5 +1,6 @@
 /**
- * Gyn cards (non-pregnant patients): Kontrol berikutnya, Siklus haid, Hasil USG ginekologi.
+ * Gyn cards (non-pregnant patients): Kontrol berikutnya, Siklus haid, Hasil USG ginekologi, and (stage 2)
+ * Skrining leher rahim, KB, Vaksin HPV. A staff note is never part of the data and never drawn.
  * Data: GET /api/patient/gyn-cards. Styles: /styles/gyn-cards.css (.gyn-cards).
  * No imports: the module is loaded by Beranda, by kesehatan-saya.html and by unit tests.
  */
@@ -32,6 +33,12 @@ function parts(ymd) {
 export function formatDate(ymd) {
     const p = parts(ymd);
     return p ? `${p.d} ${MONTHS[p.m - 1]} ${p.y}` : '';
+}
+
+// 'YYYY-MM-DD' -> 'Januari 2027' (dates ahead and month-only entries).
+export function formatMonth(ymd) {
+    const p = parts(ymd);
+    return p ? `${MONTHS[p.m - 1]} ${p.y}` : '';
 }
 
 // 'YYYY-MM-DD' -> 'Sabtu, 9 Januari 2027'.
@@ -87,7 +94,7 @@ function cycleHomeCard(cycle) {
     return { id: 'cycle', card: true, title: 'Siklus haid', value, details, action, log };
 }
 
-/** 0 to 3 Beranda entries: Kontrol and USG are compact lines, the cycle is a card (`card: true`). */
+/** Beranda entries: Kontrol, USG and the stage 2 cards are compact lines, the cycle is a card (`card: true`). */
 export function homeLines(data) {
     if (!data || !data.available) return [];
     const lines = [];
@@ -115,7 +122,180 @@ export function homeLines(data) {
             action: seeAction
         });
     }
+    healthHomeLines(data).forEach((line) => lines.push({ ...line, action: seeAction }));
     return lines;
+}
+
+// ---- Stage 2: Skrining leher rahim, KB, Vaksin HPV ----
+
+function isDue(d) {
+    return Boolean(d && d.date && (d.state === 'upcoming' || d.state === 'overdue'));
+}
+
+function aheadText(d) {
+    return `± ${formatMonth(d.date)}`;
+}
+
+function familyName(family) {
+    if (family === 'iud') return 'IUD';
+    if (family === 'implan') return 'Implan';
+    return null;
+}
+
+// The earlier of the IUD check and the end of the device life.
+function kbDue(kb) {
+    const list = [];
+    if (isDue(kb.check)) list.push({ kind: 'check', due: kb.check });
+    if (isDue(kb.life)) list.push({ kind: 'life', due: kb.life });
+    list.sort((a, b) => (a.due.date < b.due.date ? -1 : a.due.date > b.due.date ? 1 : 0));
+    return list[0] || null;
+}
+
+// One Beranda line per card that has a date ahead or is overdue (none while the schedule is unapproved).
+function healthHomeLines(data) {
+    const lines = [];
+    const screening = data.screening;
+    if (screening && isDue(screening.next)) {
+        const text = screening.next.state === 'overdue' ? 'Sudah waktunya skrining' : aheadText(screening.next);
+        lines.push({ id: 'skrining', title: `Skrining leher rahim · ${text}`, desc: '' });
+    }
+    const kb = data.kb;
+    const first = kb && kb.device ? kbDue(kb) : null;
+    if (first) {
+        let text;
+        if (first.kind === 'check') text = first.due.state === 'overdue' ? 'Sudah waktunya kontrol IUD' : `kontrol ${aheadText(first.due)}`;
+        else text = first.due.state === 'overdue' ? 'Masa pakai sudah habis' : `masa pakai sampai ${aheadText(first.due)}`;
+        lines.push({ id: 'kb', title: `KB · ${text}`, desc: '' });
+    }
+    const hpv = data.hpv;
+    if (hpv && !hpv.complete && isDue(hpv.next) && hpv.next.dose_no) {
+        const text = hpv.next.state === 'overdue'
+            ? `Dosis ${hpv.next.dose_no} sudah waktunya`
+            : `dosis ${hpv.next.dose_no} ${aheadText(hpv.next)}`;
+        lines.push({ id: 'hpv', title: `Vaksin HPV · ${text}`, desc: '' });
+    }
+    return lines;
+}
+
+function eventDateText(view) {
+    return view.date_precision === 'month' ? formatMonth(view.date) : formatDate(view.date);
+}
+
+function sourceText(view) {
+    if (view.source === 'staff') return ['Klinik Privat', view.mr_id].filter(filled).join(', ');
+    return ['Menurut pasien', view.place].filter(filled).join(', ');
+}
+
+// "Ubah" / "Hapus" only on the patient's own entries; staff rows get no buttons.
+function ownButtons(view) {
+    if (!view || view.source !== 'patient' || !filled(view.id)) return '';
+    return '<div class="gyn-row">'
+        + `<button type="button" class="gyn-btn gyn-btn-plain" data-health-edit="${esc(view.id)}">Ubah</button>`
+        + `<button type="button" class="gyn-btn gyn-btn-plain" data-health-delete="${esc(view.id)}">Hapus</button></div>`;
+}
+
+function healthCard(group, title, body, overdue, linkAttrs) {
+    let html = body;
+    if (overdue) html += link(linkAttrs, BOOKING_URL, 'Booking');
+    html += `<div><button type="button" class="gyn-btn" data-health-add="${esc(group)}">Tambah riwayat</button></div>`
+        + '<div data-health-form-slot></div>';
+    return `<section class="gyn-card" data-health-card="${esc(group)}"><div class="gyn-kicker">${esc(title)}</div>${html}</section>`;
+}
+
+function screeningHtml(screening, linkAttrs) {
+    if (!screening) return '';
+    const latest = screening.latest;
+    if (!latest) {
+        if (!screening.empty) return '';
+        return healthCard('skrining_serviks', 'Skrining leher rahim',
+            '<div class="gyn-text">Belum ada catatan skrining leher rahim</div>', false, linkAttrs);
+    }
+    const head = [latest.method_label, eventDateText(latest), latest.result_label].filter(filled).join(' · ');
+    let body = `<div class="gyn-value">${esc(head)}</div><div class="gyn-meta">${esc(sourceText(latest))}</div>`;
+    if (filled(screening.advice)) body += `<div class="gyn-text">${esc(screening.advice)}</div>`;
+    const next = isDue(screening.next) ? screening.next : null;
+    if (next) {
+        body += next.state === 'overdue'
+            ? '<div class="gyn-text gyn-due">Sudah waktunya skrining</div>'
+            : `<div class="gyn-text">Skrining berikutnya ${esc(aheadText(next))}</div>`;
+    }
+    body += ownButtons(latest);
+    return healthCard('skrining_serviks', 'Skrining leher rahim', body, Boolean(next && next.state === 'overdue'), linkAttrs);
+}
+
+function kbHtml(kb, linkAttrs) {
+    if (!kb) return '';
+    let body = '';
+    let overdue = false;
+    if (kb.device) {
+        const device = kb.device;
+        const name = device.device_label || familyName(kb.family) || 'Alat KB';
+        body += `<div class="gyn-value">${esc(`${name} · dipasang ${eventDateText(device)}`)}</div>`
+            + `<div class="gyn-meta">${esc(sourceText(device))}</div>`;
+        if (isDue(kb.check)) {
+            if (kb.check.state === 'overdue') { overdue = true; body += '<div class="gyn-text gyn-due">Sudah waktunya kontrol IUD</div>'; }
+            else body += `<div class="gyn-text">Kontrol berikutnya ${esc(aheadText(kb.check))}</div>`;
+        }
+        if (isDue(kb.life)) {
+            if (kb.life.state === 'overdue') { overdue = true; body += '<div class="gyn-text gyn-due">Masa pakai sudah habis</div>'; }
+            else body += `<div class="gyn-text">Masa pakai sampai ${esc(aheadText(kb.life))}</div>`;
+        }
+        body += ownButtons(device);
+    } else if (kb.removed) {
+        const name = familyName(kb.family) || 'Alat KB';
+        body += `<div class="gyn-value">${esc(`${name} dilepas ${eventDateText(kb.removed)}`)}</div>`
+            + `<div class="gyn-meta">${esc(sourceText(kb.removed))}</div>`;
+        body += ownButtons(kb.removed);
+    } else if (kb.missing_date) {
+        const name = familyName(kb.family);
+        if (name) body += `<div class="gyn-value">${esc(name)}</div>`;
+        body += '<div class="gyn-text">Tanggal pemasangan belum tercatat</div>';
+    } else {
+        return '';
+    }
+    return healthCard('kb', 'KB', body, overdue, linkAttrs);
+}
+
+function hpvHtml(hpv, linkAttrs) {
+    if (!hpv) return '';
+    const doses = Array.isArray(hpv.doses) ? hpv.doses : [];
+    if (!doses.length && !hpv.empty) return '';
+    let body = '';
+    if (!doses.length) body += '<div class="gyn-text">Belum ada catatan vaksin HPV</div>';
+    doses.forEach((dose) => {
+        const where = dose.source === 'staff' ? 'Klinik Privat' : 'Menurut pasien';
+        body += `<div class="gyn-text">${esc(`Dosis ${dose.dose_no} · ${eventDateText(dose)} (${where})`)}</div>`;
+        if (dose.source === 'patient' && filled(dose.place)) body += `<div class="gyn-meta">${esc(dose.place)}</div>`;
+        body += ownButtons(dose);
+    });
+    let overdue = false;
+    if (hpv.complete) {
+        body += '<div class="gyn-text">Vaksinasi HPV lengkap</div>';
+    } else if (isDue(hpv.next) && hpv.next.dose_no) {
+        if (hpv.next.state === 'overdue') {
+            overdue = true;
+            body += `<div class="gyn-text gyn-due">${esc(`Dosis ${hpv.next.dose_no} sudah waktunya`)}</div>`;
+        } else {
+            body += `<div class="gyn-text">${esc(`Dosis ${hpv.next.dose_no} diperkirakan ${aheadText(hpv.next)}`)}</div>`;
+        }
+    }
+    return healthCard('hpv_dosis', 'Vaksin HPV', body, overdue, linkAttrs);
+}
+
+/** Stage 2 cards; nothing for a key the server did not send (older server) or sent as null. */
+export function renderHealthCards(data, { linkAttrs } = {}) {
+    if (!data) return '';
+    return screeningHtml(data.screening, linkAttrs) + kbHtml(data.kb, linkAttrs) + hpvHtml(data.hpv, linkAttrs);
+}
+
+/** Every recorded entry of the stage 2 cards by id (for "Ubah"), with its card group. */
+export function healthEntries(data) {
+    const map = {};
+    const add = (view, group) => { if (view && filled(view.id)) map[String(view.id)] = { group, event: view }; };
+    if (data && data.screening) add(data.screening.latest, 'skrining_serviks');
+    if (data && data.kb) { add(data.kb.device, 'kb'); add(data.kb.removed, 'kb'); }
+    if (data && data.hpv && Array.isArray(data.hpv.doses)) data.hpv.doses.forEach((d) => add(d, 'hpv_dosis'));
+    return map;
 }
 
 function attrs(linkAttrs, href) {
@@ -196,7 +376,8 @@ function usgCards(usg, linkAttrs) {
 export function renderPage(data, { linkAttrs, today } = {}) {
     if (!data || !data.available) return '';
     const inner = kontrolCard(data.kontrol, linkAttrs)
-        + cycleCard(data.cycle, linkAttrs, today || todayLocal()) + usgCards(data.usg, linkAttrs);
+        + cycleCard(data.cycle, linkAttrs, today || todayLocal()) + usgCards(data.usg, linkAttrs)
+        + renderHealthCards(data, { linkAttrs });
     return inner ? `<div class="gyn-cards">${inner}</div>` : '';
 }
 
