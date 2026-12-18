@@ -268,10 +268,15 @@
                 if (record.attributeName === 'class' && target.classList?.contains('nav-link')) {
                     // Desktop shortcut proxies (compact-sidebar.js) only mirror a member's state.
                     if (target.closest('.staff-compact-shortcut-proxy')) return;
+                    if (target.classList.contains('staff-menu-family-link')) {
+                        // Our own marking; a page that strips every .active (Kelola Pasien) gets it back.
+                        if (!target.classList.contains('active')) scheduleTabs();
+                        return;
+                    }
                     const navId = memberIdOf(target.parentElement);
                     if (!navId) {
-                        // A page outside every family (family links excluded) took over: forget the family.
-                        if (target.classList.contains('active') && !target.classList.contains('staff-menu-family-link')) {
+                        // A page outside every family took over: forget the family.
+                        if (target.classList.contains('active')) {
                             lastActiveId = '';
                             scheduleTabs();
                         }
@@ -304,10 +309,13 @@
         }
 
         // page:changed carries a page key (main.js: mobile action, nav id or title; registry: its key).
+        // Returns the family member of that page, '' for a page outside families, or null when the
+        // key says nothing (main.js titles and mobile actions such as 'kelola-pasien').
         function navIdForPage(pageKey) {
-            if (!pageKey) return '';
-            if (familyOf(pageKey)) return pageKey;
-            const navId = win.staffPageRegistry?.get?.(pageKey)?.navId || '';
+            if (!pageKey) return null;
+            const registryNavId = win.staffPageRegistry?.get?.(pageKey)?.navId;
+            const navId = registryNavId || (nav.querySelector(`li.nav-item[id="${CSS.escape(pageKey)}"]`) ? pageKey : '');
+            if (!navId) return familyOf(pageKey) ? pageKey : null;
             return familyOf(navId) ? navId : '';
         }
 
@@ -357,6 +365,8 @@
             const style = doc.documentElement.style;
             if (style.getPropertyValue('--staff-family-tabs-height') !== height) {
                 style.setProperty('--staff-family-tabs-height', height);
+                // Pages that size themselves in px (Chat Komunitas) measure again.
+                win.dispatchEvent(new CustomEvent('staff:menu-family-tabs-resized'));
             }
         }
 
@@ -364,6 +374,15 @@
         function noAccessShown() {
             const page = doc.getElementById('content-no-access-page');
             return Boolean(page) && !page.classList.contains('d-none') && !page.hidden;
+        }
+
+        // The family is active while one of its pages is open (single mode too: it is that page's
+        // own menu). Member links sit in a collapsed list, so this is the only visible highlight.
+        function markFamilyActive(currentKey) {
+            nodes.forEach((entry, key) => {
+                const wanted = key === currentKey;
+                if (entry.link.classList.contains('active') !== wanted) entry.link.classList.toggle('active', wanted);
+            });
         }
 
         function renderTabs() {
@@ -377,6 +396,7 @@
             const family = currentId ? familyOf(currentId) : null;
             const visibleIds = family ? visibleMemberIds(family.key) : [];
             const show = Boolean(family) && familyMode(visibleIds.length) === 'tabs';
+            markFamilyActive(family ? family.key : '');
             if (!bar) {
                 setTabsHeight(null);
                 return;
@@ -408,7 +428,10 @@
 
         function onPageChanged(event) {
             // Remembered because some pages (showManagePatientsPage) strip every .nav-link.active.
-            lastActiveId = activeMemberId() || navIdForPage(event?.detail?.page);
+            // The page key wins: staffPageRegistry.activate() fires this before hideAllPages()
+            // clears the previous page's link, so that link may still be active here.
+            const fromKey = navIdForPage(event?.detail?.page);
+            lastActiveId = fromKey !== null ? fromKey : activeMemberId();
             // Synchronous: pages that size themselves right after (community chat) measure with the bar.
             renderTabs();
         }

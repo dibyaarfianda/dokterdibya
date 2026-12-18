@@ -486,6 +486,71 @@ describe('staff menu families in the sidebar', () => {
         expect(bar.tabs.filter(tab => tab.selected === 'true').map(tab => tab.target)).toEqual(['nav-tanya-dokter']);
     });
 
+    const activeFamilyLinks = () => page.evaluate(() => [...document.querySelectorAll('a.staff-menu-family-link.active')]
+        .map(link => link.parentElement.dataset.family));
+
+    test('family link is active while a member page is open, including after Kelola Pasien strips every active', async () => {
+        await asDoctor();
+        await openPage('nav-tanya-dokter', 'tanya-dokter');
+        await settle();
+        expect(await activeFamilyLinks()).toEqual(['percakapan']);
+        await openPage('nav-kelola-pasien', 'kelola-pasien');
+        await settle();
+        expect(await activeFamilyLinks()).toEqual(['pasien']);
+        // showManagePatientsPage removes .active from every .nav-link in the document.
+        await page.evaluate(() => document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active')));
+        await settle();
+        expect(await activeFamilyLinks()).toEqual(['pasien']);
+        // A one-page family is that page's own menu: still marked.
+        await asLimitedStaff(['nav-dashboard', 'nav-perhatian-khusus']);
+        await openPage('nav-perhatian-khusus', 'perhatian-khusus');
+        await settle();
+        expect(await activeFamilyLinks()).toEqual(['pasien']);
+    });
+
+    test('family link is not active on a page outside families', async () => {
+        await asDoctor();
+        await openPage('nav-artikel-kesehatan', 'artikel-kesehatan');
+        await settle();
+        expect(await activeFamilyLinks()).toEqual(['konten']);
+        await openPage('nav-dashboard', 'dashboard');
+        await settle();
+        expect(await activeFamilyLinks()).toEqual([]);
+        await openPage('nav-artikel-kesehatan', 'artikel-kesehatan');
+        await settle();
+        await openPage(null, 'patients');
+        await settle();
+        expect(await activeFamilyLinks()).toEqual([]);
+    });
+
+    test('a page:changed fired before the old link is cleared follows the page key', async () => {
+        await asDoctor();
+        await page.evaluate(() => {
+            // shell/page-descriptors.js: the registry knows 'patients' as nav-patient (no family).
+            const descriptors = { patients: { key: 'patients', navId: 'nav-patient' }, 'tanya-dokter': { key: 'tanya-dokter', navId: 'nav-tanya-dokter' } };
+            window.staffPageRegistry = { get: key => descriptors[key] || null };
+        });
+        await openPage('nav-tanya-dokter', 'tanya-dokter');
+        await settle();
+        expect((await tabBar()).hidden).toBe(false);
+        // registry.activate('patients') fires page:changed while Tanya Dokter is still active;
+        // hideAllPages then clears every link and Data Pasien has no sidebar link to mark.
+        await page.evaluate(() => {
+            document.dispatchEvent(new CustomEvent('page:changed', { detail: { page: 'patients', previousPage: 'tanya-dokter' } }));
+            document.querySelectorAll('.nav-sidebar .nav-link').forEach(link => link.classList.remove('active'));
+        });
+        await settle();
+        expect((await tabBar()).hidden).toBe(true);
+        expect(await activeFamilyLinks()).toEqual([]);
+        // A registry page inside a family, fired before its link is set, still shows its family.
+        await page.evaluate(() => {
+            document.dispatchEvent(new CustomEvent('page:changed', { detail: { page: 'tanya-dokter', previousPage: 'patients' } }));
+        });
+        await settle();
+        expect((await tabBar()).hidden).toBe(false);
+        expect(await activeFamilyLinks()).toEqual(['percakapan']);
+    });
+
     test('height variable is 0px when hidden', async () => {
         await asDoctor();
         expect((await tabBar()).height).toBe('0px');
@@ -497,6 +562,22 @@ describe('staff menu families in the sidebar', () => {
         bar = await tabBar();
         expect(bar.hidden).toBe(true);
         expect(bar.height).toBe('0px');
+    });
+
+    test('a change of the tab bar height is announced (Chat Komunitas measures itself again)', async () => {
+        await asDoctor();
+        await page.evaluate(() => {
+            window.__resized = [];
+            window.addEventListener('staff:menu-family-tabs-resized', () => window.__resized.push(
+                getComputedStyle(document.documentElement).getPropertyValue('--staff-family-tabs-height').trim()));
+        });
+        await openPage('nav-community-chat', 'community-chat');
+        await openPage('nav-support-chat', 'support-chat');
+        await openPage('nav-dashboard', 'dashboard');
+        const resized = await page.evaluate(() => window.__resized);
+        expect(resized).toHaveLength(2);
+        expect(resized[0]).not.toBe('0px');
+        expect(resized[1]).toBe('0px');
     });
 
     test('the tab bar style: horizontal scroll, 13px, full-height pages subtract it', () => {
