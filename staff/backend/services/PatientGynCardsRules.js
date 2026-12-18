@@ -3,6 +3,10 @@
 const { daysBetween } = require('./PregnancyTrackerDetailsRules');
 
 const OVERDUE_MAX_DAYS = 90;
+const HALF_YEAR_DAYS = 183;
+const YEAR_DAYS = 365;
+const RECENT_PERIOD_DAYS = 60;
+const NO_PREDICT_KB = ['suntik_3bln', 'suntik_1bln', 'implant'];
 const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Strict calendar check; returns the same 'YYYY-MM-DD' string or null. */
@@ -67,4 +71,78 @@ function kontrolCard({ planning, bookingDates, visitSince, today }) {
     return { date, state, days, booking_date: bookingDate };
 }
 
-module.exports = { validYmd, ageOn, ageGroup, kontrolCard };
+/** Adds whole days to a valid 'YYYY-MM-DD' (UTC calendar arithmetic, no timezone shift). */
+function addDaysYmd(ymd, days) {
+    const [y, m, d] = ymd.split('-').map(Number);
+    const date = new Date(Date.UTC(y, m - 1, d + days));
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
+}
+
+function cycleCard({ age, logged, clinic, lastPregnancyEnd, today }) {
+    const now = validYmd(today);
+    if (!now) return null;
+    const known = typeof age === 'number' && Number.isFinite(age);
+    if (known && age < 10) return null;
+
+    const dates = Array.from(new Set((Array.isArray(logged) ? logged : []).map(validYmd).filter((d) => d && d <= now))).sort();
+    const end = validYmd(lastPregnancyEnd);
+    if (end) {
+        const sinceEnd = daysBetween(end, now);
+        if (sinceEnd !== null && sinceEnd < HALF_YEAR_DAYS && !dates.some((d) => d > end)) return null;
+    }
+
+    const patientDate = dates.length ? dates[dates.length - 1] : null;
+    let clinicDate = validYmd(clinic && clinic.hpht);
+    if (clinicDate) {
+        const old = daysBetween(clinicDate, now);
+        if (clinicDate > now || old === null || old > HALF_YEAR_DAYS) clinicDate = null;
+    }
+
+    const canLog = known && age < 20 ? 'inline' : 'page';
+    let source = null;
+    let last = null;
+    if (patientDate && (!clinicDate || patientDate >= clinicDate)) {
+        source = 'patient';
+        last = patientDate;
+    } else if (clinicDate) {
+        source = 'clinic';
+        last = clinicDate;
+    }
+    if (!last) {
+        if (known && age >= 50) return null;
+        return { source: null, source_date: null, last_period: null, cycle_day: null, next_period: null, average_days: null, predict: false, can_log: canLog };
+    }
+
+    const since = daysBetween(last, now);
+    if (known && age >= 50 && since > YEAR_DAYS) return null;
+
+    const gaps = [];
+    for (let i = 1; i < dates.length; i += 1) {
+        const gap = daysBetween(dates[i - 1], dates[i]);
+        if (gap >= 1 && gap <= 59) gaps.push(gap);
+    }
+    const averageDays = gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null;
+
+    const clinicLength = /^\d+$/.test(String(clinic && clinic.siklus_mens ? clinic.siklus_mens : '').trim())
+        ? Number(String(clinic.siklus_mens).trim()) : null;
+    const length = averageDays !== null ? averageDays
+        : (clinicLength !== null && clinicLength >= 15 && clinicLength <= 60 ? clinicLength : null);
+
+    const recent = since <= RECENT_PERIOD_DAYS;
+    const blocked = NO_PREDICT_KB.includes(clinic && clinic.metode_kb);
+    const predict = length !== null && recent && !blocked;
+
+    return {
+        source,
+        source_date: source === 'patient' ? last : (clinic.record_date || null),
+        last_period: last,
+        cycle_day: recent ? since + 1 : null,
+        next_period: predict ? addDaysYmd(last, length) : null,
+        average_days: averageDays,
+        predict,
+        can_log: canLog
+    };
+}
+
+module.exports = { validYmd, ageOn, ageGroup, kontrolCard, cycleCard };
