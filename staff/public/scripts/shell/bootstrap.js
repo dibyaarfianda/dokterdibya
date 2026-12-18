@@ -280,6 +280,11 @@ async function bootstrapStaffShell() {
             () => import('./staff-liability-card.js').then(module => module.initStaffLiabilityCard()),
             2000
         );
+        // Warning when a Tanya Dokter question did not reach the doctor's WhatsApp (doctor/finance manager).
+        scheduleDeferredStartup(
+            () => import('./tanya-forward-alert.js').then(module => module.initTanyaForwardAlert()),
+            3000
+        );
         // Warning when the cost estimate published to the patient portal is no longer complete.
         scheduleDeferredStartup(
             () => import('./cost-estimate-alert.js').then(module => module.initCostEstimateAlert()),
