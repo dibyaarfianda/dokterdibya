@@ -8,7 +8,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="theme-color" content="#ffffff">
-    <meta name="description" content="SISIwanita adalah halaman masuk untuk akses cepat ke login Google dan portal pasien SISIwanita.">
+    <meta name="description" content="SISIwanita: booking Klinik Privat kandungan di Kediri, antrian live, album USG, hasil lab, dan pemantauan kehamilan dalam satu portal.">
     <link rel="canonical" href="https://sisiwanita.id/">
     <meta property="og:type" content="website">
     <meta property="og:title" content="SISIwanita">
@@ -2725,6 +2725,20 @@
         }
 
         .proces-row:hover { opacity: 1; }
+
+        /* Feature rows that open a preview are buttons: keep the look of the link rows */
+        button.proces-row-button {
+            width: 100%;
+            margin: 0;
+            border-left: 0;
+            border-right: 0;
+            border-bottom: 0;
+            border-radius: 0;
+            font: inherit;
+            text-align: left;
+            appearance: none;
+            -webkit-appearance: none;
+        }
         .proces-row:active { opacity: 1; }
 
         .proces-spacer {
@@ -4299,6 +4313,17 @@
             pointer-events: none;
         }
 
+        /* Full-screen fixed layers cover the large viewport (browser toolbar hidden).
+           With inset: 0 alone, Android Chrome leaves a white strip at the bottom while its
+           toolbar slides away on the first scroll. Browsers without lvh keep height: 100%. */
+        #hero-fixed-bg,
+        #info-terbaru-fixed-bg,
+        #welcome-bg-overlay {
+            bottom: auto;
+            height: 100%;
+            height: max(100%, 100lvh);
+        }
+
         /* ========== HERO SECTION (welcome greeting) ========== */
         .hero-welcome {
             position: relative;
@@ -4527,6 +4552,56 @@
             animation: fadeUp 940ms cubic-bezier(0.2, 0.75, 0.22, 1) 500ms forwards;
         }
 
+        /* Hero actions: two buttons for visitors who are not signed in */
+        .hero-actions {
+            position: relative;
+            z-index: 2;
+            margin-top: 26px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+            max-width: 100%;
+            padding: 0 16px;
+            box-sizing: border-box;
+            opacity: 0;
+            transform: translateY(12px);
+        }
+
+        .hero-actions[hidden] {
+            display: none;
+        }
+
+        .hero-action {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 44px;
+            padding: 0 20px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.6);
+            font-size: 14px;
+            font-weight: 700;
+            line-height: 1;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        .hero-action-primary {
+            background: #ffffff;
+            border-color: #ffffff;
+            color: #23443a;
+        }
+
+        .hero-action-ghost {
+            background: rgba(255, 255, 255, 0.1);
+            color: #ffffff;
+        }
+
+        body.header-animated .hero-actions {
+            animation: fadeUp 940ms cubic-bezier(0.2, 0.75, 0.22, 1) 650ms forwards;
+        }
+
         /* ========== ANIMATIONS ========== */
         @keyframes topbarIn {
             0% {
@@ -4658,7 +4733,8 @@
         /* Hero content (greeting, kicker, copy) - 1.3s fade-in + upward slide at 1.2s */
         body.page-loaded .hero-welcome .kicker,
         body.page-loaded .hero-welcome .hero-greeting,
-        body.page-loaded .hero-welcome .hero-copy {
+        body.page-loaded .hero-welcome .hero-copy,
+        body.page-loaded .hero-welcome .hero-actions {
             animation: fadeInUp 1.3s ease-out 1.2s forwards;
         }
 
@@ -4683,6 +4759,7 @@
             .brand-title { font-size: 23px; }
             .brand-sub { font-size: 9px; }
             .top-login-link { min-height: 34px; padding: 8px 10px; font-size: 11px; gap: 5px; }
+            .hero-action { padding: 0 15px; font-size: 13px; }
         }
 
         /* ========== REDUCED MOTION ========== */
@@ -4842,6 +4919,46 @@
                         });
                     }
                     loadQuote();
+                })();
+                </script>
+                <div class="hero-actions" id="hero-actions">
+                    <a class="hero-action hero-action-primary" href="/patient-login.html?autoGoogle=1">Booking jadwal</a>
+                    <a class="hero-action hero-action-ghost" href="/patient-login.html#daftar">Pasien baru? Daftar</a>
+                </div>
+                <script>
+                (function() {
+                    var actions = document.getElementById('hero-actions');
+                    if (window.PatientSession?.getToken()) {
+                        actions.hidden = true;
+                        return;
+                    }
+                    // The hero text slides under the blurred topbar when the page scrolls; fade the
+                    // buttons out before they reach it so they never float alone above the empty hero.
+                    // Opacity goes on each button: the container's entrance animation holds its own.
+                    var FADE_START_PX = 220;
+                    var FADE_END_PX = 90;
+                    var buttons = actions.querySelectorAll('.hero-action');
+                    var ticking = false;
+                    function update() {
+                        ticking = false;
+                        var rect = actions.getBoundingClientRect();
+                        if (!rect.height) return; // content not shown yet
+                        var top = rect.top;
+                        var t = Math.max(0, Math.min(1, (top - FADE_END_PX) / (FADE_START_PX - FADE_END_PX)));
+                        for (var i = 0; i < buttons.length; i++) {
+                            buttons[i].style.opacity = t >= 1 ? '' : t.toFixed(3);
+                            buttons[i].style.visibility = t <= 0 ? 'hidden' : '';
+                        }
+                    }
+                    function schedule() {
+                        if (ticking) return;
+                        ticking = true;
+                        window.requestAnimationFrame(update);
+                    }
+                    window.addEventListener('scroll', schedule, { passive: true });
+                    window.addEventListener('touchmove', schedule, { passive: true });
+                    window.addEventListener('resize', schedule, { passive: true });
+                    update();
                 })();
                 </script>
             </section>
@@ -5043,10 +5160,10 @@
                 <section class="checkup-estimates" id="checkup-estimates" aria-labelledby="checkup-estimates-title">
                     <span class="ce-kicker">Layanan Sisiwanita</span>
                     <h2 class="ce-title" id="checkup-estimates-title">Estimasi Biaya Kunjungan</h2>
-                    <p class="ce-lead">Bayar estimasi satu kali kunjungan di muka (opsional) lewat QRIS atau Virtual Account BNI, BRI, Mandiri, BCA.</p>
+                    <p class="ce-lead">Bayar estimasi satu kali kunjungan di muka (opsional) lewat QRIS atau Virtual Account (BNI, BRI, Mandiri, dan bank lain). Nasabah BCA dapat memakai QRIS.</p>
                     <div class="ce-groups" data-estimate-groups></div>
                     <p class="ce-fallback" data-estimate-fallback hidden>Estimasi segera tersedia. Hubungi klinik untuk informasi biaya.</p>
-                    <p class="ce-note">Nominal adalah estimasi; tagihan akhir mengikuti tindakan yang diberikan. Uang muka menjadi saldo dan dipotong dari tagihan kunjungan Anda. Bila batal, saldo tetap tersimpan dan dapat dicairkan ke rekening Anda lewat portal.</p>
+                    <p class="ce-note">Nominal adalah estimasi; tagihan akhir mengikuti tindakan yang diberikan. Uang muka menjadi saldo dan dipotong dari tagihan kunjungan Anda. Bila batal, saldo tetap tersimpan dan dapat dicairkan ke rekening Anda lewat menu Saldo Saya.</p>
                 </section>
 
                 <!-- DOKUMEN -->
@@ -5106,39 +5223,39 @@
                     </div>
 
 
-                    <a href="../images/antrian-live-promo-fake.png" class="proces-row" data-promo-src="../images/antrian-live-promo-fake.png" data-promo-alt="Preview Antrian Live dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
+                    <button type="button" class="proces-row proces-row-button" data-promo-src="../images/antrian-live-promo-fake.png" data-promo-alt="Preview Antrian Live dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
                         <span class="proces-step"><i class="fa-solid fa-list-ol" aria-hidden="true"></i></span>
                         <h3 class="proces-title">ANTRIAN LIVE</h3>
                         <p class="proces-desc">Pantau antrian klinik secara real-time. Lihat posisi antrean, siapa yang sedang dilayani, dan perkirakan giliran Anda dengan lebih jelas.</p>
-                    </a>
+                    </button>
 
 
-                    <a href="../images/gerakan-bayi-promo-fake.png" class="proces-row" data-promo-src="../images/gerakan-bayi-promo-fake.png" data-promo-alt="Preview Gerakan Bayi dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
+                    <button type="button" class="proces-row proces-row-button" data-promo-src="../images/gerakan-bayi-promo-fake.png" data-promo-alt="Preview Gerakan Bayi dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
                         <span class="proces-step"><i class="fa-solid fa-baby" aria-hidden="true"></i></span>
                         <h3 class="proces-title">GERAKAN BAYI</h3>
                         <p class="proces-desc">Hitung dan pantau gerakan bayi Anda setiap hari. Catat setiap tendangan untuk memastikan kesehatan janin tetap terjaga dengan baik.</p>
-                    </a>
+                    </button>
 
 
-                    <a href="../images/monitoring-kehamilan-promo-fake.png" class="proces-row" data-promo-src="../images/monitoring-kehamilan-promo-fake.png" data-promo-alt="Preview Monitoring Kehamilan dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
+                    <button type="button" class="proces-row proces-row-button" data-promo-src="../images/monitoring-kehamilan-promo-fake.png" data-promo-alt="Preview Monitoring Kehamilan dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
                         <span class="proces-step"><i class="fa-solid fa-person-pregnant" aria-hidden="true"></i></span>
                         <h3 class="proces-title">MONITORING KEHAMILAN</h3>
                         <p class="proces-desc">Pantau perkembangan kehamilan minggu demi minggu. Lihat estimasi berat janin, ukuran, dan milestone penting setiap tahap kehamilan Anda.</p>
-                    </a>
+                    </button>
 
 
-                    <a href="../images/kalender-kesuburan-promo-fake.png" class="proces-row" data-promo-src="../images/kalender-kesuburan-promo-fake.png" data-promo-alt="Preview Kalender Kesuburan dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
+                    <button type="button" class="proces-row proces-row-button" data-promo-src="../images/kalender-kesuburan-promo-fake.png" data-promo-alt="Preview Kalender Kesuburan dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
                         <span class="proces-step"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i></span>
                         <h3 class="proces-title">KALENDER KESUBURAN</h3>
                         <p class="proces-desc">Prediksi masa subur dan ovulasi berdasarkan siklus menstruasi Anda. Rencanakan kehamilan dengan lebih tepat dan terukur setiap bulannya.</p>
-                    </a>
+                    </button>
 
 
-                    <a href="../images/jadwal-vitamin-promo-fake.png" class="proces-row" data-promo-src="../images/jadwal-vitamin-promo-fake.png" data-promo-alt="Preview Jadwal Vitamin dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
+                    <button type="button" class="proces-row proces-row-button" data-promo-src="../images/jadwal-vitamin-promo-fake.png" data-promo-alt="Preview Jadwal Vitamin dengan data simulasi" data-landing-feature="promoPreview" data-landing-action="open">
                         <span class="proces-step"><i class="fa-solid fa-pills" aria-hidden="true"></i></span>
                         <h3 class="proces-title">JADWAL VITAMIN</h3>
                         <p class="proces-desc">Pengingat jadwal minum vitamin dan suplemen harian sesuai resep dokter. Tidak perlu mengingat sendiri, kami ingatkan tepat waktu setiap hari.</p>
-                    </a>
+                    </button>
 
                     <!-- Dokumen medis di portal (resume, foto USG, laboratorium) -->
                     <a href="/patient-login.html?autoGoogle=1" class="proces-row" id="menu-dokumen-medis">

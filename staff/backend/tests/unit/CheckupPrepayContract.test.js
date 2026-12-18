@@ -134,7 +134,7 @@ describe('sisiwanita.id home page (Duitku review requirements)', () => {
         }
         expect(landing).toContain('QRIS atau Virtual Account');
         expect(landing).toContain('tagihan akhir mengikuti tindakan');
-        expect(landing).toContain('dapat dicairkan ke rekening Anda lewat portal');
+        expect(landing).toContain('dapat dicairkan ke rekening Anda lewat menu Saldo Saya');
         expect(landing).not.toContain('dikembalikan atas permintaan');
     });
 

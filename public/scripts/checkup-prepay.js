@@ -238,7 +238,7 @@
         }).join('');
         return '<section class="section reveal"><div class="tool-panel pm-panel">' +
             '<h3 class="pm-heading">Saldo bayar di muka</h3>' + rows +
-            '<p class="pm-note">Saldo dipotong dari tagihan kunjungan Klinik Privat Anda. Bila batal, saldo tetap tersimpan dan dapat dikembalikan atas permintaan.</p>' +
+            '<p class="pm-note">Saldo dipotong dari tagihan kunjungan Klinik Privat Anda. Bila batal, saldo tetap tersimpan dan dapat dicairkan ke rekening Anda lewat menu Saldo Saya.</p>' +
             '</div></section>';
     }
 
@@ -321,7 +321,7 @@
             '<div class="section-head"><div><div class="section-kicker">Klinik Privat</div><h2 class="section-title">Estimasi biaya kunjungan' + (grouped.length ? ' · ' + GROUP_HEADINGS[requestedGroup] : '') + '</h2></div></div>' +
             '<div class="tool-panel pm-panel">' +
             '<div class="pm-plans">' + cards + '</div>' +
-            '<p class="pm-note">Nominal adalah estimasi satu kali kunjungan; tagihan akhir mengikuti tindakan yang diberikan. Uang muka menjadi saldo dan dipotong dari tagihan kunjungan Anda. Bila batal, saldo tetap tersimpan dan dapat dikembalikan atas permintaan.</p>' +
+            '<p class="pm-note">Nominal adalah estimasi satu kali kunjungan; tagihan akhir mengikuti tindakan yang diberikan. Uang muka menjadi saldo dan dipotong dari tagihan kunjungan Anda. Bila batal, saldo tetap tersimpan dan dapat dicairkan ke rekening Anda lewat menu Saldo Saya.</p>' +
             payPart +
             '</div></section>';
     }
@@ -660,7 +660,7 @@
         root.innerHTML = renderPendingNotice() + '<section class="section reveal">' +
             '<div class="section-head"><div><div class="section-kicker">Saldo</div><h2 class="section-title">Isi saldo</h2></div></div>' +
             '<div class="tool-panel pm-panel">' +
-            '<p class="pm-note">Isi saldo dengan nominal pilihan Anda. Saldo dipotong dari tagihan kunjungan Klinik Privat Anda dan dapat dikembalikan atas permintaan.</p>' +
+            '<p class="pm-note">Isi saldo dengan nominal pilihan Anda. Saldo dipotong dari tagihan kunjungan Klinik Privat Anda dan dapat dicairkan ke rekening Anda lewat menu Saldo Saya.</p>' +
             body + '</div></section>';
     }
 
