@@ -103,6 +103,12 @@ describe('emergency card entry points', () => {
         expect((visits.match(/home-emergency-card\.js/g) || []).length).toBe(1);
     });
 
+    test('the card after the line keeps the normal card spacing, not the first-screen gap', () => {
+        // The first-screen gap (up to 168px) would otherwise open right under "Kartu darurat".
+        expect(read('public/patient-menu.html'))
+            .toMatch(/#home-emergency-card-section ~ \.section \{ --home-action-gap: 18px; \}/);
+    });
+
     test('the home shell itself is not touched (byte budget)', () => {
         expect(read('public/scripts/patient-menu-shell.js')).not.toMatch(/emergency|kartu-darurat/i);
     });

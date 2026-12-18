@@ -1280,6 +1280,8 @@
         body.pregnancy-home-rich #tracker-panel { display: none; }
         body.pregnancy-home-rich #home-visit-panel.show:not(.warning) { display: none !important; }
         body.pregnancy-home-rich #tracker-panel + .announcement-panel { grid-column: 1 / -1; }
+        /* No first-screen gap under the "Kartu darurat" line: what follows keeps the card spacing. */
+        #home-emergency-card-section ~ .section { --home-action-gap: 18px; }
         #primary-actions-section {
             margin-top: var(--home-action-gap, clamp(36px, 16svh, 132px));
             min-height: 0;
