@@ -6,6 +6,7 @@ const repoRoot = path.resolve(__dirname, '../../../..');
 const html = fs.readFileSync(path.join(repoRoot, 'staff/public/index-adminlte.html'), 'utf8');
 const sidebar = html.match(/<aside class="main-sidebar[\s\S]*?<\/aside>/)?.[0];
 const scriptPath = path.join(repoRoot, 'staff/public/scripts/shell/compact-sidebar.js');
+const groupsPath = path.join(repoRoot, 'staff/public/scripts/shell/menu-groups.js');
 const shellCss = fs.readFileSync(path.join(repoRoot, 'staff/public/styles/staff-shell.css'), 'utf8');
 const accountAccessSource = fs.readFileSync(path.join(repoRoot, 'staff/public/scripts/shell/account-access.js'), 'utf8');
 
@@ -50,6 +51,7 @@ describe('compact desktop staff sidebar', () => {
                 isSuperadminUser: user => Number(user?.role_id) === 1
             };
         });
+        await page.addScriptTag({ path: groupsPath });
         if (fs.existsSync(scriptPath)) {
             await page.addScriptTag({ path: scriptPath });
         }
@@ -80,22 +82,22 @@ describe('compact desktop staff sidebar', () => {
         });
         expect(result.initialized).toBe(true);
         expect(result.shortcuts).toEqual([
-            'nav-dashboard', 'nav-docboard', 'nav-klinik-private', 'nav-antrian-online', 'nav-tanya-dokter'
+            'nav-dashboard', 'nav-klinik-private', 'nav-antrian-online', 'nav-docboard', 'nav-tanya-dokter'
         ]);
         expect(result.groups).toEqual([
-            'klinik', 'pasien', 'percakapan', 'konten', 'operasional', 'keuangan', 'monitoring', 'sistem'
+            'klinik', 'pasien', 'percakapan', 'konten', 'obat', 'keuangan', 'tim', 'sistem'
         ]);
         expect(result.currentIds.sort()).toEqual(result.originalIds.sort());
         expect(result.badgeStillOnOriginalLink).toBe(true);
         expect(result.actionStillOnOriginalLink).toBe('show-manage-patients');
     });
 
-    test('requested menus move to patient content and finance without changing their actions', async () => {
+    test('menus sit in the group of their sidebar header', async () => {
         const result = await page.evaluate(() => {
             document.querySelectorAll('.dokter-only,.doctor-role-only').forEach(item => item.classList.remove('d-none'));
             window.staffCompactSidebar?.init({ role_id: 1 });
             return Object.fromEntries([
-                'nav-estimasi-biaya', 'nav-bulk-upload-usg', 'management-nav-block-list', 'nav-staff-activity'
+                'nav-estimasi-biaya', 'nav-bulk-upload-usg', 'management-nav-block-list', 'nav-staff-activity', 'nav-staff-briefing'
             ].map(id => {
                 const item = document.getElementById(id);
                 return [id, {
@@ -105,10 +107,11 @@ describe('compact desktop staff sidebar', () => {
             }));
         });
         expect(result).toEqual({
-            'nav-estimasi-biaya': { group: 'konten', action: 'showEstimasiBiayaPage' },
-            'nav-bulk-upload-usg': { group: 'konten', action: 'showBulkUploadUSGPage' },
-            'management-nav-block-list': { group: 'konten', action: 'showPatientBlockListPage' },
-            'nav-staff-activity': { group: 'keuangan', action: 'showStaffActivityPage' }
+            'nav-estimasi-biaya': { group: 'obat', action: 'showEstimasiBiayaPage' },
+            'nav-bulk-upload-usg': { group: 'klinik', action: 'showBulkUploadUSGPage' },
+            'management-nav-block-list': { group: 'pasien', action: 'showPatientBlockListPage' },
+            'nav-staff-activity': { group: 'sistem', action: 'showStaffActivityPage' },
+            'nav-staff-briefing': { group: 'tim', action: 'showStaffBriefingPage' }
         });
     });
 
@@ -133,11 +136,11 @@ describe('compact desktop staff sidebar', () => {
                 deniedSearchVisible,
                 uploadGroupOpen: upload.closest('.staff-compact-group')?.classList.contains('menu-open'),
                 uploadVisible: getComputedStyle(upload).display !== 'none',
-                doctorGroupHidden: getComputedStyle(document.querySelector('[data-group="monitoring"]')).display === 'none'
+                doctorGroupHidden: getComputedStyle(document.querySelector('[data-group="sistem"]')).display === 'none'
             };
         });
         expect(result.shortcuts).toEqual([
-            'nav-dashboard', 'nav-kantor-saya', 'nav-docboard', 'nav-antrian-online', 'nav-pasien-baru'
+            'nav-dashboard', 'nav-antrian-online', 'nav-docboard', 'nav-pasien-baru', 'nav-kantor-saya'
         ]);
         expect(result.deniedSearchVisible).toBe(false);
         expect(result.uploadGroupOpen).toBe(true);
@@ -213,13 +216,13 @@ describe('compact desktop staff sidebar', () => {
         expect(await page.$eval(list, el => getComputedStyle(el).display)).toBe('none');
     });
 
-    test('finance group can close and reopen while it contains the active page', async () => {
+    test('a group can close and reopen while it contains the active page', async () => {
         const result = await page.evaluate(() => {
             document.querySelectorAll('.dokter-only').forEach(item => item.classList.remove('d-none'));
             window.staffCompactSidebar?.init({ role_id: 1 });
             document.querySelector('#nav-staff-activity .nav-link').classList.add('active');
             window.staffCompactSidebar?.refresh();
-            const group = document.querySelector('[data-group="keuangan"]');
+            const group = document.querySelector('[data-group="sistem"]');
             const button = group.querySelector('.staff-compact-group-button');
             const initiallyOpen = group.classList.contains('menu-open');
             button.click();
@@ -230,33 +233,28 @@ describe('compact desktop staff sidebar', () => {
         expect(result).toEqual({ initiallyOpen: true, manuallyClosed: true, reopened: true });
     });
 
-    test('schedule moves to System while Clinic group and its contents stay hidden from search', async () => {
+    test('clinic group is shown and searchable', async () => {
         const result = await page.evaluate(() => {
             document.querySelectorAll('.dokter-only').forEach(item => item.classList.remove('d-none'));
             window.staffCompactSidebar?.init({ role_id: 1 });
             const clinic = document.querySelector('[data-group="klinik"]');
-            const schedule = document.getElementById('nav-jadwal-booking');
-            const initialClinicHidden = getComputedStyle(clinic).display === 'none';
-            const shortcutStillVisible = getComputedStyle(document.getElementById('nav-klinik-private')).display !== 'none';
+            const initialClinicShown = getComputedStyle(clinic).display !== 'none';
             const search = document.getElementById('staff-compact-search');
             search.value = 'RSIA Melinda';
             search.dispatchEvent(new Event('input', { bubbles: true }));
+            const melinda = document.getElementById('nav-rsia-melinda');
             return {
-                scheduleGroup: schedule.closest('.staff-compact-group')?.dataset.group,
-                scheduleAction: schedule.querySelector('.nav-link')?.dataset.staffCall,
-                initialClinicHidden,
-                searchClinicHidden: getComputedStyle(clinic).display === 'none',
-                searchShowsEmpty: !document.getElementById('staff-compact-empty').hidden,
-                shortcutStillVisible
+                melindaGroup: melinda.closest('.staff-compact-group')?.dataset.group,
+                melindaVisible: getComputedStyle(melinda).display !== 'none',
+                initialClinicShown,
+                searchShowsEmpty: !document.getElementById('staff-compact-empty').hidden
             };
         });
         expect(result).toEqual({
-            scheduleGroup: 'sistem',
-            scheduleAction: 'showKelolaJadwalPage',
-            initialClinicHidden: true,
-            searchClinicHidden: true,
-            searchShowsEmpty: true,
-            shortcutStillVisible: true
+            melindaGroup: 'klinik',
+            melindaVisible: true,
+            initialClinicShown: true,
+            searchShowsEmpty: false
         });
     });
 
@@ -279,6 +277,7 @@ describe('compact desktop staff sidebar', () => {
         await page.setContent(`<body class="sidebar-mini">${sidebar}</body>`);
         await page.addStyleTag({ content: '.d-none,[hidden]{display:none!important}' });
         await page.addStyleTag({ content: shellCss });
+        await page.addScriptTag({ path: groupsPath });
         await page.addScriptTag({ path: scriptPath });
         const result = await page.evaluate(() => {
             const nav = document.querySelector('.nav-sidebar');
@@ -574,7 +573,7 @@ describe('compact desktop staff sidebar', () => {
         expect(result.searchToggleVisible).toBe(true);
     });
 
-    test('search also finds the nested Gajian menu inside Private', async () => {
+    test('search finds Gajian in Keuangan', async () => {
         const result = await page.evaluate(() => {
             document.querySelectorAll('.dokter-only,.doctor-role-only').forEach(item => item.classList.remove('d-none'));
             window.staffCompactSidebar?.init({ role_id: 1 });
@@ -582,20 +581,17 @@ describe('compact desktop staff sidebar', () => {
             search.value = 'Gajian';
             search.dispatchEvent(new Event('input', { bubbles: true }));
             const finance = document.querySelector('[data-group="keuangan"]');
-            const privateItem = document.getElementById('nav-private');
             const payroll = document.getElementById('nav-staff-payroll');
             return {
+                payrollGroup: payroll.closest('.staff-compact-group')?.dataset.group,
                 financeOpen: finance.classList.contains('menu-open'),
-                privateVisible: getComputedStyle(privateItem).display !== 'none',
-                privateOpen: privateItem.classList.contains('menu-open'),
                 payrollVisible: getComputedStyle(payroll).display !== 'none',
                 emptyHidden: document.getElementById('staff-compact-empty').hidden
             };
         });
         expect(result).toEqual({
+            payrollGroup: 'keuangan',
             financeOpen: true,
-            privateVisible: true,
-            privateOpen: true,
             payrollVisible: true,
             emptyHidden: true
         });
@@ -605,6 +601,7 @@ describe('compact desktop staff sidebar', () => {
         const version = html.match(/window\.STAFF_CACHE_VERSION = '([^']+)'/)?.[1];
         const sw = fs.readFileSync(path.join(repoRoot, 'staff/public/sw.js'), 'utf8');
         expect(html).toContain(`scripts/shell/compact-sidebar.js?v=${version}`);
+        expect(html).toContain(`scripts/shell/menu-groups.js?v=${version}`);
         expect(sw).toContain("'/staff/public/scripts/shell/compact-sidebar.js'");
     });
 });
