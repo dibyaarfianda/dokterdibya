@@ -33,6 +33,7 @@ These hold for all stages.
    date, place and DRD number; results of different visits are never merged into one (confirmed by
    the user: "Per kunjungan").
 6. **The echo, septa and dinding of a mass are never shown to the patient.**
+7. **IUD and implant share one card** (part of the KB card, stage 2).
 
 ## 3. Goals, non-goals, anti-goals
 
