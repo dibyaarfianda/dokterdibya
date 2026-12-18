@@ -83,7 +83,10 @@ function renderCard(r) {
     const delta = Number(r.quantity_delta) || 0;
     const pending = r.status === 'pending';
     const stale = r.is_stale ? ' <span class="badge badge-warning">Menunggu &gt; 7 hari</span>' : '';
-    const statusBadge = pending ? '' : ` <span class="badge badge-${r.status === 'approved' ? 'success' : 'secondary'}">${r.status === 'approved' ? 'Disetujui' : 'Ditolak'}</span>`;
+    // Closed by "terjadi sebelum hitungan": the count matched once the late movement was written down.
+    const matched = r.status === 'rejected' && String(r.decision_note || '').startsWith('Klop setelah mutasi dicatat');
+    const statusLabel = r.status === 'approved' ? 'Disetujui' : (matched ? 'Klop' : 'Ditolak');
+    const statusBadge = pending ? '' : ` <span class="badge badge-${r.status === 'approved' || matched ? 'success' : 'secondary'}">${statusLabel}</span>`;
     const check = pending
         ? `<input type="checkbox" class="mr-2 drug-audit-select" aria-label="Pilih pengajuan" ${selected.has(r.id) ? 'checked' : ''} onchange="window.toggleDrugAuditSelection(${Number(r.id)}, this.checked)">`
         : '';
@@ -305,10 +308,32 @@ function initDrugAuditPage() {
     return loadDrugAuditRequests('pending');
 }
 
+async function reconcileDrugAuditLate(id) {
+    const r = loadedRequests.find((x) => x.id === Number(id));
+    if (!r) return;
+    const left = Number(r.counted_qty) - Number(r.current_stock);
+    const outcome = left === 0
+        ? 'Pengajuan ditutup sebagai klop. Stok tidak berubah.'
+        : `Selisih menjadi ${formatSigned(left)} ${r.unit} dan tetap menunggu keputusan.`;
+    const text = `${afterCountWarning(r)}\n\nNyatakan mutasi itu terjadi sebelum ${obatLabel(r)} dihitung? ${outcome}`;
+    if (!window.confirm(text)) return;
+    showMessage('');
+    try {
+        const res = await postDecision(r.id, 'late-movements');
+        if (!res.ok) { showMessage(errorText(res, 'Gagal menyimpan')); return; }
+        const d = (res.data && res.data.data) || {};
+        showMessage(d.status === 'matched' ? 'Klop. Pengajuan ditutup, stok tidak berubah.' : 'Selisih diperbarui.', 'success');
+        await loadDrugAuditRequests(currentStatus);
+    } catch (_e) {
+        showMessage('Gagal menyimpan');
+    }
+}
+
 window.getDrugAuditLoadedRequest = (id) => loadedRequests.find((x) => x.id === Number(id)) || null;
 window.initDrugAuditPage = initDrugAuditPage;
 window.loadDrugAuditRequests = loadDrugAuditRequests;
 window.approveDrugAuditRequest = approveDrugAuditRequest;
+window.reconcileDrugAuditLate = reconcileDrugAuditLate;
 window.openDrugAuditReject = openDrugAuditReject;
 window.submitDrugAuditReject = submitDrugAuditReject;
 window.toggleDrugAuditSelection = toggleDrugAuditSelection;

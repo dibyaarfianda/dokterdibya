@@ -146,7 +146,7 @@ export function afterCountWarning(r) {
     if (r.stock_matches_count) {
         return `${head} Stok sistem sekarang sudah sama dengan hitungan (${r.counted_qty}). Bila disetujui, stok menjadi ${r.stock_if_approved}.`;
     }
-    return `${head} Bila disetujui, stok menjadi ${r.stock_if_approved} (hitungan ${r.counted_qty}). Bila mutasi itu terjadi sebelum obat dihitung, pakai Hitung ulang.`;
+    return `${head} Bila disetujui, stok menjadi ${r.stock_if_approved} (hitungan ${r.counted_qty}). Bila mutasi itu terjadi sebelum obat dihitung, selisih sebenarnya lebih kecil.`;
 }
 
 export function renderOpnameRequestInfo(r) {
@@ -174,7 +174,11 @@ export function renderOpnameRequestInfo(r) {
 
 export function renderOpnameRequestActions(r) {
     if (r.source !== 'opname' || r.status !== 'pending') return '';
-    return `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.recountDrugAuditRequest(${Number(r.id)})">Hitung ulang</button>`;
+    const onlySales = (Number(r.in_after_count) || 0) <= 0;
+    const late = afterCountWarning(r)
+        ? ` <button type="button" class="btn btn-sm btn-outline-primary" onclick="window.reconcileDrugAuditLate(${Number(r.id)})">${onlySales ? 'Penjualan' : 'Mutasi'} ini terjadi sebelum hitungan</button>`
+        : '';
+    return `<button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.recountDrugAuditRequest(${Number(r.id)})">Hitung ulang</button>${late}`;
 }
 
 function recountRequestById(id) {

@@ -5,6 +5,7 @@ const {
     listAdjustmentRequests,
     approveAdjustmentRequest,
     rejectAdjustmentRequest,
+    reconcileLateMovements,
     toRequestView,
     actorFromRequest
 } = require('../services/StockAdjustmentRequestService');
@@ -104,6 +105,18 @@ router.post('/adjustment-requests/:id/reject', verifyToken, requireDoctorRole, a
     if (!id) return res.status(400).json({ success: false, message: 'Pengajuan tidak valid' });
     try {
         const data = await rejectAdjustmentRequest(id, actorFromRequest(req), req.body?.decision_note);
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+// The approver states that stock written down after the count had left the shelf before it.
+router.post('/adjustment-requests/:id/late-movements', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: 'Pengajuan tidak valid' });
+    try {
+        const data = await reconcileLateMovements(id, actorFromRequest(req));
         res.json({ success: true, data });
     } catch (error) {
         respondError(res, error);

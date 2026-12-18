@@ -1,5 +1,6 @@
 const db = require('../db');
 const cache = require('../utils/cache');
+const logger = require('../utils/logger');
 const StockLedgerService = require('./StockLedgerService');
 const { closeSessionOfItem, isCountedLater } = require('./StockOpnameCountService');
 
@@ -333,7 +334,95 @@ async function rejectAdjustmentRequest(id, actor, decisionNote) {
     }
 }
 
+const LATE_KLOP_NOTE = 'Klop setelah mutasi dicatat';
+
+function signed(n) {
+    return n > 0 ? `+${n}` : String(n);
+}
+
+// The approver states that stock written down after the count (a sale recorded late) had already
+// left the shelf before it. The count then stands against the stock of now: the item's baseline
+// (system_qty_at_count, anchor_movement_id) moves to now and the difference becomes
+// counted - stock. Nothing left = closed as "Klop" (status rejected, no stock movement);
+// otherwise the request stays pending with the new difference. Never writes stock.
+async function reconcileLateMovements(id, actor) {
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+
+        const request = await lockRequest(connection, id);
+        if (request.source !== 'opname' || !request.opname_item_id) {
+            throw stockLedgerError('Hanya untuk pengajuan dari stok opname.', 409, 'NOT_OPNAME_REQUEST');
+        }
+        const obat = await StockLedgerService.lockObatRow(connection, request.obat_id);
+        const [itemRows] = await connection.query(
+            'SELECT id, counted_qty, system_qty_at_count, anchor_movement_id FROM stock_opname_items WHERE id = ? FOR UPDATE',
+            [request.opname_item_id]
+        );
+        const item = itemRows && itemRows[0];
+        if (!item || item.counted_qty === null || item.counted_qty === undefined) {
+            throw stockLedgerError('Hitungan untuk pengajuan ini tidak ditemukan.', 409, 'COUNT_NOT_FOUND');
+        }
+        await assertNoNewerUnsubmittedCount(connection, request);
+
+        const anchor = item.anchor_movement_id === null || item.anchor_movement_id === undefined ? 0 : Number(item.anchor_movement_id);
+        const [movedRows] = await connection.query(
+            `SELECT COALESCE(SUM(CASE WHEN quantity < 0 THEN -quantity ELSE 0 END), 0) AS out_qty,
+                    COALESCE(SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), 0) AS in_qty,
+                    MAX(id) AS last_id
+             FROM stock_movements WHERE obat_id = ? AND id > ?`,
+            [request.obat_id, anchor]
+        );
+        const moved = (movedRows && movedRows[0]) || {};
+        const outQty = Number(moved.out_qty) || 0;
+        const inQty = Number(moved.in_qty) || 0;
+        if (outQty <= 0 && inQty <= 0) {
+            throw stockLedgerError('Tidak ada mutasi setelah hitungan.', 409, 'NO_LATE_MOVEMENT');
+        }
+
+        const stockNow = Number(obat.stock);
+        const previousDelta = Number(request.quantity_delta);
+        const quantityDelta = Number(item.counted_qty) - stockNow;
+        const movedText = [outQty > 0 ? `keluar ${outQty}` : '', inQty > 0 ? `masuk ${inQty}` : ''].filter(Boolean).join(', ');
+        const note = `Mutasi setelah hitungan (${movedText}) dinyatakan terjadi sebelum hitungan oleh ${actor.name}. Selisih ${signed(previousDelta)} menjadi ${signed(quantityDelta)}.`;
+
+        await connection.query(
+            'UPDATE stock_opname_items SET system_qty_at_count = ?, anchor_movement_id = ? WHERE id = ?',
+            [stockNow, moved.last_id, item.id]
+        );
+
+        if (quantityDelta === 0) {
+            await connection.query(
+                `UPDATE stock_adjustment_requests
+                 SET status = 'rejected', stock_at_decision = ?, decided_by_id = ?, decided_by_name = ?,
+                     decided_at = NOW(), decision_note = ?
+                 WHERE id = ?`,
+                [stockNow, actor.id, actor.name, `${LATE_KLOP_NOTE}. ${note}`.slice(0, 1000), request.id]
+            );
+            await closeSessionOfItem(connection, request.opname_item_id);
+        } else {
+            await connection.query(
+                'UPDATE stock_adjustment_requests SET quantity_delta = ?, stock_at_request = ?, reason_note = ? WHERE id = ?',
+                [quantityDelta, stockNow, `${request.reason_note || ''} | ${note}`.slice(0, 1000), request.id]
+            );
+        }
+
+        await connection.commit();
+        logger.info('Late movements declared before the count', {
+            requestId: request.id, obatId: request.obat_id, previousDelta, quantityDelta, outQty, inQty, by: actor.id
+        });
+        return { id: request.id, status: quantityDelta === 0 ? 'matched' : 'pending', previousDelta, quantityDelta, stockNow };
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
 module.exports = {
+    LATE_KLOP_NOTE,
+    reconcileLateMovements,
     STALE_REQUEST_DAYS,
     actorFromRequest,
     normalizeAdjustmentInput,

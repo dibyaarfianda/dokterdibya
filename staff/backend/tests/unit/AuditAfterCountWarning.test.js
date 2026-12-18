@@ -53,7 +53,7 @@ describe('approval card: warning text', () => {
 
     test('part of the difference explained, with stock coming in too', () => {
         expect(afterCountWarning({ ...row, counted_qty: 32, current_stock: 43, quantity_delta: -13, out_after_count: 5, in_after_count: 3, stock_matches_count: false, stock_if_approved: 30 }))
-            .toBe('Setelah hitungan tercatat keluar 5 tablet, masuk 3 tablet. Bila disetujui, stok menjadi 30 (hitungan 32). Bila mutasi itu terjadi sebelum obat dihitung, pakai Hitung ulang.');
+            .toBe('Setelah hitungan tercatat keluar 5 tablet, masuk 3 tablet. Bila disetujui, stok menjadi 30 (hitungan 32). Bila mutasi itu terjadi sebelum obat dihitung, selisih sebenarnya lebih kecil.');
     });
 
     test('no movement, a decided request or a manual one: no text', () => {

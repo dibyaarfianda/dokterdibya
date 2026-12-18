@@ -960,6 +960,53 @@ async function main() {
             assert.deepEqual((await repairBatches(J)).map((b) => [b.id, b.qty, b.expiry]), [[j1.id, 0, '2027-05-10'], [j2.id, 8, '2027-05-20']]);
         });
 
+        // ---- Late movements (18 Dec 2026): a sale written down after the count for goods that had
+        // already left the shelf. The approver states it; the difference is measured against now. ----
+        const L = await insert('obat', { code: 'QAOP-L', name: 'QA Late L', price: 6000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await purchase(L, 'QA-L1', '2026-01-01', 800, 20);
+        await check('late: whole difference explained -> closed as Klop, stock untouched, session closed', async () => {
+            const c = await countOne(L, { counted_qty: 15 });
+            const submitted = await counts.submitSession(c.sessionId, DOCTOR, { doctor: true });
+            const reqId = submitted.requestIds[0];
+            assert.equal(Number((await requestRow(reqId)).quantity_delta), -5);
+            await expectError(requests.reconcileLateMovements(reqId, DOCTOR), 409);
+            await ledger.deductStockFIFO(L, 5, SALE_REF, 21, 'QA');
+            const listed = (await requests.listAdjustmentRequests({ status: 'pending' })).rows.find((r) => Number(r.id) === reqId);
+            assert.deepEqual([listed.out_after_count, listed.in_after_count, listed.stock_if_approved, listed.stock_matches_count], [5, 0, 10, true]);
+            const movementsBefore = await movementState(L);
+            const result = await requests.reconcileLateMovements(reqId, DOCTOR);
+            assert.deepEqual([result.status, result.previousDelta, result.quantityDelta, result.stockNow], ['matched', -5, 0, 15]);
+            assert.equal(await stockOf(L), 15);
+            assert.deepEqual(await movementState(L), movementsBefore, 'a Klop must not write a movement');
+            const row = await requestRow(reqId);
+            assert.equal(row.status, 'rejected');
+            assert.ok(String(row.decision_note).startsWith('Klop setelah mutasi dicatat. '));
+            assert.equal(Number((await itemRow(c.itemId)).system_qty_at_count), 15);
+            assert.equal((await sessionRow(c.sessionId)).status, 'closed');
+            const detail = await sessions.getSessionDetailForDoctor(c.sessionId);
+            assert.equal(detail.items[0].difference, 0);
+            await expectError(requests.reconcileLateMovements(reqId, DOCTOR), 409);
+        });
+
+        const M = await insert('obat', { code: 'QAOP-M', name: 'QA Late M', price: 6000, stock: 0, default_cost_price: 0, is_active: 1 });
+        await purchase(M, 'QA-M1', '2026-01-01', 800, 45);
+        await check('late: part explained -> pending with the smaller difference, approval then lands on the count', async () => {
+            const c = await countOne(M, { counted_qty: 32 });
+            const reqId = (await counts.submitSession(c.sessionId, DOCTOR, { doctor: true })).requestIds[0];
+            await ledger.deductStockFIFO(M, 5, SALE_REF, 22, 'QA');
+            const result = await requests.reconcileLateMovements(reqId, DOCTOR);
+            assert.deepEqual([result.status, result.previousDelta, result.quantityDelta, result.stockNow], ['pending', -13, -8, 40]);
+            const row = await requestRow(reqId);
+            assert.deepEqual([row.status, Number(row.quantity_delta), Number(row.stock_at_request)], ['pending', -8, 40]);
+            assert.ok(String(row.reason_note).includes('Selisih -13 menjadi -8.'));
+            const listed = (await requests.listAdjustmentRequests({ status: 'pending' })).rows.find((r) => Number(r.id) === reqId);
+            assert.deepEqual([listed.out_after_count, listed.in_after_count, listed.stock_matches_count], [0, 0, false]);
+            await expectError(requests.reconcileLateMovements(reqId, DOCTOR), 409);
+            await requests.approveAdjustmentRequest(reqId, DOCTOR, 'QA setuju');
+            assert.equal(await stockOf(M), 32);
+            assert.equal((await sessionRow(c.sessionId)).status, 'closed');
+        });
+
         // ---- Shelf photos (spec 2026-12-17): required for a count, server WebP, max 3, retention ----
         // J (stock 8 = batches 8): a count of 8 creates no request, so the session closes on submit.
         const photoSession = await countOne(J, null);
