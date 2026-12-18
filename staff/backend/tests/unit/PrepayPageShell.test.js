@@ -31,7 +31,10 @@ describe('Pembayaran di Muka page shell', () => {
         expect(bootstrap).toContain("installLazyFeatureShim(globalName, 'prepay', 'prepay')");
         expect(bootstrap).toContain("'showPrepayPage'");
         expect(read('staff', 'public', 'scripts', 'main.js')).toMatch(/'nav-prepay':\s+\(\) => window\.showPrepayPage\?\.\(\)/);
-        expect(read('staff', 'public', 'scripts', 'shell', 'compact-sidebar.js')).toMatch(/FINANCE_IDS = new Set\(\[[^\]]*'nav-prepay'/);
+        const page = html();
+        const prepayAt = page.indexOf('id="nav-prepay"');
+        expect(page.indexOf('<li class="nav-header">KEUANGAN</li>')).toBeLessThan(prepayAt);
+        expect(prepayAt).toBeLessThan(page.indexOf('<li class="nav-header">TIM</li>'));
     });
 
     test('every onclick handler is exported to window', () => {
