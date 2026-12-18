@@ -30,7 +30,9 @@ describe('staff menu families in the sidebar', () => {
     beforeEach(async () => {
         page = await browser.newPage();
         await page.setViewport({ width: 1440, height: 900 });
-        await page.setContent(`<body class="sidebar-mini"><div id="content-drug-audit"></div>${sidebar}</body>`);
+        await page.setContent(`<body class="sidebar-mini"><div id="content-drug-audit"></div>${sidebar}` +
+            '<div class="content-wrapper"><div class="content-header d-none" id="content-header-wrapper"></div>' +
+            '<section class="content"></section></div></body>');
         await page.addStyleTag({ content: '.d-none,[hidden]{display:none!important}' });
         await page.addStyleTag({ content: shellCss });
         await page.evaluate(() => {
@@ -313,6 +315,132 @@ describe('staff menu families in the sidebar', () => {
         expect(percakapan.visible).toEqual(['nav-tanya-dokter']);
         await page.click('[data-family="percakapan"] > .staff-menu-family-link');
         expect(await page.evaluate(() => window.__clicked)).toEqual(['nav-tanya-dokter']);
+    });
+
+    // Same steps as main.js hideAllPages + setTitleAndActive: clear the sidebar, mark the page, announce it.
+    const openPage = (navId, pageKey) => page.evaluate((id, key) => {
+        document.querySelectorAll('.nav-sidebar .nav-link').forEach(link => link.classList.remove('active'));
+        if (id) document.querySelector(`#${id} > .nav-link`).classList.add('active');
+        document.dispatchEvent(new CustomEvent('page:changed', { detail: { page: key, previousPage: null } }));
+    }, navId, pageKey);
+
+    const tabBar = () => page.evaluate(() => {
+        const bar = document.getElementById('staff-family-tabs');
+        const height = getComputedStyle(document.documentElement).getPropertyValue('--staff-family-tabs-height').trim();
+        if (!bar) return { exists: false, height };
+        return {
+            exists: true,
+            count: document.querySelectorAll('#staff-family-tabs').length,
+            first: bar.parentElement.classList.contains('content-wrapper') && bar.parentElement.firstElementChild === bar,
+            tag: bar.tagName,
+            role: bar.getAttribute('role'),
+            classes: bar.className,
+            hidden: bar.hidden,
+            offsetHeight: bar.offsetHeight,
+            height,
+            tabs: [...bar.querySelectorAll('button.staff-family-tab')].map(button => ({
+                target: button.dataset.navTarget,
+                label: button.textContent.trim(),
+                role: button.getAttribute('role'),
+                selected: button.getAttribute('aria-selected'),
+                navLink: button.classList.contains('nav-link'),
+                dot: button.querySelector('.staff-new-dot')?.dataset.menuDot,
+                dotHidden: button.querySelector('.staff-new-dot')?.hidden
+            }))
+        };
+    });
+
+    test('tab bar lists visible members in table order and selects the open one', async () => {
+        await asDoctor();
+        await openPage('nav-community-chat', 'community-chat');
+        const bar = await tabBar();
+        expect(bar).toMatchObject({ exists: true, count: 1, first: true, tag: 'NAV', role: 'tablist', hidden: false });
+        expect(bar.classes).toContain('staff-family-tabs');
+        expect(bar.tabs).toEqual([
+            { target: 'nav-tanya-dokter', label: 'Tanya Dokter', role: 'tab', selected: 'false', navLink: false, dot: 'nav-tanya-dokter', dotHidden: true },
+            { target: 'nav-support-chat', label: 'Chat Bantuan', role: 'tab', selected: 'false', navLink: false, dot: 'nav-support-chat', dotHidden: true },
+            { target: 'nav-community-chat', label: 'Chat Komunitas', role: 'tab', selected: 'true', navLink: false, dot: 'nav-community-chat', dotHidden: true },
+            { target: 'nav-patient-inbox', label: 'Inbox Pasien', role: 'tab', selected: 'false', navLink: false, dot: 'nav-patient-inbox', dotHidden: true }
+        ]);
+        // A late member becomes a tab in table order; a hidden member leaves the bar.
+        await startInjectedNav(whatsappNavSource, 'initWhatsAppInboxNav', 'whatsapp_inbox.view');
+        await page.evaluate(() => document.getElementById('nav-support-chat').classList.add('d-none'));
+        await settle();
+        expect((await tabBar()).tabs.map(tab => tab.target)).toEqual([
+            'nav-tanya-dokter', 'nav-community-chat', 'nav-patient-inbox', 'nav-whatsapp-inbox'
+        ]);
+        expect((await tabBar()).count).toBe(1);
+    });
+
+    test('clicking a tab clicks the member link', async () => {
+        await asDoctor();
+        await page.evaluate(() => {
+            window.__calls = [];
+            window.showPasienBaruPage = () => window.__calls.push('showPasienBaruPage');
+            // shell/actions.js: delegated [data-staff-call] handler.
+            document.addEventListener('click', event => {
+                const target = event.target.closest('[data-staff-call]');
+                if (!target || typeof window[target.dataset.staffCall] !== 'function') return;
+                event.preventDefault();
+                window[target.dataset.staffCall]();
+            });
+        });
+        await openPage('nav-kelola-pasien', 'kelola-pasien');
+        await page.click('#staff-family-tabs [data-nav-target="nav-pasien-baru"]');
+        expect(await page.evaluate(() => window.__calls)).toEqual(['showPasienBaruPage']);
+        expect(await page.evaluate(() => window.__clicked)).toEqual(['nav-pasien-baru']);
+        // The selected tab does nothing.
+        await page.click('#staff-family-tabs [data-nav-target="nav-kelola-pasien"]');
+        expect(await page.evaluate(() => window.__clicked)).toEqual(['nav-pasien-baru']);
+    });
+
+    test('tab bar hides on a page outside any family and on a single-member family', async () => {
+        await asDoctor();
+        await openPage('nav-kelola-pasien', 'kelola-pasien');
+        expect((await tabBar()).hidden).toBe(false);
+        await openPage('nav-dashboard', 'dashboard');
+        await settle();
+        expect((await tabBar()).hidden).toBe(true);
+        await asLimitedStaff(['nav-dashboard', 'nav-perhatian-khusus']);
+        await openPage('nav-perhatian-khusus', 'perhatian-khusus');
+        await settle();
+        expect((await tabBar()).hidden).toBe(true);
+    });
+
+    test('selected tab survives a page that clears every .nav-link.active', async () => {
+        await asDoctor();
+        await openPage('nav-kelola-pasien', 'kelola-pasien');
+        await page.evaluate(() => document.querySelectorAll('.nav-link').forEach(link => link.classList.remove('active')));
+        await settle();
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent('staff:menu-families-changed')));
+        let bar = await tabBar();
+        expect(bar.hidden).toBe(false);
+        expect(bar.tabs.filter(tab => tab.selected === 'true').map(tab => tab.target)).toEqual(['nav-kelola-pasien']);
+        // A page outside the family forgets it, even when nothing is marked active.
+        await openPage(null, 'dashboard');
+        await settle();
+        bar = await tabBar();
+        expect(bar.hidden).toBe(true);
+    });
+
+    test('height variable is 0px when hidden', async () => {
+        await asDoctor();
+        expect((await tabBar()).height).toBe('0px');
+        await openPage('nav-artikel-kesehatan', 'artikel-kesehatan');
+        let bar = await tabBar();
+        expect(bar.offsetHeight).toBeGreaterThan(0);
+        expect(bar.height).toBe(`${bar.offsetHeight}px`);
+        await openPage('nav-dashboard', 'dashboard');
+        bar = await tabBar();
+        expect(bar.hidden).toBe(true);
+        expect(bar.height).toBe('0px');
+    });
+
+    test('the tab bar style: horizontal scroll, 13px, full-height pages subtract it', () => {
+        expect(shellCss).toMatch(/\.staff-family-tabs\s*\{[^}]*overflow-x:\s*auto/);
+        expect(shellCss).toMatch(/\.staff-family-tab\s*\{[^}]*font-size:\s*13px/);
+        expect(shellCss).toMatch(/body\.community-chat-active #community-chat-page\s*\{[^}]*var\(--staff-family-tabs-height/);
+        expect(shellCss).toMatch(/#content-support-chat \.sc-staff-layout\s*\{[^}]*var\(--staff-family-tabs-height/);
     });
 
     test('account-access exports syncSidebarHeaders for the family sync', () => {

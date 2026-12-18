@@ -265,13 +265,135 @@
                     resync = true;
                     return;
                 }
-                if (record.attributeName === 'class' && target.classList?.contains('nav-link') &&
-                    target.classList.contains('active')) {
+                if (record.attributeName === 'class' && target.classList?.contains('nav-link')) {
                     const navId = memberIdOf(target.parentElement);
-                    if (navId) rememberTab(familyOf(navId).key, navId);
+                    if (!navId) return;
+                    if (target.classList.contains('active')) {
+                        rememberTab(familyOf(navId).key, navId);
+                        lastActiveId = navId;
+                    }
+                    scheduleTabs();
                 }
             });
             if (resync) scheduleSync();
+        }
+
+        // Tab bar over the pages of a family. Tabs click the member's own nav link, so routes,
+        // access checks and red dots stay per page.
+        let tabBar = null;
+        let lastActiveId = '';
+        let tabsTimer = null;
+
+        function activeMemberId() {
+            for (const family of FAMILIES) {
+                for (const member of family.members) {
+                    const link = memberElement(member.id)?.querySelector(':scope > .nav-link');
+                    if (link && link.classList.contains('active')) return member.id;
+                }
+            }
+            return '';
+        }
+
+        // page:changed carries a page key (main.js: mobile action, nav id or title; registry: its key).
+        function navIdForPage(pageKey) {
+            if (!pageKey) return '';
+            if (familyOf(pageKey)) return pageKey;
+            const navId = win.staffPageRegistry?.get?.(pageKey)?.navId || '';
+            return familyOf(navId) ? navId : '';
+        }
+
+        function ensureTabBar() {
+            if (tabBar && tabBar.isConnected) return tabBar;
+            const wrapper = doc.querySelector('.content-wrapper');
+            if (!wrapper) return null;
+            tabBar = doc.getElementById('staff-family-tabs');
+            if (!tabBar) {
+                tabBar = doc.createElement('nav');
+                tabBar.id = 'staff-family-tabs';
+                tabBar.className = 'staff-family-tabs';
+                tabBar.setAttribute('role', 'tablist');
+                tabBar.hidden = true;
+                tabBar.addEventListener('click', onTabClick);
+            }
+            if (wrapper.firstElementChild !== tabBar) wrapper.insertBefore(tabBar, wrapper.firstChild);
+            return tabBar;
+        }
+
+        function onTabClick(event) {
+            const button = event.target.closest('button.staff-family-tab');
+            if (!button || button.getAttribute('aria-selected') === 'true') return;
+            event.preventDefault();
+            memberElement(button.dataset.navTarget)?.querySelector(':scope > .nav-link')?.click();
+        }
+
+        function buildTab(member) {
+            const button = doc.createElement('button');
+            button.type = 'button';
+            button.className = 'staff-family-tab';
+            button.setAttribute('role', 'tab');
+            button.dataset.navTarget = member.id;
+            const label = doc.createElement('span');
+            label.className = 'staff-family-tab-label';
+            label.textContent = member.tab;
+            const dot = doc.createElement('span');
+            dot.className = 'staff-new-dot';
+            dot.dataset.menuDot = member.id;
+            dot.hidden = true;
+            button.append(label, dot);
+            return button;
+        }
+
+        function setTabsHeight(bar) {
+            const height = bar && !bar.hidden ? `${bar.offsetHeight}px` : '0px';
+            const style = doc.documentElement.style;
+            if (style.getPropertyValue('--staff-family-tabs-height') !== height) {
+                style.setProperty('--staff-family-tabs-height', height);
+            }
+        }
+
+        function renderTabs() {
+            if (tabsTimer) {
+                clearTimeout(tabsTimer);
+                tabsTimer = null;
+            }
+            const bar = ensureTabBar();
+            const currentId = activeMemberId() || lastActiveId;
+            const family = currentId ? familyOf(currentId) : null;
+            const visibleIds = family ? visibleMemberIds(family.key) : [];
+            const show = Boolean(family) && familyMode(visibleIds.length) === 'tabs';
+            if (!bar) {
+                setTabsHeight(null);
+                return;
+            }
+            if (show) {
+                const wanted = visibleIds.join(',');
+                if (bar.dataset.family !== family.key || bar.dataset.members !== wanted) {
+                    bar.replaceChildren(...family.members
+                        .filter(member => visibleIds.includes(member.id))
+                        .map(buildTab));
+                    bar.dataset.family = family.key;
+                    bar.dataset.members = wanted;
+                }
+                bar.querySelectorAll('button.staff-family-tab').forEach(button => {
+                    const selected = button.dataset.navTarget === currentId;
+                    button.setAttribute('aria-selected', selected ? 'true' : 'false');
+                    button.tabIndex = selected ? 0 : -1;
+                });
+            }
+            bar.hidden = !show;
+            setTabsHeight(bar);
+        }
+
+        function scheduleTabs() {
+            if (tabsTimer) return;
+            tabsTimer = setTimeout(renderTabs, 0);
+        }
+
+        function onPageChanged(event) {
+            // Remembered because some pages (showManagePatientsPage) strip every .nav-link.active.
+            lastActiveId = activeMemberId() || navIdForPage(event?.detail?.page);
+            // Synchronous: pages that size themselves right after (community chat) measure with the bar.
+            renderTabs();
         }
 
         // Wrap now, synchronously, before compact-sidebar.js captures the sidebar nodes.
@@ -290,6 +412,10 @@
             attributeFilter: ['class', 'style', 'hidden']
         });
         win.addEventListener('staff:access-changed', scheduleSync);
+        doc.addEventListener('page:changed', onPageChanged);
+        win.addEventListener('staff:menu-families-changed', renderTabs);
+        lastActiveId = activeMemberId();
+        renderTabs();
 
         Object.assign(familiesApi, { visibleMemberIds, open, sync });
     }
