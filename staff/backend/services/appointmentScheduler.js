@@ -692,6 +692,18 @@ function startPreAnamnesaReminderJob() {
     logger.info('[Scheduler] Pre-anamnesa reminder job started (runs daily at 18:05 WIB; PRE_ANAMNESA_LIVE gated)');
 }
 
+function startHealthReminderJob() {
+    cron.schedule('30 7 * * *', async () => {
+        try {
+            const { runHealthReminders } = require('./HealthReminderJob');
+            await runHealthReminders();
+        } catch (error) {
+            logger.warn('[Scheduler] Health reminders failed:', error.message);
+        }
+    }, { timezone: 'Asia/Jakarta' });
+    logger.info('[Scheduler] Health reminder job started (daily 07:30 WIB; GYN_REMINDERS_LIVE gated)');
+}
+
 /**
  * Seed the attendance confirmation announcement (runs once, idempotent)
  */
@@ -814,6 +826,7 @@ function initSchedulers() {
     startPracticeConfirmationExpiryJob();
     startNoShowJob();
     startPreAnamnesaReminderJob();
+    startHealthReminderJob();
     startWhatsAppReminderScheduler();
     startWhatsAppBroadcastJob();
     startWhatsAppInboxPurgeJob();
