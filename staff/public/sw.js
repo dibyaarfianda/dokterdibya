@@ -36,6 +36,7 @@ const STAFF_SHELL_SCRIPTS = [
   '/staff/public/scripts/socket-credentials.js',
   '/staff/public/scripts/shell/actions.js',
   '/staff/public/scripts/shell/menu-groups.js',
+  '/staff/public/scripts/shell/menu-families.js',
   '/staff/public/scripts/shell/mobile-quick-menu.js',
   '/staff/public/scripts/shell/account-access.js',
   '/staff/public/scripts/shell/bootstrap.js',
