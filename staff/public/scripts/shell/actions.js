@@ -88,10 +88,10 @@ function openMobileMenu() {
     var menuData = [
         {icon: 'fa-flask', text: 'Laboratorium', fn: 'showLaboratoriumPage', color: '#268477', permission: 'lab_exam.view'},
         {icon: 'fa-user-cog', text: 'Profil', fn: 'showProfileSettings', color: '#0d6efd'},
-        {icon: 'fa-capsules', text: 'Obat/Alkes', fn: 'showKelolaObatManagementPage', color: '#0d6efd'},
+        {icon: 'fa-capsules', text: 'Obat', fn: 'showKelolaObatManagementPage', color: '#0d6efd'},
         {icon: 'fa-prescription', text: 'Template Resep', fn: 'showTemplateResepPage', color: '#0d6efd', doctorOnly: true},
         {icon: 'fa-hand-holding-medical', text: 'Tarif', fn: 'showKelolaTindakanPage', color: '#0d6efd'},
-        {icon: 'fa-calendar-day', text: 'Booking Setting', fn: 'showBookingSettingsPage', color: '#0d6efd', doctorOnly: true},
+        {icon: 'fa-calendar-day', text: 'Pengaturan Booking', fn: 'showBookingSettingsPage', color: '#0d6efd', doctorOnly: true},
         {icon: 'fa-pills', text: 'Penjualan', fn: 'showPenjualanObatPage', color: '#0d6efd'},
         {icon: 'divider'},
         {icon: 'fa-sync-alt', text: 'Perbarui Aplikasi', fn: 'clearAppCache', color: '#6c757d'},
@@ -100,9 +100,15 @@ function openMobileMenu() {
     ];
 
     if (window.staffMobileQuickMenu) {
+        const sections = window.staffMobileQuickMenu.groupedMoreItems();
+        const grouped = [];
+        sections.forEach(function(section) {
+            if (section.label) grouped.push({ icon: 'heading', text: section.label });
+            section.items.forEach(function(entry) { grouped.push(entry); });
+        });
         menuData = [
             { icon: 'fa-sliders-h', text: 'Atur Quick Menu', run: window.staffMobileQuickMenu.openEditor, color: '#0d6efd' },
-            ...window.staffMobileQuickMenu.moreItems(),
+            ...grouped,
             { icon: 'divider' },
             { icon: 'fa-sync-alt', text: 'Perbarui Aplikasi', fn: 'clearAppCache', color: '#6c757d' },
             { icon: 'fa-sign-out-alt', text: 'Logout', fn: 'handleLogout', color: '#dc3545' }
@@ -112,7 +118,16 @@ function openMobileMenu() {
     menuData.forEach(function(item) {
         if (item.permission && typeof window.hasAccountPermission === 'function' && !window.hasAccountPermission(item.permission)) return;
         if (item.doctorOnly && !window.staffRoleConstants?.isProtectedAccountUser?.(window.currentStaffUser || window.auth?.currentUser)) return;
-        if (item.icon === 'divider') {
+        if (item.icon === 'heading') {
+            var heading = document.createElement('div');
+            heading.textContent = item.text;
+            heading.style.fontSize = '11px';
+            heading.style.textTransform = 'uppercase';
+            heading.style.letterSpacing = '0.04em';
+            heading.style.color = '#8a8f98';
+            heading.style.padding = '12px 20px 4px';
+            items.appendChild(heading);
+        } else if (item.icon === 'divider') {
             var divider = document.createElement('div');
             divider.style.height = '1px';
             divider.style.background = '#eee';

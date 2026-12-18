@@ -16,6 +16,18 @@
         return [...new Set(Array.isArray(selection) ? selection : defaults)]
             .filter(key => key !== 'more' && allowed.has(key)).slice(0, MAX);
     }
+    function groupOf(item) {
+        const api = window.staffMenuGroups;
+        if (!api) return null;
+        const compact = item.closest?.('.staff-compact-group')?.dataset?.group;
+        if (compact) return compact;
+        let node = item.previousElementSibling;
+        while (node) {
+            if (node.classList?.contains('nav-header')) return api.groupKeyForHeader(node.textContent);
+            node = node.previousElementSibling;
+        }
+        return null;
+    }
     function catalog(user = currentUser) {
         if (!user) return [];
         const allowed = new Set(user.navigation || []);
@@ -32,14 +44,15 @@
             const iconClass = defaultIcons[key] || Array.from(icon?.classList || []).filter(name => /^(fa[srb]?|fa-[a-z-]+)$/.test(name) && name !== 'fa-circle').join(' ') || 'fas fa-th-large';
             return [{ key, navId: item.id, text: key === 'klinik' ? 'Janji Temu' : key === 'pasien' ? 'Pasien' : text,
                 iconClass, icon: iconClass.split(' ').find(name => name.startsWith('fa-')) || 'fa-th-large',
+                group: groupOf(item),
                 run: () => document.getElementById(item.id)?.querySelector(':scope > .nav-link')?.click() }];
         });
         if (!entries.some(item => item.navId === 'nav-laboratorium') &&
             (user.is_doctor_protected || user.permissions?.includes('lab_exam.view'))) {
-            entries.push({ key: 'laboratorium', text: 'Laboratorium', iconClass: 'fas fa-flask', icon: 'fa-flask',
+            entries.push({ key: 'laboratorium', text: 'Laboratorium', iconClass: 'fas fa-flask', icon: 'fa-flask', group: null,
                 run: () => window.showLaboratoriumPage?.() });
         }
-        entries.push({ key: 'profile', text: 'Profil', iconClass: 'fas fa-user-cog', icon: 'fa-user-cog',
+        entries.push({ key: 'profile', text: 'Profil', iconClass: 'fas fa-user-cog', icon: 'fa-user-cog', group: null,
             run: () => window.showProfileSettings?.() });
         return entries;
     }
@@ -100,6 +113,16 @@
     }
     function moreItems() {
         return catalog().filter(item => !currentSelection.includes(item.key)).map(item => ({ ...item, color: '#0d6efd' }));
+    }
+    function groupedMoreItems(selection = currentSelection, user = currentUser) {
+        const items = catalog(user).filter(item => !selection.includes(item.key)).map(item => ({ ...item, color: '#0d6efd' }));
+        const groups = window.staffMenuGroups?.GROUPS;
+        if (!groups) return items.length ? [{ key: null, label: '', items }] : [];
+        const sections = groups.map(group => ({ key: group.key, label: group.label,
+            items: items.filter(item => item.group === group.key) })).filter(section => section.items.length);
+        const rest = items.filter(item => !groups.some(group => group.key === item.group));
+        if (rest.length) sections.push({ key: null, label: '', items: rest });
+        return sections;
     }
     function openEditor() {
         window.closeMobileMenu?.();
@@ -176,7 +199,7 @@
     function activeKey() {
         return catalog().find(item => item.navId && document.getElementById(item.navId)?.querySelector(':scope > .nav-link.active'))?.key;
     }
-    window.staffMobileQuickMenu = { render, navigate, moreItems, openEditor, normalize, storageKey, catalog, activeKey,
+    window.staffMobileQuickMenu = { render, navigate, moreItems, groupedMoreItems, openEditor, normalize, storageKey, catalog, activeKey,
         selected: () => [...currentSelection] };
     window.addEventListener('staff:auth-ready', () => render());
     window.addEventListener('staff:access-changed', () => { closeEditor?.(); window.closeMobileMenu?.(); render(); });
