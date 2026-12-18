@@ -706,6 +706,7 @@ app.use('/api/inventory', require('./routes/inventory-orders'));
 app.use('/api/drug-audit', require('./routes/drug-audit'));
 app.use('/api/staff-liabilities', require('./routes/staff-liabilities'));
 app.use('/api/stock-opname', require('./routes/stock-opname'));
+app.use('/api/whatsapp-inbox', require('./routes/whatsapp-inbox').createWhatsAppInboxRouter());
 app.use('/api/staff-prepay', require('./routes/staff-prepay'));
 
 // Obat Sales routes (medication sales for hospital patients)
@@ -805,6 +806,8 @@ const { createPatientEmergencyCardRouter } = require('./routes/patient-emergency
 app.use('/api/patient/emergency-card', createPatientEmergencyCardRouter());
 const { createPublicEmergencyCardRouter } = require('./routes/public-emergency-card');
 app.use('/api/emergency-card', createPublicEmergencyCardRouter());
+const { createPatientGynCardsRouter } = require('./routes/patient-gyn-cards');
+app.use('/api/patient/gyn-cards', createPatientGynCardsRouter());
 const { createPatientPreAnamnesaRouter } = require('./routes/patient-pre-anamnesa');
 app.use('/api/patient/pre-anamnesa', createPatientPreAnamnesaRouter());
 const { createPatientWhatsAppConsentRouter } = require('./routes/patient-whatsapp-consent');

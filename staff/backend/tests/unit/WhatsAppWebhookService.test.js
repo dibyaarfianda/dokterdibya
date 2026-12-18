@@ -1,7 +1,9 @@
 const crypto = require('crypto');
 const {
     verifySignature,
-    createWhatsAppWebhookService
+    createWhatsAppWebhookService,
+    AUTO_REPLY_TEXT,
+    MAX_INBOUND_TEXT
 } = require('../../services/WhatsAppWebhookService');
 
 function fakeDb() {
@@ -21,7 +23,7 @@ const formatPhone = (p) => {
     return d;
 };
 
-const REPLY_TEXT = 'Nomor ini hanya untuk pemberitahuan otomatis dan tidak dipantau. Silakan gunakan portal Sisiwanita.';
+const REPLY_TEXT = 'Pesan Anda kami terima dan dapat dibaca staf klinik, tetapi nomor ini tidak membalas chat. Untuk bertanya, gunakan Tanya Dokter di portal Sisiwanita. Untuk keadaan darurat, segera ke IGD.';
 
 function build(db = fakeDb(), sendText = jest.fn(async () => ({ success: true }))) {
     return { db, sendText, svc: createWhatsAppWebhookService({ db, logger: quiet, formatPhone, sendText }) };
@@ -64,7 +66,7 @@ describe('WhatsAppWebhookService.handlePayload', () => {
             { id: 'wamid.A', status: 'read' },
             { id: 'wamid.A', status: 'delivered' }
         ));
-        expect(res).toEqual({ statuses: 3, inbound: 0, optOuts: 0, autoReplies: 0 });
+        expect(res).toEqual({ statuses: 3, inbound: 0, optOuts: 0, autoReplies: 0, doctor: 0 });
         const updates = db.find(/UPDATE wa_messages/);
         expect(updates).toHaveLength(3);
         const second = updates[2];
@@ -96,7 +98,7 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         const res = await svc.handlePayload(messagePayload(
             { id: 'wamid.in1', from: '6281234567890', type: 'text', text: { body: text } }
         ));
-        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 1, autoReplies: 0 });
+        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 1, autoReplies: 0, doctor: 0 });
         const [o] = db.find(/INSERT IGNORE INTO wa_opt_outs/);
         expect(o.params).toEqual(['6281234567890', 'inbound_stop']);
     });
@@ -106,7 +108,7 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         const res = await svc.handlePayload(messagePayload(
             { id: 'wamid.in2', from: '6281234567890', type: 'text', text: { body: 'stop dulu ya' } }
         ));
-        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 0, autoReplies: 1 });
+        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 0, autoReplies: 1, doctor: 0 });
         expect(db.find(/wa_opt_outs/)).toHaveLength(0);
     });
 
@@ -130,10 +132,15 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         expect(JSON.stringify(logger.warn.mock.calls)).toMatch(/ER_X/);
     });
 
-    test('inbound row is stored with body_text null for any text', async () => {
+    test('the auto reply text is the approved one', () => {
+        expect(AUTO_REPLY_TEXT).toBe(REPLY_TEXT);
+        expect(MAX_INBOUND_TEXT).toBe(4096);
+    });
+
+    test('a patient text is stored with its type, also for STOP', async () => {
         const { svc, db } = build();
         await svc.handlePayload(messagePayload(
-            { id: 'wamid.in3', from: '081234567890', type: 'text', text: { body: 'x'.repeat(1500) } },
+            { id: 'wamid.in3', from: '081234567890', type: 'text', text: { body: 'Dok, besok praktek?' } },
             { id: 'wamid.in4', from: '081234567890', type: 'text', text: { body: 'STOP' } }
         ));
         const ins = db.find(/INSERT IGNORE INTO wa_messages/);
@@ -141,11 +148,38 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         for (const c of ins) {
             expect(c.sql).toMatch(/'inbound'/);
             expect(c.sql).toMatch(/'received'/);
-            expect(c.params).toContain('6281234567890');
-            expect(c.params).toContain(null);
-            expect(c.params.some(p => typeof p === 'string' && p.startsWith('xxx'))).toBe(false);
+            expect(c.sql).toMatch(/body_text, message_type/);
         }
-        expect(ins[0].params).toEqual(['6281234567890', 'wamid.in3', null]);
+        expect(ins[0].params).toEqual(['6281234567890', 'wamid.in3', 'Dok, besok praktek?', 'text']);
+        expect(ins[1].params).toEqual(['6281234567890', 'wamid.in4', 'STOP', 'text']);
+    });
+
+    test('a long text is cut at 4096 characters without splitting an emoji', async () => {
+        const { svc, db } = build();
+        await svc.handlePayload(messagePayload(
+            { id: 'wamid.long', from: '6281234567890', type: 'text', text: { body: '😀'.repeat(5000) } }
+        ));
+        const [ins] = db.find(/INSERT IGNORE INTO wa_messages/);
+        expect(Array.from(ins.params[2])).toHaveLength(4096);
+        expect(ins.params[2].endsWith('😀')).toBe(true);
+    });
+
+    test('a photo as the first message is stored by type and gets the auto reply', async () => {
+        const { svc, db, sendText } = build();
+        const res = await svc.handlePayload(messagePayload(
+            { id: 'wamid.img', from: '6281234567890', type: 'image', image: { id: 'media1' } }
+        ));
+        const [ins] = db.find(/INSERT IGNORE INTO wa_messages/);
+        expect(ins.params).toEqual(['6281234567890', 'wamid.img', null, 'image']);
+        expect(res).toEqual({ statuses: 0, inbound: 1, optOuts: 0, autoReplies: 1, doctor: 0 });
+        expect(sendText).toHaveBeenCalledWith('6281234567890', REPLY_TEXT);
+        expect(db.find(/wa_opt_outs/)).toHaveLength(0);
+    });
+
+    test('a message without a type is stored as unknown', async () => {
+        const { svc, db } = build();
+        await svc.handlePayload(messagePayload({ id: 'wamid.u', from: '6281234567890' }));
+        expect(db.find(/INSERT IGNORE INTO wa_messages/)[0].params).toEqual(['6281234567890', 'wamid.u', null, 'unknown']);
     });
 
     test('STOP clears portal consent for all three number forms (shared numbers covered by one UPDATE)', async () => {
@@ -257,11 +291,12 @@ describe('WhatsAppWebhookService.handlePayload', () => {
         }
     });
 
-    test('ignores non-text messages and empty entries', async () => {
+    test('ignores messages without id or sender and empty entries', async () => {
         const { svc, db } = build();
-        const zero = { statuses: 0, inbound: 0, optOuts: 0, autoReplies: 0 };
+        const zero = { statuses: 0, inbound: 0, optOuts: 0, autoReplies: 0, doctor: 0 };
         await expect(svc.handlePayload({ entry: [] })).resolves.toEqual(zero);
         await expect(svc.handlePayload(messagePayload({ type: 'image' }))).resolves.toEqual(zero);
+        await expect(svc.handlePayload(messagePayload({ type: 'text', id: 'wamid.x', text: { body: 'a' } }))).resolves.toEqual(zero);
         await expect(svc.handlePayload({})).resolves.toEqual(zero);
         expect(db.calls).toHaveLength(0);
     });

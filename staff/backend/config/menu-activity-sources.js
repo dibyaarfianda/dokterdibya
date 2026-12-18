@@ -57,6 +57,8 @@ const MENU_ACTIVITY_SOURCES = {
         where: "r.is_direct = 1 AND m.sender_type = 'patient'",
         columns: ['created_at']
     }],
+    // Patient messages to the clinic WhatsApp number. Doctor answers (purpose set) light no dot.
+    'nav-whatsapp-inbox': [{ table: 'wa_messages', where: "direction = 'inbound' AND purpose IS NULL", columns: ['created_at'] }],
     'nav-pengumuman': [{ table: 'announcements' }],
     'nav-voting': [{ table: 'public_polls' }, { table: 'public_poll_responses', columns: ['created_at'] }],
     'nav-birth-class': [{ table: 'birth_class_registrations' }],

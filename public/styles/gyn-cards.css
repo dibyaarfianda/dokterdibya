@@ -1,0 +1,16 @@
+/* Gyn cards (kesehatan-saya.html). Text sizes follow the portal card theme: px, never rem, no vh. */
+.gyn-cards { display: flex; flex-direction: column; gap: 12px; }
+.gyn-cards .gyn-card { background: #fff; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 16px; padding: 14px 16px; }
+.gyn-cards .gyn-card-old { opacity: 0.85; }
+.gyn-cards .gyn-kicker { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: #6b6b6b; margin-bottom: 6px; }
+.gyn-cards .gyn-value { font-size: 17px; font-weight: 600; color: #1a1a1a; margin-bottom: 4px; }
+.gyn-cards .gyn-text { font-size: 12px; line-height: 1.5; color: #1a1a1a; margin-top: 2px; }
+.gyn-cards .gyn-meta { font-size: 10px; line-height: 1.5; color: #6b6b6b; margin-bottom: 4px; }
+.gyn-cards .gyn-label { display: block; font-size: 10px; color: #6b6b6b; margin: 10px 0 4px; }
+.gyn-cards .gyn-input { width: 100%; box-sizing: border-box; font-size: 16px; padding: 8px 10px; border: 1px solid rgba(0, 0, 0, 0.2); border-radius: 10px; }
+.gyn-cards .gyn-btn { display: inline-block; margin-top: 10px; font-size: 12px; font-weight: 600; padding: 8px 14px; border-radius: 999px; border: 0; background: #1f6f64; color: #fff; text-decoration: none; cursor: pointer; }
+.gyn-cards .gyn-line { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 12px; padding: 4px 0; border-top: 1px solid rgba(0, 0, 0, 0.06); }
+.gyn-cards .gyn-line-label { color: #6b6b6b; min-width: 96px; }
+.gyn-cards .gyn-line-value { color: #1a1a1a; }
+.gyn-cards .gyn-prev { flex-basis: 100%; font-size: 10px; color: #6b6b6b; }
+.gyn-cards .gyn-note { font-size: 12px; color: #6b6b6b; margin-top: 8px; }

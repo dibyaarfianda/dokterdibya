@@ -1,4 +1,4 @@
-import './clinic-booking-policy.js?v=20261218darurat1';
+import './clinic-booking-policy.js?v=20261219siklus1';
 import { createPortalNicknameStore } from './patient-shell/portal-nickname.js?v=20260917nickname1';
 import {
     getPatientToken as getToken,
@@ -18,10 +18,10 @@ import {
     getGuestNavigationUrl,
     isGuestLoginRoute,
     PATIENT_MENU_DATA
-} from './patient-shell/routes.js?v=20261218darurat1';
+} from './patient-shell/routes.js?v=20261219siklus1';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
 import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261214ketuban1';
-import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261218darurat1';
+import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261219siklus1';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';

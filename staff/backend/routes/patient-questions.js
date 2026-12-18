@@ -15,14 +15,15 @@ const pqCountCache = new NodeCache({ stdTTL: 30, checkperiod: 10, useClones: fal
 const multer = require('multer');
 const r2Storage = require('../services/r2Storage');
 const { generateId } = require('../utils/idGenerator');
-const whatsappService = require('../services/whatsappService');
 const { loadTanyaPatientSummary } = require('../services/TanyaPatientSummary');
+const { saveDoctorAnswer } = require('../services/TanyaDoctorAnswer');
+const { getTanyaDoctorForward } = require('../services/TanyaDoctorForward');
+const { loadForwardStatus } = require('../services/TanyaForwardStatus');
+const { isProtectedAccount } = require('../constants/roles');
 
-const TANYA_WA_NOTIFY_ENABLED = process.env.TANYA_WA_NOTIFY_ENABLED === 'true';
-const TANYA_WA_DOCTOR_PHONE = process.env.TANYA_WA_DOCTOR_PHONE || '';
-const TANYA_WA_DOCTOR_USER_ID = process.env.TANYA_WA_DOCTOR_USER_ID || '';
-const TANYA_WA_WEBHOOK_SECRET = process.env.TANYA_WA_WEBHOOK_SECRET || '';
-const STAFF_PANEL_URL = process.env.STAFF_PANEL_URL || 'https://dokterdibya.com/staff/public/index-adminlte.html';
+// Questions and patient follow-ups go to the doctor's WhatsApp through the official Meta number
+// (services/TanyaDoctorForward.js). The doctor's WhatsApp answer comes back through the Meta
+// webhook (services/TanyaDoctorInbound.js). Fonnte and the old /whatsapp/webhook routes are gone.
 
 function setPatientNoCacheHeaders(res) {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
@@ -62,11 +63,30 @@ function generateQuestionId() {
     return `QST${timestamp}${random}`;
 }
 
-function truncateForWhatsApp(text, maxLen = 700) {
-    const content = String(text || '').trim();
-    if (!content) return '-';
-    if (content.length <= maxLen) return content;
-    return `${content.slice(0, maxLen - 3)}...`;
+async function patientNameOf(patientId) {
+    const [rows] = await db.query('SELECT full_name FROM patients WHERE id = ?', [patientId]);
+    return (rows && rows[0] && rows[0].full_name) || '';
+}
+
+// Both never throw and never reject: a WhatsApp problem must not fail the patient's request.
+function forwardNewQuestion({ questionId, patientId, assignedDoctorId, text, hasImage }) {
+    const forward = getTanyaDoctorForward();
+    if (!forward.isEnabled()) return Promise.resolve();
+    return patientNameOf(patientId)
+        .then(patientName => forward.forwardQuestion({
+            question: { id: questionId, assigned_doctor_id: assignedDoctorId }, patientName, text, hasImage
+        }))
+        .catch(err => console.error('Tanya Dokter forward failed:', (err && err.code) || 'unknown'));
+}
+
+function forwardPatientFollowUp({ questionId, patientId, assignedDoctorId, replyId, text }) {
+    const forward = getTanyaDoctorForward();
+    if (!forward.isEnabled() || !replyId) return Promise.resolve();
+    return patientNameOf(patientId)
+        .then(patientName => forward.forwardFollowUp({
+            question: { id: questionId, assigned_doctor_id: assignedDoctorId }, replyId, patientName, text
+        }))
+        .catch(err => console.error('Tanya Dokter follow-up forward failed:', (err && err.code) || 'unknown'));
 }
 
 // Helper: Check if patient can ask new question
@@ -319,42 +339,11 @@ router.post('/', verifyPatientToken, upload.single('image'), async (req, res) =>
             [questionId, patientId, question_text.trim(), imageUrl, assignedDoctorId, specialtyRequested]
         );
 
-        // Send notification to assigned doctor
-        try {
-            const [patient] = await db.query(
-                'SELECT full_name as patient_name FROM patients WHERE id = ?',
-                [patientId]
-            );
-            const patientName = patient[0]?.patient_name || `Patient ${patientId}`;
-
-            console.log(`New question from ${patientName}: ${questionId} -> Doctor: ${assignedDoctorId}`);
-
-            if (TANYA_WA_NOTIFY_ENABLED && TANYA_WA_DOCTOR_PHONE) {
-                const [doctorRows] = await db.query(
-                    'SELECT name FROM users WHERE new_id = ? LIMIT 1',
-                    [assignedDoctorId]
-                );
-                const doctorName = doctorRows[0]?.name || 'Dokter';
-                const questionPreview = truncateForWhatsApp(question_text, 650);
-
-                const waMessage = `📩 *Tanya Dokter Baru*\n\n` +
-                    `ID: ${questionId}\n` +
-                    `Pasien: ${patientName}\n` +
-                    `Dokter: ${doctorName}\n\n` +
-                    `Pertanyaan:\n${questionPreview}\n\n` +
-                    `Balas dari WhatsApp dengan format:\n` +
-                    `${questionId}: [jawaban Anda]\n\n` +
-                    `Buka panel staff:\n${STAFF_PANEL_URL}`;
-
-                const waResult = await whatsappService.sendAuto(TANYA_WA_DOCTOR_PHONE, waMessage);
-                if (!waResult.success) {
-                    const waLink = whatsappService.generateWaLink(TANYA_WA_DOCTOR_PHONE, waMessage);
-                    console.warn('Tanya Dokter WhatsApp auto-send failed, use manual link:', waLink || '(link unavailable)');
-                }
-            }
-        } catch (e) {
-            console.error('Error sending notification:', e);
-        }
+        // Forward to the doctor's WhatsApp. Not awaited: the patient does not wait for Meta,
+        // and a failure shows on the staff Dashboard (forward-status), never to the patient.
+        forwardNewQuestion({
+            questionId, patientId, assignedDoctorId, text: question_text.trim(), hasImage: !!imageUrl
+        });
 
         res.json({
             success: true,
@@ -447,7 +436,7 @@ router.post('/:id/reply', verifyPatientToken, async (req, res) => {
         }
 
         const [questions] = await db.query(
-            'SELECT id, status FROM patient_questions WHERE id = ? AND patient_id = ?',
+            'SELECT id, status, assigned_doctor_id FROM patient_questions WHERE id = ? AND patient_id = ?',
             [questionId, patientId]
         );
         if (questions.length === 0) {
@@ -457,7 +446,7 @@ router.post('/:id/reply', verifyPatientToken, async (req, res) => {
             return res.status(400).json({ success: false, message: 'Percakapan ini sudah selesai' });
         }
 
-        await db.query(
+        const [inserted] = await db.query(
             `INSERT INTO question_replies (question_id, sender_type, sender_id, message, image_url, created_at)
              VALUES (?, 'patient', ?, ?, NULL, NOW())`,
             [questionId, patientId, message]
@@ -467,6 +456,11 @@ router.post('/:id/reply', verifyPatientToken, async (req, res) => {
             [questionId]
         );
         pqCountCache.del('open-count');
+
+        forwardPatientFollowUp({
+            questionId, patientId, assignedDoctorId: questions[0].assigned_doctor_id,
+            replyId: inserted && inserted.insertId, text: message
+        });
 
         res.json({ success: true, message: 'Balasan berhasil dikirim' });
     } catch (error) {
@@ -592,6 +586,25 @@ router.get('/staff/count', verifyStaffToken, async (req, res) => {
         res.json(response);
     } catch (error) {
         console.error('Error getting count:', error);
+        res.status(500).json({ success: false, message: 'Server error' });
+    }
+});
+
+/**
+ * GET /api/patient-questions/staff/forward-status
+ * Are the waiting questions on the doctor's WhatsApp? Doctor and finance manager only
+ * (Dashboard card "Tanya Dokter tidak terkirim ke WhatsApp dokter").
+ */
+router.get('/staff/forward-status', verifyStaffToken, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!isProtectedAccount(req.user)) {
+        return res.status(403).json({ success: false, message: 'Akses ditolak' });
+    }
+    try {
+        const status = await loadForwardStatus({ db });
+        res.json({ success: true, status });
+    } catch (error) {
+        console.error('Error loading Tanya Dokter forward status:', (error && error.code) || 'unknown');
         res.status(500).json({ success: false, message: 'Server error' });
     }
 });
@@ -765,33 +778,16 @@ router.post('/staff/:id/reply', verifyStaffToken, requireAccountPermissionOrDokt
             imageUrl = uploadResult.key;
         }
 
-        // Insert reply - use new_id if available, fallback to id
-        const senderId = currentUser.new_id || currentUser.id;
-        await db.query(
-            `INSERT INTO question_replies (question_id, sender_type, sender_id, message, image_url, created_at)
-             VALUES (?, 'doctor', ?, ?, ?, NOW())`,
-            [questionId, senderId, message.trim(), imageUrl]
-        );
-
-        // Update question status to answered
-        if (question.status === 'open') {
-            await db.query(
-                `UPDATE patient_questions SET status = 'answered' WHERE id = ?`,
-                [questionId]
-            );
-        }
-
-        // Send push notification to patient with actual doctor name
-        const doctorName = currentUser.name || question.doctor_name || 'Tim Dokter';
-        try {
-            await db.query(
-                `INSERT INTO patient_notifications (patient_id, type, title, message, link, created_at)
-                 VALUES (?, 'system', ?, 'Pertanyaan Anda telah dijawab. Tap untuk melihat.', ?, NOW())`,
-                [question.patient_id, `${doctorName} Menjawab`, `/tanya-dokter.html?questionId=${encodeURIComponent(questionId)}`]
-            );
-        } catch (e) {
-            console.error('Error creating notification:', e);
-        }
+        // Same writer as the doctor's WhatsApp answer (services/TanyaDoctorAnswer.js).
+        await saveDoctorAnswer({
+            db,
+            question,
+            senderId: currentUser.new_id || currentUser.id,
+            senderName: currentUser.name || question.doctor_name || 'Tim Dokter',
+            message: message.trim(),
+            imageUrl
+        });
+        pqCountCache.del('open-count');
 
         res.json({
             success: true,
@@ -873,142 +869,6 @@ router.post('/staff/:id/close', verifyStaffToken, requireAccountPermissionOrDokt
         });
     } catch (error) {
         console.error('Error closing thread:', error);
-        res.status(500).json({ success: false, message: 'Server error' });
-    }
-});
-
-/**
- * POST /api/patient-questions/whatsapp/webhook
- * Inbound WhatsApp webhook for doctor reply.
- * Expected message format: QSTXXXX: isi jawaban
- */
-router.get('/whatsapp/webhook', async (req, res) => {
-    try {
-        if (!TANYA_WA_NOTIFY_ENABLED) {
-            return res.status(503).json({ success: false, message: 'WhatsApp integration disabled' });
-        }
-
-        if (TANYA_WA_WEBHOOK_SECRET) {
-            const incomingSecret = req.headers['x-tanya-wa-secret'] || req.query.secret;
-            if (incomingSecret !== TANYA_WA_WEBHOOK_SECRET) {
-                return res.status(401).json({ success: false, message: 'Invalid webhook secret' });
-            }
-        }
-
-        return res.json({
-            success: true,
-            message: 'WhatsApp webhook endpoint active. Use POST with payload message format: QSTXXXX: isi jawaban.'
-        });
-    } catch (error) {
-        console.error('Error checking WhatsApp webhook:', error);
-        res.status(500).json({ success: false, message: 'Server error' });
-    }
-});
-
-router.post('/whatsapp/webhook', async (req, res) => {
-    try {
-        if (!TANYA_WA_NOTIFY_ENABLED) {
-            return res.status(503).json({ success: false, message: 'WhatsApp integration disabled' });
-        }
-
-        if (TANYA_WA_WEBHOOK_SECRET) {
-            const incomingSecret = req.headers['x-tanya-wa-secret'] || req.query.secret || req.body.secret;
-            if (incomingSecret !== TANYA_WA_WEBHOOK_SECRET) {
-                return res.status(401).json({ success: false, message: 'Invalid webhook secret' });
-            }
-        }
-
-        const rawFrom = req.body.sender || req.body.from || req.body.number || req.body.phone || '';
-        const rawText = req.body.message || req.body.text || req.body.body || req.body.chat || '';
-        const text = String(rawText || '').trim();
-
-        if (!text) {
-            return res.status(400).json({ success: false, message: 'Empty message payload' });
-        }
-
-        const expectedPhone = whatsappService.formatPhoneNumber(TANYA_WA_DOCTOR_PHONE || '');
-        const incomingPhone = whatsappService.formatPhoneNumber(String(rawFrom || ''));
-        if (expectedPhone && incomingPhone && expectedPhone !== incomingPhone) {
-            return res.status(403).json({ success: false, message: 'Sender phone not allowed' });
-        }
-
-        const match = text.match(/(QST[A-Z0-9]+)\s*[:\-]\s*([\s\S]+)/i);
-        if (!match) {
-            return res.status(400).json({
-                success: false,
-                message: 'Invalid format. Use: QSTXXXX: isi jawaban'
-            });
-        }
-
-        const questionId = match[1].toUpperCase();
-        const replyMessage = String(match[2] || '').trim();
-        if (!replyMessage) {
-            return res.status(400).json({ success: false, message: 'Reply message is empty' });
-        }
-
-        const [questions] = await db.query(
-            `SELECT pq.id, pq.patient_id, pq.status, pq.assigned_doctor_id,
-                    u.name as assigned_doctor_name
-             FROM patient_questions pq
-             LEFT JOIN users u ON pq.assigned_doctor_id = u.new_id
-             WHERE pq.id = ?`,
-            [questionId]
-        );
-
-        if (questions.length === 0) {
-            return res.status(404).json({ success: false, message: 'Question not found' });
-        }
-
-        const question = questions[0];
-        if (question.status === 'closed') {
-            return res.status(400).json({ success: false, message: 'Thread already closed' });
-        }
-
-        const senderDoctorId = question.assigned_doctor_id || TANYA_WA_DOCTOR_USER_ID;
-        if (!senderDoctorId) {
-            return res.status(400).json({ success: false, message: 'No doctor mapping found for this question' });
-        }
-
-        const [doctorRows] = await db.query(
-            `SELECT new_id, name
-             FROM users
-             WHERE new_id = ? AND role = 'dokter'
-             LIMIT 1`,
-            [senderDoctorId]
-        );
-
-        if (doctorRows.length === 0) {
-            return res.status(404).json({ success: false, message: 'Doctor user not found' });
-        }
-
-        const doctor = doctorRows[0];
-
-        await db.query(
-            `INSERT INTO question_replies (question_id, sender_type, sender_id, message, image_url, created_at)
-             VALUES (?, 'doctor', ?, ?, NULL, NOW())`,
-            [questionId, doctor.new_id, replyMessage]
-        );
-
-        if (question.status === 'open') {
-            await db.query(
-                `UPDATE patient_questions SET status = 'answered' WHERE id = ?`,
-                [questionId]
-            );
-        }
-
-        await db.query(
-            `INSERT INTO patient_notifications (patient_id, type, title, message, link, created_at)
-             VALUES (?, 'system', ?, 'Pertanyaan Anda telah dijawab. Tap untuk melihat.', ?, NOW())`,
-            [question.patient_id, `${doctor.name || 'Dokter'} Menjawab`, `/tanya-dokter.html?questionId=${encodeURIComponent(questionId)}`]
-        );
-
-        res.json({
-            success: true,
-            message: 'Reply accepted from WhatsApp webhook',
-            questionId
-        });
-    } catch (error) {
-        console.error('Error processing WhatsApp webhook:', error);
         res.status(500).json({ success: false, message: 'Server error' });
     }
 });
