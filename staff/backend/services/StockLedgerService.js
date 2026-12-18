@@ -29,6 +29,15 @@ function effectiveUnitCost({ defaultCostPrice, latestBatchCost } = {}) {
     return 0;
 }
 
+// What one unit of a stock difference is worth on the Audit Obat screens: the selling price
+// (user decision 18 Dec 2026). Purchase cost is used only for a drug without a selling price.
+// The ledger itself (batches, movements) keeps using effectiveUnitCost.
+function differenceUnitValue({ salePrice, defaultCostPrice, latestBatchCost } = {}) {
+    const sale = parseFloat(salePrice);
+    if (sale > 0) return sale;
+    return effectiveUnitCost({ defaultCostPrice, latestBatchCost });
+}
+
 // batches must already be in FIFO order from the caller.
 // An increase first fills the gap between the batch total and the stock (batches above stock),
 // without a batch; only the rest becomes a new batch. stockBefore missing means no gap.
@@ -470,6 +479,7 @@ module.exports = {
     stockLedgerError,
     assertNoDirectStockEdit,
     effectiveUnitCost,
+    differenceUnitValue,
     planAdjustmentAllocation,
     lockObatRow,
     applyAdjustmentInTransaction,

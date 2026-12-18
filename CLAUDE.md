@@ -2013,6 +2013,8 @@ Spec: `docs/superpowers/specs/2026-12-16-stock-opname-poli-box-design.md` (Bagia
 - **Versions:** staff `v576`, then `v577` (page title + doctor hint "Buka Audit Obat" on the count page). Scratch-DB run on the VPS: 30/30 checks (16 Dec 2026).
 - **Permission row:** `stock_opname.count` is added by `20261216_stock_opname_permission.sql`. A new delegable permission in `accessControlCatalog.js` always needs an `INSERT IGNORE INTO permissions` migration, or saving a template in Kelola Akses fails with "Katalog izin belum sinkron dengan database."
 
+- **Difference values use the selling price (user decision 18 Dec 2026):** every Rupiah value of a stock difference in Audit Obat (Persetujuan, session list and detail, baseline "temuan awal") is quantity x `obat.price` (`StockLedgerService.differenceUnitValue`; purchase cost only when a drug has no selling price). The ledger still books batches and movements at purchase cost (`effectiveUnitCost`). A baseline value saved before this change keeps its old number. Test: `AuditDifferenceValue.test.js`.
+
 ### 78. Order Obat: Empty Stock and Ordered Drafts (16 December 2026)
 
 - **Why:** on 16 Dec 2026 the recommendation put 27 of 50 drugs under "Periksa manual" (20 because stock differs from the batch total), 8 of them with zero stock; an order already sent was recommended again.

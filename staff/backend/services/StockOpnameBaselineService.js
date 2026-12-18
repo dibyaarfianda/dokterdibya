@@ -1,5 +1,5 @@
 const db = require('../db');
-const { stockLedgerError, effectiveUnitCost } = require('./StockLedgerService');
+const { stockLedgerError, differenceUnitValue } = require('./StockLedgerService');
 const { STAFF_COUNT_WINDOW_DAYS } = require('../constants/stockOpname');
 
 const BASELINE_ONLY_FULL = 'Hanya hitung penuh yang sudah selesai yang bisa dijadikan baseline';
@@ -61,7 +61,7 @@ async function setBaseline(sessionId, actor) {
         }
 
         const [items] = await connection.query(
-            `SELECT i.counted_qty, i.system_qty_at_count, o.default_cost_price,
+            `SELECT i.counted_qty, i.system_qty_at_count, o.default_cost_price, o.price AS sale_price,
                     (SELECT ob.cost_price FROM obat_batches ob
                      WHERE ob.obat_id = i.obat_id AND ob.cost_price > 0
                      ORDER BY ob.purchase_date DESC, ob.id DESC
@@ -73,11 +73,12 @@ async function setBaseline(sessionId, actor) {
         );
         const baselineDiffValue = roundMoney((items || []).reduce((total, item) => {
             const diff = Math.abs(toInt(item.counted_qty) - toInt(item.system_qty_at_count));
-            const unitCost = effectiveUnitCost({
+            const unitValue = differenceUnitValue({
+                salePrice: item.sale_price,
                 defaultCostPrice: item.default_cost_price,
                 latestBatchCost: item.latest_batch_cost
             });
-            return total + diff * unitCost;
+            return total + diff * unitValue;
         }, 0));
 
         await connection.query(

@@ -3,7 +3,7 @@ const cache = require('../utils/cache');
 const StockLedgerService = require('./StockLedgerService');
 const { closeSessionOfItem, isCountedLater } = require('./StockOpnameCountService');
 
-const { ADJUSTMENT_REASON_CATEGORIES, stockLedgerError, effectiveUnitCost } = StockLedgerService;
+const { ADJUSTMENT_REASON_CATEGORIES, stockLedgerError, differenceUnitValue } = StockLedgerService;
 
 const STALE_REQUEST_DAYS = 7;
 const MAX_ABS_DELTA = 100000;
@@ -85,7 +85,8 @@ function nullableNumber(value) {
 
 // Must stay idempotent: the drug-audit route maps listed rows through it a second time.
 function toRequestView(row) {
-    const unitCost = effectiveUnitCost({
+    const unitValue = differenceUnitValue({
+        salePrice: row.sale_price,
         defaultCostPrice: row.default_cost_price,
         latestBatchCost: row.latest_batch_cost
     });
@@ -101,7 +102,7 @@ function toRequestView(row) {
         opname_session_id: nullableNumber(row.opname_session_id),
         other_pending_count: Number(row.other_pending_count || 0),
         maybe_unbilled: delta < 0 && -delta <= (pendingBillQty || 0) + (draftSaleQty || 0),
-        value: delta * unitCost,
+        value: delta * unitValue,
         is_stale: row.status === 'pending' && Number(row.age_days) > STALE_REQUEST_DAYS
     };
 }
@@ -148,7 +149,7 @@ async function listAdjustmentRequests({ status = 'pending', limit = 50, offset =
 
     const [rows] = await db.query(
         `SELECT sar.*,
-                o.code, o.name, o.unit, o.stock AS current_stock, o.default_cost_price,
+                o.code, o.name, o.unit, o.stock AS current_stock, o.default_cost_price, o.price AS sale_price,
                 b.batch_number,
                 (SELECT ob.cost_price FROM obat_batches ob
                   WHERE ob.obat_id = sar.obat_id AND ob.cost_price > 0

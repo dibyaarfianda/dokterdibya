@@ -302,8 +302,8 @@ describe('StockOpnameSessionService', () => {
         setup([
             [/FROM stock_opname_sessions WHERE id = \?/, [[{ id: 4, kind: 'spot', status: 'submitted' }]]],
             [/FROM stock_opname_items i/, [[
-                { id: 1, obat_id: 9, counted_qty: 7, not_found: 0, system_qty_at_count: 10, unit_cost: '1500.50', name: 'A' },
-                { id: 2, obat_id: 8, counted_qty: null, not_found: 0, system_qty_at_count: null, unit_cost: '100', name: 'B' }
+                { id: 1, obat_id: 9, counted_qty: 7, not_found: 0, system_qty_at_count: 10, unit_value: '1500.50', name: 'A' },
+                { id: 2, obat_id: 8, counted_qty: null, not_found: 0, system_qty_at_count: null, unit_value: '100', name: 'B' }
             ]]]
         ]);
         const detail = await Service.getSessionDetailForDoctor(4);

@@ -289,7 +289,7 @@ async function listForDoctor({ limit = 20, offset = 0 } = {}) {
                 COALESCE(SUM(CASE WHEN ${diff} THEN 1 ELSE 0 END), 0) AS diff_count,
                 COALESCE(SUM(CASE WHEN ${diff} THEN
                     ABS(i.counted_qty - i.system_qty_at_count) * (
-                        CASE WHEN o.default_cost_price > 0 THEN o.default_cost_price
+                        CASE WHEN o.price > 0 THEN o.price WHEN o.default_cost_price > 0 THEN o.default_cost_price
                              ELSE COALESCE((SELECT b.cost_price FROM obat_batches b
                                             WHERE b.obat_id = o.id AND b.cost_price > 0
                                             ORDER BY b.purchase_date DESC, b.id DESC LIMIT 1), 0)
@@ -325,11 +325,11 @@ async function getSessionDetailForDoctor(id) {
         `SELECT i.id, i.obat_id, i.selection_reason, i.counted_qty, i.not_found, i.system_qty_at_count,
                 i.pending_bill_qty, i.pending_bill_count, i.draft_sale_qty, i.counted_at, i.note,
                 o.code, o.name, o.unit,
-                CASE WHEN o.default_cost_price > 0 THEN o.default_cost_price
+                CASE WHEN o.price > 0 THEN o.price WHEN o.default_cost_price > 0 THEN o.default_cost_price
                      ELSE COALESCE((SELECT b.cost_price FROM obat_batches b
                                     WHERE b.obat_id = o.id AND b.cost_price > 0
                                     ORDER BY b.purchase_date DESC, b.id DESC LIMIT 1), 0)
-                END AS unit_cost
+                END AS unit_value
          FROM stock_opname_items i
          LEFT JOIN obat o ON o.id = i.obat_id
          WHERE i.session_id = ?
@@ -343,15 +343,15 @@ async function getSessionDetailForDoctor(id) {
             const system = item.system_qty_at_count === null || item.system_qty_at_count === undefined
                 ? null : Number(item.system_qty_at_count);
             const difference = counted === null || system === null ? null : counted - system;
-            const unitCost = Number(item.unit_cost || 0);
+            const unitValue = Number(item.unit_value || 0);
             return {
                 ...item,
                 counted_qty: counted,
                 system_qty_at_count: system,
                 not_found: Number(item.not_found) === 1,
                 difference,
-                unit_cost: unitCost,
-                difference_value: difference === null ? null : Math.round(Math.abs(difference) * unitCost * 100) / 100
+                unit_value: unitValue,
+                difference_value: difference === null ? null : Math.round(Math.abs(difference) * unitValue * 100) / 100
             };
         })
     };

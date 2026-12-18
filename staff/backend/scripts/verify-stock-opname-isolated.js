@@ -329,7 +329,7 @@ async function main() {
             const list = await sessions.listForDoctor();
             const row = list.rows.find((r) => Number(r.id) === S1);
             assert.equal(row.diff_count, 2);
-            assert.equal(row.diff_value, 3500);
+            assert.equal(row.diff_value, 19000);
         });
 
         // ---- (b) FIFO sale after the count, then approve -> delta applied, not the counted number ----
@@ -396,13 +396,13 @@ async function main() {
             assert.equal((await sessionRow(D1)).status, 'closed');
         });
 
-        await check('(d) baseline only on a closed full session, value = 3500', async () => {
+        await check('(d) baseline only on a closed full session, value = 19000 (selling price)', async () => {
             await expectError(baselineSvc.setBaseline(D1, DOCTOR), 409);
             const result = await baselineSvc.setBaseline(S1, DOCTOR);
-            assert.equal(result.baselineDiffValue, 3500);
+            assert.equal(result.baselineDiffValue, 19000);
             const info = await sessions.getBaselineInfo();
             assert.equal(info.id, S1);
-            assert.equal(info.baseline_diff_value, 3500);
+            assert.equal(info.baseline_diff_value, 19000);
         });
 
         await check('(d) reconciliation after baseline: everything matches', async () => {
