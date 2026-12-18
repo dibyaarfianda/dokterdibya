@@ -432,6 +432,37 @@ describe('staff menu families in the sidebar', () => {
         expect(bar.hidden).toBe(true);
     });
 
+    test('tab bar hides on the no-access page', async () => {
+        await asDoctor();
+        await page.evaluate(() => {
+            // main.js: <div id="content-no-access-page" class="d-none">, shown by showNoAccessPage().
+            document.querySelector('.content-wrapper .content').insertAdjacentHTML('beforeend',
+                '<div id="content-no-access-page" class="d-none">Akses Staff</div>');
+        });
+        await openPage('nav-kelola-pasien', 'kelola-pasien');
+        expect((await tabBar()).hidden).toBe(false);
+        // showNoAccessPage: hideAllPages (clears every active link), shows the page, fires no page:changed.
+        await page.evaluate(() => {
+            document.querySelectorAll('.nav-sidebar .nav-link').forEach(link => link.classList.remove('active'));
+            document.getElementById('content-no-access-page').classList.remove('d-none');
+        });
+        await settle();
+        expect((await tabBar()).hidden).toBe(true);
+        expect((await tabBar()).height).toBe('0px');
+    });
+
+    test('a non-family sidebar link becoming active hides the tab bar', async () => {
+        await asDoctor();
+        await openPage('nav-kelola-pasien', 'kelola-pasien');
+        expect((await tabBar()).hidden).toBe(false);
+        await page.evaluate(() => {
+            document.querySelectorAll('.nav-sidebar .nav-link').forEach(link => link.classList.remove('active'));
+            document.querySelector('#nav-dashboard > .nav-link').classList.add('active');
+        });
+        await settle();
+        expect((await tabBar()).hidden).toBe(true);
+    });
+
     test('height variable is 0px when hidden', async () => {
         await asDoctor();
         expect((await tabBar()).height).toBe('0px');

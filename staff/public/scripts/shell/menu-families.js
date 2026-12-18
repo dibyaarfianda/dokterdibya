@@ -267,7 +267,14 @@
                 }
                 if (record.attributeName === 'class' && target.classList?.contains('nav-link')) {
                     const navId = memberIdOf(target.parentElement);
-                    if (!navId) return;
+                    if (!navId) {
+                        // A page outside every family (family links excluded) took over: forget the family.
+                        if (target.classList.contains('active') && !target.classList.contains('staff-menu-family-link')) {
+                            lastActiveId = '';
+                            scheduleTabs();
+                        }
+                        return;
+                    }
                     if (target.classList.contains('active')) {
                         rememberTab(familyOf(navId).key, navId);
                         lastActiveId = navId;
@@ -351,12 +358,19 @@
             }
         }
 
+        // showNoAccessPage (main.js) clears every active link and shows this page without page:changed.
+        function noAccessShown() {
+            const page = doc.getElementById('content-no-access-page');
+            return Boolean(page) && !page.classList.contains('d-none') && !page.hidden;
+        }
+
         function renderTabs() {
             if (tabsTimer) {
                 clearTimeout(tabsTimer);
                 tabsTimer = null;
             }
             const bar = ensureTabBar();
+            if (noAccessShown()) lastActiveId = '';
             const currentId = activeMemberId() || lastActiveId;
             const family = currentId ? familyOf(currentId) : null;
             const visibleIds = family ? visibleMemberIds(family.key) : [];
@@ -410,6 +424,12 @@
             attributes: true,
             attributeFilter: ['class', 'style', 'hidden']
         });
+        const wrapper = doc.querySelector('.content-wrapper');
+        if (wrapper) {
+            new MutationObserver(records => {
+                if (records.some(record => record.target.id === 'content-no-access-page')) scheduleTabs();
+            }).observe(wrapper, { attributes: true, attributeFilter: ['class', 'hidden'], subtree: true });
+        }
         win.addEventListener('staff:access-changed', scheduleSync);
         doc.addEventListener('page:changed', onPageChanged);
         win.addEventListener('staff:menu-families-changed', renderTabs);
