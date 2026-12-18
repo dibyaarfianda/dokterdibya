@@ -163,7 +163,9 @@ describe('emergency card pages', () => {
         expect(html).toMatch(/<meta name="referrer" content="no-referrer">/);
         expect(html).not.toMatch(/patient-session|socket|push|analytics|gtag|tracking|patient-tool-shell|sw\.js|manifest/i);
         const scripts = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
-        expect(scripts.every((src) => src.startsWith('/scripts/kartu.js'))).toBe(true);
+        // The shared date formatter is required on every page (displayDateTimeContract); it holds no session.
+        const allowed = ['/scripts/kartu.js', '/scripts/date-time-format.js', '/scripts/date-time-inputs.js'];
+        expect(scripts.filter((src) => !allowed.some((ok) => src.startsWith(ok)))).toEqual([]);
     });
 
     test('the public page script sends the code in the body, then drops it from the address', () => {

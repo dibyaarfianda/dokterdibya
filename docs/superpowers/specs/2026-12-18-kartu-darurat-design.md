@@ -61,7 +61,7 @@ Order is fixed: what changes the first decision in an emergency room comes first
 Rules:
 
 - Only finalized or amended records of Klinik Privat visits (`visit_location = 'klinik_private'`).
-  Hospital visits are not read. The surgery schedule is still read for operations marked done.
+  Hospital visits are not read. The surgery schedule is still read for operations that took place (status `confirmed`, date before today; see Changes during the build).
 - `medical_records` is always filtered by `patient_id` as well as `mr_id`.
 - Each line carries the date of the record that last stated it (not the date of the event).
 - "Data lama" marks only lines that change over time (blood pressure, weight, USG findings, medicines,
@@ -79,8 +79,8 @@ Empty and "none" (my calls, chosen so the card never claims more than the record
   "Tanyakan langsung ke pasien". "Tidak ada (dicatat <date>)" only when the stored text itself says so
   (for example "tidak ada", "tidak"). Anything else is printed as written.
 - **Riwayat operasi** is always printed. It lists caesareans from the `pregnancies` rows (count, year,
-  indication) and operations in the surgery schedule that are marked done; a scheduled operation that
-  was not done is never shown. With nothing found the text is "Tidak ada yang tercatat di klinik",
+  indication) and operations in the surgery schedule with status `confirmed` and a date before today; a planned, cancelled
+  or future operation is never shown. With nothing found the text is "Tidak ada yang tercatat di klinik",
   never "Tidak ada".
 - **Kembar** is printed in the warning block only when the USG says `multiple`. `single` is shown as
   "Tunggal" in the grid only when that USG has measurements (the form pre-selects it).
@@ -90,7 +90,7 @@ Empty and "none" (my calls, chosen so the card never claims more than the record
 
 ## The QR code
 
-- Button "Tunjukkan ke bidan/dokter jaga" (sheet title "Kode untuk bidan/dokter jaga"). It creates a link `https://sisiwanita.id/kartu/<token>` and shows it
+- Button "Tunjukkan ke bidan/dokter jaga" (sheet title "Kode untuk bidan/dokter jaga"). It creates a link `https://sisiwanita.id/kartu.html#<token>` (the code sits in the address fragment, see Changes during the build) and shows it
   as a QR code. Only the logged-in patient can create it.
 - Token: 32 random bytes. Only its SHA-256 is stored (new table `emergency_card_links`: patient id, token
   hash, created, expires, revoked, open count, last opened). One active link per patient; a new one
@@ -106,7 +106,7 @@ Empty and "none" (my calls, chosen so the card never claims more than the record
 
 - `GET /api/patient/emergency-card` → the card (no-store).
 - `POST /api/patient/emergency-card/link` → creates the link. `DELETE` on the same address revokes it.
-- `GET /api/emergency-card/:token` → public view.
+- `POST /api/emergency-card/open` `{token}` → public view (the code is sent in the body, never in an address).
 - Patient routes go into `security/patientRouteAccess.js`; `PortalApiAddresses.test.js` must stay green.
 
 ## Visual design ("European medicine")
@@ -159,6 +159,29 @@ token), exact rate limits, the image export method.
 3. "Simpan sebagai gambar" stays in the first version.
 4. Data comes from Klinik Privat visits only.
 5. Wording: "Tunjukkan ke bidan/dokter jaga", "Kode untuk bidan/dokter jaga".
+
+## Changes during the build (approved by dr. Dibya, 18 December 2026)
+
+- **Link address.** `https://sisiwanita.id/kartu.html#<token>` with `POST /api/emergency-card/open {token}`,
+  instead of `/kartu/<token>` with `GET /api/emergency-card/:token`. A fragment is never sent to a
+  server, so the code cannot end up in an nginx log, a proxy log or a Referer header. The page removes
+  the fragment from the address as soon as it has read it.
+- **Operations from the schedule.** `surgery_schedules.status` has no "done" value. The card lists rows
+  with status `confirmed` and `surgery_date` before today, with the source text "Menurut jadwal operasi
+  <date>", so the reader sees that it comes from a schedule and not from an operation report.
+
+Calls made by the builder (not asked):
+
+- Dokumen sheet item and the Beranda line appear only when the server says the card is available for
+  the patient. While the gate is off or in pilot, other patients see nothing.
+- The QR picture is not shown again after the patient leaves the code sheet (only a hash of the code is
+  stored). The card then shows "Kode Anda masih aktif" with the expiry time, the number of openings and
+  "Cabut akses sekarang". "Tunjukkan ke bidan/dokter jaga" makes a new code and ends the old one.
+- Placenta previa found on USG is printed in "Baca dulu". "Haid terakhir" and "Hari siklus" are printed
+  only when the HPHT is 0 to 45 days old.
+- Times are printed in WIB with the letters "WIB".
+- A failing surgery-schedule query fails the whole card (error with "Coba lagi") instead of printing
+  "Tidak ada yang tercatat di klinik", which would be a false statement.
 
 ## Not verified
 
