@@ -3,6 +3,7 @@ const cache = require('../utils/cache');
 const logger = require('../utils/logger');
 const StockLedgerService = require('./StockLedgerService');
 const { closeSessionOfItem, isCountedLater } = require('./StockOpnameCountService');
+const { liabilityFigures } = require('./StaffLiabilityService');
 
 const { ADJUSTMENT_REASON_CATEGORIES, stockLedgerError, differenceUnitValue } = StockLedgerService;
 
@@ -100,8 +101,13 @@ function toRequestView(row) {
     const outAfterCount = fromCount ? nullableNumber(row.out_after_count) : null;
     const inAfterCount = fromCount ? nullableNumber(row.in_after_count) : null;
     const currentStock = nullableNumber(row.current_stock);
+    // Tanggungan petugas: default amount (purchase cost), ceiling (selling price), total recorded.
+    const liability = liabilityFigures(row);
     return {
         ...row,
+        liability_total: Number(row.liability_total || 0),
+        liability_suggested: liability.suggested,
+        liability_cap: liability.cap,
         pending_bill_qty: pendingBillQty,
         pending_bill_count: nullableNumber(row.pending_bill_count),
         draft_sale_qty: draftSaleQty,
@@ -178,7 +184,9 @@ async function listAdjustmentRequests({ status = 'pending', limit = 50, offset =
                     AND m.id > COALESCE(soi.anchor_movement_id, 0)) AS in_after_count,
                 (SELECT COUNT(*) FROM stock_adjustment_requests other
                   WHERE other.obat_id = sar.obat_id AND other.status = 'pending'
-                    AND other.id <> sar.id) AS other_pending_count
+                    AND other.id <> sar.id) AS other_pending_count,
+                (SELECT COALESCE(SUM(sl.amount_idr), 0) FROM staff_liabilities sl
+                  WHERE sl.adjustment_request_id = sar.id AND sl.status = 'active') AS liability_total
          FROM stock_adjustment_requests sar
          LEFT JOIN obat o ON o.id = sar.obat_id
          LEFT JOIN obat_batches b ON b.id = sar.batch_id

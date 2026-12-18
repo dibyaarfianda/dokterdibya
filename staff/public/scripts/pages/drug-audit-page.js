@@ -4,6 +4,7 @@ import {
     loadDrugAuditOpname, createDrugAuditSpot, openDrugAuditFullDialog, submitDrugAuditFull, openDrugAuditDoctorDialog, submitDrugAuditDoctor, cancelDrugAuditSession, openDrugAuditSession, setDrugAuditBaseline, countDrugAuditSession, recountDrugAuditRequest, submitDrugAuditRecount, loadDrugAuditStockCard,
     loadDrugAuditBatchRepair, applyDrugAuditBatchRepair, ignoreDrugAuditBatchRepair
 } from './drug-audit-opname.js';
+import { bindLiabilityTab, openLiabilityAssign, formatRupiah } from './drug-audit-liabilities.js';
 const API_BASE = '/api/drug-audit';
 const CATEGORY_LABELS = {
     rusak: 'Rusak', pecah: 'Pecah', kedaluwarsa: 'Kedaluwarsa', hilang: 'Hilang',
@@ -79,6 +80,14 @@ function obatLabel(r) {
     return r.name ? r.name : `Obat terhapus (#${r.obat_id})`;
 }
 
+// Approved shortage: what staff bear of it, and the way to record it (never proposed by the page).
+function liabilityHtml(r) {
+    if (r.status !== 'approved' || !(Number(r.quantity_delta) < 0)) return '';
+    const total = Number(r.liability_total) || 0;
+    return `${total > 0 ? `<div class="drug-audit-meta">Ditanggung petugas: ${escapeHtml(formatRupiah(total))}</div>` : ''}
+        <div class="drug-audit-actions"><button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.openDrugAuditLiability(${Number(r.id)})">${total > 0 ? 'Tambah tanggungan petugas' : 'Tanggungan petugas'}</button></div>`;
+}
+
 function renderCard(r) {
     const delta = Number(r.quantity_delta) || 0;
     const pending = r.status === 'pending';
@@ -96,7 +105,7 @@ function renderCard(r) {
               <button type="button" class="btn btn-sm btn-outline-danger" onclick="window.openDrugAuditReject(${Number(r.id)})">Tolak</button>
               ${renderOpnameRequestActions(r)}
            </div>`
-        : (r.decision_note ? `<div class="drug-audit-meta">Catatan keputusan: ${escapeHtml(r.decision_note)}</div>` : '');
+        : (r.decision_note ? `<div class="drug-audit-meta">Catatan keputusan: ${escapeHtml(r.decision_note)}</div>` : '') + liabilityHtml(r);
     return `<div class="drug-audit-card" data-request-id="${Number(r.id)}">
         <div class="drug-audit-card-head">
             <div class="drug-audit-card-title">${check}${escapeHtml(obatLabel(r))} <small class="text-muted">${escapeHtml(r.code)}</small>${stale}${statusBadge}</div>
@@ -165,6 +174,10 @@ async function approveDrugAuditRequest(id) {
         if (!res.ok) { showMessage(errorText(res, 'Gagal menyetujui pengajuan')); return; }
         showMessage('Pengajuan disetujui.', 'success');
         await loadDrugAuditRequests(currentStatus);
+        // The decision to make staff pay is taken outside the system; here it is only recorded.
+        if (Number(r.quantity_delta) < 0 && window.confirm(`Stok ${obatLabel(r)} sudah disesuaikan.\n\nApakah selisih ini ditanggung petugas? Pilih OK untuk mencatat petugas dan jumlahnya.`)) {
+            await openLiabilityAssign({ ...r, status: 'approved', liability_total: 0 }, () => showMessage('Tanggungan petugas dicatat.', 'success'));
+        }
     } catch (_e) {
         showMessage('Gagal menyetujui pengajuan');
     }
@@ -296,6 +309,7 @@ function initDrugAuditPage() {
         status.addEventListener('change', () => loadDrugAuditRequests(status.value));
         el('drug-audit-only-mismatch')?.addEventListener('change', loadDrugAuditReconciliation);
         bindOpnameTabs();
+        bindLiabilityTab();
         if (window.$) {
             window.$('#drug-audit-tabs a[data-toggle="tab"]').on('shown.bs.tab', (event) => {
                 if (event.target && event.target.getAttribute('href') === '#drug-audit-tab-reconciliation' && !reconLoaded) {
@@ -334,6 +348,10 @@ window.initDrugAuditPage = initDrugAuditPage;
 window.loadDrugAuditRequests = loadDrugAuditRequests;
 window.approveDrugAuditRequest = approveDrugAuditRequest;
 window.reconcileDrugAuditLate = reconcileDrugAuditLate;
+window.openDrugAuditLiability = (id) => openLiabilityAssign(
+    loadedRequests.find((x) => x.id === Number(id)) || null,
+    async () => { showMessage('Tanggungan petugas dicatat.', 'success'); await loadDrugAuditRequests(currentStatus); }
+);
 window.openDrugAuditReject = openDrugAuditReject;
 window.submitDrugAuditReject = submitDrugAuditReject;
 window.toggleDrugAuditSelection = toggleDrugAuditSelection;

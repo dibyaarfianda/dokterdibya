@@ -946,6 +946,17 @@ router.delete('/driver-payrolls/:month', verifyToken, requireDoctorRoleOrAccount
     }
 });
 
+// Reminder only: what each staff still owes for stock shortages. Payroll never deducts it.
+router.get('/liabilities-outstanding', verifyToken, requireDoctorRoleOrAccountPermission('staff_payroll.view'), async (req, res) => {
+    try {
+        const data = await require('../services/StaffLiabilityService').outstandingByStaff();
+        res.json({ success: true, data });
+    } catch (err) {
+        console.error('[staff-payroll] liability reminder error:', err);
+        res.json({ success: true, data: {} });
+    }
+});
+
 router.get('/settings', verifyToken, requireDoctorRoleOrAccountPermission('staff_payroll.view'), async (req, res) => {
     try {
         const [rates, allowances, cycle, staffRows] = await Promise.all([

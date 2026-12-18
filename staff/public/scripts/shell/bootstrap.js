@@ -270,6 +270,11 @@ async function bootstrapStaffShell() {
             () => import('./staff-announcements-card.js').then(module => module.initStaffAnnouncementsCard()),
             1500
         );
+        // Dashboard card "Tanggungan Saya": the staff member's own open stock-shortage liabilities.
+        scheduleDeferredStartup(
+            () => import('./staff-liability-card.js').then(module => module.initStaffLiabilityCard()),
+            2000
+        );
         // Warning when the cost estimate published to the patient portal is no longer complete.
         scheduleDeferredStartup(
             () => import('./cost-estimate-alert.js').then(module => module.initCostEstimateAlert()),

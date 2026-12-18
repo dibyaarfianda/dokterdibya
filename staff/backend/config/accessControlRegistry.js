@@ -394,6 +394,8 @@ function resolveRouteAccess(route) {
     if (route.sourceFile === 'chat') return { exemption: 'staff_chat', ruleId: 'staff-chat' };
     // Per-staff "new" menu dots: each staff member reads and writes only their own seen state.
     if (route.sourceFile === 'staff-menu-badges') return { exemption: 'staff_identity', ruleId: 'staff-menu-badges-self' };
+    // Own tanggungan only (read): the route takes the staff id from the token, never from the request.
+    if (route.sourceFile === 'staff-liabilities') return { exemption: 'staff_identity', ruleId: 'staff-liabilities-self' };
     if (route.sourceFile === 'community-chat' && route.routePath === '/me/profile' && ['GET', 'PUT'].includes(route.method)) {
         return { exemption: 'staff_profile', ruleId: 'community-profile-self-service' };
     }

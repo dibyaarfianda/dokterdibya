@@ -704,6 +704,7 @@ const inventoryRoutes = require('./routes/inventory');
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/inventory', require('./routes/inventory-orders'));
 app.use('/api/drug-audit', require('./routes/drug-audit'));
+app.use('/api/staff-liabilities', require('./routes/staff-liabilities'));
 app.use('/api/stock-opname', require('./routes/stock-opname'));
 app.use('/api/staff-prepay', require('./routes/staff-prepay'));
 

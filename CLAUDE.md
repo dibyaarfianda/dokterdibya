@@ -2150,3 +2150,17 @@ Spec: `docs/superpowers/specs/2026-12-18-kartu-darurat-design.md`. Plan: `docs/s
 - **Not verified at build time:** no MySQL in the build session, so the verifier and every query ran only against test doubles; how many patients have blood group and allergy recorded is unknown.
 - **Versions:** patient `20261218darurat1`; no staff bump.
 - **Deployed 18 Dec 2026 23:20 WIB (PR #57 + verifier fix 97f2de017):** migration run, verifier 29/29 on the VPS scratch DB (the first version failed: `medical_records` is UNIQUE (mr_id, record_type), one anamnesa row per visit). Pilot `EMERGENCY_CARD_LIVE=true`, `EMERGENCY_CARD_PATIENTS=P2026669` (backup `/root/backups/env-pre-emergency-card-pilot-20261218-232239`). P2026669 is a review account: its card loads but it CANNOT make a link (403), so the QR/scan check needs a real patient in the pilot list. Since 23:24 WIB the pilot is `P2026669,P2026510` (the user's own account; backup `/root/backups/env-pre-emergency-card-pilot2-20261218-232431`); API cycle create → open → revoke → 404 passed. Still open: scan on another phone, save picture, fresh session.
+
+### 88. Tanggungan Petugas (18 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-18-staff-liability-design.md`. Service: `staff/backend/services/StaffLiabilityService.js`. Test: `StaffLiability.test.js`; scratch DB `verify-stock-opname-isolated.js` (53 checks).
+
+- **Record only (user decision):** which staff bear an approved stock shortage and what has been paid. It never writes stock, batches, movements, payroll or closing. The system never creates a liability and never proposes a person: a count shows goods are missing, not who caused it.
+- **Where it starts:** an approved request with `quantity_delta < 0`. After "Setuju" the page asks "Apakah selisih ini ditanggung petugas?"; approved cards have the button "Tanggungan petugas". Bulk approval does not ask.
+- **Amounts:** default = quantity x purchase cost (`effectiveUnitCost`); the total of active liabilities of one request may not pass quantity x selling price. One shortage can be split over several staff ("Bagi rata"); one staff once per request.
+- **Who can be chosen:** active staff except the doctor and the finance manager.
+- **Tab "Tanggungan"** in Audit Obat: per staff, filter open / all. "Catat pembayaran" (date not in the future, amount at most the rest, method `tunai | transfer | potong_gaji`) and "Hapus tanggungan" (reason required; the row and its payments stay, status `waived`). States: `open`, `paid` (derived from payments), `waived`.
+- **Routes:** `/api/drug-audit/liabilities`, `/adjustment-requests/:id/liabilities`, `/liabilities/:id/payments`, `/liabilities/:id/waive` (`requireDoctorRole`). Staff: `GET /api/staff-liabilities/mine` (staff id from the token only; exempt as `staff-liabilities-self` in `accessControlRegistry.js`), shown as the Dashboard card "Tanggungan Saya" while something is open. Payroll: `GET /api/staff-payroll/liabilities-outstanding`, shown as "Sisa tanggungan" under the staff name.
+- **No payroll deduction:** "Potong gaji" is only a payment method typed by hand. Before the first real deduction, check the wage-deduction rules (PP 36/2021, not verified here).
+- **Migration** `20261218_staff_liabilities.sql` before the code: the request list reads `staff_liabilities`. **Before rolling code back past this change** nothing needs cleaning (older code ignores the tables).
+- **Versions:** staff `v598`.

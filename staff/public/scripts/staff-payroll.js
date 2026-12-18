@@ -16,7 +16,8 @@
         batches: [],
         currentBatch: null,
         driverPayrolls: [],
-        currentDriverPayroll: null
+        currentDriverPayroll: null,
+        liabilities: {}
     };
 
     function hasAccountPermission(permission) {
@@ -432,7 +433,7 @@
             }).join('');
             var allowanceAmount = Number(item.allowance_amount) || 0;
             return '<tr data-staff-id="' + escapeHtml(item.staff_id) + '" data-allowance="' + allowanceAmount + '">' +
-                '<td><div class="font-weight-bold">' + escapeHtml(item.staff_name) + '</div><div class="text-muted small">' + escapeHtml(item.staff_id) + '</div></td>' +
+                '<td><div class="font-weight-bold">' + escapeHtml(item.staff_name) + '</div><div class="text-muted small">' + escapeHtml(item.staff_id) + '</div>' + liabilityNote(item.staff_id) + '</td>' +
                 '<td>' + escapeHtml(item.role_display || item.role_name || '-') + '</td>' +
                 dateCells +
                 '<td class="text-right payroll-attendance-count">' + (item.attendance_count || 0) + '</td>' +
@@ -810,6 +811,23 @@
         }
     }
 
+    // Reminder only: what a staff member still owes for stock shortages (Audit Obat, Tanggungan).
+    // Payroll never deducts it.
+    function liabilityNote(staffId) {
+        var amount = Number(state.liabilities[staffId]) || 0;
+        if (amount <= 0) return '';
+        return '<div class="small payroll-liability" style="color:#8a5300;">Sisa tanggungan: ' + escapeHtml(formatRp(amount)) + '</div>';
+    }
+
+    async function loadLiabilities() {
+        try {
+            var result = await api('/liabilities-outstanding');
+            state.liabilities = result.data || {};
+        } catch (err) {
+            state.liabilities = {};
+        }
+    }
+
     async function loadBatches() {
         var result = await api('/batches?limit=20');
         state.batches = result.data || [];
@@ -820,6 +838,7 @@
         setBusy(true);
         try {
             var result = await api('/batches/' + encodeURIComponent(id));
+            await loadLiabilities();
             state.currentBatch = result.data;
             renderBatchList();
             renderSummary();

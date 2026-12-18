@@ -136,6 +136,9 @@ async function main() {
         await pool.query(fs.readFileSync(path.join(root, 'migrations/20261217_batch_repair.sql'), 'utf8'));
         // Shelf photos: every count needs one (table of 20261217_stock_opname_photos.sql).
         await pool.query(fs.readFileSync(path.join(root, 'migrations/20261217_stock_opname_photos.sql'), 'utf8'));
+        // Tanggungan petugas (20261218): the request list reads staff_liabilities; staff come from users.
+        await pool.query(fs.readFileSync(path.join(root, 'migrations/20261218_staff_liabilities.sql'), 'utf8'));
+        await pool.query('CREATE TABLE IF NOT EXISTS users LIKE dibyaklinik.users');
         console.log(`scratch database ${qaName} ready (stock_adjustment_requests ${sarFromProduction ? 'LIKE dibyaklinik' : 'from 20261106'}, 20261216 + 20261217 x2 applied)`);
         const [refColumns] = await pool.query('SHOW COLUMNS FROM `' + qaName + "`.stock_movements LIKE 'reference_type'");
         const refType = refColumns && refColumns[0] ? refColumns[0].Type : null;
@@ -1005,6 +1008,59 @@ async function main() {
             await requests.approveAdjustmentRequest(reqId, DOCTOR, 'QA setuju');
             assert.equal(await stockOf(M), 32);
             assert.equal((await sessionRow(c.sessionId)).status, 'closed');
+        });
+
+        // ---- Tanggungan petugas (18 Dec 2026): record only, on an approved shortage (M: -8, sale 6000, cost 800) ----
+        await check('liability: two staff share an approved shortage; payments, waiver; stock and movements untouched', async () => {
+            const liabilities = req('./services/StaffLiabilityService');
+            await pool.query(
+                `INSERT INTO users (email, name, role, is_active, new_id, user_type) VALUES
+                 ('qa-s1@example.test', 'QA Petugas Satu', 'bidan', 1, 'QAS1', 'staff'),
+                 ('qa-s2@example.test', 'QA Petugas Dua', 'bidan', 1, 'QAS2', 'staff'),
+                 ('qa-s3@example.test', 'QA Nonaktif', 'bidan', 0, 'QAS3', 'staff')`
+            );
+            const [[approved]] = await pool.query("SELECT id FROM stock_adjustment_requests WHERE obat_id = ? AND status = 'approved'", [M]);
+            const [[pendingReq]] = await pool.query("SELECT id FROM stock_adjustment_requests WHERE status <> 'approved' LIMIT 1");
+            const stockBefore = await stockOf(M);
+            const movementsBefore = await movementState(M);
+            const listed = (await requests.listAdjustmentRequests({ status: 'approved' })).rows.find((r) => Number(r.id) === Number(approved.id));
+            assert.deepEqual([listed.liability_total, listed.liability_suggested, listed.liability_cap], [0, 6400, 48000]);
+
+            await expectError(liabilities.createForRequest(pendingReq.id, { entries: [{ staff_id: 'QAS1', amount_idr: 100 }] }, DOCTOR), 409, 'REQUEST_NOT_APPROVED');
+            await expectError(liabilities.createForRequest(approved.id, { entries: [{ staff_id: 'QAS3', amount_idr: 100 }] }, DOCTOR), 400, 'STAFF_NOT_FOUND');
+            await expectError(liabilities.createForRequest(approved.id, { entries: [{ staff_id: 'QAS1', amount_idr: 48001 }] }, DOCTOR), 400, 'OVER_CAP');
+            const created = await liabilities.createForRequest(approved.id, {
+                entries: [{ staff_id: 'QAS1', amount_idr: 3200 }, { staff_id: 'QAS2', amount_idr: 3200 }], note: 'QA bagi dua'
+            }, DOCTOR);
+            assert.equal(created.ids.length, 2);
+            await expectError(liabilities.createForRequest(approved.id, { entries: [{ staff_id: 'QAS1', amount_idr: 100 }] }, DOCTOR), 409, 'ALREADY_LIABLE');
+            const after = (await requests.listAdjustmentRequests({ status: 'approved' })).rows.find((r) => Number(r.id) === Number(approved.id));
+            assert.equal(after.liability_total, 6400);
+
+            const today = new Date();
+            const pad = (x) => String(x).padStart(2, '0');
+            const paidOn = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+            const [first, second] = created.ids;
+            await expectError(liabilities.recordPayment(first, { paid_on: paidOn, amount_idr: 3201, method: 'tunai' }, DOCTOR), 400, 'OVER_REMAINING');
+            assert.equal((await liabilities.recordPayment(first, { paid_on: paidOn, amount_idr: 1200, method: 'potong_gaji' }, DOCTOR)).remaining_idr, 2000);
+            assert.equal((await liabilities.recordPayment(first, { paid_on: paidOn, amount_idr: 2000, method: 'tunai' }, DOCTOR)).remaining_idr, 0);
+            await expectError(liabilities.recordPayment(first, { paid_on: paidOn, amount_idr: 1, method: 'tunai' }, DOCTOR), 409, 'LIABILITY_PAID');
+            assert.deepEqual(await liabilities.outstandingByStaff(), { QAS2: 3200 });
+            assert.deepEqual((await liabilities.listLiabilities({ status: 'open' })).map((v) => v.staff_id), ['QAS2']);
+
+            const mine = await liabilities.listMine('QAS1');
+            assert.deepEqual([mine.length, mine[0].state, mine[0].payments.length], [1, 'paid', 2]);
+            assert.equal((await liabilities.listMine('QAS3')).length, 0);
+
+            assert.equal((await liabilities.waiveLiability(second, { reason: 'QA obat ditemukan' }, DOCTOR)).waived_idr, 3200);
+            await expectError(liabilities.waiveLiability(second, { reason: 'lagi' }, DOCTOR), 409, 'LIABILITY_WAIVED');
+            assert.deepEqual(await liabilities.outstandingByStaff(), {});
+            assert.deepEqual((await liabilities.listLiabilities({ status: 'all' })).map((v) => v.state).sort(), ['paid', 'waived']);
+            // A waived share frees its part of the ceiling again.
+            assert.equal((await requests.listAdjustmentRequests({ status: 'approved' })).rows.find((r) => Number(r.id) === Number(approved.id)).liability_total, 3200);
+
+            assert.equal(await stockOf(M), stockBefore);
+            assert.deepEqual(await movementState(M), movementsBefore, 'tanggungan must not write a movement');
         });
 
         // ---- Shelf photos (spec 2026-12-17): required for a count, server WebP, max 3, retention ----

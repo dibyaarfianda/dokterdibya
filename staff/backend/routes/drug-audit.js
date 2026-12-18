@@ -14,6 +14,7 @@ const countService = require('../services/StockOpnameCountService');
 const baselineService = require('../services/StockOpnameBaselineService');
 const batchRepairService = require('../services/BatchRepairService');
 const photoService = require('../services/StockOpnamePhotoService');
+const liabilityService = require('../services/StaffLiabilityService');
 const { receiveShelfPhoto } = require('../utils/stock-opname-photo-upload');
 const activityLogger = require('../services/activityLogger');
 const logger = require('../utils/logger');
@@ -117,6 +118,62 @@ router.post('/adjustment-requests/:id/late-movements', verifyToken, requireDocto
     if (!id) return res.status(400).json({ success: false, message: 'Pengajuan tidak valid' });
     try {
         const data = await reconcileLateMovements(id, actorFromRequest(req));
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+// ---- Tanggungan petugas: who bears an approved shortage and what has been paid (record only) ----
+
+router.get('/liabilities', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        const status = req.query.status === 'all' ? 'all' : 'open';
+        const [data, staff] = await Promise.all([
+            liabilityService.listLiabilities({ status }),
+            liabilityService.listAssignableStaff()
+        ]);
+        res.json({ success: true, data, staff });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/adjustment-requests/:id/liabilities', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Pengajuan tidak valid');
+    try {
+        const actor = actorFromRequest(req);
+        const data = await liabilityService.createForRequest(id, req.body, actor);
+        await activityLogger.log(actor.id, actor.name, 'Create Staff Liability',
+            `Tanggungan petugas dicatat untuk pengajuan #${id} (${data.ids.length} petugas)`);
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/liabilities/:id/payments', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Tanggungan tidak valid');
+    try {
+        const actor = actorFromRequest(req);
+        const data = await liabilityService.recordPayment(id, req.body, actor);
+        await activityLogger.log(actor.id, actor.name, 'Record Staff Liability Payment',
+            `Pembayaran tanggungan #${id} dicatat`);
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error);
+    }
+});
+
+router.post('/liabilities/:id/waive', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalid(res, 'Tanggungan tidak valid');
+    try {
+        const actor = actorFromRequest(req);
+        const data = await liabilityService.waiveLiability(id, req.body, actor);
+        await activityLogger.log(actor.id, actor.name, 'Waive Staff Liability', `Tanggungan #${id} dihapus`);
         res.json({ success: true, data });
     } catch (error) {
         respondError(res, error);

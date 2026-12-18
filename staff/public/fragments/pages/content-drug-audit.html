@@ -85,6 +85,9 @@
         <li class="nav-item">
             <a class="nav-link" id="drug-audit-tab-batch-repair-link" data-toggle="tab" href="#drug-audit-tab-batch-repair" role="tab">Rapikan Batch</a>
         </li>
+        <li class="nav-item">
+            <a class="nav-link" id="drug-audit-tab-liabilities-link" data-toggle="tab" href="#drug-audit-tab-liabilities" role="tab">Tanggungan</a>
+        </li>
     </ul>
     <div id="drug-audit-message" class="alert d-none" role="alert"></div>
     <div class="tab-content">
@@ -135,6 +138,19 @@
             </div>
             <div id="drug-audit-card-results" class="drug-audit-picker-results d-none"></div>
             <div id="drug-audit-card-body" class="mt-2"><div class="text-muted">Pilih obat untuk melihat kartu stok.</div></div>
+        </div>
+        <div class="tab-pane fade" id="drug-audit-tab-liabilities" role="tabpanel">
+            <!-- Catatan saja: tidak mengubah stok maupun gaji. Dibuat dari kartu pengajuan yang disetujui. -->
+            <div id="drug-audit-liability-message" class="alert d-none" role="alert"></div>
+            <div class="drug-audit-toolbar">
+                <label for="drug-audit-liability-filter" class="mb-0">Tampilkan</label>
+                <select id="drug-audit-liability-filter" class="form-control form-control-sm" style="width:auto">
+                    <option value="open">Belum lunas</option>
+                    <option value="all">Semua</option>
+                </select>
+                <span id="drug-audit-liability-summary" class="font-weight-bold ml-auto"></span>
+            </div>
+            <div id="drug-audit-liability-list"><div class="text-muted">Memuat...</div></div>
         </div>
         <div class="tab-pane fade" id="drug-audit-tab-batch-repair" role="tabpanel">
             <div class="drug-audit-toolbar">
