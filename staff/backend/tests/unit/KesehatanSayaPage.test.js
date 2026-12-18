@@ -51,7 +51,9 @@ describe('kesehatan-saya.html', () => {
         expect(script).toContain(`from './health-events-form.js?v=${VERSION}'`);
         expect(script).toMatch(/saveEvent\(input, \{ token: session\.getToken\(\)/);
         expect(script).toContain("deleteEvent(del.getAttribute('data-health-delete'), { token: session.getToken() })");
-        expect((script.match(/if \(result\.ok\) await redraw\(\);/g) || []).length).toBe(3);
+        expect((script.match(/if \(result\.ok\) await redraw\(\);/g) || []).length).toBe(2);
+        // A saved entry closes its form before the redraw, so a failed redraw leaves no Simpan to press twice.
+        expect(script).toMatch(/if \(!result\.ok\) \{ say\(result\.message\); return true; \}\s*\/\/[^\n]*\n\s*const slot = form\.closest\('\[data-health-form-slot\]'\);\s*if \(slot\) slot\.innerHTML = '<div class="gyn-text" data-health-saved>Tersimpan\.<\/div>';\s*await redraw\(\);/);
         expect(script).toMatch(/async function redraw\(\) \{\s*try \{\s*const data = await fetchCards\(\);/);
     });
 

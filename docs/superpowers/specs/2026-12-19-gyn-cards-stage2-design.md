@@ -1,6 +1,6 @@
 # Kesehatan Saya, Stage 2: Cervical Screening, KB (IUD + Implant) and HPV Vaccine
 
-Status: draft, 19 December 2026. The design summary was approved by the user ("ok") on 19 December 2026; this document writes it out. Builder-check questions answered by the user the same day: the staff card also sits in the obstetri anamnesa; confirming a patient entry and voiding are dokter/bidan only (both "A").
+Status: built on branch claude/gynecology-cards-non-pregnant-f1268d (19 December 2026; plan docs/superpowers/plans/2026-12-19-gyn-cards-stage2.md, CLAUDE.md section 91), not yet deployed; schedule unapproved (HEALTH_SCHEDULE_APPROVED false), reminders off. Written as a draft on 19 December 2026. The design summary was approved by the user ("ok") on 19 December 2026; this document writes it out. Builder-check questions answered by the user the same day: the staff card also sits in the obstetri anamnesa; confirming a patient entry and voiding are dokter/bidan only (both "A").
 Stage 1: `docs/superpowers/specs/2026-12-19-gyn-cards-stage1-design.md` (CLAUDE.md section 89). Its cross-stage decisions (section 2 there) bind this stage.
 
 ## 1. Intent

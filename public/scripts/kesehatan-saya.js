@@ -140,8 +140,11 @@ function start() {
         } finally {
             setBusy(false);
         }
-        say(result.message);
-        if (result.ok) await redraw();
+        if (!result.ok) { say(result.message); return true; }
+        // Saved: close the form at once, so a failed redraw can never leave a Simpan that sends it twice.
+        const slot = form.closest('[data-health-form-slot]');
+        if (slot) slot.innerHTML = '<div class="gyn-text" data-health-saved>Tersimpan.</div>';
+        await redraw();
         return true;
     }
 
