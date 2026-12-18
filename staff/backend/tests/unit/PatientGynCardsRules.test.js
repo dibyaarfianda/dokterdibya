@@ -78,3 +78,121 @@ describe('cycleCard', () => {
         expect(c({ logged: ['2026-09-01', '2026-08-02'] })).toMatchObject({ last_period: '2026-09-01', cycle_day: null, next_period: null, predict: false });
     });
 });
+
+describe('cycleCard boundaries and late period', () => {
+    const c = (o) => r.cycleCard({ age: 30, logged: [], clinic: null, lastPregnancyEnd: null, today: T, ...o });
+    const ago = (n) => {
+        const d = new Date(Date.UTC(2026, 11, 19 - n));
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    };
+
+    test('a late period is not shown as an estimate in the past', () => {
+        const out = c({ logged: ['2026-11-01', '2026-10-04'] });
+        expect(out.cycle_day).toBe(49);
+        expect(out.average_days).toBe(28);
+        expect(out.next_period).toBeNull();
+    });
+
+    test('60 days gives a cycle day, 61 days does not', () => {
+        expect(c({ logged: [ago(60)] }).cycle_day).toBe(61);
+        expect(c({ logged: [ago(61)] }).cycle_day).toBeNull();
+    });
+
+    test('a clinic HPHT of 183 days is used, 184 days is not', () => {
+        expect(c({ clinic: { hpht: ago(183) } }).last_period).toBe(ago(183));
+        expect(c({ clinic: { hpht: ago(184) } }).last_period).toBeNull();
+    });
+
+    test('implant and monthly injection never predict', () => {
+        for (const metode_kb of ['implant', 'suntik_1bln']) {
+            expect(c({ logged: [ago(10)], clinic: { metode_kb, siklus_mens: '28' } }).predict).toBe(false);
+        }
+    });
+
+    test('a logged date in the future is ignored', () => {
+        expect(c({ logged: ['2026-12-25'] }).last_period).toBeNull();
+    });
+});
+
+describe('usgEntry and usgCard', () => {
+    const full = {
+        uterus_posisi: 'anteverted', uterus_length: '8', uterus_width: '5', uterus_depth: '4', uterus_volume: '60',
+        mioma: 'ada', mioma_submukosa: true, mioma_intramural: true, mioma_size_1: '3.2', mioma_size_2: '2', mioma_multiple: 'ya',
+        adenomyosis: 'tidak_ada',
+        endometrium_thickness: '8', endo_trilaminar: true, endo_thick: true,
+        ovarium_kanan_1: '3', ovarium_kanan_2: '2', ovarium_kanan_3: '1', folikel_kanan_min: '4', folikel_kanan_max: '9',
+        ovarium_kiri_visible: true, ovarium_pco: true,
+        ovarium_massa: true, massa_size_1: '4', massa_size_2: '3', massa_kista_sederhana: true,
+        echo_anekoik: true, septa: 'tebal', dinding: 'tidak_teratur',
+        kesan: 'Mioma uteri'
+    };
+    const entry = (usg, extra = {}) => r.usgEntry({ mr_id: 'DRD1', date: '2026-12-01', location_label: 'Klinik Privat', usg, ...extra });
+
+    test('a full record gives the seven lines in order and the kesan', () => {
+        const e = entry(full);
+        expect(e.kesan).toBe('Mioma uteri');
+        expect(e.mr_id).toBe('DRD1');
+        expect(e.lines.map((l) => l.key)).toEqual(['rahim', 'mioma', 'adenomiosis', 'endometrium', 'ovarium_kanan', 'ovarium_kiri', 'massa']);
+        expect(e.lines.map((l) => l.label)).toEqual(['Rahim', 'Mioma', 'Adenomiosis', 'Endometrium', 'Ovarium kanan', 'Ovarium kiri', 'Massa']);
+        const v = Object.fromEntries(e.lines.map((l) => [l.key, l.value]));
+        expect(v.rahim).toBe('Anteverted, 8 x 5 x 4 cm, 60 ml');
+        expect(v.mioma).toBe('Ada (Submukosa, Intramural), ukuran 3.2 x 2 cm, multiple');
+        expect(v.adenomiosis).toBe('Tidak');
+        expect(v.endometrium).toBe('8 mm, Trilaminar, Tebal');
+        expect(v.ovarium_kanan).toBe('3 x 2 x 1 cm, folikel 4 - 9 mm, PCO');
+        expect(v.ovarium_kiri).toBe('Teridentifikasi, PCO');
+        expect(v.massa).toBe('Ada, ukuran 4 x 3 cm, Kista sederhana');
+    });
+
+    test('only photos, technique and saved_at is not an entry', () => {
+        expect(entry({ photos: [{ url: 'x' }], transvaginal: true, saved_at: 'x' })).toBeNull();
+        expect(entry({ kesan: '-', mioma: '-', uterus_length: '-' })).toBeNull();
+        expect(entry(null)).toBeNull();
+    });
+
+    test('echo, septa and dinding of a mass never appear', () => {
+        const e = entry({ ovarium_massa: true, massa_size_1: '5', echo_anekoik: true, septa: 'tebal', dinding: 'tidak_teratur' });
+        expect(e.lines.map((l) => l.key)).toEqual(['massa']);
+        expect(e.lines[0].value).toBe('Ada, ukuran 5 cm');
+        const text = JSON.stringify(e);
+        for (const word of ['Anekoik', 'Septa', 'Tebal', 'Dinding', 'Tidak teratur', 'echo', 'septa', 'dinding']) {
+            expect(text).not.toContain(word);
+        }
+    });
+
+    test('a mass size without the Ada Massa tick is not shown', () => {
+        expect(entry({ massa_size_1: '5' })).toBeNull();
+    });
+
+    describe('usgCard', () => {
+        const visit = (mr_id, date, usg) => ({ mr_id, date, location_label: 'Klinik Privat', usg });
+        test('previous on the latest line only, from the newest older entry that has the key', () => {
+            const { latest, history } = r.usgCard([
+                visit('DRD3', '2026-12-01', { mioma: 'ada', mioma_size_1: '3.2' }),
+                visit('DRD2', '2026-09-01', { kesan: 'Normal' }),
+                visit('DRD1', '2026-03-01', { mioma: 'ada', mioma_size_1: '2.5' })
+            ]);
+            expect(latest.mr_id).toBe('DRD3');
+            expect(history.map((h) => h.mr_id)).toEqual(['DRD2', 'DRD1']);
+            expect(latest.lines.find((l) => l.key === 'mioma').previous)
+                .toEqual({ value: 'Ada, ukuran 2.5 cm', date: '2026-03-01', mr_id: 'DRD1' });
+            for (const h of history) for (const l of h.lines) expect(l.previous).toBeNull();
+        });
+
+        test('equal values give no previous', () => {
+            const { latest } = r.usgCard([
+                visit('DRD2', '2026-12-01', { mioma: 'ada', mioma_size_1: '3' }),
+                visit('DRD1', '2026-03-01', { mioma: 'ada', mioma_size_1: '3' })
+            ]);
+            expect(latest.lines[0].previous).toBeNull();
+        });
+
+        test('visits without an entry are skipped; empty input', () => {
+            const { latest, history } = r.usgCard([visit('DRD2', '2026-12-01', { photos: [1] }), visit('DRD1', '2026-03-01', { kesan: 'Normal' })]);
+            expect(latest.mr_id).toBe('DRD1');
+            expect(history).toEqual([]);
+            expect(r.usgCard([])).toEqual({ latest: null, history: [] });
+            expect(r.usgCard(undefined)).toEqual({ latest: null, history: [] });
+        });
+    });
+});

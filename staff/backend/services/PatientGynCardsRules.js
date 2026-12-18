@@ -138,11 +138,133 @@ function cycleCard({ age, logged, clinic, lastPregnancyEnd, today }) {
         source_date: source === 'patient' ? last : (clinic.record_date || null),
         last_period: last,
         cycle_day: recent ? since + 1 : null,
-        next_period: predict ? addDaysYmd(last, length) : null,
+        next_period: predict && addDaysYmd(last, length) >= now ? addDaysYmd(last, length) : null,
         average_days: averageDays,
         predict,
         can_log: canLog
     };
 }
 
-module.exports = { validYmd, ageOn, ageGroup, kontrolCard, cycleCard };
+// ---- Hasil USG ginekologi -------------------------------------------------
+// Words and units are the ones the resume prints (GYN_LABELS and gynUsgText in
+// routes/medical-records.js); PatientGynCardsWords.test.js keeps them in step.
+// The echo, septa and dinding of a mass are never read here.
+
+const USG_LINES = [
+    ['rahim', 'Rahim'], ['mioma', 'Mioma'], ['adenomiosis', 'Adenomiosis'], ['endometrium', 'Endometrium'],
+    ['ovarium_kanan', 'Ovarium kanan'], ['ovarium_kiri', 'Ovarium kiri'], ['massa', 'Massa']
+];
+const POSITION_WORDS = { anteverted: 'Anteverted', retroverted: 'Retroverted', anteflexed: 'Anteflexed', retroflexed: 'Retroflexed' };
+const PRESENCE_WORDS = { ada: 'Ada', tidak_ada: 'Tidak' };
+
+/** Same rule as the resume: blank or only dashes is empty. */
+function answer(value) {
+    const text = String(value === undefined || value === null ? '' : value).trim();
+    return /^-*$/.test(text) ? '' : text;
+}
+
+function sizeOf(...values) {
+    const sizes = values.map(answer);
+    return sizes[0] ? sizes.filter(Boolean).join(' x ') : '';
+}
+
+function tickedWords(data, pairs) {
+    return pairs.filter(([field]) => data[field]).map(([, label]) => label).join(', ');
+}
+
+function usgLineValues(usg) {
+    const uterusSize = sizeOf(usg.uterus_length, usg.uterus_width, usg.uterus_depth);
+    const position = POSITION_WORDS[answer(usg.uterus_posisi)] || answer(usg.uterus_posisi);
+    const volume = answer(usg.uterus_volume);
+    const rahim = [position, uterusSize && `${uterusSize} cm`, volume && `${volume} ml`].filter(Boolean).join(', ');
+
+    const miomaTypes = tickedWords(usg, [['mioma_submukosa', 'Submukosa'], ['mioma_intramural', 'Intramural'], ['mioma_subserosa', 'Subserosa']]);
+    const miomaSize = sizeOf(usg.mioma_size_1, usg.mioma_size_2, usg.mioma_size_3);
+    const mioma = PRESENCE_WORDS[usg.mioma]
+        ? [
+            PRESENCE_WORDS[usg.mioma] + (usg.mioma === 'ada' && miomaTypes ? ` (${miomaTypes})` : ''),
+            usg.mioma === 'ada' && miomaSize && `ukuran ${miomaSize} cm`,
+            usg.mioma === 'ada' && usg.mioma_multiple === 'ya' && 'multiple'
+        ].filter(Boolean).join(', ')
+        : '';
+
+    const morphology = tickedWords(usg, [
+        ['endo_trilaminar', 'Trilaminar'], ['endo_echogenic', 'Echogenic'], ['endo_irregular', 'Tidak teratur'], ['endo_normal', 'Normal'],
+        ['endo_thick', 'Tebal'], ['endo_polyp', 'Polip'], ['endo_fluid', 'Cairan']
+    ]);
+    const thickness = answer(usg.endometrium_thickness);
+    const endometrium = [thickness && `${thickness} mm`, morphology].filter(Boolean).join(', ');
+
+    const ovary = (side) => {
+        const size = sizeOf(usg[`ovarium_${side}_1`], usg[`ovarium_${side}_2`], usg[`ovarium_${side}_3`]);
+        const follicles = [usg[`folikel_${side}_min`], usg[`folikel_${side}_max`]].map(answer).filter(Boolean).join(' - ');
+        return [
+            size ? `${size} cm` : usg[`ovarium_${side}_visible`] && 'Teridentifikasi',
+            follicles && `folikel ${follicles} mm`
+        ].filter(Boolean).join(', ');
+    };
+    const withPco = (text) => (text && usg.ovarium_pco ? `${text}, PCO` : text);
+
+    // The form shows the details of a mass only while "Ada Massa" is ticked.
+    const massSize = usg.ovarium_massa ? sizeOf(usg.massa_size_1, usg.massa_size_2) : '';
+    const massTypes = usg.ovarium_massa
+        ? tickedWords(usg, [['massa_kista_sederhana', 'Kista sederhana'], ['massa_kista_kompleks', 'Kista kompleks'], ['massa_padat', 'Padat'], ['massa_campuran', 'Campuran']])
+        : '';
+    const massa = usg.ovarium_massa
+        ? ['Ada', massSize && `ukuran ${massSize} cm`, massTypes].filter(Boolean).join(', ')
+        : '';
+
+    return {
+        rahim,
+        mioma,
+        adenomiosis: PRESENCE_WORDS[usg.adenomyosis] || '',
+        endometrium,
+        ovarium_kanan: withPco(ovary('kanan')),
+        ovarium_kiri: withPco(ovary('kiri')),
+        massa,
+        hasFinding: Boolean(
+            answer(usg.kesan) || sizeOf(usg.uterus_length, usg.uterus_width, usg.uterus_depth) || PRESENCE_WORDS[usg.mioma]
+            || PRESENCE_WORDS[usg.adenomyosis] || thickness
+            || sizeOf(usg.ovarium_kanan_1, usg.ovarium_kanan_2, usg.ovarium_kanan_3)
+            || sizeOf(usg.ovarium_kiri_1, usg.ovarium_kiri_2, usg.ovarium_kiri_3)
+            || massSize
+        )
+    };
+}
+
+function usgEntry({ mr_id, date, location_label, usg } = {}) {
+    if (!usg || typeof usg !== 'object') return null;
+    const values = usgLineValues(usg);
+    if (!values.hasFinding) return null;
+    const lines = USG_LINES
+        .filter(([key]) => values[key])
+        .map(([key, label]) => ({ key, label, value: values[key], previous: null }));
+    return {
+        mr_id: mr_id || null,
+        date: date || null,
+        location_label: location_label || '',
+        kesan: answer(usg.kesan) || null,
+        lines
+    };
+}
+
+const PREVIOUS_KEYS = ['mioma', 'endometrium', 'massa'];
+
+/** `visits` newest first: [{ mr_id, date, location_label, usg }]. */
+function usgCard(visits) {
+    const entries = (Array.isArray(visits) ? visits : []).map(usgEntry).filter(Boolean);
+    if (!entries.length) return { latest: null, history: [] };
+    const [latest, ...history] = entries;
+    for (const line of latest.lines) {
+        if (!PREVIOUS_KEYS.includes(line.key)) continue;
+        for (const older of history) {
+            const found = older.lines.find((l) => l.key === line.key);
+            if (!found) continue;
+            if (found.value !== line.value) line.previous = { value: found.value, date: older.date, mr_id: older.mr_id };
+            break;
+        }
+    }
+    return { latest, history };
+}
+
+module.exports = { validYmd, ageOn, ageGroup, kontrolCard, cycleCard, usgEntry, usgCard };
