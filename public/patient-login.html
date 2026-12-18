@@ -27,7 +27,7 @@
     <!-- Portal Theme Stylesheet -->
     <link rel="stylesheet" href="/styles/patient-portal-theme.css?v=20260524p">
     <script src="/scripts/patient-native-app-guard.js?v=20260605pwa1"></script>
-    <script src="/scripts/patient-safe-next.js?v=20261218cincin1"></script>
+    <script src="/scripts/patient-safe-next.js?v=20261218masuk1"></script>
 <!-- Google Identity Services (for popup sign-in) -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 
@@ -191,6 +191,8 @@
         .login-submit-action { width: 100%; margin-top: 4px; }
         .registration-code-input { text-transform: uppercase; letter-spacing: 0.18em; text-align: center; }
         .registration-code-action { width: 100%; margin-top: 14px; }
+        .registration-wa-button { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-bottom: 18px; box-sizing: border-box; text-decoration: none; }
+        .registration-wa-button i { font-size: 16px; }
         .registration-success-note { background: rgba(34, 197, 94, 0.12); border-color: rgba(34, 197, 94, 0.28); color: #166534; }
         .registration-secondary-link { margin-top: 14px; }
         .auth-divider {
@@ -567,11 +569,16 @@
                 <span>Masuk dengan Google</span>
             </button>
 
-            <div class="auth-divider">Pasien Baru</div>
+            <div class="auth-divider" id="daftar">Pasien Baru</div>
 
             <div class="maintenance-note">
-                Masukkan kode registrasi yang bisa didapatkan melalui <a href="https://wa.me/62895320726801" target="_blank" rel="noopener noreferrer">whatsapp admin</a>.
+                Pendaftaran pasien baru memakai kode registrasi 6 karakter dari admin klinik.
             </div>
+
+            <a class="portal-button registration-wa-button" id="btn-request-code" href="https://wa.me/62895320726801?text=Halo%2C%20saya%20pasien%20baru%20dan%20ingin%20meminta%20kode%20registrasi%20portal%20SISIwanita." target="_blank" rel="noopener noreferrer">
+                <i class="fa-brands fa-whatsapp" aria-hidden="true"></i>
+                <span>Minta kode via WhatsApp</span>
+            </a>
 
             <div class="maintenance-note registration-rule-note">
                 Pendaftaran wajib memakai data pribadi Anda sendiri yang asli (nama lengkap sesuai KTP). Akun dengan nama samaran atau data tidak benar dapat ditangguhkan.
