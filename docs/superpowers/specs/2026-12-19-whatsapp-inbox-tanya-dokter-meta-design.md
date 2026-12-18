@@ -165,7 +165,7 @@ Name `tanya_dokter_baru`, three body parameters:
 Tanya Dokter dari {{1}} (kode {{2}}):
 {{3}}
 
-Balas pesan ini untuk menjawab. Jawaban Anda tampil di portal pasien.
+Balas pesan ini untuk menjawab. Jawaban akan diteruskan ke portal pasien.
 ```
 
 - `{{1}}` patient name, `{{2}}` question id, `{{3}}` the text through `sanitizeParam(text, 600)`
