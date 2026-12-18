@@ -48,8 +48,8 @@ describe('QUESTION and request helpers', () => {
     const mod = loadModule();
 
     test('QUESTION is the approved text with the placeholder', () => {
-        expect(mod.QUESTION).toBe('Kirim pengingat dan pengumuman klinik ke WhatsApp saya (<nomor tersamar>)? Pesan hanya pemberitahuan singkat, tanpa data medis.');
-        expect(mod.questionFor('0812••••7890')).toBe('Kirim pengingat dan pengumuman klinik ke WhatsApp saya (0812••••7890)? Pesan hanya pemberitahuan singkat, tanpa data medis.');
+        expect(mod.QUESTION).toBe('Kirim pengingat dan pengumuman klinik ke WhatsApp saya (<nomor tersamar>)? Pesan hanya pemberitahuan singkat, tanpa data medis. Balasan Anda ke nomor itu dapat dibaca staf klinik.');
+        expect(mod.questionFor('0812••••7890')).toBe('Kirim pengingat dan pengumuman klinik ke WhatsApp saya (0812••••7890)? Pesan hanya pemberitahuan singkat, tanpa data medis. Balasan Anda ke nomor itu dapat dibaca staf klinik.');
     });
 
     test('loadConsent is null when fetch rejects or answers 403', async () => {

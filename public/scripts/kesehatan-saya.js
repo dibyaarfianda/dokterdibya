@@ -1,6 +1,6 @@
 // Portal page "Kesehatan saya": Kontrol berikutnya, Siklus haid and Hasil USG ginekologi for a patient
 // without an ongoing pregnancy. Data: GET /api/patient/gyn-cards. The cards are drawn by gyn-cards-view.js.
-import { renderPage, saveFirstPeriod } from './gyn-cards-view.js?v=20261219sehat1';
+import { renderPage, saveFirstPeriod } from './gyn-cards-view.js?v=20261219wa1';
 
 const session = window.PatientSession;
 if (!session || !session.getToken()) {

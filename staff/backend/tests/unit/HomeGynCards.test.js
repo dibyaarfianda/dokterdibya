@@ -129,7 +129,7 @@ describe('Kesehatan saya entry point', () => {
     test('the visit loader starts it with one dynamic import, same version as the service worker', () => {
         const visits = read('public/scripts/patient-shell/home-visits.js');
         const version = /const CACHE_VERSION = '([^']+)'/.exec(read('public/sw.js'))[1];
-        expect(version).toBe('20261219sehat1');
+        expect(version).toBe('20261219wa1');
         expect(visits).toContain(`import('./home-gyn-cards.js?v=${version}')`);
         expect((visits.match(/home-gyn-cards\.js/g) || []).length).toBe(1);
         const module = read('public/scripts/patient-shell/home-gyn-cards.js');
@@ -138,7 +138,7 @@ describe('Kesehatan saya entry point', () => {
 
     test('the home shell only changes the home-visits version, and stays under its byte budget', () => {
         const shell = read('public/scripts/patient-menu-shell.js');
-        expect(shell).toContain("import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261219sehat1';");
+        expect(shell).toContain("import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261219wa1';");
         expect(shell).not.toMatch(/gyn-cards|kesehatan-saya|Kesehatan saya/);
         expect(Buffer.byteLength(shell.replace(/\r\n/g, '\n'))).toBeLessThan(176000);
     });

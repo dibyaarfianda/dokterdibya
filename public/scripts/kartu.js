@@ -1,7 +1,7 @@
 // Kartu Darurat, the page a midwife or doctor on duty opens by scanning the patient's code.
 // The code travels in the address fragment (never sent to a server by the browser), is posted once
 // in the request body, and is removed from the address right away. Nothing is stored on the device.
-import { renderCard, formatMoment } from './emergency-card-view.js?v=20261219sehat1';
+import { renderCard, formatMoment } from './emergency-card-view.js?v=20261219wa1';
 
 const root = document.getElementById('emergency-card');
 const INVALID = 'Kode tidak berlaku. Minta pasien membuat kode baru.';

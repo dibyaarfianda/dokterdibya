@@ -7,7 +7,7 @@
 
 const ENDPOINT = '/api/patient/whatsapp-consent';
 
-export const QUESTION = 'Kirim pengingat dan pengumuman klinik ke WhatsApp saya (<nomor tersamar>)? Pesan hanya pemberitahuan singkat, tanpa data medis.';
+export const QUESTION = 'Kirim pengingat dan pengumuman klinik ke WhatsApp saya (<nomor tersamar>)? Pesan hanya pemberitahuan singkat, tanpa data medis. Balasan Anda ke nomor itu dapat dibaca staf klinik.';
 const NO_PHONE_MESSAGE = 'Lengkapi nomor WhatsApp di profil terlebih dahulu.';
 const SAVED_MESSAGE = 'Pengaturan WhatsApp disimpan';
 const FAILED_MESSAGE = 'Gagal menyimpan. Coba lagi.';
