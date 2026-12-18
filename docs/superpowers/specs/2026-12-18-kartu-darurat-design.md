@@ -5,7 +5,7 @@ Date: 2026-12-18. Status: draft, waiting for approval. Mockup: `docs/design/kart
 ## Why
 
 A patient who goes to an emergency room (also at RSUD Gambiran, RSIA Melinda or RS Bhayangkara) is seen
-by a doctor on duty who cannot read the Klinik Privat record. The patient is frightened, the husband does
+by a midwife or doctor on duty who cannot read the Klinik Privat record. The patient is frightened, the husband does
 not know the HPL, and a previous caesarean or a drug allergy is missed. The clinic already holds all of
 this. The card puts it on one screen that the patient shows, with no typing.
 
@@ -13,7 +13,7 @@ this. The card puts it on one screen that the patient shows, with no typing.
 
 - One portal page, `public/kartu-darurat.html`, that shows the patient's medical summary from data the
   clinic already recorded. The patient enters nothing.
-- A QR code the patient chooses to show. The doctor on duty scans it and reads the same summary plus the
+- A QR code the patient chooses to show. The midwife or doctor on duty scans it and reads the same summary plus the
   newest resume medis, without a login.
 - Every line shows where it comes from and its date, so old data is never read as current.
 
@@ -89,7 +89,7 @@ Empty and "none" (my calls, chosen so the card never claims more than the record
 
 ## The QR code
 
-- Button "Tunjukkan ke dokter jaga". It creates a link `https://sisiwanita.id/kartu/<token>` and shows it
+- Button "Tunjukkan ke bidan/dokter jaga" (sheet title "Kode untuk bidan/dokter jaga"). It creates a link `https://sisiwanita.id/kartu/<token>` and shows it
   as a QR code. Only the logged-in patient can create it.
 - Token: 32 random bytes. Only its SHA-256 is stored (new table `emergency_card_links`: patient id, token
   hash, created, expires, revoked, open count, last opened). One active link per patient; a new one
@@ -120,7 +120,7 @@ thin rules, a numbered field on every line, one accent colour.
 - **Type:** Barlow Semi Condensed (500, 600) for values and headings. It comes from the DIN signage
   tradition, and a condensed face lets a long clinical value stay large on a phone. Inter (portal body
   face) for labels at 11px. Numbers are tabular.
-- **Field numbers:** every line has a small number (1, 2, 3 …) as on the EHIC, so the doctor on duty and
+- **Field numbers:** every line has a small number (1, 2, 3 …) as on the EHIC, so the midwife or doctor on duty and
   the patient can point to "nomor 6".
 - **Layout:** left aligned, a 6px green strip on the left edge, heading "Kartu darurat." then identity,
   headline, warning block, two-column field grid, footer with the source. No cards inside the card, no
