@@ -93,6 +93,12 @@ function toRequestView(row) {
     const delta = Number(row.quantity_delta);
     const pendingBillQty = nullableNumber(row.pending_bill_qty);
     const draftSaleQty = nullableNumber(row.draft_sale_qty);
+    // Stock written down after the count. A sale recorded late (goods that left the shelf before
+    // the count) is already inside the difference, so approving would subtract it twice.
+    const fromCount = row.source === 'opname' && row.counted_qty !== null && row.counted_qty !== undefined;
+    const outAfterCount = fromCount ? nullableNumber(row.out_after_count) : null;
+    const inAfterCount = fromCount ? nullableNumber(row.in_after_count) : null;
+    const currentStock = nullableNumber(row.current_stock);
     return {
         ...row,
         pending_bill_qty: pendingBillQty,
@@ -103,6 +109,12 @@ function toRequestView(row) {
         other_pending_count: Number(row.other_pending_count || 0),
         maybe_unbilled: delta < 0 && -delta <= (pendingBillQty || 0) + (draftSaleQty || 0),
         value: delta * unitValue,
+        out_after_count: outAfterCount,
+        in_after_count: inAfterCount,
+        stock_if_approved: currentStock === null ? null : currentStock + delta,
+        stock_matches_count: Boolean(fromCount && row.status === 'pending' && delta !== 0
+            && ((outAfterCount || 0) > 0 || (inAfterCount || 0) > 0)
+            && currentStock !== null && currentStock === Number(row.counted_qty)),
         is_stale: row.status === 'pending' && Number(row.age_days) > STALE_REQUEST_DAYS
     };
 }
@@ -157,6 +169,12 @@ async function listAdjustmentRequests({ status = 'pending', limit = 50, offset =
                 DATEDIFF(NOW(), sar.requested_at) AS age_days,
                 soi.pending_bill_qty, soi.pending_bill_count, soi.draft_sale_qty, soi.counted_qty,
                 soi.session_id AS opname_session_id, soi.counted_at,
+                (SELECT COALESCE(SUM(CASE WHEN m.quantity < 0 THEN -m.quantity ELSE 0 END), 0) FROM stock_movements m
+                  WHERE soi.id IS NOT NULL AND m.obat_id = sar.obat_id
+                    AND m.id > COALESCE(soi.anchor_movement_id, 0)) AS out_after_count,
+                (SELECT COALESCE(SUM(CASE WHEN m.quantity > 0 THEN m.quantity ELSE 0 END), 0) FROM stock_movements m
+                  WHERE soi.id IS NOT NULL AND m.obat_id = sar.obat_id
+                    AND m.id > COALESCE(soi.anchor_movement_id, 0)) AS in_after_count,
                 (SELECT COUNT(*) FROM stock_adjustment_requests other
                   WHERE other.obat_id = sar.obat_id AND other.status = 'pending'
                     AND other.id <> sar.id) AS other_pending_count

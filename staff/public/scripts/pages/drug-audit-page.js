@@ -1,6 +1,6 @@
 // Audit Obat (doctor-only): stock adjustment approvals + reconciliation. Opname and Kartu Stok live in drug-audit-opname.js.
 import {
-    renderOpnameRequestInfo, renderOpnameRequestActions, reconExpectedCell, bindOpnameTabs, resetOpnameState, markOpnameStale,
+    renderOpnameRequestInfo, renderOpnameRequestActions, afterCountWarning, reconExpectedCell, bindOpnameTabs, resetOpnameState, markOpnameStale,
     loadDrugAuditOpname, createDrugAuditSpot, openDrugAuditFullDialog, submitDrugAuditFull, openDrugAuditDoctorDialog, submitDrugAuditDoctor, cancelDrugAuditSession, openDrugAuditSession, setDrugAuditBaseline, countDrugAuditSession, recountDrugAuditRequest, submitDrugAuditRecount, loadDrugAuditStockCard,
     loadDrugAuditBatchRepair, applyDrugAuditBatchRepair, ignoreDrugAuditBatchRepair
 } from './drug-audit-opname.js';
@@ -153,7 +153,8 @@ async function postDecision(id, action, body) {
 async function approveDrugAuditRequest(id) {
     const r = loadedRequests.find((x) => x.id === Number(id));
     if (!r) return;
-    const text = `Setujui penyesuaian ${obatLabel(r)} ${formatSigned(r.quantity_delta)} ${r.unit} (${formatMoney(r.value)})?`;
+    const late = afterCountWarning(r);
+    const text = `${late ? late + '\n\n' : ''}Setujui penyesuaian ${obatLabel(r)} ${formatSigned(r.quantity_delta)} ${r.unit} (${formatMoney(r.value)})?`;
     if (!window.confirm(text)) return;
     showMessage('');
     try {
@@ -213,7 +214,9 @@ async function approveSelectedDrugAuditRequests() {
     const ids = rows.map((r) => r.id);
     if (!ids.length) return;
     const total = rows.reduce((sum, r) => sum + (Number(r.value) || 0), 0);
-    if (!window.confirm(`Setujui ${ids.length} penyesuaian terpilih (total ${formatMoney(total)})?`)) return;
+    const late = rows.filter((r) => afterCountWarning(r)).map((r) => obatLabel(r));
+    const lateText = late.length ? `Perlu dicek dulu, ada mutasi setelah hitungan: ${late.join(', ')}.\n\n` : '';
+    if (!window.confirm(`${lateText}Setujui ${ids.length} penyesuaian terpilih (total ${formatMoney(total)})?`)) return;
     bulkApproving = true;
     const button = el('drug-audit-bulk-approve');
     if (button) button.disabled = true;

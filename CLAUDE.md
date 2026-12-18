@@ -2015,6 +2015,8 @@ Spec: `docs/superpowers/specs/2026-12-16-stock-opname-poli-box-design.md` (Bagia
 
 - **Difference values use the selling price (user decision 18 Dec 2026):** every Rupiah value of a stock difference in Audit Obat (Persetujuan, session list and detail, baseline "temuan awal") is quantity x `obat.price` (`StockLedgerService.differenceUnitValue`; purchase cost only when a drug has no selling price). The ledger still books batches and movements at purchase cost (`effectiveUnitCost`). A baseline value saved before this change keeps its old number. Test: `AuditDifferenceValue.test.js`.
 
+- **Movements after the count (staff v595):** a sale written down after the count for goods that had already left the shelf is already inside the difference, so approving subtracts it twice (18 Dec 2026: Vit B12 counted 179, system 209, sale of 30 recorded the next day). The request list returns `out_after_count`, `in_after_count` (movements with id above the item's `anchor_movement_id`), `stock_if_approved` and `stock_matches_count`; the Persetujuan card shows `afterCountWarning(r)` (`drug-audit-opname.js`) and both Setuju paths repeat it in the confirm. It only warns, it never blocks. Whole difference explained = Tolak; part of it = Hitung ulang. Test: `AuditAfterCountWarning.test.js`.
+
 ### 78. Order Obat: Empty Stock and Ordered Drafts (16 December 2026)
 
 - **Why:** on 16 Dec 2026 the recommendation put 27 of 50 drugs under "Periksa manual" (20 because stock differs from the batch total), 8 of them with zero stock; an order already sent was recommended again.

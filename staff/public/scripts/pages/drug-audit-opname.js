@@ -133,6 +133,22 @@ function post(path, body) {
 
 // ---- Approvals list: opname parts ----
 
+// Text for a pending opname request whose drug had stock written down after the count
+// (for example a sale recorded late). Empty when nothing moved.
+export function afterCountWarning(r) {
+    if (!r || r.source !== 'opname' || r.status !== 'pending') return '';
+    const out = Number(r.out_after_count) || 0;
+    const into = Number(r.in_after_count) || 0;
+    if (out <= 0 && into <= 0) return '';
+    const unit = r.unit ? ` ${r.unit}` : '';
+    const moved = [out > 0 ? `keluar ${out}${unit}` : '', into > 0 ? `masuk ${into}${unit}` : ''].filter(Boolean).join(', ');
+    const head = `Setelah hitungan tercatat ${moved}.`;
+    if (r.stock_matches_count) {
+        return `${head} Stok sistem sekarang sudah sama dengan hitungan (${r.counted_qty}). Bila disetujui, stok menjadi ${r.stock_if_approved}.`;
+    }
+    return `${head} Bila disetujui, stok menjadi ${r.stock_if_approved} (hitungan ${r.counted_qty}). Bila mutasi itu terjadi sebelum obat dihitung, pakai Hitung ulang.`;
+}
+
 export function renderOpnameRequestInfo(r) {
     const parts = [];
     if (r.source === 'opname') {
@@ -148,6 +164,8 @@ export function renderOpnameRequestInfo(r) {
     if (r.maybe_unbilled) {
         parts.push('<div class="mt-1"><span class="badge drug-audit-badge-flag">Kemungkinan belum ditagih lunas</span></div>');
     }
+    const late = afterCountWarning(r);
+    if (late) parts.push(`<div class="drug-audit-warning font-weight-bold">${escapeHtml(late)}</div>`);
     if (Number(r.other_pending_count) > 0) {
         parts.push('<div class="drug-audit-warning">Ada pengajuan lain untuk obat ini</div>');
     }
