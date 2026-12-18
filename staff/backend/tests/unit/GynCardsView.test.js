@@ -3,7 +3,7 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '../../../../');
 const SRC = fs.readFileSync(path.join(root, 'public/scripts/gyn-cards-view.js'), 'utf8').replace(/^export /gm, '');
-const mod = new Function(`${SRC}; return { APPROVED_STATIC_CONTENT, homeLines, renderPage, saveFirstPeriod, formatDate, formatDayDate, formatMonth, renderHealthCards, healthEntries };`)();
+const mod = new Function(`${SRC}; return { APPROVED_STATIC_CONTENT, homeLines, renderPage, saveFirstPeriod, formatDate, formatDayDate, formatMonth, renderHealthCards, healthEntries, addHistoryRow };`)();
 
 const entry = (over = {}) => ({
     mr_id: 'DRD0101', date: '2027-01-09', location_label: 'Klinik Privat', kesan: 'Rahim normal',
@@ -342,6 +342,33 @@ describe('stage 2 health cards', () => {
         expect(mod.renderHealthCards(base())).toBe('');
         expect(page({})).toBe('');
         expect(lines({})).toEqual([]);
+    });
+
+    test('kesehatan-saya: a "Tambah riwayat <name>" button for each card sent as null', () => {
+        const html = page({ screening: null, kb: null, hpv: null });
+        expect(html).toContain('data-health-card="tambah"');
+        expect(html).toContain('data-health-form-slot');
+        expect(html).toMatch(/<button type="button" class="gyn-btn" data-health-add="skrining_serviks">Tambah riwayat skrining leher rahim<\/button>/);
+        expect(html).toMatch(/data-health-add="kb">Tambah riwayat KB</);
+        expect(html).toMatch(/data-health-add="hpv_dosis">Tambah riwayat vaksin HPV</);
+        expect((html.match(/data-health-card="tambah"/g) || []).length).toBe(1);
+        // A card that is present gets its own button, not a row button.
+        const some = page({ screening: { latest: null, next: null, advice: null, empty: true }, kb: null, hpv: null });
+        expect(some).not.toContain('Tambah riwayat skrining leher rahim');
+        expect(some).toContain('Tambah riwayat KB');
+        expect(some).toContain('Tambah riwayat vaksin HPV');
+    });
+
+    test('add row: nothing when every card is present, keys are missing, or not available', () => {
+        const full = {
+            screening: { latest: null, next: null, advice: null, empty: true },
+            kb: { device: null, removed: null, family: 'iud', missing_date: true, check: null, life: null },
+            hpv: { doses: [], planned: null, next: null, complete: false, empty: true }
+        };
+        expect(page(full)).not.toContain('data-health-card="tambah"');
+        expect(mod.addHistoryRow(base())).toBe('');
+        expect(mod.addHistoryRow({ available: false, screening: null, kb: null, hpv: null })).toBe('');
+        expect(mod.renderPage({ available: false, screening: null, kb: null, hpv: null })).toBe('');
     });
 
     test('healthEntries maps ids to their card', () => {

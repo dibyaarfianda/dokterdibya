@@ -98,6 +98,12 @@ app.post('/api/patient/health-events', (req, res) => {
             next: null, advice: null, empty: false
         };
     }
+    if (b.kind === 'kb_pasang') {
+        patient.kb = {
+            device: { id, kind: b.kind, date: b.event_date, date_precision: 'day', source: 'patient', place: b.place || null, mr_id: null, device: b.detail.device, device_label: 'IUD hormonal (lainnya)', life_years: b.detail.life_years },
+            removed: null, family: 'iud', check: null, life: null, missing_date: false
+        };
+    }
     res.status(201).json({ success: true, data: { id } });
 });
 app.put('/api/patient/health-events/:id', (req, res) => {
@@ -298,6 +304,37 @@ app.use(express.static(path.join(root, 'public')));
         await until(page, () => !document.querySelector('[data-health-card="kb"]'));
         assert.ok(patientCalls.some((c) => c.method === 'DELETE' && c.path === '/api/patient/health-events/21'), 'delete sends DELETE /api/patient/health-events/21');
         await page.screenshot({ path: path.join(output, '3-patient-after-add-edit-delete.png'), fullPage: true });
+
+        // KB card is now null: the "Tambah riwayat KB" row lets the patient record anyway.
+        const addRow = '#gyn-cards-root [data-health-card="tambah"]';
+        await page.waitForSelector(`${addRow} [data-health-add="kb"]`);
+        assert.equal((await page.textContent(`${addRow} [data-health-add="kb"]`)).trim(), 'Tambah riwayat KB');
+        assert.equal(await page.$(`${addRow} [data-health-add="skrining_serviks"]`) === null, true, 'no row button for a card that is shown');
+        assert.equal(await page.$(`${addRow} [data-health-add="hpv_dosis"]`) === null, true, 'no row button for a card that is shown');
+        await page.screenshot({ path: path.join(output, '3b-patient-add-row.png'), fullPage: true });
+        await page.click(`${addRow} [data-health-add="kb"]`);
+        const kbForm = `${addRow} [data-health-form]`;
+        await page.waitForSelector(kbForm);
+        assert.equal(await page.inputValue(`${kbForm} [name="kb_action"]`), 'kb_pasang');
+        await page.fill(`${kbForm} [name="event_date"]`, '2026-05-01');
+        await page.selectOption(`${kbForm} [name="device"]`, 'iud_hormonal_lain');
+        assert.equal(await page.isVisible(`${kbForm} [name="life_years"]`), true, 'life years asked for IUD hormonal (lainnya)');
+        await page.fill(`${kbForm} [name="life_years"]`, '6');
+        const kbPostsBefore = patientCalls.filter((c) => c.method === 'POST').length;
+        await page.click(`${kbForm} [data-health-save]`);
+        await until(page, () => Boolean(document.querySelector('#gyn-cards-root [data-health-card="kb"]')) && !document.querySelector('#gyn-cards-root [data-health-card="tambah"]'));
+        const kbPost = patientCalls.filter((c) => c.method === 'POST').slice(kbPostsBefore);
+        assert.equal(kbPost.length, 1, 'exactly one POST from the row form');
+        assert.deepEqual(kbPost[0].body, { event_date: '2026-05-01', date_precision: 'day', kind: 'kb_pasang', detail: { device: 'iud_hormonal_lain', life_years: 6 }, place: '' });
+        // Ubah on that row opens with its own life years.
+        const newKbId = await page.getAttribute('[data-health-card="kb"] [data-health-edit]', 'data-health-edit');
+        await page.click(`[data-health-edit="${newKbId}"]`);
+        const kbEdit = '[data-health-card="kb"] [data-health-form]';
+        await page.waitForSelector(kbEdit);
+        assert.equal(await page.inputValue(`${kbEdit} [name="life_years"]`), '6', 'edit form prefills life_years from the row');
+        assert.equal(await page.isVisible(`${kbEdit} [name="life_years"]`), true);
+        await page.click(`${kbEdit} [data-health-cancel]`);
+        await until(page, () => !document.querySelector('[data-health-form]'));
 
         // Saved, but the redraw GET fails: the form must still close (no second POST possible).
         const postsBefore = patientCalls.filter((c) => c.method === 'POST').length;

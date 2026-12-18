@@ -67,6 +67,20 @@ describe('formHtml', () => {
     });
 });
 
+describe('formHtml prefill from the row', () => {
+    test('life_years of an "IUD hormonal (lainnya)" row and planned_doses of an HPV row', () => {
+        const kb = mod.formHtml('kb', { today: '2026-12-19', event: { id: 31, kind: 'kb_pasang', date: '2026-05-01', source: 'patient', device: 'iud_hormonal_lain', life_years: 6 } });
+        expect(kb).toMatch(/name="life_years"[^>]*value="6"/);
+        const copper = mod.formHtml('kb', { today: '2026-12-19', event: { id: 32, kind: 'kb_pasang', date: '2026-05-01', source: 'patient', device: 'iud_tembaga', life_years: 10 } });
+        expect(copper).toMatch(/name="life_years"[^>]*value=""/);
+        const hpv = mod.formHtml('hpv_dosis', { today: '2026-12-19', planned: 3, event: { id: 51, kind: 'hpv_dosis', date: '2026-05-01', source: 'patient', dose_no: 1, planned_doses: 2 } });
+        expect(hpv).toMatch(/<option value="2" selected>2 dosis/);
+        expect(hpv).not.toMatch(/<option value="3" selected>3 dosis/);
+        const noRowPlan = mod.formHtml('hpv_dosis', { today: '2026-12-19', planned: 3, event: { id: 52, kind: 'hpv_dosis', date: '2026-05-01', source: 'patient', dose_no: 1 } });
+        expect(noRowPlan).toMatch(/<option value="3" selected>3 dosis/);
+    });
+});
+
 describe('readForm', () => {
     test('screening with a day date', () => {
         const input = mod.readForm(fakeForm('skrining_serviks', { event_date: '2026-03-12', method: 'pap', result: 'normal', place: ' Puskesmas ' }));

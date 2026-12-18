@@ -288,6 +288,23 @@ export function renderHealthCards(data, { linkAttrs } = {}) {
     return screeningHtml(data.screening, linkAttrs) + kbHtml(data.kb, linkAttrs) + hpvHtml(data.hpv, linkAttrs);
 }
 
+const ADD_NAMES = { screening: ['skrining_serviks', 'skrining leher rahim'], kb: ['kb', 'KB'], hpv: ['hpv_dosis', 'vaksin HPV'] };
+
+/**
+ * One row of "Tambah riwayat <name>" buttons for each stage 2 card the server sent as null, so a patient
+ * can always record (kesehatan-saya.html only; Beranda follows its own rules). A missing key (older server) adds nothing.
+ */
+export function addHistoryRow(data) {
+    if (!data || !data.available) return '';
+    const buttons = Object.keys(ADD_NAMES).filter((key) => data[key] === null).map((key) => {
+        const [group, name] = ADD_NAMES[key];
+        return `<button type="button" class="gyn-btn" data-health-add="${esc(group)}">${esc(`Tambah riwayat ${name}`)}</button>`;
+    });
+    if (!buttons.length) return '';
+    return `<section class="gyn-health-add" data-health-card="tambah"><div class="gyn-row">${buttons.join('')}</div>`
+        + '<div data-health-form-slot></div></section>';
+}
+
 /** Every recorded entry of the stage 2 cards by id (for "Ubah"), with its card group. */
 export function healthEntries(data) {
     const map = {};
@@ -377,7 +394,7 @@ export function renderPage(data, { linkAttrs, today } = {}) {
     if (!data || !data.available) return '';
     const inner = kontrolCard(data.kontrol, linkAttrs)
         + cycleCard(data.cycle, linkAttrs, today || todayLocal()) + usgCards(data.usg, linkAttrs)
-        + renderHealthCards(data, { linkAttrs });
+        + renderHealthCards(data, { linkAttrs }) + addHistoryRow(data);
     return inner ? `<div class="gyn-cards">${inner}</div>` : '';
 }
 

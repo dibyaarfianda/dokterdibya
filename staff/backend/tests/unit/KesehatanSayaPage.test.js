@@ -63,6 +63,11 @@ describe('kesehatan-saya.html', () => {
         expect(script).toMatch(/setBusy\(true\);[\s\S]*?finally \{\s*setBusy\(false\);/);
     });
 
+    test('stage 2: the "Tambah riwayat" row opens the form in its own slot (data-health-card)', () => {
+        expect(script).toContain("openForm(add.closest('[data-health-card]'), add.getAttribute('data-health-add'), null)");
+        expect(script).toContain("card.querySelector('[data-health-form-slot]')");
+    });
+
     test('service worker version is bumped', () => {
         expect(read('public/sw.js')).toContain(`'${VERSION}'`);
     });

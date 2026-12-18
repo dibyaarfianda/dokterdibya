@@ -59,7 +59,8 @@ function select(name, map, selected, placeholder) {
 
 /**
  * Form HTML for one card. kind: 'skrining_serviks' | 'kb' (or any kb_* kind) | 'hpv_dosis'.
- * event: the eventView of a patient row being edited (optional). planned: planned HPV doses of the card.
+ * event: the eventView of a patient row being edited (optional); its own life_years and planned_doses
+ * prefill the form. planned: planned HPV doses of the card, used only when the row has none (or for a new entry).
  */
 export function formHtml(kind, { today, event, planned } = {}) {
     const group = groupOf(kind);
@@ -91,11 +92,11 @@ export function formHtml(kind, { today, event, planned } = {}) {
         html += field('Hasil', select('result', RESULT_CHOICES, ev ? ev.result : '', 'Pilih'));
     } else if (group === 'kb') {
         html += field('Alat KB', select('device', DEVICE_CHOICES, ev ? ev.device : '', 'Pilih'), 'kb_pasang');
-        html += field('Masa pakai (tahun, 1-10)', '<input type="number" class="gyn-input" name="life_years" min="1" max="10" step="1">', 'iud_hormonal_lain');
+        html += field('Masa pakai (tahun, 1-10)', `<input type="number" class="gyn-input" name="life_years" min="1" max="10" step="1" value="${esc(ev && ev.device === 'iud_hormonal_lain' && ev.life_years ? ev.life_years : '')}">`, 'iud_hormonal_lain');
         html += `<label class="gyn-check" data-show-for="kb_lepas"><input type="checkbox" name="replaced"${ev && ev.replaced ? ' checked' : ''}> Langsung dipasang alat baru pada hari yang sama (catat juga pemasangannya)</label>`;
     } else {
         html += field('Dosis ke', select('dose_no', { 1: '1', 2: '2', 3: '3' }, ev ? ev.dose_no : '', 'Pilih'));
-        html += field('Jumlah dosis yang direncanakan', select('planned_doses', { 2: '2 dosis', 3: '3 dosis' }, planned || '', 'Pilih'));
+        html += field('Jumlah dosis yang direncanakan', select('planned_doses', { 2: '2 dosis', 3: '3 dosis' }, (ev && ev.planned_doses) || planned || '', 'Pilih'));
     }
     html += field('Tempat (tidak wajib)', `<input type="text" class="gyn-input" name="place" maxlength="120" value="${esc(ev && ev.place ? ev.place : '')}" placeholder="Misalnya Puskesmas">`);
     html += '<div class="gyn-row">'

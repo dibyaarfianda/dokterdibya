@@ -109,7 +109,7 @@ A card in the `gyn_repro`, `gyn_special` and `obstetri` anamnesa (user decision 
 
 ### 6.2 Patient: "Tambah riwayat"
 
-On `/kesehatan-saya.html`, each of the three cards has "Tambah riwayat" (also when the card is empty). Form: date (month and year allowed; a missing day is stored as the 1st and shown as month + year), what (same choices as staff, except the result is only "Normal" / "Tidak normal" / "Tidak tahu" and `kolposkopi` is not offered), place (free text, optional). Saved with `source='patient'`. The patient may edit or delete only her own entries; staff rows show no buttons.
+On `/kesehatan-saya.html`, each of the three cards has "Tambah riwayat" (also when the card is empty). Form: date (month and year allowed; a missing day is stored as the 1st and shown as month + year), what (same choices as staff, except the result is only "Normal" / "Tidak normal" / "Tidak tahu" and `kolposkopi` is not offered), place (free text, optional). Saved with `source='patient'`. The patient may edit or delete only her own entries; staff rows show no buttons. When a card is not shown (the response has it as `null`, see 7.3), the page shows one row under the cards with a "Tambah riwayat <name>" button for each such kind (skrining leher rahim, KB, vaksin HPV) that opens the same form, so the patient can always record. Not shown when `available` is false. Beranda does not get these buttons (it follows 7.3).
 
 ## 7. Rules (pure functions, one backend file)
 
@@ -117,7 +117,7 @@ All intervals live in one constants file and are **unapproved** until dr. Dibya 
 
 ### 7.1 Which record counts ("staff wins")
 
-Per kind, the card uses the newest live event. A month-precision date compares as the 15th of its month. [my call] A patient event and a staff event within 30 days of each other count as the same event and the staff one is used. A patient event newer than every staff event of that kind (by more than 30 days) is used and labelled "Menurut pasien".
+Per kind, the card uses the newest live event. A month-precision date compares as the 15th of its month. [my call] A patient event and a staff event within 30 days of each other count as the same event and the staff one is used; for HPV doses only when both have the same dose number (a patient dose 1 and a staff dose 2 one month apart are two doses). A patient event newer than every staff event of that kind (by more than 30 days) is used and labelled "Menurut pasien".
 
 ### 7.2 Intervals (proposed, need approval)
 
@@ -143,6 +143,10 @@ Only patients the stage 1 endpoint already answers `available:true` for (no ongo
 - Skrining: shown when there is any screening event; otherwise, for age 30-65 only, an empty card "Belum ada catatan skrining leher rahim" with "Tambah riwayat" (age 30 = WHO start of HPV screening; [Medium]).
 - KB: events always win over the anamnesa [my call]. Shown when there is any KB event, or (only when there is no KB event at all) when the newest gyn anamnesa says `metode_kb` `iud` or `implant` (then: "Tanggal pemasangan belum tercatat" + "Tambah riwayat").
 - Vaksin HPV: shown when there is any dose; otherwise, for age 9-26 only, an empty card with "Tambah riwayat".
+
+These rules decide the cards (and the Beranda lines). A kind whose card is `null` still gets a "Tambah riwayat <name>" button in one row under the cards on `/kesehatan-saya.html` only (6.2).
+
+A `kb_lepas` ends a `kb_pasang` only when it falls on a strictly later day; a removal on the same day never ends that insertion.
 
 ## 8. Patient view
 
