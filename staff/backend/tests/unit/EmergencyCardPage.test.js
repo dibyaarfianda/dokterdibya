@@ -77,7 +77,7 @@ describe('emergency card view', () => {
 
     test('marks an old headline diagnosis', () => {
         const card = sampleCard({
-            headline: { state: 'Tidak sedang hamil, diagnosis terakhir', big: 'Mioma uteri', old: true, pairs: [] }
+            headline: { state: 'Tidak ada kehamilan berjalan yang tercatat di klinik, diagnosis terakhir', big: 'Mioma uteri', old: true, pairs: [] }
         });
         const html = view.renderCard(card, {});
         expect(html).toMatch(/class="big long"/);
@@ -107,7 +107,7 @@ describe('emergency card view', () => {
         const card = sampleCard({ footer: null });
         card.patient.birth_date = null;
         card.patient.age_years = null;
-        card.headline = { state: 'Tidak sedang hamil', big: null, old: false, pairs: [] };
+        card.headline = { state: 'Tidak ada kehamilan berjalan yang tercatat di klinik', big: null, old: false, pairs: [] };
         const html = view.renderCard(card, {});
         expect(html).not.toContain('Lahir');
         expect(html).not.toContain('class="big');

@@ -104,7 +104,7 @@ describe('pregnant headline', () => {
 describe('not pregnant headline', () => {
     test('newest diagnosis', () => {
         const card = buildCard(input({ diagnosis: { text: 'Infertilitas primer 3 tahun\nPCOS', date: '2026-12-09' } }), TODAY);
-        expect(card.headline).toMatchObject({ state: 'Tidak sedang hamil, diagnosis terakhir', big: 'Infertilitas primer 3 tahun, PCOS', old: false });
+        expect(card.headline).toMatchObject({ state: 'Tidak ada kehamilan berjalan yang tercatat di klinik, diagnosis terakhir', big: 'Infertilitas primer 3 tahun, PCOS', old: false });
     });
 
     test('a diagnosis older than 183 days is marked old', () => {
@@ -121,7 +121,7 @@ describe('not pregnant headline', () => {
     });
 
     test('no diagnosis', () => {
-        expect(buildCard(input(), TODAY).headline).toEqual({ state: 'Tidak sedang hamil', big: null, old: false, pairs: [] });
+        expect(buildCard(input(), TODAY).headline).toEqual({ state: 'Tidak ada kehamilan berjalan yang tercatat di klinik', big: null, old: false, pairs: [] });
     });
 });
 

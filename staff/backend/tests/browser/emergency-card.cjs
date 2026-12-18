@@ -40,7 +40,7 @@ const pregnant = {
 const promil = {
     patient: { id: 'P2026001', name: 'Ny. Contoh Kedua', birth_date: '1994-09-02', age_years: 32 },
     headline: {
-        state: 'Tidak sedang hamil, diagnosis terakhir', big: 'Infertilitas primer 3 tahun, sindrom ovarium polikistik', old: false,
+        state: 'Tidak ada kehamilan berjalan yang tercatat di klinik, diagnosis terakhir', big: 'Infertilitas primer 3 tahun, sindrom ovarium polikistik', old: false,
         pairs: [{ label: 'Haid terakhir', value: '7 Des 2026' }, { label: 'Hari siklus', value: 'Hari ke-12' }]
     },
     warnings: [

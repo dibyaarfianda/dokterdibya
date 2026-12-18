@@ -87,7 +87,7 @@
   - `allergyLine('Tidak ada', d)`, `('tidak', d)`, `('Tdk ada', d)` → value `Tidak ada`, source `Dicatat 12 Des 2026`, `empty:false`.
   - Pregnant, HPL 2027-02-15, today 2026-12-18 → headline `big: '31 minggu 4 hari'`, state `Sedang hamil, usia kehamilan hari ini`, pairs `HPL 15 Feb 2027` and `Gravida, para, abortus` `G2 P1 A0`.
   - Pregnant with HPHT 2027-01-01 (future) or 2025-11-01 (more than 45 weeks) → `big: null`, state `Sedang hamil`.
-  - Not pregnant with a diagnosis → state `Tidak sedang hamil, diagnosis terakhir`, `big` = the diagnosis text; `old:true` when its date is more than 183 days before today.
+  - Not pregnant with a diagnosis → state `Tidak ada kehamilan berjalan yang tercatat di klinik, diagnosis terakhir`, `big` = the diagnosis text; `old:true` when its date is more than 183 days before today.
   - No record at all → warnings are exactly `Alergi obat: Belum tercatat` and `Riwayat operasi: Tidak ada yang tercatat di klinik`; `fields` holds only `Golongan darah: Belum tercatat`; `footer: null`.
   - One earlier caesarean (2024, indication "letak sungsang") → `Riwayat operasi` value `SC 1 kali, 2024, letak sungsang`. With an operation from the schedule too, both are in the value, joined by `; `, and the source says `Menurut jadwal operasi 14 Agu 2026`.
   - USG `multiple` → a third warning `Jumlah janin: Kembar`. USG `single` with no measurement → no `Jumlah janin` line.

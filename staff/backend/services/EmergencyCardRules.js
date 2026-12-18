@@ -123,8 +123,8 @@ function notPregnantHeadline(input, today) {
         }
     }
     const text = input.diagnosis ? oneLine(input.diagnosis.text) : null;
-    if (!text) return { state: 'Tidak sedang hamil', big: null, old: false, pairs };
-    return { state: 'Tidak sedang hamil, diagnosis terakhir', big: text, old: isOld(input.diagnosis.date, today), pairs };
+    if (!text) return { state: 'Tidak ada kehamilan berjalan yang tercatat di klinik', big: null, old: false, pairs };
+    return { state: 'Tidak ada kehamilan berjalan yang tercatat di klinik, diagnosis terakhir', big: text, old: isOld(input.diagnosis.date, today), pairs };
 }
 
 const BLOOD_GROUPS = ['A', 'B', 'AB', 'O'];

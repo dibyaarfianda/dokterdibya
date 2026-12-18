@@ -165,7 +165,7 @@ async function main() {
         check('3h gyn: blood group from the intake form, named as told by the patient', /^O, rhesus positif$/.test(lineOf(gynCard, 'blood_group').value) && /Menurut pasien/.test(lineOf(gynCard, 'blood_group').source || ''), all(lineOf(gynCard, 'blood_group')));
         check('3d gyn: blood pressure older than 6 months is marked old', lineOf(gynCard, 'blood_pressure').old === true);
         check('3e gyn: allergy and operations are never marked old', allergy.old === false && operations.old === false);
-        check('3f gyn: not pregnant', /^Tidak sedang hamil/.test(gynCard.headline.state));
+        check('3f gyn: not pregnant', /^Tidak ada kehamilan berjalan yang tercatat di klinik/.test(gynCard.headline.state));
 
         const hospitalCard = await cards.getCard(HOSPITAL_ONLY);
         check('4a hospital-only patient: card exists, nothing from the hospital visit', hospitalCard && !/DATA RUMAH SAKIT/.test(all(hospitalCard)) && hospitalCard.footer === null);
