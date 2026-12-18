@@ -85,11 +85,20 @@ function apply() {
         dot.hidden = !children.some(child => hasDot(child.id));
     });
     // Mirrors outside the sidebar (mobile quick menu, "Lainnya" sheet).
-    const hiddenKeys = (window.staffMobileQuickMenu?.moreItems?.() || []).map(entry => entry.navId).filter(Boolean);
+    const hiddenKeys = (window.staffMobileQuickMenu?.moreItems?.() || [])
+        .flatMap(entry => entry.navIds || [entry.navId]).filter(Boolean);
     document.querySelectorAll('[data-menu-dot]').forEach(el => {
         if (el.closest('li.nav-item[id]') && el.dataset.menuDot === el.closest('li.nav-item[id]').id) return;
         const key = el.dataset.menuDot;
-        el.hidden = key === 'more' ? !hiddenKeys.some(hasDot) : !hasDot(key);
+        if (key === 'more') {
+            el.hidden = !hiddenKeys.some(hasDot);
+        } else if (key.startsWith('family:')) {
+            // A family lights up when any member the viewer can see has a dot.
+            const memberIds = window.staffMenuFamilies?.visibleMemberIds?.(key.slice(7)) || [];
+            el.hidden = !memberIds.some(hasDot);
+        } else {
+            el.hidden = !hasDot(key);
+        }
     });
     window.dispatchEvent(new CustomEvent('staff:menu-dots-changed'));
 }
@@ -171,6 +180,7 @@ export function initMenuNewBadges() {
     apply();
     observeActive();
     document.addEventListener('page:changed', () => setTimeout(syncActive, 0));
+    window.addEventListener('staff:menu-families-changed', apply);
     window.addEventListener('focus', () => window.staffPollingCoordinator?.trigger(JOB_KEY));
     window.addEventListener('staff:auth-ready', () => window.staffPollingCoordinator?.trigger(JOB_KEY));
     window.addEventListener('staff:access-changed', () => {
