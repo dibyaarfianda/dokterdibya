@@ -1,11 +1,27 @@
+// "Kartu Darurat" is listed only when Beranda or the card page learned that the card is available
+// for this patient (flag set by home-emergency-card.js), so nobody is sent to a closed page.
+function emergencyCardItems() {
+    try {
+        return sessionStorage.getItem('emergency_card_available') === '1'
+            ? [['fa-solid fa-id-card', 'Kartu Darurat', '/kartu-darurat.html']]
+            : [];
+    } catch (_) {
+        return [];
+    }
+}
+
 export const PATIENT_MENU_DATA = Object.freeze({
     dokumen: {
         title: 'Dokumen',
-        items: [
-            ['fa-solid fa-image', 'Album USG', '/album-usg.html'],
-            ['fa-solid fa-flask', 'Hasil Lab', '/hasil-lab.html'],
-            ['fa-solid fa-file-medical', 'Resume Medis', '/dokumen-medis.html']
-        ]
+        // Read on every opening of the sheet, so the item appears as soon as Beranda sets the flag.
+        get items() {
+            return [
+                ['fa-solid fa-image', 'Album USG', '/album-usg.html'],
+                ['fa-solid fa-flask', 'Hasil Lab', '/hasil-lab.html'],
+                ['fa-solid fa-file-medical', 'Resume Medis', '/dokumen-medis.html'],
+                ...emergencyCardItems()
+            ];
+        }
     },
     aplikasi: {
         title: 'Aplikasi',

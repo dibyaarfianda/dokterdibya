@@ -57,10 +57,13 @@ export async function loadHomeVisits(token, { fetchImpl = (...args) => fetch(...
     if (!panel) return false;
     const hide = () => { panel.classList.remove('show', 'warning'); return false; };
     if (!token) return hide();
+    const headers = { 'Authorization': 'Bearer ' + token, 'Cache-Control': 'no-cache' };
+    // The "Kartu darurat" line lives in its own module; it never delays or breaks the visit card.
+    import('./home-emergency-card.js?v=20261218darurat1')
+        .then((mod) => mod.loadHomeEmergencyCard(doc, (url) => fetchImpl(url + '?_t=' + Date.now(), { headers }).then((r) => r.json())))
+        .catch(() => {});
     try {
-        const response = await fetchImpl('/api/patient/visits?_t=' + Date.now(), {
-            headers: { 'Authorization': 'Bearer ' + token, 'Cache-Control': 'no-cache' }
-        });
+        const response = await fetchImpl('/api/patient/visits?_t=' + Date.now(), { headers });
         if (!response.ok) return hide();
         const data = await response.json();
         const visit = data && data.success ? pickHomeVisit(data.data) : null;

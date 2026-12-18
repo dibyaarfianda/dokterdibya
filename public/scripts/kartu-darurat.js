@@ -225,6 +225,10 @@ function start() {
     async function load() {
         try {
             const data = await api('GET', '');
+            try {
+                if (data.available) sessionStorage.setItem('emergency_card_available', '1');
+                else sessionStorage.removeItem('emergency_card_available');
+            } catch (error) { /* the Dokumen sheet item just stays as it was */ }
             if (!data.available || !data.card) {
                 message('Kartu darurat', 'Kartu darurat belum dibuka untuk akun Anda.');
                 return;

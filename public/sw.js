@@ -5,7 +5,7 @@
 
 // CRITICAL: Increment this on every deploy to force cache refresh
 // Use timestamp format to force all old caches to be abandoned
-const CACHE_VERSION = '20261218cincin1';
+const CACHE_VERSION = '20261218darurat1';
 const CACHE_NAME = `sisiwanita-patient-portal-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
@@ -73,6 +73,7 @@ const PRECACHE_FILES = [
   '/scripts/patient-shell/sheet-controller.js',
   '/scripts/patient-shell/doc-unread.js',
   '/scripts/patient-shell/home-visits.js',
+  '/scripts/patient-shell/home-emergency-card.js',
   '/scripts/patient-shell/notification-link.js',
   '/scripts/patient-shell/pwa-install-controller.js',
   '/scripts/patient-shell/exit-controller.js',

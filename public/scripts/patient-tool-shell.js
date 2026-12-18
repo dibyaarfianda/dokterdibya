@@ -710,7 +710,14 @@
         if (category === 'edukasi') markRuangBacaOpened();
 
         title.textContent = data.title;
-        menu.innerHTML = data.items.map(function (item) {
+        var items = data.items;
+        // Listed only when the card is available for this patient (flag set on Beranda or the card page).
+        try {
+            if (category === 'dokumen' && sessionStorage.getItem('emergency_card_available') === '1') {
+                items = items.concat([['fa-solid fa-id-card', 'Kartu Darurat', '/kartu-darurat.html']]);
+            }
+        } catch (error) { /* storage blocked: the item stays hidden */ }
+        menu.innerHTML = items.map(function (item) {
             return '<a class="sheet-item soundable" href="' + item[2] + '">' +
                 '<i class="' + item[0] + '"></i>' +
                 '<span>' + escapeHtml(item[1]) + '</span>' +
