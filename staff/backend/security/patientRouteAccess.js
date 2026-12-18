@@ -99,6 +99,9 @@ const PATIENT_ROUTE_RULES = [
     createRule('POST', /^\/api\/patient\/pregnancy-report$/),
     createRule('GET', /^\/api\/patient\/pregnancy-tracker\/details$/),
     createRule('PUT', /^\/api\/patient\/pregnancy-tracker\/pre-weight$/),
+    createRule('GET', /^\/api\/patient\/emergency-card$/),
+    createRule(['POST', 'DELETE'], /^\/api\/patient\/emergency-card\/link$/),
+    createRule('POST', /^\/api\/emergency-card\/open$/),
 
     createRule('GET', /^\/api\/patient\/pre-anamnesa\/pending$/),
     createRule(['GET', 'PUT'], /^\/api\/patient\/pre-anamnesa\/\d+$/),

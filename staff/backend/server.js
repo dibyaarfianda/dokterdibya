@@ -799,6 +799,11 @@ const { createPatientPregnancyReportRouter } = require('./routes/patient-pregnan
 app.use('/api/patient/pregnancy-report', createPatientPregnancyReportRouter());
 const { createPatientPregnancyTrackerRouter } = require('./routes/patient-pregnancy-tracker');
 app.use('/api/patient/pregnancy-tracker', createPatientPregnancyTrackerRouter());
+// Kartu Darurat: the patient's own medical summary, and the 6-hour link a midwife or doctor on duty opens
+const { createPatientEmergencyCardRouter } = require('./routes/patient-emergency-card');
+app.use('/api/patient/emergency-card', createPatientEmergencyCardRouter());
+const { createPublicEmergencyCardRouter } = require('./routes/public-emergency-card');
+app.use('/api/emergency-card', createPublicEmergencyCardRouter());
 const { createPatientPreAnamnesaRouter } = require('./routes/patient-pre-anamnesa');
 app.use('/api/patient/pre-anamnesa', createPatientPreAnamnesaRouter());
 const { createPatientWhatsAppConsentRouter } = require('./routes/patient-whatsapp-consent');
