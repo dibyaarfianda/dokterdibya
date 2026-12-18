@@ -198,7 +198,7 @@ export function formHtml(o) {
     const v = o.values || {};
     const today = o.today || todayLocal();
     const parts = [`<div class="text-left" id="he-form" data-he-list="${esc(o.list)}">`,
-        `<div class="form-group"><label>Tanggal</label><input type="date" id="he-date" class="form-control" max="${esc(today)}" value="${esc(v.event_date || '')}"></div>`];
+        `<div class="form-group"><label>Tanggal</label><input type="date" id="he-date" class="form-control" max="${esc(today)}" value="${esc(v.event_date || '')}">${v.date_hint ? `<small class="text-muted d-block mt-1" id="he-date-hint">${esc(v.date_hint)} (isi tanggal pastinya)</small>` : ''}</div>`];
     if (o.list === 'skrining') {
         parts.push(`<div class="form-group"><label>Metode</label><select id="he-method" class="form-control">${optionList(METHOD_LABELS, Object.keys(METHOD_LABELS), v.method, 'Pilih metode')}</select></div>`);
         parts.push(`<div class="form-group"><label>Hasil</label><select id="he-result" class="form-control">${optionList(RESULT_LABELS, STAFF_RESULTS, v.result, 'Pilih hasil')}</select></div>`);
@@ -270,6 +270,11 @@ export function readValues(list, v, today) {
 export function valuesFromEvent(event) {
     const d = event.detail && typeof event.detail === 'object' ? event.detail : {};
     const v = { event_date: String(event.event_date || '').slice(0, 10) };
+    // A month-only patient date is never turned into an exact day: staff enter the real day.
+    if (event.date_precision === 'month') {
+        v.date_hint = `Menurut pasien: ${formatDate(event.event_date, 'month')}`;
+        v.event_date = '';
+    }
     if (event.kind === 'skrining_serviks') {
         v.method = METHOD_LABELS[d.method] ? d.method : '';
         v.result = STAFF_RESULTS.includes(d.result) ? d.result : '';
@@ -535,6 +540,10 @@ const HealthEventsCard = {
         const target = event.target && event.target.closest ? event.target.closest('[data-he-action]') : null;
         if (!target) return;
         const action = target.dataset.heAction;
+        // One action at a time: a second click before the card re-renders must not send a second request.
+        if (this._busy) return;
+        this._busy = true;
+        this.setButtonsDisabled(true);
         try {
             if (action === 'add') await this.add(target.dataset.heList);
             else if (action === 'edit') await this.edit(Number(target.dataset.heId));
@@ -544,8 +553,19 @@ const HealthEventsCard = {
             else if (action === 'abaikan') await this.dismiss(Number(target.dataset.heIndex));
         } catch (error) {
             toast('error', error.message || 'Gagal menyimpan catatan');
+            this.setButtonsDisabled(false);
             await this.reload();
+        } finally {
+            this._busy = false;
+            // A cancelled form sent nothing and left the old buttons on screen.
+            this.setButtonsDisabled(false);
         }
+    },
+
+    setButtonsDisabled(disabled) {
+        const container = document.getElementById(CARD_ID);
+        if (!container || typeof container.querySelectorAll !== 'function') return;
+        container.querySelectorAll('[data-he-action]').forEach(button => { button.disabled = disabled; });
     },
 
     findEvent(id) {
@@ -553,12 +573,13 @@ const HealthEventsCard = {
     },
 
     /** POST each body in order ("Lepas Pasang" = two rows). */
-    async createAll(bodies) {
+    /** mrId: the visit the events belong to (the bill's visit for "Catat"); default the open visit. */
+    async createAll(bodies, mrId) {
         const patientId = this.patientIdOf(this._state);
-        const mrId = this.mrIdOf(this._state);
+        const visitId = mrId || this.mrIdOf(this._state);
         for (let i = 0; i < bodies.length; i += 1) {
             try {
-                await api('POST', `${API}/patient/${encodeURIComponent(patientId)}`, Object.assign({ mr_id: mrId }, bodies[i]));
+                await api('POST', `${API}/patient/${encodeURIComponent(patientId)}`, Object.assign({ mr_id: visitId }, bodies[i]));
             } catch (error) {
                 if (i > 0) error.message = `Lepas tersimpan, pasang gagal: ${error.message}`;
                 throw error;
@@ -581,7 +602,7 @@ const HealthEventsCard = {
             family: p.family || null
         });
         if (!bodies) return;
-        await this.createAll(bodies);
+        await this.createAll(bodies, p.mrId || null);
     },
 
     async record(index) {
@@ -592,7 +613,8 @@ const HealthEventsCard = {
             plannedDoses: this.plannedDosesFor(this._data)
         });
         if (!opts) return;
-        await this.add(opts.list, { values: opts.values, family: opts.family });
+        // An event recorded from a bill belongs to the visit the item was billed on.
+        await this.add(opts.list, { values: opts.values, family: opts.family, mrId: s.mr_id || null });
     },
 
     async dismiss(index) {

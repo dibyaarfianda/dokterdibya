@@ -198,8 +198,18 @@ describe('form values', () => {
         const values = Card.valuesFromEvent(patientScreening);
         expect(values.result).toBe('');
         expect(values.method).toBe('iva');
-        expect(Card.readValues('skrining', values, today).error).toBe('Pilih hasil skrining.');
+        expect(Card.readValues('skrining', { ...values, event_date: '2024-05-14' }, today).error).toBe('Pilih hasil skrining.');
         expect(Card.formHtml({ list: 'skrining', values, today })).not.toContain('value="tidak_tahu"');
+    });
+
+    test('Konfirmasi of a month-only patient date leaves the day to staff', () => {
+        const values = Card.valuesFromEvent(patientScreening);
+        expect(values.event_date).toBe('');
+        expect(values.date_hint).toBe('Menurut pasien: Mei 2024');
+        expect(Card.formHtml({ list: 'skrining', values, today })).toContain('Menurut pasien: Mei 2024');
+        expect(Card.readValues('skrining', { ...values, result: 'normal' }, today).error).toBe('Tanggal belum diisi.');
+        expect(Card.valuesFromEvent(staffScreening).event_date).toBe('2026-03-02');
+        expect(Card.valuesFromEvent(staffScreening).date_hint).toBeUndefined();
     });
 
     test('life years for iud_hormonal_lain, dose not above planned', () => {
@@ -276,6 +286,73 @@ describe('page wiring', () => {
         await card.voidRow(1);
         const del = ctx.fetch.mock.calls.find((c) => c[1].method === 'DELETE');
         expect(del[0]).toContain('/api/health-events/1?patient_id=P2026510&reason=salah%20input');
+    });
+
+    const suggestion = {
+        item_table: 'main', item_id: 7, mr_id: 'DRD1500', date: '2026-11-04', item_name: 'Papsmear',
+        suggestion: { kind: 'skrining_serviks', detail: { method: 'pap' } }
+    };
+    const papBody = [{ kind: 'skrining_serviks', event_date: '2026-11-04', detail: { method: 'pap', result: 'normal' } }];
+    const clickOn = (dataset) => ({ target: { closest: () => ({ dataset }) } });
+
+    test('Catat saves with the bill visit mr_id; + Tambah keeps the open visit', async () => {
+        const { ctx, Card: card } = load({
+            fetchImpl: async (url) => ok(url.includes('bill-suggestions') ? [suggestion] : { events: [], age: 30 }),
+            swalResults: [{ isConfirmed: true, value: papBody }, { isConfirmed: true, value: papBody }]
+        });
+        await card.mount(state);
+        ctx.fetch.mockClear();
+        await card.onClick(clickOn({ heAction: 'catat', heIndex: '0' }));
+        let posts = ctx.fetch.mock.calls.filter((c) => c[1].method === 'POST');
+        expect(posts).toHaveLength(1);
+        expect(JSON.parse(posts[0][1].body).mr_id).toBe('DRD1500');
+        ctx.fetch.mockClear();
+        await card.onClick(clickOn({ heAction: 'add', heList: 'skrining' }));
+        posts = ctx.fetch.mock.calls.filter((c) => c[1].method === 'POST');
+        expect(JSON.parse(posts[0][1].body).mr_id).toBe('DRD1800');
+    });
+
+    test('a second click while busy sends no second request; buttons are disabled meanwhile', async () => {
+        let release;
+        const pending = new Promise((resolve) => { release = resolve; });
+        const { ctx, node, Card: card } = load({
+            fetchImpl: async (url, init) => {
+                if (init && init.method === 'POST') { await pending; return ok({ id: 1 }); }
+                return ok(url.includes('bill-suggestions') ? [suggestion] : { events: [], age: 30 });
+            },
+            swalResults: [{ isConfirmed: true, value: papBody }, { isConfirmed: true, value: papBody }]
+        });
+        await card.mount(state);
+        const buttons = [{ disabled: false }, { disabled: false }];
+        node('health-events-card').querySelectorAll = () => buttons;
+        ctx.fetch.mockClear();
+        const first = card.onClick(clickOn({ heAction: 'catat', heIndex: '0' }));
+        await new Promise((r) => setImmediate(r));
+        expect(buttons.every((b) => b.disabled)).toBe(true);
+        await card.onClick(clickOn({ heAction: 'catat', heIndex: '0' }));
+        await card.onClick(clickOn({ heAction: 'abaikan', heIndex: '0' }));
+        expect(ctx.Swal.fire).toHaveBeenCalledTimes(1);
+        expect(ctx.fetch.mock.calls.filter((c) => c[1].method === 'POST')).toHaveLength(1);
+        release();
+        await first;
+        expect(buttons.every((b) => !b.disabled)).toBe(true);
+        expect(ctx.fetch.mock.calls.filter((c) => c[1].method === 'POST')).toHaveLength(1);
+    });
+
+    test('a failed request re-enables the buttons', async () => {
+        const { ctx, node, Card: card } = load({
+            fetchImpl: async (url, init) => (init && init.method === 'POST'
+                ? { ok: false, status: 400, json: async () => ({ success: false, message: 'Pilihan tidak valid.' }) }
+                : ok(url.includes('bill-suggestions') ? [] : { events: [], age: 30 })),
+            swalResults: [{ isConfirmed: true, value: papBody }]
+        });
+        await card.mount(state);
+        const buttons = [{ disabled: false }];
+        node('health-events-card').querySelectorAll = () => buttons;
+        await card.onClick(clickOn({ heAction: 'add', heList: 'skrining' }));
+        expect(ctx.window.showToast).toHaveBeenCalledWith('error', 'Pilihan tidak valid.');
+        expect(buttons[0].disabled).toBe(false);
+        expect(card._busy).toBe(false);
     });
 
     test('Konfirmasi and Hapus hidden for a non dokter/bidan user', () => {
