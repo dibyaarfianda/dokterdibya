@@ -769,6 +769,19 @@ let whatsAppBroadcastRunning = false;
  * WhatsApp announcement broadcast: sends queued rows inside the daily budget and
  * 08:00-20:00 WIB. tick() returns at once while WA_ANNOUNCE_LIVE is not 'true'.
  */
+// Pesan WhatsApp: the text of a patient message is kept 183 days; the row stays.
+function startWhatsAppInboxPurgeJob() {
+    cron.schedule('30 3 * * *', async () => {
+        try {
+            const { createWhatsAppInbox } = require('./WhatsAppInbox');
+            const result = await createWhatsAppInbox({ db }).purgeOldText();
+            if (result.cleared > 0) logger.info(`[Scheduler] WhatsApp inbox: text of ${result.cleared} old messages cleared`);
+        } catch (err) {
+            logger.error(`[Scheduler] WhatsApp inbox purge failed code=${(err && err.code) || 'unknown'}`);
+        }
+    }, { timezone: 'Asia/Jakarta' });
+}
+
 function startWhatsAppBroadcastJob() {
     cron.schedule('* * * * *', async () => {
         if (whatsAppBroadcastRunning) return;
@@ -803,6 +816,7 @@ function initSchedulers() {
     startPreAnamnesaReminderJob();
     startWhatsAppReminderScheduler();
     startWhatsAppBroadcastJob();
+    startWhatsAppInboxPurgeJob();
 
     // Run async migrations + seed (non-blocking)
     ensureSundayConfirmationSchema().catch(err =>
