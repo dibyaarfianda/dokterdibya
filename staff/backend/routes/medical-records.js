@@ -607,6 +607,22 @@ function gynUsgText(usg) {
 // Fields only the gynaecology USG form writes.
 const GYN_USG_FIELD = /^(transabdominal|transvaginal|keduanya|uterus_|mioma|adenomyosis|endo|ovarium_|folikel_|massa_|echo_|septa$|dinding$|kesan$)/;
 
+/** Trimester 1 sac: a size in cm; records from before the sizes hold weeks in `gs`. */
+function sacLine(data) {
+    if (data.gs_cm) return `Kantung Kehamilan (GS): ${data.gs_cm} cm`;
+    return data.gs ? `Kantung Kehamilan (GS): ${data.gs} minggu` : '';
+}
+
+/** Trimester 1 age: computed by the form from CRL or GS; older records hold typed weeks. */
+function sizeAgeLine(data) {
+    const days = parseInt(data.ga_days, 10);
+    if (Number.isFinite(days)) {
+        const source = { crl: ' (dari CRL)', gs: ' (dari GS)' }[data.ga_source] || '';
+        return `Usia Kehamilan${source}: ${Math.floor(days / 7)} minggu ${days % 7} hari`;
+    }
+    return data.ga_weeks ? `Usia Kehamilan (by CRL): ${data.ga_weeks} minggu` : '';
+}
+
 /** Resume lines of each twin (`embryos` in trimester 1, `fetuses` later); [] when nothing was measured. */
 function twinLines(data) {
     const isFirst = data.embryo_count === 'multiple';
@@ -616,9 +632,9 @@ function twinLines(data) {
     for (const key of ['a', 'b']) {
         const twin = twins[key] || {};
         const items = [
-            twin.gs && `Kantung Kehamilan (GS): ${twin.gs} minggu`,
+            sacLine(twin),
             twin.crl && `Crown Rump Length (CRL): ${twin.crl} cm`,
-            twin.ga_weeks && `Usia Kehamilan (by CRL): ${twin.ga_weeks} minggu`,
+            sizeAgeLine(twin),
             twin.bpd && `BPD (Diameter Parietal): ${twin.bpd} minggu`,
             twin.ac && `AC (Lingkar Perut): ${twin.ac} minggu`,
             twin.fl && `FL (Panjang Femur): ${twin.fl} minggu`,
@@ -1096,7 +1112,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             if (twins.length > 0) {
                 // The form hides these single-fetus fields for twins; they can hold old values.
                 trimesterData = { ...trimesterData };
-                for (const field of ['gs', 'crl', 'crl_cm', 'ga_weeks', 'bpd', 'ac', 'fl', 'hc', 'heart_rate', 'fetus_lie', 'presentation', 'gender']) {
+                for (const field of ['gs', 'gs_cm', 'crl', 'crl_cm', 'ga_weeks', 'ga_days', 'ga_source', 'bpd', 'ac', 'fl', 'hc', 'heart_rate', 'fetus_lie', 'presentation', 'gender']) {
                     delete trimesterData[field];
                 }
             }
@@ -1120,9 +1136,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             if (twins.length > 0) resume += twins.join('\n') + '\n';
 
             // Gestational Sac (GS) for Trimester 1
-            if (trimesterData.gs) {
-                resume += `Kantung Kehamilan (GS): ${trimesterData.gs} minggu\n`;
-            }
+            if (sacLine(trimesterData)) resume += `${sacLine(trimesterData)}\n`;
 
             // Biometri Janin
             const biometri = [];
@@ -1146,7 +1160,7 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
             if (trimesterData.efw) resume += `Taksiran Berat Janin (EFW): ${trimesterData.efw} gram\n`;
             if (trimesterData.edd) resume += `Hari Perkiraan Lahir (HPL): ${trimesterData.edd}\n`;
             if (trimesterData.lmp) resume += `HPHT/LMP: ${trimesterData.lmp}\n`;
-            if (trimesterData.ga_weeks) resume += `Usia Kehamilan (by CRL): ${trimesterData.ga_weeks} minggu\n`;
+            if (sizeAgeLine(trimesterData)) resume += `${sizeAgeLine(trimesterData)}\n`;
 
             // Nuchal Translucency for Trimester 1
             if (trimesterData.nt) resume += `Nuchal Translucency (NT): ${trimesterData.nt} mm\n`;

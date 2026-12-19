@@ -2231,3 +2231,15 @@ Spec: `docs/superpowers/specs/2026-12-19-gyn-cards-stage2-design.md`. Plan: `doc
 - **Verifier:** ran on the VPS scratch DB on 19 Dec 2026, 51/51 passed.
 - **Not verified yet:** the staff card was checked only on a fixture page with a SweetAlert2 stand-in, not in the real Private Clinic page; no live save as a pilot patient in a fresh session (rule 9.5); the reminder job has never sent a real notification.
 - **Versions:** staff `v602`, patient `20261219sehat2`.
+
+### 93. Trimester 1: GS and CRL as Sizes, Automatic Age (19 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-19-first-trimester-size-dating-design.md`. Test: `FirstTrimesterSizeDating.test.js`.
+
+- **Form (obstetri USG, Trimester 1, single and each twin embryo):** GS is the mean sac diameter in **cm** (`gs_cm`), CRL stays in cm (`crl`). "Usia Kehamilan" is read-only: from CRL when CRL is filled, else from GS (`firstTrimesterAge` at the top of `usg-obstetri.js`, `window.updateFirstTrimesterAge(prefix)`).
+- **Formulas:** CRL = Hadlock 1992 (CRL in cm, coefficients as in PMC4387083 table 1; the original paper was not read), used for 0.2 to 8.4 cm. GS = diameter in mm + 30 days, used for 0.2 to 3.3 cm. Outside the range: "Di luar rentang rumus", nothing saved.
+- **HPL stays manual (user decision).** The computed age never writes HPL, HPHT or the pregnancy dating.
+- **Saved:** `gs_cm`, `crl`, `ga_days`, `ga_source` (`crl` | `gs`), `ga_weeks` (one decimal). The age is computed once in the form; the resume prints the saved result ("Usia Kehamilan (dari CRL): 7 minggu 0 hari").
+- **Old records** keep `gs` in weeks and a typed `ga_weeks`: the form carries the old `gs` in a hidden field ("Data lama: N minggu"), and the resume prints them as before.
+- **Baca dari Foto** returns the GS size in cm (`t1_gs_cm`) and no longer fills the Trimester 1 age.
+- **Versions:** staff `v603`.

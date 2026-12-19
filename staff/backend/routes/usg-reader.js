@@ -47,7 +47,7 @@ For OBSTETRIC ultrasound, extract:
   "type": "obstetri",
   "trimester": "first|second|third" (determine from measurements),
   "measurements": {
-    "gs": null or number (Gestational Sac - GA in weeks, e.g., 6.5),
+    "gs": null or number (Gestational Sac mean diameter - raw value in cm, e.g., 1.25; NOT the GA),
     "crl": null or number (Crown Rump Length - raw value in cm for T1),
     "bpd": null or number (Biparietal Diameter - GA in WEEKS, e.g., 33.3 for 33w2d),
     "bpd_cm": null or number (BPD raw measurement in cm if needed),
@@ -379,7 +379,7 @@ function mapToFormFields(parsed, userTrimester = 'second', userType = 'obstetri'
 
     // Map measurements
     if (parsed.measurements) {
-        if (parsed.measurements.gs) formData.t1_gs = parsed.measurements.gs;
+        if (parsed.measurements.gs) formData.t1_gs_cm = parsed.measurements.gs;
         if (parsed.measurements.crl) formData.t1_crl = parsed.measurements.crl;
         if (parsed.measurements.bpd) formData[`${prefix}_bpd`] = parsed.measurements.bpd;
         if (parsed.measurements.ac) formData[`${prefix}_ac`] = parsed.measurements.ac;
@@ -390,7 +390,8 @@ function mapToFormFields(parsed, userTrimester = 'second', userType = 'obstetri'
     }
 
     // Map other fields
-    if (parsed.gestational_age?.weeks) {
+    // Trimester 1: the form works the age out from CRL or GS.
+    if (parsed.gestational_age?.weeks && prefix !== 't1') {
         formData[`${prefix}_ga_weeks`] = parsed.gestational_age.weeks;
     }
     if (parsed.fetal_heart_rate) {

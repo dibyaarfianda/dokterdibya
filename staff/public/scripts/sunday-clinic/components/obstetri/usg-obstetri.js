@@ -42,7 +42,60 @@ const SCREENING_GROUPS = [
 ];
 const SCREENING_FIELDS = [...SCREENING_GROUPS.flatMap(([, items]) => items.map(([name]) => name)), 'no_anomaly', 'suspect'];
 
+// Trimester 1 dating from sizes in cm. CRL: Hadlock 1992 (CRL in cm, result in weeks).
+// GS: mean sac diameter in mm + 30 days. CRL wins over GS. HPL is never touched here.
+const CRL_RANGE_CM = [0.2, 8.4];
+const GS_RANGE_CM = [0.2, 3.3];
+const sizeOf = (value) => {
+    const size = parseFloat(String(value ?? '').replace(',', '.'));
+    return Number.isFinite(size) && size > 0 ? size : null;
+};
+const ageText = (days) => `${Math.floor(days / 7)} minggu ${days % 7} hari`;
+const AGE_SOURCE = { crl: 'CRL', gs: 'GS' };
+
+/** -> { days, source, text } | { outOfRange: true, source } | null (nothing to compute from). */
+function firstTrimesterAge(gsCm, crlCm) {
+    const crl = sizeOf(crlCm);
+    const gs = sizeOf(gsCm);
+    const source = crl !== null ? 'crl' : (gs !== null ? 'gs' : null);
+    if (!source) return null;
+    const [size, range] = source === 'crl' ? [crl, CRL_RANGE_CM] : [gs, GS_RANGE_CM];
+    if (size < range[0] || size > range[1]) return { outOfRange: true, source };
+    const days = source === 'crl'
+        ? Math.round(7 * Math.exp(1.684969 + 0.315646 * crl - 0.049306 * crl ** 2 + 0.004057 * crl ** 3 - 0.000120456 * crl ** 4))
+        : Math.round(gs * 10) + 30;
+    return { days, source, text: ageText(days) };
+}
+
+/** The GS, CRL and age inputs of one embryo (`prefix` = t1, t1_a or t1_b). */
+function sizeDatingInputs(prefix, data) {
+    const attr = (value) => String(value || '').replace(/"/g, '&quot;');
+    const update = `oninput="window.updateFirstTrimesterAge && window.updateFirstTrimesterAge('${prefix}')"`;
+    const days = parseInt(data.ga_days, 10);
+    const saved = Number.isFinite(days)
+        ? `${ageText(days)}${AGE_SOURCE[data.ga_source] ? ` (dari ${AGE_SOURCE[data.ga_source]})` : ''}`
+        : (data.ga_weeks ? `${data.ga_weeks} minggu` : '');
+    // Records from before the sizes hold the GS in weeks; it is kept, not shown as a size.
+    const oldGs = data.gs && !data.gs_cm ? `<small class="text-muted">Data lama: ${attr(data.gs)} minggu</small>` : '';
+    return {
+        gs: `<div class="input-group">
+                <input type="number" step="0.01" min="0" class="form-control usg-field" name="${prefix}_gs_cm" value="${attr(data.gs_cm)}" placeholder="0.0" ${update}>
+                <div class="input-group-append"><span class="input-group-text">cm</span></div>
+            </div>
+            <input type="hidden" name="${prefix}_gs" value="${attr(data.gs)}">${oldGs}`,
+        crl: `<div class="input-group">
+                <input type="number" step="0.01" min="0" class="form-control usg-field" name="${prefix}_crl" value="${attr(data.crl)}" placeholder="0.0" ${update}>
+                <div class="input-group-append"><span class="input-group-text">cm</span></div>
+            </div>`,
+        age: `<input type="text" class="form-control" name="${prefix}_ga_text" value="${attr(saved)}" readonly style="background-color: #f8f9fa;" placeholder="Otomatis dari CRL / GS">
+            <input type="hidden" name="${prefix}_ga_days" value="${attr(data.ga_days)}">
+            <input type="hidden" name="${prefix}_ga_source" value="${attr(data.ga_source)}">
+            <input type="hidden" name="${prefix}_ga_weeks" value="${attr(data.ga_weeks)}">`
+    };
+}
+
 export default {
+    firstTrimesterAge,
     /**
      * Render USG form for Obstetri with 4 trimester tabs
      */
@@ -129,6 +182,18 @@ export default {
                 }
             };
         }
+
+        // GS / CRL typed (or applied from a photo): work out the gestational age of that embryo.
+        window.updateFirstTrimesterAge = function(prefix) {
+            const field = (name) => document.querySelector(`[name="${prefix}_${name}"]`);
+            if (!field('ga_text')) return;
+            const result = firstTrimesterAge(field('gs_cm')?.value, field('crl')?.value);
+            const ok = result && !result.outOfRange;
+            field('ga_text').value = ok ? `${result.text} (dari ${AGE_SOURCE[result.source]})` : (result ? 'Di luar rentang rumus' : '');
+            field('ga_days').value = ok ? result.days : '';
+            field('ga_source').value = ok ? result.source : '';
+            field('ga_weeks').value = ok ? (result.days / 7).toFixed(1) : '';
+        };
 
         window.toggleUSGMultipleFormat = function(prefix) {
             const countName = prefix === 't1' ? 't1_embryo_count' : `${prefix}_fetus_count`;
@@ -291,6 +356,7 @@ export default {
         const embryos = data.embryos || {};
         const renderEmbryo = (key, label) => {
             const embryo = embryos[key] || {};
+            const inputs = sizeDatingInputs(`${prefix}_${key}`, embryo);
             return `
                 <div class="col-md-6 mb-3">
                     <div class="border rounded p-3 h-100 bg-light">
@@ -298,26 +364,17 @@ export default {
                         <div class="form-row">
                             <div class="form-group col-md-6">
                                 <label>Kantung Kehamilan (GS)</label>
-                                <div class="input-group">
-                                    <input type="number" step="0.1" class="form-control usg-field" name="${prefix}_${key}_gs" value="${escapeHtml(embryo.gs || '')}" placeholder="0.0">
-                                    <div class="input-group-append"><span class="input-group-text">minggu</span></div>
-                                </div>
+                                ${inputs.gs}
                             </div>
                             <div class="form-group col-md-6">
                                 <label>CRL</label>
-                                <div class="input-group">
-                                    <input type="number" step="0.1" class="form-control usg-field" name="${prefix}_${key}_crl" value="${escapeHtml(embryo.crl || '')}" placeholder="0.0">
-                                    <div class="input-group-append"><span class="input-group-text">cm</span></div>
-                                </div>
+                                ${inputs.crl}
                             </div>
                         </div>
                         <div class="form-row">
                             <div class="form-group col-md-6">
-                                <label>Usia Kehamilan (by CRL)</label>
-                                <div class="input-group">
-                                    <input type="number" step="0.1" class="form-control usg-field" name="${prefix}_${key}_ga_weeks" value="${escapeHtml(embryo.ga_weeks || '')}" placeholder="0">
-                                    <div class="input-group-append"><span class="input-group-text">minggu</span></div>
-                                </div>
+                                <label>Usia Kehamilan</label>
+                                ${inputs.age}
                             </div>
                             <div class="form-group col-md-6">
                                 <label>Detak Jantung</label>
@@ -432,20 +489,23 @@ export default {
     },
 
     collectTwinFirstTrimesterData(prefix) {
-        const read = (name) => document.querySelector(`[name="${name}"]`)?.value || '';
+        const collect = (key) => ({
+            ...this.collectSizeDating(`${prefix}_${key}`),
+            heart_rate: document.querySelector(`[name="${prefix}_${key}_heart_rate"]`)?.value || ''
+        });
+        return { a: collect('a'), b: collect('b') };
+    },
+
+    /** Sizes and computed age of one embryo; `gs` (weeks) only exists on older records. */
+    collectSizeDating(prefix) {
+        const read = (name) => document.querySelector(`[name="${prefix}_${name}"]`)?.value || '';
         return {
-            a: {
-                gs: read(`${prefix}_a_gs`),
-                crl: read(`${prefix}_a_crl`),
-                ga_weeks: read(`${prefix}_a_ga_weeks`),
-                heart_rate: read(`${prefix}_a_heart_rate`)
-            },
-            b: {
-                gs: read(`${prefix}_b_gs`),
-                crl: read(`${prefix}_b_crl`),
-                ga_weeks: read(`${prefix}_b_ga_weeks`),
-                heart_rate: read(`${prefix}_b_heart_rate`)
-            }
+            gs: read('gs'),
+            gs_cm: read('gs_cm'),
+            crl: read('crl'),
+            ga_days: read('ga_days'),
+            ga_source: read('ga_source'),
+            ga_weeks: read('ga_weeks')
         };
     },
 
@@ -474,6 +534,7 @@ export default {
     renderTrimester1(data) {
         const t1 = data.trimester_1 || {};
         const escapeHtml = (str) => str ? String(str).replace(/"/g, '&quot;') : '';
+        const inputs = sizeDatingInputs('t1', t1);
 
         return `
             <h4 class="mb-3">TRIMESTER PERTAMA (1-13 minggu)</h4>
@@ -504,24 +565,15 @@ export default {
             <div class="form-row t1-single-format">
                 <div class="form-group col-md-3">
                     <label>Kantung Kehamilan (GS)</label>
-                    <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t1_gs" value="${escapeHtml(t1.gs || '')}" placeholder="0.0">
-                        <div class="input-group-append"><span class="input-group-text">minggu</span></div>
-                    </div>
+                    ${inputs.gs}
                 </div>
                 <div class="form-group col-md-3">
                     <label>Crown Rump Length (CRL)</label>
-                    <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t1_crl" value="${escapeHtml(t1.crl || '')}" placeholder="0.0">
-                        <div class="input-group-append"><span class="input-group-text">cm</span></div>
-                    </div>
+                    ${inputs.crl}
                 </div>
                 <div class="form-group col-md-3">
-                    <label>Usia Kehamilan (by CRL)</label>
-                    <div class="input-group">
-                        <input type="number" step="0.1" class="form-control usg-field" name="t1_ga_weeks" value="${escapeHtml(t1.ga_weeks || '')}" placeholder="0">
-                        <div class="input-group-append"><span class="input-group-text">minggu</span></div>
-                    </div>
+                    <label>Usia Kehamilan</label>
+                    ${inputs.age}
                 </div>
                 <div class="form-group col-md-3">
                     <label>Detak Jantung</label>
@@ -1175,9 +1227,7 @@ export default {
         return {
             date: document.querySelector('[name="t1_date"]')?.value,
             embryo_count: embryoCount,
-            gs: document.querySelector('[name="t1_gs"]')?.value,
-            crl: document.querySelector('[name="t1_crl"]')?.value,
-            ga_weeks: document.querySelector('[name="t1_ga_weeks"]')?.value,
+            ...this.collectSizeDating('t1'),
             heart_rate: document.querySelector('[name="t1_heart_rate"]')?.value,
             ...this.collectTwinType('t1', embryoCount),
             embryos: embryoCount === 'multiple' ? this.collectTwinFirstTrimesterData('t1') : undefined,
@@ -1687,6 +1737,8 @@ export default {
                         }
                     }
 
+                    if (formData.t1_gs_cm || formData.t1_crl) window.updateFirstTrimesterAge?.('t1');
+
                     // Setting a radio from code fires no change event
                     ['t1', 't2', 'scr', 't3'].forEach(prefix => window.toggleUSGMultipleFormat?.(prefix));
                     ['t2', 'scr', 't3'].filter(prefix => formData[`${prefix}_afi`]).forEach(prefix => {
@@ -1712,9 +1764,8 @@ export default {
 
             const formData = data.formData;
             const labels = {
-                t1_gs: 'Gestational Sac (GS)',
+                t1_gs_cm: 'Kantung Kehamilan (GS)',
                 t1_crl: 'Crown Rump Length (CRL)',
-                t1_ga_weeks: 'Usia Kehamilan',
                 t1_heart_rate: 'Detak Jantung',
                 t1_edd: 'HPL/EDD',
                 t1_nt: 'Nuchal Translucency (NT)',

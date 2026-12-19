@@ -40,9 +40,11 @@ function formatTwinEmbryoSummary(embryos) {
         const label = key === 'a' ? 'Embrio A' : 'Embrio B';
         const parts = [];
 
-        if (embryo.gs) parts.push(`GS ${escapeHtml(embryo.gs)} minggu`);
+        if (embryo.gs_cm) parts.push(`GS ${escapeHtml(embryo.gs_cm)} cm`);
+        else if (embryo.gs) parts.push(`GS ${escapeHtml(embryo.gs)} minggu`);
         if (embryo.crl) parts.push(`CRL ${escapeHtml(embryo.crl)} cm`);
-        if (embryo.ga_weeks) parts.push(`UK ${escapeHtml(embryo.ga_weeks)} minggu`);
+        if (embryo.ga_days) parts.push(`UK ${Math.floor(embryo.ga_days / 7)} minggu ${embryo.ga_days % 7} hari`);
+        else if (embryo.ga_weeks) parts.push(`UK ${escapeHtml(embryo.ga_weeks)} minggu`);
         if (embryo.heart_rate) parts.push(`DJJ ${escapeHtml(embryo.heart_rate)} x/menit`);
 
         return parts.length ? `<strong>${label}:</strong> ${parts.join(' | ')}` : '';
