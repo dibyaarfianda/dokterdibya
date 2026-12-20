@@ -1,0 +1,102 @@
+'use strict';
+
+const R = require('../../services/PatientBirthDetailsRules');
+
+const TODAY = '2026-12-20';
+const base = (o = {}) => ({
+    id: 1, status: 'ended', outcome: 'unknown', ended_on: null, hpht: null, hpl: '2026-03-01',
+    delivery_place: null, delivery_method: null, delivery_indication: null,
+    patient_birth_report_at: null, term: null, ga_weeks_at_end: null, ...o
+});
+
+describe('isEligible', () => {
+    test('unknown outcome without ended_on within window', () => {
+        expect(R.isEligible(base(), TODAY)).toBe(true);
+    });
+    test('false when already reported', () => {
+        expect(R.isEligible(base({ patient_birth_report_at: '2026-12-01 10:00:00' }), TODAY)).toBe(false);
+    });
+    test('window edge of two years', () => {
+        expect(R.isEligible(base({ hpl: '2024-12-19' }), TODAY)).toBe(false);
+        expect(R.isEligible(base({ hpl: '2024-12-20' }), TODAY)).toBe(true);
+    });
+    test('false when ongoing', () => {
+        expect(R.isEligible(base({ status: 'ongoing' }), TODAY)).toBe(false);
+    });
+    test('false for a complete live birth, true when place missing', () => {
+        const full = base({ outcome: 'lahir_hidup', delivery_place: 'RS', delivery_method: 'Vakum' });
+        expect(R.isEligible(full, TODAY)).toBe(false);
+        expect(R.isEligible({ ...full, delivery_place: null }, TODAY)).toBe(true);
+    });
+    test('false when every date is null', () => {
+        expect(R.isEligible(base({ hpl: null }), TODAY)).toBe(false);
+    });
+});
+
+describe('pickEligible / labelOf / referenceDate', () => {
+    test('newest reference wins', () => {
+        const rows = [base({ id: 1, hpl: '2025-06-01' }), base({ id: 2, hpl: '2026-05-01' })];
+        expect(R.pickEligible(rows, TODAY).id).toBe(2);
+        expect(R.pickEligible([], TODAY)).toBeNull();
+    });
+    test('label', () => {
+        expect(R.labelOf({ hpl: '2026-03-10' })).toBe('Kehamilan dengan perkiraan lahir Maret 2026');
+    });
+    test('reference order', () => {
+        expect(R.referenceDate({ ended_on: '2026-01-02', hpl: '2026-03-01' })).toBe('2026-01-02');
+        expect(R.referenceDate({ hpht: '2025-06-01' })).toBe('2026-03-08');
+    });
+});
+
+describe('normalizeBirthDetails', () => {
+    const ctx = { today: TODAY, patientId: 'P1' };
+
+    test('known outcome: only the empty place', () => {
+        const row = base({ outcome: 'lahir_hidup', delivery_method: 'SC (Caesar)', ended_on: '2026-03-01' });
+        const { cols } = R.normalizeBirthDetails({ place: 'RSIA Melinda' }, row, ctx);
+        expect(cols.delivery_place).toBe('RSIA Melinda');
+        expect(cols).not.toHaveProperty('delivery_method');
+        expect(cols).not.toHaveProperty('patient_birth_report_at');
+        expect(cols.review_reason).toBe('Dilengkapi pasien');
+        expect(cols.needs_review).toBe(1);
+        expect(typeof cols.patient_birth_report).toBe('string');
+    });
+
+    test('unknown outcome: birth', () => {
+        const row = base({ hpht: '2025-06-01', hpl: null });
+        const { cols } = R.normalizeBirthDetails(
+            { answer: 'lahir', ended_on: '2026-03-05', place: 'RS X', delivery: 'normal' }, row, ctx);
+        expect(cols.outcome).toBe('lahir_hidup');
+        expect(cols.delivery_method).toBe('Spt B (Spontan)');
+        expect(cols.ended_on).toBe('2026-03-05');
+        expect(cols.term).toBe('aterm');
+        expect(cols).not.toHaveProperty('delivery_indication');
+    });
+
+    test('indication rule', () => {
+        const row = base({ hpht: '2025-06-01', hpl: null });
+        const b = { answer: 'lahir', ended_on: '2026-03-05', place: 'RS X', delivery: 'sc' };
+        expect(R.normalizeBirthDetails(b, row, ctx).cols.delivery_indication)
+            .toBe('Menurut pasien, indikasi belum diisi');
+        expect(R.normalizeBirthDetails(b, { ...row, delivery_indication: 'KPD' }, ctx).cols)
+            .not.toHaveProperty('delivery_indication');
+    });
+
+    test('mismatch keeps outcome out', () => {
+        const row = base({ hpht: '2025-06-01', ended_on: '2026-02-22' });
+        const { cols } = R.normalizeBirthDetails({ answer: 'keguguran' }, row, ctx);
+        expect(cols).not.toHaveProperty('outcome');
+        expect(cols).not.toHaveProperty('term');
+        expect(cols.review_reason).toBe('Jawaban pasien tidak cocok dengan tanggal');
+    });
+
+    test('validation errors', () => {
+        const row = base({ hpht: '2025-06-01', hpl: null });
+        const ok = { answer: 'lahir', ended_on: '2026-03-05', place: 'RS', delivery: 'normal' };
+        const err = (b, r = row) => { try { R.normalizeBirthDetails(b, r, ctx); } catch (e) { return e; } return null; };
+        expect(err({ ...ok, ended_on: '2027-01-01' })).toMatchObject({ status: 400, message: 'Tanggal tidak boleh di masa depan.' });
+        expect(err({ ...ok, place: '' })).toMatchObject({ status: 400, message: 'Tempat bersalin wajib diisi.' });
+        expect(err({ ...ok, delivery: 'x' })).toMatchObject({ status: 400, message: 'Cara persalinan tidak valid.' });
+        expect(err({ ...ok, answer: 'zzz' })).toMatchObject({ status: 400, message: 'Jawaban tidak valid.' });
+    });
+});
