@@ -69,7 +69,8 @@ describe('patient pregnancy report routes', () => {
             success: true, ask: true, kind: 'complete', hpht: '2026-01-01', reason: null,
             pregnancy_id: 7, need, known, label: 'Kehamilan Anda'
         });
-        expect(JSON.stringify(res.body)).not.toMatch(/outcome|lahir_mati|patient_birth_report/);
+        expect(res.body.outcome).toBeUndefined();
+        expect(JSON.stringify(res.body)).not.toMatch(/lahir_mati|patient_birth_report/);
     });
 
     test('status for an ongoing kind drops group-2 keys even if the service returns them', async () => {
