@@ -241,7 +241,7 @@ function normalizeBirthDetails(body, row, { today, patientId } = {}) {
 
     const report = {
         answer: need.outcome ? answer : null,
-        ended_on: endedOn,
+        ended_on: cols.ended_on || null, // only a date the patient herself gave
         place: cols.delivery_place || null,
         delivery: cols.delivery_method ? b.delivery : null,
         filled: Object.keys(cols)

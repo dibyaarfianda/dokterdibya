@@ -178,3 +178,18 @@ describe('review_reason keeps the earlier reason', () => {
             .toBe('Dilengkapi pasien');
     });
 });
+
+describe('report.ended_on', () => {
+    const ctx = { today: TODAY, patientId: 'P1' };
+    test('only a date the patient supplied is kept in the report', () => {
+        const known = base({ outcome: 'lahir_hidup', delivery_method: 'SC (Caesar)', ended_on: '2026-03-01' });
+        expect(R.normalizeBirthDetails({ place: 'RS' }, known, ctx).report.ended_on).toBeNull();
+        const unknownWithDate = base({ ended_on: '2026-03-01', hpht: '2025-06-01', hpl: null });
+        expect(R.normalizeBirthDetails({ answer: 'lahir', place: 'RS', delivery: 'sc' }, unknownWithDate, ctx).report.ended_on)
+            .toBeNull();
+        const unknownNoDate = base({ hpht: '2025-06-01', hpl: null });
+        const { report } = R.normalizeBirthDetails({ answer: 'lahir', ended_on: '2026-03-01', place: 'RS', delivery: 'sc' }, unknownNoDate, ctx);
+        expect(report.ended_on).toBe('2026-03-01');
+        expect(report.filled).toContain('ended_on');
+    });
+});

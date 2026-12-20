@@ -130,12 +130,32 @@ const PATIENT_DELIVERY_LABELS = {
 };
 const MISMATCH_REASON = 'Jawaban pasien tidak cocok dengan tanggal';
 
-// One small line with what the patient answered; every part is escaped by the caller (esc).
+const PATIENT_ANSWER_LABELS = {
+    lahir: 'Sudah melahirkan', keguguran: 'Keguguran', ektopik: 'Hamil di luar kandungan'
+};
+const MONTH_NAMES = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli',
+    'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+// "2026-05-01" -> "1 Mei 2026" from the calendar parts (no timezone conversion); anything else as given.
+function formatPatientDate(value) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return String(value || '');
+    return `${Number(m[3])} ${MONTH_NAMES[Number(m[2]) - 1]} ${m[1]}`;
+}
+
+// One small line with what the patient answered, her answer first, then only the fields she filled herself.
+// Every part is escaped by the caller (esc).
 function patientAnswerText(p) {
     const r = p.patient_birth_report;
     if (!r || typeof r !== 'object') return '';
-    const method = r.delivery ? (PATIENT_DELIVERY_LABELS[r.delivery] || r.delivery) : '';
-    return [r.place, method, r.ended_on].filter(Boolean).join(', ');
+    const filled = Array.isArray(r.filled) ? r.filled : null;
+    const gave = col => (filled ? filled.includes(col) : true);
+    const parts = [];
+    if (r.answer) parts.push(PATIENT_ANSWER_LABELS[r.answer] || r.answer);
+    if (r.place && gave('delivery_place')) parts.push(r.place);
+    if (r.delivery && gave('delivery_method')) parts.push(PATIENT_DELIVERY_LABELS[r.delivery] || r.delivery);
+    if (r.ended_on && gave('ended_on')) parts.push(formatPatientDate(r.ended_on));
+    return parts.join(', ');
 }
 
 function renderRow(p, editable) {

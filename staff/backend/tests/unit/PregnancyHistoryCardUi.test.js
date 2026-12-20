@@ -382,13 +382,42 @@ describe('patient-completed birth details', () => {
     test('patient text is escaped', () => {
         const { Card } = context();
         const evil = Object.assign({}, completed, {
-            patient_birth_report: { place: '<b>RS</b>', delivery: '<i>x</i>', ended_on: '<u>1</u>' }
+            patient_birth_report: { answer: '<s>a</s>', place: '<b>RS</b>', delivery: '<i>x</i>', ended_on: '<u>1</u>',
+                filled: ['delivery_place', 'delivery_method', 'ended_on'] }
         });
         const html = Card.render(state, [evil]);
         expect(html).toContain('&lt;b&gt;RS&lt;/b&gt;');
         expect(html).not.toContain('<b>RS</b>');
         expect(html).not.toContain('<i>x</i>');
         expect(html).not.toContain('<u>1</u>');
+        expect(html).not.toContain('<s>a</s>');
+    });
+
+    test('her answer comes first as a label, then only what she filled, date in Indonesian', () => {
+        const { Card } = context();
+        const answered = Object.assign({}, completed, {
+            patient_birth_report: {
+                answer: 'lahir', place: 'RSIA Contoh', delivery: 'sc', ended_on: '2026-05-01',
+                filled: ['ended_on', 'delivery_place', 'delivery_method', 'outcome']
+            }
+        });
+        expect(Card.render(state, [answered]))
+            .toContain('Menurut pasien: Sudah melahirkan, RSIA Contoh, SC (Caesar), 1 Mei 2026');
+        const loss = Object.assign({}, completed, {
+            patient_birth_report: { answer: 'ektopik', place: null, delivery: null, ended_on: '2026-02-09', filled: ['ended_on'] }
+        });
+        expect(Card.render(state, [loss])).toContain('Menurut pasien: Hamil di luar kandungan, 9 Februari 2026');
+        const miscarriage = Object.assign({}, completed, {
+            patient_birth_report: { answer: 'keguguran', ended_on: null, filled: [] }
+        });
+        expect(Card.render(state, [miscarriage])).toContain('Menurut pasien: Keguguran<');
+        // A date the clinic already had (not in filled) is not shown as her answer.
+        const clinicDate = Object.assign({}, completed, {
+            patient_birth_report: { answer: null, place: 'RS X', delivery: null, ended_on: '2020-05-01', filled: ['delivery_place'] }
+        });
+        const html = Card.render(state, [clinicDate]);
+        expect(html).toContain('Menurut pasien: RS X<');
+        expect(html).not.toContain('1 Mei 2020');
     });
 
     test('mismatch review reason gets its own badge; a missing report does not break', () => {
