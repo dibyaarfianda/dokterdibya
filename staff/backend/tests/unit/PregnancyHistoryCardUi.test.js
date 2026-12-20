@@ -395,6 +395,9 @@ describe('patient-completed birth details', () => {
         const { Card } = context();
         const mismatch = Object.assign({}, completed, { review_reason: 'Jawaban pasien tidak cocok dengan tanggal' });
         expect(Card.render(state, [mismatch])).toContain('Jawaban pasien tidak cocok dengan tanggal');
+        const appended = Object.assign({}, completed, { review_reason: 'Dilaporkan pasien; Jawaban pasien tidak cocok dengan tanggal' });
+        expect(Card.render(state, [appended])).toContain('badge-warning">Jawaban pasien tidak cocok dengan tanggal');
+        expect(Card.render(state, [completed])).not.toContain('tidak cocok');
         const noReport = Object.assign({}, completed, { patient_birth_report: null });
         const html = Card.render(state, [noReport]);
         expect(html).toContain('Dilengkapi pasien');

@@ -130,3 +130,51 @@ describe('normalizeBirthDetails', () => {
         expect(err({ ...ok, answer: 'zzz' })).toMatchObject({ status: 400, message: 'Jawaban tidak valid.' });
     });
 });
+
+describe('merge artefacts and the same pregnancy as an ongoing row', () => {
+    test('rows marked by a patient merge are never asked about', () => {
+        const merged = base({ review_reason: 'Digabung dari pasien lain' });
+        const dup = base({ review_reason: 'Dilengkapi pasien; Kemungkinan duplikat setelah gabung pasien' });
+        expect(R.isEligible(merged, TODAY)).toBe(false);
+        expect(R.isEligible(dup, TODAY)).toBe(false);
+        expect(R.pickEligible([merged, dup], TODAY)).toBeNull();
+        expect(R.isEligible(base({ review_reason: 'Dilaporkan pasien' }), TODAY)).toBe(true);
+    });
+    test('merge reason strings match PatientMergeService', () => {
+        const src = require('fs').readFileSync(require.resolve('../../services/PatientMergeService'), 'utf8');
+        expect(src).toContain("'Digabung dari pasien lain'");
+        expect(src).toContain("'Kemungkinan duplikat setelah gabung pasien'");
+    });
+    test('unknown outcome within 14 days of an ongoing HPHT is the same pregnancy', () => {
+        const ended = base({ id: 1, hpht: '2026-05-01', hpl: null });
+        const near = { id: 2, status: 'ongoing', hpht: '2026-05-14', hpl: null };
+        const far = { id: 3, status: 'ongoing', hpht: '2026-05-16', hpl: null };
+        expect(R.isEligible(ended, TODAY, [ended, near])).toBe(false);
+        expect(R.pickEligible([ended, near], TODAY)).toBeNull();
+        expect(R.isEligible(ended, TODAY, [ended, far])).toBe(true);
+        expect(R.pickEligible([ended, far], TODAY).id).toBe(1);
+        // HPL-only ongoing row: HPHT = HPL - 280.
+        const viaHpl = { id: 4, status: 'ongoing', hpht: null, hpl: '2027-02-05' };
+        expect(R.pickEligible([ended, viaHpl], TODAY)).toBeNull();
+    });
+    test('a known birth missing its place is still asked even near an ongoing HPHT', () => {
+        const birth = base({ id: 1, outcome: 'lahir_hidup', hpht: '2026-05-01', ended_on: '2026-06-01', delivery_method: 'Vakum' });
+        const near = { id: 2, status: 'ongoing', hpht: '2026-05-05' };
+        expect(R.pickEligible([birth, near], TODAY).id).toBe(1);
+    });
+});
+
+describe('review_reason keeps the earlier reason', () => {
+    const ctx = { today: TODAY, patientId: 'P1' };
+    const row = o => base({ outcome: 'lahir_hidup', delivery_method: 'SC (Caesar)', ended_on: '2026-03-01', ...o });
+    test('appends to an earlier reason', () => {
+        const { cols } = R.normalizeBirthDetails({ place: 'RS' }, row({ review_reason: 'Dilaporkan pasien' }), ctx);
+        expect(cols.review_reason).toBe('Dilaporkan pasien; Dilengkapi pasien');
+    });
+    test('no earlier reason = the new one only; never twice', () => {
+        expect(R.normalizeBirthDetails({ place: 'RS' }, row({ review_reason: null }), ctx).cols.review_reason)
+            .toBe('Dilengkapi pasien');
+        expect(R.normalizeBirthDetails({ place: 'RS' }, row({ review_reason: 'Dilengkapi pasien' }), ctx).cols.review_reason)
+            .toBe('Dilengkapi pasien');
+    });
+});

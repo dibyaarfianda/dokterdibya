@@ -178,7 +178,7 @@ function createPatientPregnancyReportService({ db, now = () => new Date(), logge
             if (!row || !isBirthDetailsOpen(patientId, env)) throw new PatientReportError(409, STALE_MESSAGE);
             if ((await ongoingReason(newestOngoing(list), todayStr)) !== null) throw new PatientReportError(409, STALE_MESSAGE);
             const eligible = birthDetails.pickEligible(list, todayStr);
-            if (!birthDetails.isEligible(row, todayStr) || !eligible || String(eligible.id) !== String(row.id)) {
+            if (!birthDetails.isEligible(row, todayStr, list) || !eligible || String(eligible.id) !== String(row.id)) {
                 throw new PatientReportError(409, STALE_MESSAGE);
             }
 

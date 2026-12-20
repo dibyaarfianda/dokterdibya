@@ -152,7 +152,7 @@ function renderRow(p, editable) {
     const review = p.needs_review ? ' <span class="badge badge-warning">Perlu dicek</span>' : '';
     const reported = p.ended_by_patient ? ' <span class="badge badge-primary">Dilaporkan pasien</span>' : '';
     const completed = p.patient_birth_report_at ? ' <span class="badge badge-primary">Dilengkapi pasien</span>' : '';
-    const mismatch = p.review_reason === MISMATCH_REASON ? ` <span class="badge badge-warning">${esc(MISMATCH_REASON)}</span>` : '';
+    const mismatch = String(p.review_reason || '').includes(MISMATCH_REASON) ? ` <span class="badge badge-warning">${esc(MISMATCH_REASON)}</span>` : '';
     const answerText = patientAnswerText(p);
     const patientLine = p.patient_birth_report_at && answerText
         ? `<br><small class="text-muted">Menurut pasien: ${esc(answerText)}</small>` : '';

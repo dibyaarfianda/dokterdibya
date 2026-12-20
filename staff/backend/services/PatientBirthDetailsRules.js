@@ -8,13 +8,18 @@
 
 const { toDateString } = require('./PregnancyEnd');
 const { dayNumber, fromDayNumber } = require('./CurrentPregnancy');
-const { gaWeeksAt, lossTypeForGa } = require('./PregnancyEpisodeRules');
+const { gaWeeksAt, lossTypeForGa, SAME_PREGNANCY_DAYS } = require('./PregnancyEpisodeRules');
 const { PatientReportError, termForGa } = require('./PatientPregnancyReportRules');
 
 const REVIEW_REASON_COMPLETED = 'Dilengkapi pasien';
 const REVIEW_REASON_MISMATCH = 'Jawaban pasien tidak cocok dengan tanggal';
 const PATIENT_INDICATION = 'Menurut pasien, indikasi belum diisi';
 const WINDOW_YEARS = 2;
+// Rows a patient merge marked (PatientMergeService): artefacts, never asked about.
+const MERGE_REVIEW_REASONS = Object.freeze([
+    'Digabung dari pasien lain',
+    'Kemungkinan duplikat setelah gabung pasien'
+]);
 const FULL_TERM_DAYS = 280;
 const MAX_PLACE_LENGTH = 120;
 const MIN_BIRTH_GA_WEEKS = 20;
@@ -77,19 +82,39 @@ function windowStart(todayStr) {
     return `${y - WINDOW_YEARS}-${pad(m)}-${pad(Math.min(d, lastDay))}`;
 }
 
-function isEligible(row, todayStr) {
+function isMergeArtefact(row) {
+    const reason = row && row.review_reason ? String(row.review_reason) : '';
+    return MERGE_REVIEW_REASONS.some(r => reason.includes(r));
+}
+
+/** An unknown-outcome ended row whose HPHT is within 14 days of an ongoing row is that same pregnancy. */
+function sameAsOngoing(row, rows) {
+    const hpht = hphtOf(row);
+    if (!hpht || !Array.isArray(rows)) return false;
+    const day = dayNumber(hpht);
+    return rows.some(other => {
+        if (!other || other === row || other.status !== 'ongoing') return false;
+        const otherHpht = hphtOf(other);
+        return Boolean(otherHpht) && Math.abs(dayNumber(otherHpht) - day) <= SAME_PREGNANCY_DAYS;
+    });
+}
+
+/** rows = the patient's full pregnancy list (needed for the same-pregnancy rule). */
+function isEligible(row, todayStr, rows = []) {
     if (!row || row.status !== 'ended' || row.patient_birth_report_at) return false;
+    if (isMergeArtefact(row)) return false;
     const ref = referenceDate(row);
     if (!ref || !todayStr) return false;
     if (dayNumber(ref) < dayNumber(windowStart(todayStr))) return false;
     const need = needsOf(row);
-    if (need.outcome) return true;
+    if (need.outcome) return !sameAsOngoing(row, rows);
     const isBirth = row.outcome === 'lahir_hidup' || row.outcome === 'lahir_mati';
     return isBirth && (need.place || need.method);
 }
 
 function pickEligible(rows, todayStr) {
-    const list = (Array.isArray(rows) ? rows : []).filter(r => isEligible(r, todayStr));
+    const all = Array.isArray(rows) ? rows : [];
+    const list = all.filter(r => isEligible(r, todayStr, all));
     if (!list.length) return null;
     list.sort((a, b) => (dayNumber(referenceDate(b)) - dayNumber(referenceDate(a)))
         || (Number(b.id) - Number(a.id)));
@@ -131,6 +156,14 @@ function validateDate(raw, hpht, today) {
     if (hphtDay !== null && endDay < hphtDay) throw fail('Tanggal tidak boleh sebelum HPHT.');
     if (todayDay !== null && endDay > todayDay) throw fail('Tanggal tidak boleh di masa depan.');
     return endedOn;
+}
+
+/** Keep an earlier review reason: 'old; new' (never the same reason twice). */
+function appendReason(oldReason, newReason) {
+    const old = blank(oldReason) ? '' : String(oldReason).trim();
+    if (!old) return newReason;
+    if (old.split(';').map(p => p.trim()).includes(newReason)) return old;
+    return `${old}; ${newReason}`;
 }
 
 /**
@@ -214,7 +247,7 @@ function normalizeBirthDetails(body, row, { today, patientId } = {}) {
         filled: Object.keys(cols)
     };
     cols.needs_review = 1;
-    cols.review_reason = reviewReason;
+    cols.review_reason = appendReason(row.review_reason, reviewReason);
     cols.patient_birth_report = JSON.stringify(report);
     cols.updated_by = `patient:${patientId}`;
     return { cols, report };
@@ -228,6 +261,8 @@ module.exports = {
     referenceDate,
     needsOf,
     isEligible,
+    isMergeArtefact,
+    appendReason,
     pickEligible,
     labelOf,
     normalizeBirthDetails
