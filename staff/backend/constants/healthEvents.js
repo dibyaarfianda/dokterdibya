@@ -19,7 +19,7 @@ const DEVICE_LABELS = {
     implan_1: 'Implan 1 batang',
     implan_2: 'Implan 2 batang'
 };
-const DEVICE_LIFE_YEARS = { iud_tembaga: 10, iud_hormonal_52: 8, implan_1: 3, implan_2: 5 };
+const DEVICE_LIFE_YEARS = { iud_tembaga: 10, iud_hormonal_52: 8, implan_1: 3, implan_2: 3 };
 const SCREENING_YEARS = { pap: 3, iva: 3, hpv_dna: 5 };
 const IUD_CHECK_MONTHS = 12;
 const HPV_DOSE_MONTHS = { 2: [0, 6], 3: [0, 2, 6] };

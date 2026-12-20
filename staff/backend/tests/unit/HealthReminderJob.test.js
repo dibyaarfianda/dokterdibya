@@ -68,7 +68,7 @@ describe('HealthReminderJob', () => {
         const second = await job.run();
         expect(second.sent).toBe(1);
         expect(state.notifications).toHaveLength(2);
-        expect(state.notifications[1][2]).toMatch(/kontrol IUD/);
+        expect(state.notifications[1][2]).toMatch(/kontrol USG IUD/);
     });
 
     test('past due: row with sent_at null, no notification, never retried', async () => {

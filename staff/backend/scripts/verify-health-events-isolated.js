@@ -29,7 +29,7 @@ const TABLES = [
     'patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'sunday_appointments', 'fertility_cycles',
     'sunday_clinic_billings', 'sunday_clinic_billing_items',
     'sunday_clinic_additional_billings', 'sunday_clinic_additional_billing_items',
-    'patient_notifications'
+    'patient_notifications', 'surgery_schedules'
 ];
 const MIGRATION = path.join(root, 'migrations/20261219_patient_health_events.sql');
 
