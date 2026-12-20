@@ -103,7 +103,7 @@ describe('normalizeBirthDetails', () => {
     });
 
     test('report.answer is null for a known outcome', () => {
-        const row = base({ outcome: 'lahir_hidup', ended_on: '2026-03-01' });
+        const row = base({ outcome: 'lahir_hidup', ended_on: '2026-03-01', delivery_method: 'Vakum' });
         const { report } = R.normalizeBirthDetails({ answer: '<script>x', place: 'RS' }, row, ctx);
         expect(report.answer).toBeNull();
     });
