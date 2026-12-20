@@ -174,7 +174,7 @@ describe('pregnancy-tracker.html wiring', () => {
     test('versioned imports and css', () => {
         expect(page).toContain("from '/scripts/pregnancy-tracker-details.js?v=20261214ketuban1'");
         expect(page).toContain("from '/scripts/pregnancy-tracker-view.js?v=20261214ketuban1'");
-        expect(page).toContain('/styles/pregnancy-tracker-view.css?v=20261219sehat2');
+        expect(page).toContain('/styles/pregnancy-tracker-view.css?v=20261220lapor1');
     });
     test('container section follows tracker-content wrapper', () => {
         expect(page).toMatch(/id="tracker-content"[^>]*><\/div>\s*<section id="tracker-details" class="pt-view"><\/section>/);
@@ -188,7 +188,7 @@ describe('pregnancy-tracker.html wiring', () => {
         expect(page).toContain('bindPreWeightForm(');
     });
     test('service worker cache version bumped', () => {
-        expect(sw).toContain("const CACHE_VERSION = '20261219sehat2'");
+        expect(sw).toContain("const CACHE_VERSION = '20261220lapor1'");
     });
 });
 

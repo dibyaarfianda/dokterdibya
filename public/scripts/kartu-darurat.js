@@ -1,7 +1,7 @@
 // Portal page "Kartu Darurat": the patient's own emergency card, built by the server from her
 // Klinik Privat record. She can show a code to the midwife or doctor on duty (valid 6 hours, one
 // active code at a time, she can revoke it) and save the card as a picture for when there is no signal.
-import { renderCard, cardToPng, formatMoment, pngFileName } from './emergency-card-view.js?v=20261219sehat2';
+import { renderCard, cardToPng, formatMoment, pngFileName } from './emergency-card-view.js?v=20261220lapor1';
 
 const session = window.PatientSession;
 if (!session || !session.getToken()) {

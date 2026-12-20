@@ -98,7 +98,7 @@ describe('emergency card entry points', () => {
     test('the visit loader starts the line with one dynamic import, same version as the service worker', () => {
         const visits = read('public/scripts/patient-shell/home-visits.js');
         const version = /const CACHE_VERSION = '([^']+)'/.exec(read('public/sw.js'))[1];
-        expect(version).toBe('20261219sehat2');
+        expect(version).toBe('20261220lapor1');
         expect(visits).toContain(`import('./home-emergency-card.js?v=${version}')`);
         expect((visits.match(/home-emergency-card\.js/g) || []).length).toBe(1);
     });
@@ -142,7 +142,7 @@ describe('emergency card entry points', () => {
         // Both importers must name the same file version, or a page keeps the old list.
         const specifiers = [read('public/patient-menu.html'), read('public/scripts/patient-tool-shell.js')]
             .map((src) => /pre-anamnesa-lock\.js\?v=([A-Za-z0-9]+)/.exec(src)[1]);
-        expect(specifiers).toEqual(['20261219sehat2', '20261219sehat2']);
+        expect(specifiers).toEqual(['20261220lapor1', '20261220lapor1']);
     });
 
     test('the old patient version is gone from every page and script', () => {

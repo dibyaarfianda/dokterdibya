@@ -3,8 +3,10 @@
    openFor() opens at one answer for another page: no status call, never reloads, reports through
              onDone('closed' | 'snoozed') after the prompt is closed, or onLater() for "Nanti saja".
              Returns false when a prompt is already open.
-   GET  /api/patient/pregnancy-report/status -> { ask, hpht, reason }
+   GET  /api/patient/pregnancy-report/status -> { ask, kind, hpht, reason }; kind 'complete' (an ended pregnancy
+             without birth details) is handed to BirthDetailsPrompt.open (birth-details-prompt.js, loaded first).
    POST /api/patient/pregnancy-report        -> closes (or snoozes) the pregnancy; the server is authoritative.
+   ensureStyle is exported so both prompts share one .ppr-* style block.
    All text goes through textContent; sizes are fixed px (no vh, WebView-safe). */
 (function (global) {
     'use strict';
@@ -505,8 +507,13 @@
         }
     }
 
+    function birthDetailsOpen() {
+        var other = global.BirthDetailsPrompt;
+        return Boolean(other && typeof other.isOpen === 'function' && other.isOpen());
+    }
+
     function check() {
-        if (ui || checking) return Promise.resolve(false);
+        if (ui || checking || birthDetailsOpen()) return Promise.resolve(false);
         var session = global.PatientSession;
         if (!token() || (session && typeof session.isDemoMode === 'function' && session.isDemoMode())) {
             return Promise.resolve(false);
@@ -519,7 +526,11 @@
             })
             .then(function (data) {
                 checking = false;
-                if (!data || !data.success || data.ask !== true || ui) return false;
+                if (!data || !data.success || data.ask !== true || ui || birthDetailsOpen()) return false;
+                if (data.kind === 'complete') {
+                    var details = global.BirthDetailsPrompt;
+                    return Boolean(details && typeof details.open === 'function' && details.open(data) === true);
+                }
                 open(data.hpht, data.reason === 'sc' ? REASONS.sc : REASONS.hpl, null);
                 return true;
             })
@@ -530,11 +541,11 @@
     }
 
     function openFor(options) {
-        if (ui) return false;
+        if (ui || birthDetailsOpen()) return false;
         var embed = options || {};
         open(embed.hpht, '', embed); // no reason: the patient opened this herself
         return true;
     }
 
-    global.PregnancyReportPrompt = { check: check, openFor: openFor };
+    global.PregnancyReportPrompt = { check: check, openFor: openFor, ensureStyle: ensureStyle };
 })(typeof window !== 'undefined' ? window : this);
