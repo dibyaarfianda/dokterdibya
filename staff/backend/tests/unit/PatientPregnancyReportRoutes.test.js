@@ -48,6 +48,47 @@ describe('patient pregnancy report routes', () => {
         expect(res.headers.expires).toBe('0');
     });
 
+    test('status without a kind keeps the old keys plus kind ongoing, and never leaks an outcome', async () => {
+        const service = { status: jest.fn().mockResolvedValue({ ask: true, kind: 'ongoing', hpht: '2026-02-01', reason: 'hpl', outcome: 'keguguran' }) };
+        const res = await request(buildApp(service)).get('/api/patient/pregnancy-report/status').set('x-test-patient', 'P0001');
+        expect(res.body).toEqual({ success: true, ask: true, kind: 'ongoing', hpht: '2026-02-01', reason: 'hpl' });
+        expect(JSON.stringify(res.body)).not.toMatch(/outcome|keguguran/);
+    });
+
+    test('status kind complete passes pregnancy_id, need, known and label but never outcome', async () => {
+        const need = { outcome: false, ended_on: false, place: true, method: true };
+        const known = { ended_on: '2026-10-01', hpht: '2026-01-01' };
+        const service = {
+            status: jest.fn().mockResolvedValue({
+                ask: true, kind: 'complete', hpht: '2026-01-01', reason: null,
+                pregnancy_id: 7, need, known, label: 'Kehamilan Anda', outcome: 'lahir_mati', patient_birth_report: { x: 1 }
+            })
+        };
+        const res = await request(buildApp(service)).get('/api/patient/pregnancy-report/status').set('x-test-patient', 'P0001');
+        expect(res.body).toEqual({
+            success: true, ask: true, kind: 'complete', hpht: '2026-01-01', reason: null,
+            pregnancy_id: 7, need, known, label: 'Kehamilan Anda'
+        });
+        expect(JSON.stringify(res.body)).not.toMatch(/outcome|lahir_mati|patient_birth_report/);
+    });
+
+    test('status for an ongoing kind drops group-2 keys even if the service returns them', async () => {
+        const service = { status: jest.fn().mockResolvedValue({ ask: false, kind: null, hpht: null, reason: null, pregnancy_id: 3, need: {}, known: {}, label: 'x' }) };
+        const res = await request(buildApp(service)).get('/api/patient/pregnancy-report/status').set('x-test-patient', 'P0001');
+        expect(res.body).toEqual({ success: true, ask: false, kind: null, hpht: null, reason: null });
+    });
+
+    test('submit forwards kind and pregnancy_id and drops patient_id', async () => {
+        const service = { submit: jest.fn().mockResolvedValue({ completed: true }) };
+        const res = await request(buildApp(service))
+            .post('/api/patient/pregnancy-report')
+            .set('x-test-patient', 'P0001')
+            .send({ kind: 'complete', pregnancy_id: 7, place: 'rsia_melinda', patient_id: 'P9999' });
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ success: true, message: 'Terima kasih, data sudah tersimpan.' });
+        expect(service.submit).toHaveBeenCalledWith('P0001', { kind: 'complete', pregnancy_id: 7, place: 'rsia_melinda' });
+    });
+
     test('submit ignores a patient_id in the body, is never cached and answers neutrally', async () => {
         const service = { submit: jest.fn().mockResolvedValue({ closed: true }) };
         const res = await request(buildApp(service))

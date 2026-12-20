@@ -48,8 +48,16 @@ function createPatientPregnancyReportRouter({
 
     router.get('/status', verifyPatientToken, noStore, async (req, res) => {
         try {
-            const { ask, hpht, reason } = await reports().status(req.patient.id);
-            res.json({ success: true, ask, hpht, reason });
+            const s = await reports().status(req.patient.id);
+            // Explicit keys only: the service result may hold an outcome that must never reach the patient.
+            const body = { success: true, ask: s.ask, kind: s.kind, hpht: s.hpht, reason: s.reason };
+            if (s.kind === 'complete') {
+                body.pregnancy_id = s.pregnancy_id;
+                body.need = s.need;
+                body.known = s.known;
+                body.label = s.label;
+            }
+            res.json(body);
         } catch (error) {
             fail(res, error);
         }
