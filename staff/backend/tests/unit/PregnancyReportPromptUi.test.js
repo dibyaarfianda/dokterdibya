@@ -541,3 +541,17 @@ test('the card never grows past a short window (booking pop up) and scrolls insi
     expect(card).not.toMatch(/min-height/);
     expect(css).not.toMatch(/\d(?:\.\d+)?[sdl]?vh\b/);
 });
+
+test('the mandatory pop up sits above the floating chat tab and hides it while open', () => {
+    const source = fs.readFileSync(scriptPath, 'utf8');
+    const css = source.slice(source.indexOf('var CSS = ['), source.indexOf("].join('')"))
+        .split('\n').map(line => (line.match(/^\s*'(.*)',?\s*$/) || [])[1] || '').join('');
+    const chatCss = fs.readFileSync(path.join(__dirname, '../../../../public/styles/patient-community-chat.css'), 'utf8');
+    const launcherZ = Number(chatCss.match(/#patient-community-launcher\s*\{[^}]*z-index:\s*(\d+)/)[1]);
+    const overlayZ = Number(css.match(/\.ppr-overlay\{[^}]*z-index:(\d+)/)[1]);
+    const cardZ = Number(css.match(/\.ppr-card\{[^}]*z-index:(\d+)/)[1]);
+    expect(overlayZ).toBeGreaterThan(launcherZ);
+    expect(cardZ).toBeGreaterThan(overlayZ);
+    expect(css).toContain('body:has(.ppr-overlay) #patient-community-launcher');
+    expect(css).toMatch(/#patient-community-launcher[^{]*\{display:none!important;\}/);
+});

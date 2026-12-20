@@ -28,8 +28,10 @@
     };
     var DELIVERY = { normal: 'Normal', sc: 'SC (Caesar)' };
     var CSS = [
-        '.ppr-overlay{position:fixed;left:0;top:0;right:0;bottom:0;z-index:95;background:rgba(17,17,17,0.32);}',
-        '.ppr-card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:96;box-sizing:border-box;',
+        '.ppr-overlay{position:fixed;left:0;top:0;right:0;bottom:0;z-index:1100;background:rgba(17,17,17,0.32);}',
+        // The pop up is mandatory: hide the floating chat tab (z-index 1040) so it cannot be tapped around it.
+        'body:has(.ppr-overlay) #patient-community-launcher,body:has(.ppr-overlay) #patient-community-edge-badge{display:none!important;}',
+        '.ppr-card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:1101;box-sizing:border-box;',
         'width:430px;max-width:calc(100% - 28px);max-height:600px;max-height:min(600px, calc(100% - 28px));overflow:auto;background:#fff;color:#111;',
         'border:1px solid rgba(17,17,17,0.09);border-radius:24px;box-shadow:0 14px 38px rgba(17,17,17,0.12);',
         'padding:18px;font-family:inherit;outline:none;}',

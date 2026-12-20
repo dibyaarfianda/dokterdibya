@@ -3,7 +3,8 @@
 //   1. unknown outcome: no close control, Escape and the overlay do nothing, "Sudah melahirkan", form, summary,
 //      "Ya, benar", thanks; the page reloads and asks nothing more;
 //   2. known birth: only place and method, no outcome or date question;
-//   3. the server answers 409: the stale message with "OK".
+//   3. the server answers 409: the stale message with "OK";
+//   the floating chat tab (#patient-community-launcher) is hidden and cannot be tapped while the pop up is open.
 // Local static server for public/, every API answer is made here, nothing reaches a real server.
 //   CHROME_PATH=<chrome binary> node tests/browser/birth-details.cjs [output dir]
 const assert = require('node:assert/strict');
@@ -115,6 +116,37 @@ app.use(express.static(path.join(root, 'public')));
             await page.waitForTimeout(200);
             assert.ok(await page.$(card), `${label}: Escape / overlay click closed the prompt`);
         }
+        // The floating chat tab of the portal (z-index 1040) must not be reachable around the mandatory pop up.
+        async function chatLauncherBlocked(label) {
+            const result = await page.evaluate(async () => {
+                if (!document.getElementById('patient-community-launcher')) {
+                    const link = document.createElement('link');
+                    link.rel = 'stylesheet';
+                    link.href = '/styles/patient-community-chat.css';
+                    await new Promise((resolve) => { link.onload = resolve; link.onerror = resolve; document.head.appendChild(link); });
+                    const tab = document.createElement('button');
+                    tab.id = 'patient-community-launcher';
+                    tab.type = 'button';
+                    tab.textContent = 'Chat';
+                    document.body.appendChild(tab);
+                }
+                const tab = document.getElementById('patient-community-launcher');
+                const x = window.innerWidth - 8;
+                const y = Math.round(window.innerHeight / 2);
+                const hit = () => { const el = document.elementFromPoint(x, y); return Boolean(el && (el === tab || tab.contains(el))); };
+                const open = { display: getComputedStyle(tab).display, hit: hit() };
+                // Fixture check: without the pop up the same point is the chat tab.
+                const overlay = document.querySelector('.ppr-overlay');
+                overlay.classList.remove('ppr-overlay');
+                const closed = { display: getComputedStyle(tab).display, hit: hit() };
+                overlay.classList.add('ppr-overlay');
+                return { open, closed };
+            });
+            assert.equal(result.closed.display, 'flex', `${label}: fixture launcher not shown without the pop up`);
+            assert.equal(result.closed.hit, true, `${label}: fixture launcher not at the tested point`);
+            assert.equal(result.open.display, 'none', `${label}: chat tab visible over the pop up`);
+            assert.equal(result.open.hit, false, `${label}: chat tab can be tapped while the pop up is open`);
+        }
         const noCloseControl = async (label) => {
             const list = await buttons();
             assert.ok(!list.some((t) => /tutup|lewati|nanti|batal|×|^x$/i.test(t)), `${label}: close-like button ${JSON.stringify(list)}`);
@@ -134,6 +166,7 @@ app.use(express.static(path.join(root, 'public')));
         assert.ok(await overflow() <= 0, 'page overflows horizontally');
         await page.screenshot({ path: path.join(output, '1-unknown-choose.png') });
         await stillOpenAfterEscapeAndOverlay('choose');
+        await chatLauncherBlocked('choose');
 
         await page.click('[data-bdp="answer-lahir"]');
         await page.waitForSelector(`${card} [data-bdp="ended_on"]`);
@@ -191,6 +224,7 @@ app.use(express.static(path.join(root, 'public')));
         await page.click('[data-bdp="delivery-normal"]');
         await page.screenshot({ path: path.join(output, '5-known-form.png') });
         await stillOpenAfterEscapeAndOverlay('known');
+        await chatLauncherBlocked('known');
         await page.click('[data-bdp="next"]');
         await page.waitForSelector('[data-bdp="summary"]');
         const summary2 = await page.textContent('[data-bdp="summary"]');
