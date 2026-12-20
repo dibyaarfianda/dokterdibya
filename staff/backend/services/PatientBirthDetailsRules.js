@@ -177,6 +177,8 @@ function normalizeBirthDetails(body, row, { today, patientId } = {}) {
             if (answer === 'lahir' && ga < MIN_BIRTH_GA_WEEKS) mismatch = true;
             if (answer === 'keguguran' && ga >= MIN_BIRTH_GA_WEEKS) mismatch = true;
         }
+        // A loss type needs a gestational age; without one the outcome stays 'unknown' for staff.
+        if (answer === 'keguguran' && ga === null) mismatch = true;
         if (mismatch) {
             reviewReason = REVIEW_REASON_MISMATCH;
         } else {
@@ -205,7 +207,7 @@ function normalizeBirthDetails(body, row, { today, patientId } = {}) {
     }
 
     const report = {
-        answer: answer || (typeof b.answer === 'string' ? b.answer : null),
+        answer: need.outcome ? answer : null,
         ended_on: endedOn,
         place: cols.delivery_place || null,
         delivery: cols.delivery_method ? b.delivery : null,

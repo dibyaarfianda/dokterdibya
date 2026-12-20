@@ -90,6 +90,36 @@ describe('normalizeBirthDetails', () => {
         expect(cols.review_reason).toBe('Jawaban pasien tidak cocok dengan tanggal');
     });
 
+    test('keguguran without computable GA never writes outcome', () => {
+        const mism = 'Jawaban pasien tidak cocok dengan tanggal';
+        const before = base({ hpht: '2025-06-01', ended_on: '2025-05-01' });
+        const noHpht = base({ hpl: null, hpht: null, ended_on: '2026-02-22' });
+        for (const row of [before, noHpht]) {
+            const { cols, report } = R.normalizeBirthDetails({ answer: 'keguguran' }, row, ctx);
+            expect(cols).not.toHaveProperty('outcome');
+            expect(report.filled).not.toContain('outcome');
+            expect(cols.review_reason).toBe(mism);
+        }
+    });
+
+    test('report.answer is null for a known outcome', () => {
+        const row = base({ outcome: 'lahir_hidup', ended_on: '2026-03-01' });
+        const { report } = R.normalizeBirthDetails({ answer: '<script>x', place: 'RS' }, row, ctx);
+        expect(report.answer).toBeNull();
+    });
+
+    test('ektopik and keguguran with a patient date', () => {
+        const row = base({ hpht: '2025-06-01', hpl: null });
+        const e = R.normalizeBirthDetails({ answer: 'ektopik', ended_on: '2025-07-20' }, row, ctx);
+        expect(e.cols.outcome).toBe('ektopik');
+        expect(e.cols.ended_on).toBe('2025-07-20');
+        expect(e.cols).not.toHaveProperty('delivery_method');
+        const k = R.normalizeBirthDetails({ answer: 'keguguran', ended_on: '2025-08-10', place: 'RS Y' }, row, ctx);
+        expect(k.cols.outcome).toBe('abortus');
+        expect(k.cols.delivery_place).toBe('RS Y');
+        expect(k.report.answer).toBe('keguguran');
+    });
+
     test('validation errors', () => {
         const row = base({ hpht: '2025-06-01', hpl: null });
         const ok = { answer: 'lahir', ended_on: '2026-03-05', place: 'RS', delivery: 'normal' };
