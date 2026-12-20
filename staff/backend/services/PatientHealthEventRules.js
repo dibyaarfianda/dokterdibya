@@ -249,6 +249,11 @@ function kbCard(events, { metodeKb, today, approved } = {}) {
         return null;
     };
     const missingDate = !device && !removed && Boolean(metodeFamily);
+    // The pill has no dated record: the card only offers the daily alarm (user decision 20 Dec 2026).
+    const pillAlarm = !device && !removed && !missingDate && /^pil$/i.test(String(metodeKb || '').trim());
+    if (pillAlarm) {
+        return { device: null, removed: null, family: 'pil', check: null, life: null, missing_date: false, pill_alarm: true };
+    }
     if (!device && !removed && !missingDate) return null;
     const family = familyOf(device) || familyOf(endedDevice) || metodeFamily;
     const removedView = removed ? eventView(removed) : null;
@@ -263,7 +268,8 @@ function kbCard(events, { metodeKb, today, approved } = {}) {
     if (device && approved) {
         const from = effectiveDay(device);
         const kind = (device.detail || {}).device;
-        const years = Number((device.detail || {}).life_years) || C.DEVICE_LIFE_YEARS[kind];
+        // Only "IUD hormonal (lainnya)" carries its own life; the others follow the constant, also rows saved earlier.
+        const years = C.DEVICE_LIFE_YEARS[kind] || Number((device.detail || {}).life_years);
         if (years) life = dueState(addMonths(from, years * 12), today);
         if (/^iud/.test(kind || '')) {
             const lastCheck = kontrol.map(effectiveDay).filter((d) => d >= from)[0];
@@ -276,7 +282,8 @@ function kbCard(events, { metodeKb, today, approved } = {}) {
         family,
         check,
         life,
-        missing_date: missingDate
+        missing_date: missingDate,
+        pill_alarm: false
     };
 }
 
@@ -306,7 +313,7 @@ function dueItems({ screening, kb, hpv } = {}) {
     }
     if (kb && kb.device) {
         const name = /^implan/.test(kb.device.device || '') ? 'Implan' : 'IUD';
-        if (due(kb.check)) items.push({ key: 'kb_kontrol', due_date: kb.check.date, text: 'Jadwal kontrol IUD Anda sudah dekat.' });
+        if (due(kb.check)) items.push({ key: 'kb_kontrol', due_date: kb.check.date, text: 'Jadwal kontrol USG IUD Anda sudah dekat.' });
         if (due(kb.life)) items.push({ key: 'kb_masa_pakai', due_date: kb.life.date, text: `${name} Anda mendekati batas masa pakai.` });
     }
     if (hpv && due(hpv.next)) {

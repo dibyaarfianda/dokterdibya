@@ -71,6 +71,29 @@ function kontrolCard({ planning, bookingDates, visitSince, today }) {
     return { date, state, days, booking_date: bookingDate };
 }
 
+const EVENT_KONTROL = {
+    pasca_salin: { showFrom: 7, due: 42 },
+    lanjutan: { showFrom: 7, due: 42 },
+    pasca_operasi: { showFrom: 7, due: 14 }
+};
+
+/**
+ * Kontrol after a pregnancy ended (pasca_salin = live birth, lanjutan = any other end, never named to the
+ * patient) or after an operation. Shown from day 7; due on day 42 (pregnancy) or day 14 (operation);
+ * overdue for OVERDUE_MAX_DAYS, then gone. A visit since the event removes it. User decision 20 Dec 2026.
+ */
+function eventKontrolCard({ kind, eventDate, bookingDates, visitSince, today } = {}) {
+    const plan = Object.prototype.hasOwnProperty.call(EVENT_KONTROL, kind) ? EVENT_KONTROL[kind] : null;
+    const event = validYmd(eventDate);
+    const now = validYmd(today);
+    if (!plan || !event || !now || visitSince) return null;
+    if (now < addDaysYmd(event, plan.showFrom)) return null;
+    const card = kontrolCard({
+        planning: { kontrol_date: addDaysYmd(event, plan.due) }, bookingDates, visitSince: false, today: now
+    });
+    return card ? { ...card, reason: kind } : null;
+}
+
 /** Adds whole days to a valid 'YYYY-MM-DD' (UTC calendar arithmetic, no timezone shift). */
 function addDaysYmd(ymd, days) {
     const [y, m, d] = ymd.split('-').map(Number);
@@ -277,4 +300,4 @@ function usgCard(visits) {
     return { latest, history };
 }
 
-module.exports = { validYmd, ageOn, ageGroup, kontrolCard, cycleCard, usgEntry, usgCard };
+module.exports = { validYmd, ageOn, ageGroup, kontrolCard, eventKontrolCard, addDaysYmd, cycleCard, usgEntry, usgCard };

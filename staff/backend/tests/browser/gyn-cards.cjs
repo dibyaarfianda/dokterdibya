@@ -61,6 +61,14 @@ const UNDER_20_LOGGED = {
     cycle: { source: 'patient', source_date: yesterday, last_period: yesterday, cycle_day: 2, next_period: null, average_days: null, predict: false, can_log: 'inline' }
 };
 
+// After an operation, on the pill (20 Dec 2026): the kontrol card names the reason, the KB card offers the alarm.
+const AFTER_OPERATION = {
+    success: true, available: true, age_group: '20_39',
+    kontrol: { date: '2027-01-12', state: 'upcoming', days: 6, booking_date: null, reason: 'pasca_operasi' },
+    cycle: null, usg: { latest: null, history: [] }, screening: null, hpv: null,
+    kb: { device: null, removed: null, family: 'pil', check: null, life: null, missing_date: false, pill_alarm: true }
+};
+
 const app = express();
 app.use(express.json());
 let mode = 'full'; // full | under20 | under20_logged | unavailable | fail_once | error
@@ -76,6 +84,7 @@ app.get('/api/patient/gyn-cards', (req, res) => {
         return res.json(FULL);
     }
     if (mode === 'unavailable') return res.json({ success: true, available: false });
+    if (mode === 'after_operation') return res.json(AFTER_OPERATION);
     if (mode === 'under20') return res.json(UNDER_20);
     if (mode === 'under20_logged') return res.json(UNDER_20_LOGGED);
     return res.json(FULL);
@@ -146,6 +155,26 @@ app.use(express.static(path.join(root, 'public')));
         assert.ok(await overflow(full) <= 0, 'full page overflows horizontally');
         await full.screenshot({ path: path.join(output, '1-page-full.png'), fullPage: true });
         await full.close();
+
+        // 1b. Kontrol after an operation and the pill alarm
+        const op = await open('after_operation');
+        await op.waitForSelector('#gyn-cards-root .gyn-card');
+        const opText = await rootText(op);
+        for (const expected of ['Kontrol pasca operasi', 'Selasa, 12 Januari 2027', '6 hari lagi', 'Disarankan paling lambat tanggal ini', 'Pil KB', 'Atur alarm minum pil']) {
+            assert.ok(opText.includes(expected), `after-operation page misses "${expected}"`);
+        }
+        assert.ok(await overflow(op) <= 0, 'after-operation page overflows horizontally');
+        await op.screenshot({ path: path.join(output, '1b-after-operation-pill.png'), fullPage: true });
+        await Promise.all([
+            op.waitForURL(/jadwal-vitamin\.html\?tambah=pil-kb/),
+            op.click('#gyn-cards-root a[href="/jadwal-vitamin.html?tambah=pil-kb"]')
+        ]);
+        await op.waitForSelector('#add-modal.show');
+        assert.equal(await op.inputValue('#med-name'), 'Pil KB', 'the alarm form is not filled in for the pill');
+        assert.equal(await op.inputValue('#time-1'), '21:00', 'the alarm time is not 21.00');
+        assert.equal(await op.textContent('#add-modal-title'), 'Alarm Pil KB');
+        await op.screenshot({ path: path.join(output, '1c-pill-alarm-form.png') });
+        await op.close();
 
         // 2. Under 20: inline logging, no link to Kalender Kesuburan, save then reload
         const young = await open('under20');

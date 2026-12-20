@@ -25,7 +25,7 @@ export const DEVICE_LABELS = {
     implan_1: 'Implan 1 batang',
     implan_2: 'Implan 2 batang'
 };
-export const DEVICE_LIFE_YEARS = { iud_tembaga: 10, iud_hormonal_52: 8, implan_1: 3, implan_2: 5 };
+export const DEVICE_LIFE_YEARS = { iud_tembaga: 10, iud_hormonal_52: 8, implan_1: 3, implan_2: 3 };
 export const LIST_TITLES = { skrining: 'Skrining leher rahim', kb: 'KB (IUD/implan)', hpv: 'Vaksin HPV' };
 export const KIND_LABELS = {
     skrining_serviks: 'Skrining leher rahim',

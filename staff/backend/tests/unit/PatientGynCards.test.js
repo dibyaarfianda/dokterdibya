@@ -6,7 +6,7 @@ const NOW = () => new Date(2026, 11, 19, 9, 0, 0); // 19 Dec 2026 local
 
 function makeDb({
     patient = { id: 'P1', birth_date: '1996-03-14' },
-    pregnancies = [], visits = [], records = [], bookings = [], cycles = []
+    pregnancies = [], visits = [], records = [], bookings = [], cycles = [], surgeries = []
 } = {}) {
     const state = { sql: [], params: [], failOn: null };
     async function query(sql, params = []) {
@@ -14,14 +14,23 @@ function makeDb({
         state.params.push(params);
         if (state.failOn && state.failOn.test(sql)) throw new Error('db down');
         if (/FROM patients/.test(sql)) return [patient && patient.id === params[0] ? [{ birth_date: patient.birth_date }] : []];
-        if (/FROM pregnancies/.test(sql)) return [pregnancies.filter((p) => (p.patient_id || 'P1') === params[0]).map((p) => ({ status: p.status, ended_on: p.ended_on || null }))];
+        if (/FROM pregnancies/.test(sql)) return [pregnancies.filter((p) => (p.patient_id || 'P1') === params[0]).map((p) => ({ status: p.status, ended_on: p.ended_on || null, outcome: p.outcome || null }))];
         if (/FROM fertility_cycles/.test(sql)) return [cycles.filter((c) => (c.patient_id || 'P1') === params[0]).map((c) => ({ period_start_date: c.period_start_date }))];
         if (/FROM sunday_appointments/.test(sql)) {
             const wanted = /'confirmed'/.test(sql) && /'pending'/.test(sql) && /'pending_confirmation'/.test(sql);
             return [bookings.filter((b) => wanted && (b.patient_id || 'P1') === params[0] && b.appointment_date >= params[1]).map((b) => ({ appointment_date: b.appointment_date }))];
         }
+        if (/FROM surgery_schedules/.test(sql)) {
+            const done = /s\.status = 'completed'/.test(sql);
+            const dates = surgeries.filter((x) => done && x.status === 'completed' && (x.patient_id || 'P1') === params[0] && x.surgery_date <= params[3])
+                .map((x) => x.surgery_date).sort();
+            return [[{ surgery_date: dates.length ? dates[dates.length - 1] : null }]];
+        }
         if (/FROM sunday_clinic_records/.test(sql)) {
             const mine = visits.filter((v) => (v.patient_id || 'P1') === params[0]);
+            if (/SELECT 1 AS seen/.test(sql)) {
+                return [mine.filter((v) => v.visit_date >= params[1]).slice(0, 1).map(() => ({ seen: 1 }))];
+            }
             if (/SELECT 1 AS found/.test(sql)) {
                 return [mine.filter((v) => (v.visit_location || 'klinik_private') === 'klinik_private' && v.visit_date >= params[1]).slice(0, 1).map(() => ({ found: 1 }))];
             }
@@ -160,9 +169,10 @@ describe('getCards', () => {
         const planning = rec('DRD5', 'planning', { kontrol_date: '2027-01-09' });
         const ended = (date) => [{ status: 'ended', ended_on: date }];
         const before = await svc(makeDb({ pregnancies: ended('2026-12-10'), visits: [visit({ mr_id: 'DRD5', mr_category: 'obstetri', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
-        expect(before.kontrol).toBeNull();
+        // The doctor's date from before the end is dropped; from day 7 the neutral kontrol after the pregnancy takes its place.
+        expect(before.kontrol).toMatchObject({ reason: 'lanjutan', date: '2027-01-21' });
         const sameDay = await svc(makeDb({ pregnancies: ended('2026-12-05'), visits: [visit({ mr_id: 'DRD5', mr_category: 'obstetri', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
-        expect(sameDay.kontrol).toBeNull();
+        expect(sameDay.kontrol).toMatchObject({ reason: 'lanjutan', date: '2027-01-16' });
         const after = await svc(makeDb({ pregnancies: ended('2026-12-01'), visits: [visit({ mr_id: 'DRD5', mr_category: 'obstetri', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
         expect(after.kontrol).toMatchObject({ date: '2027-01-09', state: 'upcoming' });
         const gyn = await svc(makeDb({ pregnancies: ended('2026-12-10'), visits: [visit({ mr_id: 'DRD5', mr_category: 'gyn_repro', visit_date: '2026-12-05' })], records: [planning] })).getCards('P1');
@@ -242,12 +252,13 @@ describe('getCards', () => {
 describe('getCards: stage 2 health cards', () => {
     const ev = (over) => ({ id: 1, source: 'staff', kind: 'skrining_serviks', event_date: '2024-05-10', date_precision: 'day', detail: { method: 'pap', result: 'normal' }, ...over });
 
-    test('events come from listForPatient with the patient id; approved is false so no next date', async () => {
+    test('events come from listForPatient with the patient id; the schedule is approved so the next date shows', async () => {
         const listForPatient = jest.fn(async () => [ev()]);
         const out = await svc(makeDb(), undefined, { listForPatient }).getCards('P1');
         expect(listForPatient).toHaveBeenCalledWith('P1');
         expect(out.screening).toBeTruthy();
-        expect(out.screening.next || null).toBeNull();
+        // Approved by dr. Dibya on 20 Dec 2026: a normal Pap smear is repeated after 3 years.
+        expect(out.screening.next).toEqual({ date: '2027-05-10', state: 'upcoming' });
     });
 
     test('kb gets metodeKb from the newest gyn anamnesa; null when there is none', async () => {
@@ -267,5 +278,61 @@ describe('getCards: stage 2 health cards', () => {
         const out = await svc(makeDb({ pregnancies: [{ status: 'ongoing' }] }), undefined, { listForPatient }).getCards('P1');
         expect(out).toEqual({ available: false });
         expect(listForPatient).not.toHaveBeenCalled();
+    });
+});
+
+describe('kontrol after a pregnancy ended or an operation (20 Dec 2026)', () => {
+    // NOW is 19 Dec 2026.
+    const ended = (over) => ({ status: 'ended', ended_on: '2026-12-01', outcome: 'lahir_hidup', ...over });
+
+    test('a live birth 18 days ago with no visit since: pasca salin, due on day 42', async () => {
+        const out = await svc(makeDb({ pregnancies: [ended()] })).getCards('P1');
+        expect(out.kontrol).toEqual({ date: '2027-01-12', state: 'upcoming', days: 24, booking_date: null, reason: 'pasca_salin' });
+    });
+
+    test('any other end is the neutral kind', async () => {
+        for (const outcome of ['abortus', 'lahir_mati', 'ektopik', 'unknown', null]) {
+            const out = await svc(makeDb({ pregnancies: [ended({ outcome })] })).getCards('P1');
+            expect(out.kontrol.reason).toBe('lanjutan');
+        }
+    });
+
+    test('a visit of any hospital from day 3 removes it; an earlier one does not', async () => {
+        const at = (visit_date, visit_location) => svc(makeDb({
+            pregnancies: [ended()], visits: [visit({ status: 'draft', visit_date, visit_location, mr_category: 'obstetri' })]
+        })).getCards('P1');
+        expect((await at('2026-12-04', 'rsia_melinda')).kontrol).toBeNull();
+        expect((await at('2026-12-03', 'rsia_melinda')).kontrol).toMatchObject({ reason: 'pasca_salin' });
+    });
+
+    test('a completed operation is due on day 14; other statuses are not read', async () => {
+        const out = await svc(makeDb({ surgeries: [{ status: 'completed', surgery_date: '2026-12-08' }] })).getCards('P1');
+        expect(out.kontrol).toEqual({ date: '2026-12-22', state: 'upcoming', days: 3, booking_date: null, reason: 'pasca_operasi' });
+        const planned = await svc(makeDb({ surgeries: [{ status: 'confirmed', surgery_date: '2026-12-08' }] })).getCards('P1');
+        expect(planned.kontrol).toBeNull();
+        const other = await svc(makeDb({ surgeries: [{ status: 'completed', surgery_date: '2026-12-08', patient_id: 'P2' }] })).getCards('P1');
+        expect(other.kontrol).toBeNull();
+    });
+
+    test('birth and caesarean on the same day: the operation wins; the later event wins otherwise', async () => {
+        const same = await svc(makeDb({ pregnancies: [ended()], surgeries: [{ status: 'completed', surgery_date: '2026-12-01' }] })).getCards('P1');
+        expect(same.kontrol).toMatchObject({ reason: 'pasca_operasi', state: 'overdue', days: 4 });
+        const later = await svc(makeDb({ pregnancies: [ended({ ended_on: '2026-12-10' })], surgeries: [{ status: 'completed', surgery_date: '2026-11-01' }] })).getCards('P1');
+        expect(later.kontrol).toMatchObject({ reason: 'pasca_salin', date: '2027-01-21' });
+    });
+
+    test('a doctor-set date on or after the event wins; an older one gives way', async () => {
+        const withPlan = (kontrol_date) => svc(makeDb({
+            surgeries: [{ status: 'completed', surgery_date: '2026-12-08' }],
+            visits: [visit({ visit_date: '2026-11-20' })],
+            records: [rec('DRD1', 'planning', { kontrol_interval: 'manual', kontrol_date })]
+        })).getCards('P1');
+        expect((await withPlan('2026-12-28')).kontrol).toEqual({ date: '2026-12-28', state: 'upcoming', days: 9, booking_date: null });
+        expect((await withPlan('2026-12-05')).kontrol).toMatchObject({ reason: 'pasca_operasi', date: '2026-12-22' });
+    });
+
+    test('a booking marks it booked', async () => {
+        const out = await svc(makeDb({ pregnancies: [ended()], bookings: [{ appointment_date: '2026-12-27' }] })).getCards('P1');
+        expect(out.kontrol).toMatchObject({ reason: 'pasca_salin', state: 'booked', booking_date: '2026-12-27' });
     });
 });

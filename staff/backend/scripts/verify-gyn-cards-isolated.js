@@ -22,7 +22,8 @@ if (!safeName()) {
     process.exit(1);
 }
 const socket = '/run/mysqld/mysqld.sock';
-const TABLES = ['patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'sunday_appointments', 'fertility_cycles'];
+const TABLES = ['patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'sunday_appointments', 'fertility_cycles',
+    'surgery_schedules', 'surgery_operation_types'];
 
 process.env.NODE_ENV = 'test';
 const { createPatientGynCards } = require('../services/PatientGynCards');
@@ -291,6 +292,40 @@ async function main() {
         }
         const usgAgain = await cardsOf(USG);
         check('6d the first patient is unchanged by the second one', JSON.stringify(usgAgain.usg) === JSON.stringify(u.usg));
+        // 7. Kontrol after a pregnancy ended or an operation (20 Dec 2026) -------------------------------
+        await patient('QAGC-E1', 'QA E1 pasca salin', adult);
+        await pregnancy('QAGC-E1', 1, daysAgo(300), 'ended', daysAgo(20));
+        const e1 = (await cardsOf('QAGC-E1')).kontrol;
+        check('7a live birth 20 days ago, no visit since: pasca salin, due on day 42',
+            e1 && e1.reason === 'pasca_salin' && e1.state === 'upcoming' && e1.date === daysAgo(-22), show(e1));
+
+        await patient('QAGC-E2', 'QA E2 hari ke-5', adult);
+        await pregnancy('QAGC-E2', 1, daysAgo(300), 'ended', daysAgo(5));
+        check('7b day 5 after the end: no card yet', (await cardsOf('QAGC-E2')).kontrol === null);
+
+        await patient('QAGC-E3', 'QA E3 sudah kontrol', adult);
+        await pregnancy('QAGC-E3', 1, daysAgo(300), 'ended', daysAgo(20));
+        await visit('QAGC-E3', 'QAGCD-E3', 'obstetri', daysAgo(10), 'rsia_melinda', 'draft');
+        check('7c a record of any hospital from day 3: no card', (await cardsOf('QAGC-E3')).kontrol === null);
+
+        const [opType] = await pool.query("INSERT INTO surgery_operation_types (code, name, name_id) VALUES ('QAGC', 'QA op', 'QA op')");
+        const surgery = (patientId, date, status) => pool.query(
+            `INSERT INTO surgery_schedules (patient_name, patient_id, mr_id, diagnosis, operation_type_id, operation_type_other, location, surgery_date, status, created_by)
+             VALUES ('QA', ?, NULL, 'qa', ?, 'QA op', 'rsia_melinda', ?, ?, 'qa')`,
+            [patientId, opType.insertId, date, status]);
+        await patient('QAGC-E4', 'QA E4 pasca operasi', adult);
+        await surgery('QAGC-E4', daysAgo(9), 'completed');
+        const e4 = (await cardsOf('QAGC-E4')).kontrol;
+        check('7d completed operation 9 days ago: pasca operasi, due on day 14',
+            e4 && e4.reason === 'pasca_operasi' && e4.state === 'upcoming' && e4.date === daysAgo(-5), show(e4));
+
+        await patient('QAGC-E5', 'QA E5 belum selesai', adult);
+        await surgery('QAGC-E5', daysAgo(9), 'confirmed');
+        check('7e an operation not marked completed: no card', (await cardsOf('QAGC-E5')).kontrol === null);
+
+        await patient('QAGC-E6', 'QA E6 operasi pasien lain', adult);
+        check('7f the operation of another patient gives no card', (await cardsOf('QAGC-E6')).kontrol === null);
+
     } catch (error) {
         failed += 1;
         console.log('FAIL unexpected error :: ' + (error && error.message || error));

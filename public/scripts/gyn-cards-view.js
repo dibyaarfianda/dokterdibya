@@ -67,7 +67,22 @@ function dayText(kontrol) {
     return '';
 }
 
+// Kontrol after a pregnancy ended or an operation; "lanjutan" never names how the pregnancy ended.
+const EVENT_KONTROL_TITLES = {
+    pasca_salin: ['Kontrol pasca salin', 'Sudah waktunya kontrol pasca salin'],
+    pasca_operasi: ['Kontrol pasca operasi', 'Sudah waktunya kontrol pasca operasi'],
+    lanjutan: ['Kontrol lanjutan', 'Sudah waktunya kontrol']
+};
+const PILL_ALARM_URL = '/jadwal-vitamin.html?tambah=pil-kb';
+
+function eventTitles(kontrol) {
+    const reason = kontrol && typeof kontrol.reason === 'string' ? kontrol.reason : '';
+    return Object.prototype.hasOwnProperty.call(EVENT_KONTROL_TITLES, reason) ? EVENT_KONTROL_TITLES[reason] : null;
+}
+
 function kontrolTitle(kontrol) {
+    const titles = eventTitles(kontrol);
+    if (titles) return kontrol.state === 'overdue' ? titles[1] : titles[0];
     return kontrol.state === 'overdue' ? 'Jadwal kontrol sudah lewat' : 'Kontrol berikutnya';
 }
 
@@ -163,7 +178,7 @@ function healthHomeLines(data) {
     const first = kb && kb.device ? kbDue(kb) : null;
     if (first) {
         let text;
-        if (first.kind === 'check') text = first.due.state === 'overdue' ? 'Sudah waktunya kontrol IUD' : `kontrol ${aheadText(first.due)}`;
+        if (first.kind === 'check') text = first.due.state === 'overdue' ? 'Sudah waktunya kontrol USG IUD' : `kontrol USG ${aheadText(first.due)}`;
         else text = first.due.state === 'overdue' ? 'Masa pakai sudah habis' : `masa pakai sampai ${aheadText(first.due)}`;
         lines.push({ id: 'kb', title: `KB · ${text}`, desc: '' });
     }
@@ -233,8 +248,8 @@ function kbHtml(kb, linkAttrs) {
         body += `<div class="gyn-value">${esc(`${name} · dipasang ${eventDateText(device)}`)}</div>`
             + `<div class="gyn-meta">${esc(sourceText(device))}</div>`;
         if (isDue(kb.check)) {
-            if (kb.check.state === 'overdue') { overdue = true; body += '<div class="gyn-text gyn-due">Sudah waktunya kontrol IUD</div>'; }
-            else body += `<div class="gyn-text">Kontrol berikutnya ${esc(aheadText(kb.check))}</div>`;
+            if (kb.check.state === 'overdue') { overdue = true; body += '<div class="gyn-text gyn-due">Sudah waktunya kontrol USG IUD</div>'; }
+            else body += `<div class="gyn-text">Kontrol USG berikutnya ${esc(aheadText(kb.check))}</div>`;
         }
         if (isDue(kb.life)) {
             if (kb.life.state === 'overdue') { overdue = true; body += '<div class="gyn-text gyn-due">Masa pakai sudah habis</div>'; }
@@ -246,6 +261,10 @@ function kbHtml(kb, linkAttrs) {
         body += `<div class="gyn-value">${esc(`${name} dilepas ${eventDateText(kb.removed)}`)}</div>`
             + `<div class="gyn-meta">${esc(sourceText(kb.removed))}</div>`;
         body += ownButtons(kb.removed);
+    } else if (kb.pill_alarm) {
+        body += '<div class="gyn-value">Pil KB</div>'
+            + '<div class="gyn-text">Minum pada jam yang sama setiap hari</div>'
+            + link(linkAttrs, PILL_ALARM_URL, 'Atur alarm minum pil');
     } else if (kb.missing_date) {
         const name = familyName(kb.family);
         if (name) body += `<div class="gyn-value">${esc(name)}</div>`;
@@ -301,6 +320,8 @@ export function addHistoryRow(data) {
         return `<button type="button" class="gyn-btn" data-health-add="${esc(group)}">${esc(`Tambah riwayat ${name}`)}</button>`;
     });
     if (!buttons.length) return '';
+    // No KB card: the pill alarm is still one tap away.
+    if (data.kb === null) buttons.push(`<a class="gyn-btn" href="${esc(PILL_ALARM_URL)}">Alarm minum pil KB</a>`);
     return `<section class="gyn-health-add" data-health-card="tambah"><div class="gyn-row">${buttons.join('')}</div>`
         + '<div data-health-form-slot></div></section>';
 }
@@ -332,6 +353,7 @@ function kontrolCard(kontrol, linkAttrs) {
     const text = dayText(kontrol);
     let body = `<div class="gyn-value">${esc(formatDayDate(kontrol.date))}</div>`;
     if (text) body += `<div class="gyn-text">${esc(text)}</div>`;
+    if (eventTitles(kontrol) && kontrol.state === 'upcoming') body += '<div class="gyn-meta">Disarankan paling lambat tanggal ini</div>';
     if (kontrol.state !== 'booked') body += link(linkAttrs, BOOKING_URL, 'Booking');
     return card(kontrolTitle(kontrol), body);
 }

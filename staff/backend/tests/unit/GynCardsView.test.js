@@ -270,9 +270,9 @@ describe('stage 2 health cards', () => {
         };
         const html = page({ kb });
         expect(html).toContain('IUD tembaga · dipasang 5 Juli 2026');
-        expect(html).toContain('Kontrol berikutnya ± Juli 2027');
+        expect(html).toContain('Kontrol USG berikutnya ± Juli 2027');
         expect(html).toContain('Masa pakai sampai ± Juli 2036');
-        expect(byId(lines({ kb }), 'kb').title).toBe('KB · kontrol ± Juli 2027');
+        expect(byId(lines({ kb }), 'kb').title).toBe('KB · kontrol USG ± Juli 2027');
         const implant = { ...kb, family: 'implan', check: null, life: { date: '2036-07-05', state: 'upcoming' } };
         expect(byId(lines({ kb: implant }), 'kb').title).toBe('KB · masa pakai sampai ± Juli 2036');
     });
@@ -284,10 +284,10 @@ describe('stage 2 health cards', () => {
             check: { date: '2017-07-05', state: 'overdue' }, life: { date: '2026-07-05', state: 'overdue' }
         };
         const html = page({ kb });
-        expect(html).toContain('Sudah waktunya kontrol IUD');
+        expect(html).toContain('Sudah waktunya kontrol USG IUD');
         expect(html).toContain('Masa pakai sudah habis');
         expect(html).toContain('/booking-klinik.html');
-        expect(byId(lines({ kb }), 'kb').title).toBe('KB · Sudah waktunya kontrol IUD');
+        expect(byId(lines({ kb }), 'kb').title).toBe('KB · Sudah waktunya kontrol USG IUD');
         expect(byId(lines({ kb: { ...kb, check: null } }), 'kb').title).toBe('KB · Masa pakai sudah habis');
     });
 
@@ -380,5 +380,42 @@ describe('stage 2 health cards', () => {
         expect(map['21'].group).toBe('skrining_serviks');
         expect(map['41'].group).toBe('kb');
         expect(map['52'].group).toBe('hpv_dosis');
+    });
+});
+
+describe('kontrol after a pregnancy or an operation, and the pill alarm (20 Dec 2026)', () => {
+    const attrs = (href) => ` data-href="${href}"`;
+    const kontrol = (reason, state = 'upcoming') => ({ date: '2027-01-12', state, days: 24, booking_date: null, reason });
+
+    test('titles follow the reason and never name how a pregnancy ended', () => {
+        const title = (k) => byId(mod.homeLines(base({ kontrol: k })), 'kontrol').title;
+        expect(title(kontrol('pasca_salin'))).toBe('Kontrol pasca salin');
+        expect(title(kontrol('pasca_operasi'))).toBe('Kontrol pasca operasi');
+        expect(title(kontrol('lanjutan'))).toBe('Kontrol lanjutan');
+        expect(title(kontrol('pasca_salin', 'overdue'))).toBe('Sudah waktunya kontrol pasca salin');
+        expect(title(kontrol('pasca_operasi', 'overdue'))).toBe('Sudah waktunya kontrol pasca operasi');
+        expect(title(kontrol('lanjutan', 'overdue'))).toBe('Sudah waktunya kontrol');
+        expect(title({ date: '2027-01-12', state: 'overdue', days: 2, booking_date: null })).toBe('Jadwal kontrol sudah lewat');
+    });
+
+    test('the card says the date is the latest advised day and offers Booking', () => {
+        const html = mod.renderPage(base({ kontrol: kontrol('pasca_operasi') }), { linkAttrs: attrs });
+        expect(html).toContain('Kontrol pasca operasi');
+        expect(html).toContain('Disarankan paling lambat tanggal ini');
+        expect(html).toContain('/booking-klinik.html');
+        const plain = mod.renderPage(base({ kontrol: { date: '2027-01-12', state: 'upcoming', days: 24, booking_date: null } }), { linkAttrs: attrs });
+        expect(plain).not.toContain('Disarankan paling lambat');
+    });
+
+    test('the pill card links to the alarm page; no pill card, the row under the cards does', () => {
+        const pill = { device: null, removed: null, family: 'pil', check: null, life: null, missing_date: false, pill_alarm: true };
+        const html = mod.renderPage(base({ kb: pill }), { linkAttrs: attrs });
+        expect(html).toContain('Pil KB');
+        expect(html).toContain('Atur alarm minum pil');
+        expect(html).toContain('/jadwal-vitamin.html?tambah=pil-kb');
+        expect(byId(mod.homeLines(base({ kb: pill })), 'kb')).toBeUndefined();
+        const none = mod.renderPage(base({ kb: null }), { linkAttrs: attrs });
+        expect(none).toContain('Alarm minum pil KB');
+        expect(none).toContain('/jadwal-vitamin.html?tambah=pil-kb');
     });
 });

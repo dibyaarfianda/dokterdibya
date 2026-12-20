@@ -3,7 +3,7 @@
 // on the card instead), for a patient without an ongoing pregnancy. The server answers
 // available:false for everyone else, so nothing is shown then. Loaded by home-visits.js with a dynamic
 // import, so the home shell file does not grow. Any failure shows nothing.
-import { homeLines, saveFirstPeriod } from '../gyn-cards-view.js?v=20261219sehat2';
+import { homeLines, saveFirstPeriod } from '../gyn-cards-view.js?v=20261220sehat3';
 
 const SECTION_ID = 'home-gyn-cards-section';
 const TITLE_STYLE = 'font-size:14px;font-weight:700;margin:0 0 8px;';

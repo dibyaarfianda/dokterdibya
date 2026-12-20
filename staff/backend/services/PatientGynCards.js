@@ -12,10 +12,13 @@ const rules = require('./PatientGynCardsRules');
 const eventRules = require('./PatientHealthEventRules');
 const { HEALTH_SCHEDULE_APPROVED } = require('../constants/healthEvents');
 const { locationDisplay } = require('../constants/visitLocations');
+const { schedulePatientLinkSql } = require('./SurgeryScheduleLink');
 
 const GYN_CATEGORIES = ['gyn_repro', 'gyn_special'];
 const RECORD_TYPES = ['planning', 'anamnesa', 'usg'];
 const CLINIC_LOCATION = 'klinik_private';
+// A record created within the first days after a birth or an operation belongs to that stay, not to a kontrol.
+const EVENT_VISIT_MIN_DAYS = 3;
 
 function pad(n) {
     return String(n).padStart(2, '0');
@@ -74,7 +77,7 @@ function createPatientGynCards({ db, env = process.env, now = () => new Date(), 
         const today = localToday(now());
 
         const [pregnancyRows] = await db.query(
-            `SELECT status, DATE_FORMAT(ended_on, '%Y-%m-%d') AS ended_on FROM pregnancies WHERE patient_id = ?`,
+            `SELECT status, outcome, DATE_FORMAT(ended_on, '%Y-%m-%d') AS ended_on FROM pregnancies WHERE patient_id = ?`,
             [patientId]
         );
         const pregnancies = pregnancyRows || [];
@@ -113,8 +116,19 @@ function createPatientGynCards({ db, env = process.env, now = () => new Date(), 
         const afterEndedPregnancy = Boolean(kontrolVisit && kontrolVisit.mr_category === 'obstetri'
             && lastPregnancyEnd && kontrolVisit.visit_date <= lastPregnancyEnd);
         const planning = afterEndedPregnancy ? null : record(kontrolVisit, 'planning');
+        let bookingDates = null;
+        const loadBookings = async () => {
+            if (bookingDates) return bookingDates;
+            const [bookingRows] = await db.query(
+                `SELECT DATE_FORMAT(appointment_date, '%Y-%m-%d') AS appointment_date FROM sunday_appointments
+                  WHERE patient_id = ? AND appointment_date >= ?
+                    AND status IN ('confirmed','pending','pending_confirmation')`,
+                [patientId, today]
+            );
+            bookingDates = (bookingRows || []).map((b) => b.appointment_date);
+            return bookingDates;
+        };
         let visitSince = false;
-        let bookingDates = [];
         const kontrolDate = planning ? rules.validYmd(planning.kontrol_date) : null;
         if (kontrolDate) {
             // A record created on the kontrol day or later: she came (a record is never created before the planned day by the visit that set it).
@@ -125,15 +139,41 @@ function createPatientGynCards({ db, env = process.env, now = () => new Date(), 
                 [patientId, kontrolDate]
             );
             visitSince = Boolean(sinceRows && sinceRows.length);
-            const [bookingRows] = await db.query(
-                `SELECT DATE_FORMAT(appointment_date, '%Y-%m-%d') AS appointment_date FROM sunday_appointments
-                  WHERE patient_id = ? AND appointment_date >= ?
-                    AND status IN ('confirmed','pending','pending_confirmation')`,
-                [patientId, today]
-            );
-            bookingDates = (bookingRows || []).map((b) => b.appointment_date);
         }
-        const kontrol = rules.kontrolCard({ planning, bookingDates, visitSince, today });
+        let kontrol = rules.kontrolCard({ planning, bookingDates: kontrolDate ? await loadBookings() : [], visitSince, today });
+
+        // Kontrol after a pregnancy ended or an operation (20 Dec 2026): the later event counts, the operation on a tie.
+        const [surgeryRows] = await db.query(
+            `SELECT DATE_FORMAT(MAX(s.surgery_date), '%Y-%m-%d') AS surgery_date FROM surgery_schedules s
+              WHERE ${schedulePatientLinkSql('?')} AND s.status = 'completed' AND s.surgery_date <= ?`,
+            [patientId, patientId, patientId, today]
+        );
+        const surgeryDate = rules.validYmd(surgeryRows && surgeryRows[0] ? surgeryRows[0].surgery_date : null);
+        const endedRow = lastPregnancyEnd
+            ? pregnancies.filter((p) => p.status === 'ended' && p.ended_on === lastPregnancyEnd)
+                .sort((a) => (a.outcome === 'lahir_hidup' ? -1 : 1))[0]
+            : null;
+        let event = null;
+        if (surgeryDate && (!lastPregnancyEnd || surgeryDate >= lastPregnancyEnd)) {
+            event = { kind: 'pasca_operasi', date: surgeryDate };
+        } else if (lastPregnancyEnd) {
+            event = { kind: endedRow && endedRow.outcome === 'lahir_hidup' ? 'pasca_salin' : 'lanjutan', date: lastPregnancyEnd };
+        }
+        // A doctor-set date on or after the event stays; an older one is finished business.
+        if (event && kontrol && kontrol.date < event.date) kontrol = null;
+        if (event && !kontrol) {
+            const [seenRows] = await db.query(
+                'SELECT 1 AS seen FROM sunday_clinic_records WHERE patient_id = ? AND created_at >= ? LIMIT 1',
+                [patientId, rules.addDaysYmd(event.date, EVENT_VISIT_MIN_DAYS)]
+            );
+            const seen = Boolean(seenRows && seenRows.length);
+            const probe = rules.eventKontrolCard({ kind: event.kind, eventDate: event.date, bookingDates: [], visitSince: seen, today });
+            if (probe) {
+                kontrol = rules.eventKontrolCard({
+                    kind: event.kind, eventDate: event.date, bookingDates: await loadBookings(), visitSince: seen, today
+                });
+            }
+        }
 
         // Siklus haid
         const [cycleRows] = await db.query(
