@@ -704,6 +704,18 @@ function startHealthReminderJob() {
     logger.info('[Scheduler] Health reminder job started (daily 07:30 WIB; GYN_REMINDERS_LIVE gated)');
 }
 
+function startPregnancyReportPushJob() {
+    cron.schedule('0 10 * * *', async () => {
+        try {
+            const { runPregnancyReportPush } = require('./PregnancyReportPushJob');
+            await runPregnancyReportPush();
+        } catch (error) {
+            logger.warn('[Scheduler] Pregnancy report push failed:', error.message);
+        }
+    }, { timezone: 'Asia/Jakarta' });
+    logger.info('[Scheduler] Pregnancy report push job started (daily 10:00 WIB; PREGNANCY_REPORT_PUSH_LIVE gated)');
+}
+
 /**
  * Seed the attendance confirmation announcement (runs once, idempotent)
  */
@@ -827,6 +839,7 @@ function initSchedulers() {
     startNoShowJob();
     startPreAnamnesaReminderJob();
     startHealthReminderJob();
+    startPregnancyReportPushJob();
     startWhatsAppReminderScheduler();
     startWhatsAppBroadcastJob();
     startWhatsAppInboxPurgeJob();
