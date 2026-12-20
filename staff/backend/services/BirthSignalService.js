@@ -102,10 +102,12 @@ function createBirthSignalService({ db, now = () => new Date() }) {
             [patientId]
         );
         const visits = visitRows || [];
-        if (!visits.some(v => v.mr_id === mrId)) {
+        // The staff page opens visits as "drd1834"; stored codes are "DRD1834".
+        const sameVisit = v => String(v.mr_id || '').toUpperCase() === String(mrId || '').trim().toUpperCase();
+        if (!visits.some(sameVisit)) {
             throw new PregnancyEpisodeError(404, 'Kunjungan tidak ditemukan untuk pasien ini');
         }
-        if (visits[0].mr_id !== mrId) return null;
+        if (!sameVisit(visits[0])) return null;
 
         const [pregnancyRows] = await db.query(
             `SELECT id, status, hpht, hpl, report_snoozed_until FROM pregnancies

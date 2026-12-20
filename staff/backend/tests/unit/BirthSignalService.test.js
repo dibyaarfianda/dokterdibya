@@ -72,6 +72,13 @@ describe('forVisit', () => {
         expect(read.sql).toMatch(/ORDER BY created_at DESC, id DESC/);
         expect(read.sql).not.toMatch(/visit_location|mr_category|pregnancy_id/);
     });
+    test('the page sends the DRD in lower case: same answer, records read by the stored code', async () => {
+        const db = makeDb({ pregnancies: [preg()], visits: [visit()], schedules: [sc()], records: [medical()] });
+        expect(codes(await svc(db).forVisit('P1', 'drd1'))).toEqual(codes(await svc(db).forVisit('P1', 'DRD1')));
+        expect(codes(await svc(db).forVisit('P1', ' drd1 '))).toEqual(['sc_passed', 'postnatal_text']);
+        const reads = db.calls.filter(c => /FROM medical_records/.test(c.sql));
+        expect(reads.every(c => c.params[0][0] === 'DRD1')).toBe(true);
+    });
     test('null without an ongoing pregnancy and without any sign', async () => {
         expect(await svc(makeDb({ pregnancies: [preg({ status: 'ended' })], visits: [visit()], schedules: [sc()] })).forVisit('P1', 'DRD1')).toBeNull();
         expect(await svc(makeDb({ pregnancies: [preg()], visits: [visit()] })).forVisit('P1', 'DRD1')).toBeNull();
