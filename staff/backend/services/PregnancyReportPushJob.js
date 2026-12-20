@@ -10,7 +10,8 @@
  * - Once per cycle: group 1 = its snooze date (or 'first'), group 2 = 'complete' (once per pregnancy).
  *   The pregnancy_report_pushes row is claimed (INSERT IGNORE, unique pregnancy_id + cycle_key) BEFORE sending,
  *   so two runs or two processes never send twice. A failed send is counted, never retried.
- * - At most MAX_PER_RUN claims per run. Text never names an outcome; logs hold counts only.
+ * - At most MAX_PER_RUN claims per run. Text never names an outcome (bell message '', push body = the title).
+ *   Logs hold counts, pregnancy ids and error codes; a failing status() check also logs the patientId.
  */
 
 const { toDateString } = require('./PregnancyEnd');
@@ -74,7 +75,7 @@ function createPregnancyReportPushJob({
         }
         totals.sent += 1;
         try {
-            const result = await pushService().sendToPatient(patientId, TITLE, '', { type: 'system', url: LINK });
+            const result = await pushService().sendToPatient(patientId, TITLE, TITLE, { type: 'system', url: LINK });
             if (result && result.success === false) totals.push_failed += 1;
         } catch (error) {
             totals.push_failed += 1;

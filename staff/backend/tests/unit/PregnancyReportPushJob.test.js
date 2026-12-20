@@ -86,7 +86,7 @@ describe('PregnancyReportPushJob', () => {
         expect(params).toEqual(['P1', 'Mohon lengkapi data persalinan Ibu', '', '/patient-menu.html']);
         expect(TITLE).toBe('Mohon lengkapi data persalinan Ibu');
         expect(LINK).toBe('/patient-menu.html');
-        expect(state.sent).toEqual([['P1', 'Mohon lengkapi data persalinan Ibu', '', { type: 'system', url: '/patient-menu.html' }]]);
+        expect(state.sent).toEqual([['P1', 'Mohon lengkapi data persalinan Ibu', 'Mohon lengkapi data persalinan Ibu', { type: 'system', url: '/patient-menu.html' }]]);
         const text = JSON.stringify([state.notifications, state.sent]);
         expect(text).not.toMatch(/lahir_hidup|lahir_mati|abortus|ektopik|keguguran|unknown/);
     });
