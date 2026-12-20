@@ -193,3 +193,22 @@ describe('report.ended_on', () => {
         expect(report.filled).toContain('ended_on');
     });
 });
+
+describe('review_reason never exceeds VARCHAR(255)', () => {
+    const ctx = { today: TODAY, patientId: 'P1' };
+    test('a 250-char earlier reason is shortened, the new reason kept whole', () => {
+        const old = 'x'.repeat(250);
+        const mism = 'Jawaban pasien tidak cocok dengan tanggal';
+        const out = R.appendReason(old, mism);
+        expect(out.length).toBeLessThanOrEqual(255);
+        expect(out.endsWith('...; ' + mism)).toBe(true);
+        expect(out.startsWith('xxxx')).toBe(true);
+        const row = base({ hpht: '2025-06-01', hpl: null, ended_on: '2025-08-01', review_reason: old });
+        const { cols } = R.normalizeBirthDetails({ answer: 'lahir', place: 'RS', delivery: 'sc' }, row, ctx);
+        expect(cols.review_reason).toBe(out);
+        expect(cols.review_reason.length).toBeLessThanOrEqual(255);
+    });
+    test('a short combination is unchanged', () => {
+        expect(R.appendReason('Dilaporkan pasien', 'Dilengkapi pasien')).toBe('Dilaporkan pasien; Dilengkapi pasien');
+    });
+});

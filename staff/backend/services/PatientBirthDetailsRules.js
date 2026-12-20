@@ -15,6 +15,7 @@ const REVIEW_REASON_COMPLETED = 'Dilengkapi pasien';
 const REVIEW_REASON_MISMATCH = 'Jawaban pasien tidak cocok dengan tanggal';
 const PATIENT_INDICATION = 'Menurut pasien, indikasi belum diisi';
 const WINDOW_YEARS = 2;
+const REVIEW_REASON_MAX = 255; // pregnancies.review_reason VARCHAR(255)
 // Rows a patient merge marked (PatientMergeService): artefacts, never asked about.
 const MERGE_REVIEW_REASONS = Object.freeze([
     'Digabung dari pasien lain',
@@ -162,8 +163,14 @@ function validateDate(raw, hpht, today) {
 function appendReason(oldReason, newReason) {
     const old = blank(oldReason) ? '' : String(oldReason).trim();
     if (!old) return newReason;
-    if (old.split(';').map(p => p.trim()).includes(newReason)) return old;
-    return `${old}; ${newReason}`;
+    if (old.split(';').map(p => p.trim()).includes(newReason)) {
+        return old.length <= REVIEW_REASON_MAX ? old : `${old.slice(0, REVIEW_REASON_MAX - 3)}...`;
+    }
+    const joined = `${old}; ${newReason}`;
+    if (joined.length <= REVIEW_REASON_MAX) return joined;
+    // pregnancies.review_reason is VARCHAR(255): keep the new reason whole, shorten the old part.
+    const room = REVIEW_REASON_MAX - newReason.length - '...; '.length;
+    return room > 0 ? `${old.slice(0, room)}...; ${newReason}` : newReason.slice(0, REVIEW_REASON_MAX);
 }
 
 /**
