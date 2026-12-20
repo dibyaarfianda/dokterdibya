@@ -96,7 +96,7 @@ test('RF2: lepas pasang on the same day shows the new device', () => {
 
 test('anamnesa says IUD but no event: missing date; events win over anamnesa', () => {
     expect(kbCard([], { metodeKb: 'iud', ...T })).toMatchObject({ missing_date: true, device: null });
-    expect(kbCard([], { metodeKb: 'pil', ...T })).toBeNull();
+    expect(kbCard([], { metodeKb: 'kondom', ...T })).toBeNull();
     const lo = kbCard([ev('kb_lepas', '2026-05-01', { replaced: false })], { metodeKb: 'iud', ...T });
     expect(lo).toMatchObject({ missing_date: false, family: 'iud', device: null, check: null, life: null });
     expect(lo.removed.date).toBe('2026-05-01');
@@ -125,7 +125,7 @@ test('dueItems keys and texts', () => {
     });
     expect(items).toEqual(expect.arrayContaining([
         { key: 'skrining', due_date: '2027-01-10', text: 'Jadwal skrining leher rahim Anda sudah dekat.' },
-        { key: 'kb_kontrol', due_date: '2027-01-05', text: 'Jadwal kontrol IUD Anda sudah dekat.' },
+        { key: 'kb_kontrol', due_date: '2027-01-05', text: 'Jadwal kontrol USG IUD Anda sudah dekat.' },
         { key: 'kb_masa_pakai', due_date: '2036-01-01', text: 'IUD Anda mendekati batas masa pakai.' },
         { key: 'hpv_dosis_2', due_date: '2027-01-02', text: 'Dosis vaksin HPV berikutnya sudah dekat.' }
     ]));
@@ -165,4 +165,34 @@ test('eventView carries life_years and planned_doses only when set', () => {
     const s = screeningCard([ev('skrining_serviks', '2026-01-01', { method: 'pap', result: 'normal' })], { age: 40, ...T });
     expect(s.latest).not.toHaveProperty('life_years');
     expect(s.latest).not.toHaveProperty('planned_doses');
+});
+
+describe('KB decisions of 20 Dec 2026', () => {
+    const rules = require('../../services/PatientHealthEventRules');
+    const C = require('../../constants/healthEvents');
+    const pasang = (detail) => [{ id: 1, kind: 'kb_pasang', event_date: '2026-01-10', date_precision: 'day', source: 'staff', detail }];
+
+    test('every implant lasts 3 years, also a row saved with 5', () => {
+        expect(C.DEVICE_LIFE_YEARS.implan_1).toBe(3);
+        expect(C.DEVICE_LIFE_YEARS.implan_2).toBe(3);
+        const kb = rules.kbCard(pasang({ device: 'implan_2', life_years: 5 }), { today: '2026-12-20', approved: true });
+        expect(kb.life).toEqual({ date: '2029-01-10', state: 'upcoming' });
+        expect(kb.check).toBeNull();
+    });
+
+    test('an IUD with its own life keeps it, and is checked every 12 months', () => {
+        const kb = rules.kbCard(pasang({ device: 'iud_hormonal_lain', life_years: 6 }), { today: '2026-12-20', approved: true });
+        expect(kb.life.date).toBe('2032-01-10');
+        expect(kb.check).toEqual({ date: '2027-01-10', state: 'upcoming' });
+    });
+
+    test('the pill gets a card with the alarm, unless a device is recorded', () => {
+        expect(rules.kbCard([], { metodeKb: 'pil', today: '2026-12-20' })).toEqual({
+            device: null, removed: null, family: 'pil', check: null, life: null, missing_date: false, pill_alarm: true
+        });
+        const withDevice = rules.kbCard(pasang({ device: 'iud_tembaga', life_years: 10 }), { metodeKb: 'pil', today: '2026-12-20' });
+        expect(withDevice.family).toBe('iud');
+        expect(withDevice.pill_alarm).toBe(false);
+        expect(rules.kbCard([], { metodeKb: 'kondom', today: '2026-12-20' })).toBeNull();
+    });
 });

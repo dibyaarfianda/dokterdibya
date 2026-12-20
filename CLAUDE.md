@@ -2230,7 +2230,7 @@ Spec: `docs/superpowers/specs/2026-12-19-gyn-cards-stage2-design.md`. Plan: `doc
 - **Deploy order:** stage staff release `v602` → run `20261219_patient_health_events.sql` BEFORE the ff-merge → ff-merge → reload backend → run the verifier on the VPS scratch DB. **Before rolling code back past this change** nothing needs cleaning (older code ignores the tables).
 - **Verifier:** ran on the VPS scratch DB on 19 Dec 2026, 51/51 passed.
 - **Not verified yet:** the staff card was checked only on a fixture page with a SweetAlert2 stand-in, not in the real Private Clinic page; no live save as a pilot patient in a fresh session (rule 9.5); the reminder job has never sent a real notification.
-- **Versions:** staff `v602`, patient `20261219sehat2`.
+- **Versions:** staff `v602`, patient `20261220sehat3`.
 
 ### 93. Trimester 1: GS and CRL as Sizes, Automatic Age (19 December 2026)
 
@@ -2244,6 +2244,25 @@ Spec: `docs/superpowers/specs/2026-12-19-first-trimester-size-dating-design.md`.
 - **Baca dari Foto** returns the GS size in cm (`t1_gs_cm`) and no longer fills the Trimester 1 age.
 - **Versions:** staff `v603`.
 
+### 94. Kesehatan Saya: Kontrol After a Pregnancy or an Operation, KB Decisions (20 December 2026)
+
+No spec file: the scope was agreed in chat (user decisions 20 Dec 2026). It extends sections 89 and 92; same gate, same page.
+
+- **Kontrol card from an event** (`eventKontrolCard` in `PatientGynCardsRules.js`, read in `PatientGynCards.js`): after a pregnancy ended (`reason` `pasca_salin` for a live birth, `lanjutan` for every other end) or after a `completed` operation of `surgery_schedules` (`pasca_operasi`). Shown from day 7; due on day 42 (pregnancy) or day 14 (operation); overdue 90 days, then gone. The card has the same shape as the doctor-set one plus `reason`.
+- **Which event:** the later date; on the same day the operation wins (a caesarean shows as pasca operasi).
+- **Doctor's date vs event:** a planning `kontrol_date` on or after the event stays; an older one is dropped. This replaces "no Kontrol card after an ended pregnancy" of section 89: the planning card is still dropped, but from day 7 the event card takes its place.
+- **Visit since the event:** any `sunday_clinic_records` row of any hospital (draft too) created from day 3 after the event removes the card. Days 0 to 2 are taken as the birth or operation stay itself (`EVENT_VISIT_MIN_DAYS`, an assumption, not checked against data).
+- **Never names the outcome:** the patient answer carries only `lanjutan`; titles are "Kontrol lanjutan" / "Sudah waktunya kontrol".
+- **No reminder:** the event card sends no notification. Only Beranda and `/kesehatan-saya.html` show it.
+- **Implant = 3 years, every type** (`DEVICE_LIFE_YEARS.implan_2` was 5). The card uses the constant, also for rows saved with `life_years: 5`; only "IUD hormonal (lainnya)" keeps its own years. A resume already generated keeps its printed "5 tahun".
+- **IUD check = yearly USG:** texts say "kontrol USG" (card, Beranda line, reminder). Interval unchanged (12 months).
+- **Pill:** `kbCard` returns `{family:'pil', pill_alarm:true}` when the newest gyn anamnesa says `metode_kb: 'pil'` and no device is recorded. The card links to `/jadwal-vitamin.html?tambah=pil-kb`, which opens the alarm form as "Pil KB" at 21:00 (an existing "Pil KB" alarm opens for editing). With no KB card, the row under the cards has "Alarm minum pil KB". The alarm is the existing vitamin reminder: stored on that phone only (localStorage), not on the server.
+- **Suntik KB:** not built (user decision: wait).
+- **Schedule approved (20 Dec 2026, user decision):** `HEALTH_SCHEDULE_APPROVED = true`. dr. Dibya approved every interval of `constants/healthEvents.js`: screening 3 years (Pap, IVA) and 5 years (HPV DNA), IUD tembaga 10 years, IUD hormonal 52 mg 8 years, implant 3 years, yearly IUD USG check, HPV dose plans, age windows 30-65 and 9-26. Patients in the gate now see "berikutnya", "masa pakai sampai" and overdue lines. This replaces the "hidden until approved" rule of section 92. Reminders stay off until `GYN_REMINDERS_LIVE=true` on the VPS (env + `pm2 reload ... --update-env`).
+- **Verifiers:** both scratch-DB verifiers now copy `surgery_schedules` (the cards read it); `verify-gyn-cards-isolated.js` has checks 7a to 7f. NOT RUN (no MySQL in the build session).
+- **Browser check:** `tests/browser/gyn-cards.cjs` scenario 1b/1c (operation card, pill card, alarm form) passed in local Chromium.
+- **Versions:** patient `20261220sehat3`, staff `v605` (v604 was deployed without a staged snapshot on 20 Dec 2026 and is burned). No migration.
+
 ### 95. Wajib Lapor Persalinan: Completing Ended Pregnancies (20 December 2026)
 
 Spec: `docs/superpowers/specs/2026-12-20-pregnancy-birth-details-prompt-design.md`. Plan: `docs/superpowers/plans/2026-12-20-pregnancy-birth-details-prompt.md`. Rules: `staff/backend/services/PatientBirthDetailsRules.js`.
@@ -2256,4 +2275,4 @@ Spec: `docs/superpowers/specs/2026-12-20-pregnancy-birth-details-prompt-design.m
 - **Gates (all OFF at deploy):** `BIRTH_DETAILS_PROMPT_LIVE=true` turns group 2 on, `BIRTH_DETAILS_PROMPT_PATIENTS` (comma-separated ids, empty = everyone) limits it, `PREGNANCY_REPORT_PUSH_LIVE=true` turns the daily push on. Env + `pm2 reload ... --update-env`, no deploy.
 - **Deploy order:** stage the staff release, run `20261220_pregnancy_birth_details_report.sql` (two columns + `pregnancy_report_pushes`) BEFORE the ff-merge, ff-merge, reload backend. **Before rolling code back past this change** nothing needs cleaning (older code ignores the columns and table).
 - **Known limits:** a birth that is known but has an empty date is not asked for the date (ruling); a group-2 bell push that fails is never retried; the native Android app is not changed.
-- **Versions:** patient `20261220lapor1`, staff `v606`.
+- **Versions:** patient `20261220lapor2`, staff `v606`.

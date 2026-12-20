@@ -29,7 +29,7 @@ const TABLES = [
     'patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'sunday_appointments', 'fertility_cycles',
     'sunday_clinic_billings', 'sunday_clinic_billing_items',
     'sunday_clinic_additional_billings', 'sunday_clinic_additional_billing_items',
-    'patient_notifications'
+    'patient_notifications', 'surgery_schedules'
 ];
 const MIGRATION = path.join(root, 'migrations/20261219_patient_health_events.sql');
 
@@ -276,8 +276,11 @@ async function main() {
             && c4.screening.latest.result === 'normal', show(c4.screening));
         check('4c RF2 Lepas Pasang on one day: the new device is current, not "dilepas"',
             c4.kb && c4.kb.device && c4.kb.device.device === 'iud_hormonal_52' && c4.kb.removed === null, show(c4.kb));
-        check('4d HEALTH_SCHEDULE_APPROVED false: no next, check or life date',
-            c4.screening.next === null && c4.kb.check === null && c4.kb.life === null && c4.hpv.next === null, show([c4.screening.next, c4.kb.check, c4.kb.life, c4.hpv.next]));
+        check('4d schedule approved (20 Dec 2026): screening next, IUD check and life ahead, HPV dose 2 overdue',
+            c4.screening.next && c4.screening.next.state === 'upcoming'
+            && c4.kb.check && c4.kb.check.state === 'upcoming' && c4.kb.life && c4.kb.life.state === 'upcoming'
+            && c4.hpv.next && c4.hpv.next.dose_no === 2 && c4.hpv.next.state === 'overdue',
+            show([c4.screening.next, c4.kb.check, c4.kb.life, c4.hpv.next]));
         check('4e HPV dose listed with its planned doses', c4.hpv.doses.length === 1 && c4.hpv.doses[0].dose_no === 1 && c4.hpv.planned === 3, show(c4.hpv));
         check('4f staff note never in the cards answer', !/NOTE-SECRET|"note"/.test(JSON.stringify(c4)), JSON.stringify(c4));
         const P4E = 'QAHE04E';

@@ -213,3 +213,35 @@ describe('usgEntry and usgCard', () => {
         });
     });
 });
+
+describe('eventKontrolCard (after a pregnancy ended or an operation)', () => {
+    const r = require('../../services/PatientGynCardsRules');
+    const card = (over) => r.eventKontrolCard({ kind: 'pasca_salin', eventDate: '2026-12-01', bookingDates: [], visitSince: false, today: '2026-12-10', ...over });
+
+    test('nothing before day 7, then the due date is day 42 after a pregnancy', () => {
+        expect(card({ today: '2026-12-07' })).toBeNull();
+        expect(card({ today: '2026-12-08' })).toEqual({ date: '2027-01-12', state: 'upcoming', days: 35, booking_date: null, reason: 'pasca_salin' });
+    });
+
+    test('an operation is due on day 14', () => {
+        expect(card({ kind: 'pasca_operasi', today: '2026-12-08' })).toMatchObject({ date: '2026-12-15', state: 'upcoming', days: 7, reason: 'pasca_operasi' });
+        expect(card({ kind: 'pasca_operasi', today: '2026-12-20' })).toMatchObject({ state: 'overdue', days: 5 });
+    });
+
+    test('overdue for 90 days, then gone', () => {
+        expect(card({ today: '2027-04-12' })).toMatchObject({ state: 'overdue', days: 90 });
+        expect(card({ today: '2027-04-13' })).toBeNull();
+    });
+
+    test('a visit since the event removes it, a booking marks it booked', () => {
+        expect(card({ visitSince: true })).toBeNull();
+        expect(card({ bookingDates: ['2026-12-20', '2026-12-09'] })).toMatchObject({ state: 'booked', booking_date: '2026-12-20' });
+    });
+
+    test('the neutral kind keeps its name, bad input gives nothing', () => {
+        expect(card({ kind: 'lanjutan' })).toMatchObject({ reason: 'lanjutan', date: '2027-01-12' });
+        expect(card({ kind: 'apa_saja' })).toBeNull();
+        expect(card({ eventDate: '2026-02-30' })).toBeNull();
+        expect(card({ eventDate: '2026-12-11' })).toBeNull();
+    });
+});
