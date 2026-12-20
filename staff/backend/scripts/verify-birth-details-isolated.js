@@ -402,8 +402,8 @@ async function main() {
         check('10g one bell per claim: type system, fixed title, empty message, Beranda link, no pop up',
             n.length === claimsB.length && n.every((x) => x.type === 'system' && x.title === TITLE && x.message === ''
                 && x.link === LINK && !Number(x.popup_on_open)), show(n));
-        check('10h one stub push per claim, title only, never sent for real',
-            pushes.length === claimsB.length && pushes.every((p) => p.title === 'Mohon lengkapi data persalinan Ibu' && p.body === ''), show(pushes));
+        check('10h one stub push per claim, body = title, never sent for real',
+            pushes.length === claimsB.length && pushes.every((p) => p.title === 'Mohon lengkapi data persalinan Ibu' && p.body === p.title), show(pushes));
     } catch (error) {
         failed += 1;
         console.log('FAIL unexpected error :: ' + (error && error.stack || error));
