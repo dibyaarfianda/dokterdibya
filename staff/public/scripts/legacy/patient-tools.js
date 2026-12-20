@@ -1189,7 +1189,7 @@
             const outcome = EARLIER_OUTCOME_LABELS[p.outcome] || 'Tidak diketahui';
             const method = [p.delivery_method, p.delivery_indication].filter(Boolean).join(' - ');
             const place = p.delivery_place ? `, di ${p.delivery_place}` : '';
-            const reported = p.ended_by_patient ? ' (dilaporkan pasien)' : '';
+            const reported = (p.ended_by_patient ? ' (dilaporkan pasien)' : '') + (p.patient_birth_report_at ? ' (dilengkapi pasien)' : '');
             const comps = Array.isArray(p.complications) ? p.complications : [];
             const sourceBadge = p.source === 'external'
                 ? '<span class="badge badge-secondary ml-1">Luar</span>'

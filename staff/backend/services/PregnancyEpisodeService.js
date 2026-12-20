@@ -78,6 +78,9 @@ function hydrate(row) {
     for (const key of ['hpht', 'hpl', 'ended_on']) out[key] = toDateString(row[key]);
     out.complications = parseJson(row.complications, []);
     out.babies = parseJson(row.babies, []);
+    // Patient answer of the birth-details question; a broken value must never break the list.
+    const report = parseJson(row.patient_birth_report, null);
+    out.patient_birth_report = report && typeof report === 'object' && !Array.isArray(report) ? report : null;
     if (!Array.isArray(out.complications)) out.complications = [];
     if (!Array.isArray(out.babies)) out.babies = [];
     return out;

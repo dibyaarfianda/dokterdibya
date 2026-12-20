@@ -125,6 +125,19 @@ function describe(p) {
     return parts.join(' ');
 }
 
+const PATIENT_DELIVERY_LABELS = {
+    normal: 'Spt B (Spontan)', sc: 'SC (Caesar)', vakum: 'Vakum', forceps: 'Forceps'
+};
+const MISMATCH_REASON = 'Jawaban pasien tidak cocok dengan tanggal';
+
+// One small line with what the patient answered; every part is escaped by the caller (esc).
+function patientAnswerText(p) {
+    const r = p.patient_birth_report;
+    if (!r || typeof r !== 'object') return '';
+    const method = r.delivery ? (PATIENT_DELIVERY_LABELS[r.delivery] || r.delivery) : '';
+    return [r.place, method, r.ended_on].filter(Boolean).join(', ');
+}
+
 function renderRow(p, editable) {
     const outcome = p.status === 'ongoing' ? 'Sedang hamil' : (OUTCOME_LABELS[p.outcome] || 'Tidak diketahui');
     const year = p.year || (p.ended_on ? String(p.ended_on).slice(0, 4) : (p.hpht ? String(p.hpht).slice(0, 4) : '-'));
@@ -138,6 +151,11 @@ function renderRow(p, editable) {
         : '<span class="badge badge-info">Klinik</span>';
     const review = p.needs_review ? ' <span class="badge badge-warning">Perlu dicek</span>' : '';
     const reported = p.ended_by_patient ? ' <span class="badge badge-primary">Dilaporkan pasien</span>' : '';
+    const completed = p.patient_birth_report_at ? ' <span class="badge badge-primary">Dilengkapi pasien</span>' : '';
+    const mismatch = p.review_reason === MISMATCH_REASON ? ` <span class="badge badge-warning">${esc(MISMATCH_REASON)}</span>` : '';
+    const answerText = patientAnswerText(p);
+    const patientLine = p.patient_birth_report_at && answerText
+        ? `<br><small class="text-muted">Menurut pasien: ${esc(answerText)}</small>` : '';
     const reopenBtn = editable && p.status !== 'ongoing' && p.ended_by_patient && canClose()
         ? `<button type="button" class="btn btn-xs btn-outline-warning mr-1" data-preg-action="reopen" data-preg-id="${esc(p.id)}">Buka kembali</button>`
         : '';
@@ -149,7 +167,7 @@ function renderRow(p, editable) {
         : '';
     return `<tr>
         <td>${esc(year)}</td>
-        <td><strong>${esc(outcome)}</strong>${reported}${review}<br>${source}</td>
+        <td><strong>${esc(outcome)}</strong>${reported}${completed}${review}${mismatch}<br>${source}${patientLine}</td>
         <td>${esc(ga)}</td>
         <td>${esc(describe(p))}</td>
         <td>${esc(comps)}${p.complication_notes ? `<br><small>${esc(p.complication_notes)}</small>` : ''}</td>

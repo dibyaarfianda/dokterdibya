@@ -360,3 +360,44 @@ describe('patient-reported pregnancies', () => {
         expect(ctx.fetch).toHaveBeenCalledTimes(3);
     });
 });
+
+describe('patient-completed birth details', () => {
+    const completed = Object.assign({}, clinicPregnancy, {
+        id: 11, delivery_indication: null, patient_birth_report_at: '2026-12-20 10:00:00',
+        patient_birth_report: { place: 'RS X', delivery: 'sc', ended_on: '2020-05-01', filled: ['delivery_place'] },
+        needs_review: 1, review_reason: 'Dilengkapi pasien'
+    });
+
+    test('badge and "Menurut pasien" line show the answer', () => {
+        const { Card } = context();
+        const html = Card.render(state, [completed]);
+        expect(html).toContain('Dilengkapi pasien');
+        expect(html).toContain('Menurut pasien:');
+        expect(html).toContain('RS X');
+        expect(html).toContain('SC (Caesar)');
+        expect(Card.render(state, [clinicPregnancy])).not.toContain('Dilengkapi pasien');
+        expect(Card.render(state, [clinicPregnancy])).not.toContain('Menurut pasien');
+    });
+
+    test('patient text is escaped', () => {
+        const { Card } = context();
+        const evil = Object.assign({}, completed, {
+            patient_birth_report: { place: '<b>RS</b>', delivery: '<i>x</i>', ended_on: '<u>1</u>' }
+        });
+        const html = Card.render(state, [evil]);
+        expect(html).toContain('&lt;b&gt;RS&lt;/b&gt;');
+        expect(html).not.toContain('<b>RS</b>');
+        expect(html).not.toContain('<i>x</i>');
+        expect(html).not.toContain('<u>1</u>');
+    });
+
+    test('mismatch review reason gets its own badge; a missing report does not break', () => {
+        const { Card } = context();
+        const mismatch = Object.assign({}, completed, { review_reason: 'Jawaban pasien tidak cocok dengan tanggal' });
+        expect(Card.render(state, [mismatch])).toContain('Jawaban pasien tidak cocok dengan tanggal');
+        const noReport = Object.assign({}, completed, { patient_birth_report: null });
+        const html = Card.render(state, [noReport]);
+        expect(html).toContain('Dilengkapi pasien');
+        expect(html).not.toContain('Menurut pasien');
+    });
+});

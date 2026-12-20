@@ -980,3 +980,26 @@ describe('USG dating (spec 2026-12-12-pregnancy-dating-from-usg-design.md)', () 
         expect(await svc.refreshUsgDating('P2', DOKTER)).toBeNull();
     });
 });
+
+describe('patient_birth_report hydrate', () => {
+    const ended = (over = {}) => ({
+        id: 5, patient_id: 'P1', sequence: 1, source: 'clinic', hpht: '2025-01-01', hpl: '2025-10-08',
+        status: 'ended', outcome: 'lahir_hidup', ended_on: '2025-10-01', ...over
+    });
+
+    test('a JSON string becomes an object; broken or empty JSON becomes null', async () => {
+        const report = { place: 'RS X', delivery: 'sc', filled: ['delivery_place'] };
+        const db = makeDb({ pregnancies: [
+            ended({ id: 5, patient_birth_report: JSON.stringify(report), patient_birth_report_at: '2026-12-20 10:00:00' }),
+            ended({ id: 6, sequence: 2, patient_birth_report: '{not json' }),
+            ended({ id: 7, sequence: 3, patient_birth_report: '' }),
+            ended({ id: 8, sequence: 4 })
+        ] });
+        const rows = await createPregnancyEpisodeService({ db, now: NOW }).list('P1');
+        const by = id => rows.find(r => r.id === id);
+        expect(by(5).patient_birth_report).toEqual(report);
+        expect(by(6).patient_birth_report).toBeNull();
+        expect(by(7).patient_birth_report).toBeNull();
+        expect(by(8).patient_birth_report).toBeNull();
+    });
+});

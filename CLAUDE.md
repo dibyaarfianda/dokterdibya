@@ -2243,3 +2243,17 @@ Spec: `docs/superpowers/specs/2026-12-19-first-trimester-size-dating-design.md`.
 - **Old records** keep `gs` in weeks and a typed `ga_weeks`: the form carries the old `gs` in a hidden field ("Data lama: N minggu"), and the resume prints them as before.
 - **Baca dari Foto** returns the GS size in cm (`t1_gs_cm`) and no longer fills the Trimester 1 age.
 - **Versions:** staff `v603`.
+
+### 95. Wajib Lapor Persalinan: Completing Ended Pregnancies (20 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-20-pregnancy-birth-details-prompt-design.md`. Plan: `docs/superpowers/plans/2026-12-20-pregnancy-birth-details-prompt.md`. Rules: `staff/backend/services/PatientBirthDetailsRules.js`.
+
+- **Who is asked:** the existing pregnancy report pop up (section 49) now has two groups. Group 1 (`kind: 'ongoing'`) behaves as before. Group 2 (`kind: 'complete'`) is a patient whose newest `pregnancies` row is `ended` but has empty place, date or delivery method, within 2 years (reference date `ended_on`, else `hpl`, else `hpht + 280`, WIB calendar days). The pop up cannot be closed (no close/skip button, no backdrop or Escape close, no "data tidak sesuai" answer). The form is `public/scripts/birth-details-prompt.js`, called by `pregnancy-report-prompt.js`.
+- **What the answer may change:** only columns that are EMPTY when the row is read `FOR UPDATE`; `status` stays `ended`, `ended_by_patient` is untouched, no row is inserted, `birth_congratulations` and `pregnancy_outcomes` are never touched. A staff edit between status and submit is not overwritten; a row no longer eligible answers 409 "Data kehamilan sudah berubah. Muat ulang halaman.". Methods: Normal = `Spt B (Spontan)`, `SC (Caesar)`, `Vakum`, `Forceps`; SC/Vakum/Forceps with no indication get "Menurut pasien, indikasi belum diisi".
+- **Audit:** `pregnancies.patient_birth_report` (JSON: answer, ended_on, place, delivery, filled) + `patient_birth_report_at`; `needs_review = 1`, `review_reason` = "Dilengkapi pasien", or "Jawaban pasien tidak cocok dengan tanggal" when the answer does not fit the stored dates. Staff see the badge "Dilengkapi pasien" and one line "Menurut pasien: …" on the history card, and "(dilengkapi pasien)" in the Kelola Pasien visit modal. All of it is escaped; a malformed JSON value hydrates to `null`.
+- **Neutral copy:** patient text never names a stored outcome; when the outcome is known the section is titled "Tempat dan cara persalinan".
+- **Push:** daily job `services/PregnancyReportPushJob.js` (table `pregnancy_report_pushes`): title "Mohon lengkapi data persalinan Ibu", empty body, link `/patient-menu.html`, type `system`, no `popup_on_open`, at most 100 patients per run, group 1 first, one push per cycle.
+- **Gates (all OFF at deploy):** `BIRTH_DETAILS_PROMPT_LIVE=true` turns group 2 on, `BIRTH_DETAILS_PROMPT_PATIENTS` (comma-separated ids, empty = everyone) limits it, `PREGNANCY_REPORT_PUSH_LIVE=true` turns the daily push on. Env + `pm2 reload ... --update-env`, no deploy.
+- **Deploy order:** stage the staff release, run `20261220_pregnancy_birth_details_report.sql` (two columns + `pregnancy_report_pushes`) BEFORE the ff-merge, ff-merge, reload backend. **Before rolling code back past this change** nothing needs cleaning (older code ignores the columns and table).
+- **Known limits:** a birth that is known but has an empty date is not asked for the date (ruling); a group-2 bell push that fails is never retried; the native Android app is not changed.
+- **Versions:** patient `20261220lapor1`, staff `v606`.
