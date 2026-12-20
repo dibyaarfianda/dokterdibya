@@ -252,12 +252,13 @@ describe('getCards', () => {
 describe('getCards: stage 2 health cards', () => {
     const ev = (over) => ({ id: 1, source: 'staff', kind: 'skrining_serviks', event_date: '2024-05-10', date_precision: 'day', detail: { method: 'pap', result: 'normal' }, ...over });
 
-    test('events come from listForPatient with the patient id; approved is false so no next date', async () => {
+    test('events come from listForPatient with the patient id; the schedule is approved so the next date shows', async () => {
         const listForPatient = jest.fn(async () => [ev()]);
         const out = await svc(makeDb(), undefined, { listForPatient }).getCards('P1');
         expect(listForPatient).toHaveBeenCalledWith('P1');
         expect(out.screening).toBeTruthy();
-        expect(out.screening.next || null).toBeNull();
+        // Approved by dr. Dibya on 20 Dec 2026: a normal Pap smear is repeated after 3 years.
+        expect(out.screening.next).toEqual({ date: '2027-05-10', state: 'upcoming' });
     });
 
     test('kb gets metodeKb from the newest gyn anamnesa; null when there is none', async () => {
