@@ -22,6 +22,12 @@ function makeDb(rows, { schedules = [], forms = [], fail = [] } = {}) {
         }
         if (/^UPDATE pregnancies SET/.test(sql)) {
             state.updates.push({ sql, params });
+            if (/patient_birth_report_at = NOW\(\)/.test(sql)) {
+                const target = state.rows.find(r => r.id === params[params.length - 1]);
+                if (!target || target.status !== 'ended' || target.patient_birth_report_at) return [{ affectedRows: 0 }];
+                target.patient_birth_report_at = 'NOW';
+                return [{ affectedRows: 1 }];
+            }
             if (params[0] === 'ended') state.rows.find(r => r.id === params[params.length - 1]).status = 'ended';
             return [{ affectedRows: 1 }];
         }
@@ -53,8 +59,8 @@ const preg = (over = {}) => ({
 const ahead = (over = {}) => preg({ hpht: '2026-02-22', hpl: '2026-11-29', ...over });
 const sc = (date, over = {}) => ({ pregnancy_id: 1, surgery_date: date, location: 'rsia_melinda', status: 'planned', op_code: 'SC', op_name: 'Sectio Caesarea', ...over });
 const form = (over = {}) => ({ patient_id: 'P1', complaints: '["pasca_salin"]', appointment_status: 'confirmed', appointment_date: '2026-11-22', ...over });
-const logger = { warn: jest.fn() };
-const svc = db => createPatientPregnancyReportService({ db, now: NOW, logger });
+const logger = { warn: jest.fn(), info: jest.fn() };
+const svc = (db, env = {}) => createPatientPregnancyReportService({ db, now: NOW, logger, env });
 beforeEach(() => jest.clearAllMocks());
 const BIDAN = { id: 'u2', role_id: ROLE_IDS.BIDAN };
 
@@ -68,11 +74,11 @@ async function expectErr(promise, Cls, status, message) {
 
 describe('status', () => {
     test('asks when past HPL and not snoozed', async () => {
-        expect(await svc(makeDb([preg()])).status('P1')).toEqual({ ask: true, hpht: '2026-01-01', reason: 'hpl' });
+        expect(await svc(makeDb([preg()])).status('P1')).toEqual({ ask: true, kind: 'ongoing', hpht: '2026-01-01', reason: 'hpl' });
     });
     test('does not ask before HPL', async () => {
         const r = await svc(makeDb([preg({ hpht: '2026-08-01', hpl: '2027-05-08' })])).status('P1');
-        expect(r).toEqual({ ask: false, hpht: '2026-08-01', reason: null });
+        expect(r).toEqual({ ask: false, kind: null, hpht: '2026-08-01', reason: null });
     });
     test('does not ask while snoozed, asks again after', async () => {
         expect((await svc(makeDb([preg({ report_snoozed_until: '2026-11-25' })])).status('P1')).ask).toBe(false);
@@ -80,7 +86,7 @@ describe('status', () => {
     });
     test('no ongoing row -> ask false, hpht null; takes no lock', async () => {
         const db = makeDb([preg({ status: 'ended' })]);
-        expect(await svc(db).status('P1')).toEqual({ ask: false, hpht: null, reason: null });
+        expect(await svc(db).status('P1')).toEqual({ ask: false, kind: null, hpht: null, reason: null });
         expect(db.state.sql.every(s => !/FOR UPDATE/.test(s))).toBe(true);
     });
     test('uses the newest ongoing row only', async () => {
@@ -89,19 +95,19 @@ describe('status', () => {
     });
     test('asks from the day after the planned SC, before the HPL', async () => {
         expect(await svc(makeDb([ahead()], { schedules: [sc('2026-11-21')] })).status('P1'))
-            .toEqual({ ask: true, hpht: '2026-02-22', reason: 'sc' });
+            .toEqual({ ask: true, kind: 'ongoing', hpht: '2026-02-22', reason: 'sc' });
         expect(await svc(makeDb([ahead()], { schedules: [sc('2026-11-22')] })).status('P1'))
-            .toEqual({ ask: false, hpht: '2026-02-22', reason: null });
+            .toEqual({ ask: false, kind: null, hpht: '2026-02-22', reason: null });
     });
     test('past HPL wins over a passed SC', async () => {
         expect((await svc(makeDb([preg()], { schedules: [sc('2026-10-01')] })).status('P1')).reason).toBe('hpl');
     });
     test('a snooze hides the SC question', async () => {
         const db = makeDb([ahead({ report_snoozed_until: '2026-11-22' })], { schedules: [sc('2026-11-21')] });
-        expect(await svc(db).status('P1')).toEqual({ ask: false, hpht: '2026-02-22', reason: null });
+        expect(await svc(db).status('P1')).toEqual({ ask: false, kind: null, hpht: '2026-02-22', reason: null });
     });
     test('a failing SC check falls back to the HPL rule and logs ids and codes only', async () => {
-        expect(await svc(makeDb([ahead()], { fail: ['schedules'] })).status('P1')).toEqual({ ask: false, hpht: '2026-02-22', reason: null });
+        expect(await svc(makeDb([ahead()], { fail: ['schedules'] })).status('P1')).toEqual({ ask: false, kind: null, hpht: '2026-02-22', reason: null });
         expect((await svc(makeDb([preg()], { fail: ['schedules'] })).status('P1')).ask).toBe(true);
         expect(logger.warn).toHaveBeenCalledTimes(1);
         expect(logger.warn.mock.calls[0][1]).toEqual({ pregnancyId: 1, code: 'ER_TEST' });
@@ -242,7 +248,7 @@ describe('reopen', () => {
         expect(result).toEqual({ pregnancy_id: 5 });
         expect(db.state.updates).toHaveLength(1);
         const { sql, params } = db.state.updates[0];
-        for (const col of ['outcome', 'ended_on', 'ga_weeks_at_end', 'delivery_method', 'delivery_indication', 'delivery_place', 'babies', 'term', 'kuretase', 'review_reason']) {
+        for (const col of ['patient_birth_report', 'patient_birth_report_at', 'outcome', 'ended_on', 'ga_weeks_at_end', 'delivery_method', 'delivery_indication', 'delivery_place', 'babies', 'term', 'kuretase', 'review_reason']) {
             expect(sql).toMatch(new RegExp(col + ' = NULL'));
         }
         expect(sql).toMatch(/status = 'ongoing'/);
@@ -288,5 +294,123 @@ describe('reopen', () => {
         await expectErr(svc(db).reopen('P1', 5, BIDAN), PatientReportError, 409, 'Pasien sudah punya kehamilan berjalan');
         expect(db.state.updates).toHaveLength(0);
         expect(db.state.tx.rollback).toBe(1);
+    });
+});
+
+describe('complete (ended pregnancy missing birth details)', () => {
+    const OPEN = { BIRTH_DETAILS_PROMPT_LIVE: 'true' };
+    // Ended unknown within 2 years of 22 Nov 2026.
+    const unknownRow = (over = {}) => preg({
+        id: 7, sequence: 1, status: 'ended', outcome: 'unknown', hpht: '2025-12-01', hpl: '2026-09-07',
+        ended_on: '2026-09-05', patient_birth_report_at: null, ...over
+    });
+    const birthRow = (over = {}) => unknownRow({ id: 8, sequence: 2, outcome: 'lahir_hidup', delivery_method: 'SC (Caesar)', delivery_place: null, ended_on: '2026-10-01', ...over });
+    const lahir = { kind: 'complete', pregnancy_id: 7, answer: 'lahir', place: 'RSIA Melinda', delivery: 'normal' };
+
+    test('gate closed -> an eligible row is not asked', async () => {
+        expect(await svc(makeDb([unknownRow()])).status('P1')).toEqual({ ask: false, kind: null, hpht: null, reason: null });
+        expect((await svc(makeDb([unknownRow()]), { BIRTH_DETAILS_PROMPT_LIVE: 'false' }).status('P1')).ask).toBe(false);
+    });
+    test('gate open + ongoing past HPL + unknown row -> ongoing first', async () => {
+        const db = makeDb([unknownRow(), preg({ id: 9, sequence: 2 })]);
+        expect(await svc(db, OPEN).status('P1')).toEqual({ ask: true, kind: 'ongoing', hpht: '2026-01-01', reason: 'hpl' });
+    });
+    test('only eligible rows -> complete for the newest, no outcome key', async () => {
+        const r = await svc(makeDb([unknownRow(), birthRow()]), OPEN).status('P1');
+        expect(r).toEqual({
+            ask: true, kind: 'complete', hpht: '2025-12-01', reason: null, pregnancy_id: 8,
+            need: { outcome: false, ended_on: false, place: true, method: false },
+            known: { ended_on: '2026-10-01', hpht: '2025-12-01' },
+            label: 'Kehamilan dengan perkiraan lahir September 2026'
+        });
+        expect(r).not.toHaveProperty('outcome');
+        expect(JSON.stringify(r)).not.toMatch(/lahir_hidup|unknown/);
+    });
+    test('pilot list without the patient -> not asked; with it -> asked', async () => {
+        expect((await svc(makeDb([unknownRow()]), { ...OPEN, BIRTH_DETAILS_PROMPT_PATIENTS: 'P9' }).status('P1')).ask).toBe(false);
+        expect((await svc(makeDb([unknownRow()]), { ...OPEN, BIRTH_DETAILS_PROMPT_PATIENTS: 'P9, P1' }).status('P1')).kind).toBe('complete');
+    });
+    test('a row already answered is not asked', async () => {
+        expect((await svc(makeDb([unknownRow({ patient_birth_report_at: '2026-11-01 10:00:00' })]), OPEN).status('P1')).ask).toBe(false);
+    });
+
+    test('submit fills empty columns only, stamps the report time, keeps status', async () => {
+        const db = makeDb([birthRow({ id: 7, sequence: 1 })]);
+        expect(await svc(db, OPEN).submit('P1', lahir)).toEqual({ completed: true });
+        expect(db.state.updates).toHaveLength(1);
+        const { sql, params } = db.state.updates[0];
+        expect(sql).toMatch(/patient_birth_report_at = NOW\(\)/);
+        expect(sql).toMatch(/WHERE id = \? AND status = 'ended' AND patient_birth_report_at IS NULL/);
+        expect(sql).not.toMatch(/delivery_method = /);
+        expect(sql).not.toMatch(/status = \?|ended_by_patient/);
+        expect(params).toEqual(expect.arrayContaining(['RSIA Melinda', 1, 'Dilengkapi pasien', 'patient:P1']));
+        expect(params[params.length - 1]).toBe(7);
+        expect(db.state.sql[0]).toMatch(/FOR UPDATE/);
+        expect(db.state.tx).toEqual({ begin: 1, commit: 1, rollback: 0, release: 1 });
+        expect(logger.info).toHaveBeenCalledWith(expect.any(String), { patientId: 'P1', pregnancyId: 7 });
+    });
+    test('submit for an unknown outcome writes the outcome', async () => {
+        const db = makeDb([unknownRow()]);
+        expect(await svc(db, OPEN).submit('P1', lahir)).toEqual({ completed: true });
+        expect(db.state.updates[0].params).toEqual(expect.arrayContaining(['lahir_hidup', 'Spt B (Spontan)', 'RSIA Melinda']));
+    });
+    test('a second submit for the answered row -> 409, one UPDATE', async () => {
+        const db = makeDb([unknownRow()]);
+        await svc(db, OPEN).submit('P1', lahir);
+        await expectErr(svc(db, OPEN).submit('P1', lahir), PatientReportError, 409, STALE);
+        expect(db.state.updates).toHaveLength(1);
+    });
+    test('UPDATE touching no row -> 409, rolled back', async () => {
+        const db = makeDb([unknownRow()]);
+        const orig = db.getConnection;
+        db.getConnection = async () => {
+            const conn = await orig();
+            return { ...conn, query: async (sql, params) => (/^UPDATE/.test(sql) ? [{ affectedRows: 0 }] : conn.query(sql, params)) };
+        };
+        await expectErr(svc(db, OPEN).submit('P1', lahir), PatientReportError, 409, STALE);
+        expect(db.state.tx.rollback).toBe(1);
+    });
+    test('pregnancy_id of another patient -> 409', async () => {
+        const db = makeDb([unknownRow({ patient_id: 'P2' }), unknownRow({ id: 3 })]);
+        await expectErr(svc(db, OPEN).submit('P1', lahir), PatientReportError, 409, STALE);
+        expect(db.state.updates).toHaveLength(0);
+    });
+    test('row that is not the newest eligible -> 409', async () => {
+        const db = makeDb([unknownRow(), birthRow()]);
+        await expectErr(svc(db, OPEN).submit('P1', lahir), PatientReportError, 409, STALE);
+        expect(db.state.updates).toHaveLength(0);
+    });
+    test('gate closed -> 409', async () => {
+        const db = makeDb([unknownRow()]);
+        await expectErr(svc(db).submit('P1', lahir), PatientReportError, 409, STALE);
+        await expectErr(svc(db, { ...OPEN, BIRTH_DETAILS_PROMPT_PATIENTS: 'P9' }).submit('P1', lahir), PatientReportError, 409, STALE);
+        expect(db.state.updates).toHaveLength(0);
+    });
+    test('an ongoing question is active -> 409', async () => {
+        const db = makeDb([unknownRow(), preg({ id: 9, sequence: 2 })]);
+        await expectErr(svc(db, OPEN).submit('P1', lahir), PatientReportError, 409, STALE);
+        expect(db.state.updates).toHaveLength(0);
+    });
+    test('row no longer eligible (staff filled it) -> 409', async () => {
+        const db = makeDb([unknownRow({ outcome: 'lahir_hidup', delivery_method: 'SC (Caesar)', delivery_place: 'RS X' })]);
+        await expectErr(svc(db, OPEN).submit('P1', lahir), PatientReportError, 409, STALE);
+        expect(db.state.updates).toHaveLength(0);
+    });
+    test('invalid answer -> 400, rolled back', async () => {
+        const db = makeDb([unknownRow()]);
+        await expectErr(svc(db, OPEN).submit('P1', { ...lahir, answer: 'x' }), PatientReportError, 400);
+        expect(db.state.tx.rollback).toBe(1);
+    });
+});
+
+describe('isBirthDetailsOpen', () => {
+    const { isBirthDetailsOpen } = require('../../services/PatientPregnancyReportService');
+    test('needs LIVE=true; an empty list = everyone; list is comma separated', () => {
+        expect(isBirthDetailsOpen('P1', {})).toBe(false);
+        expect(isBirthDetailsOpen('P1', { BIRTH_DETAILS_PROMPT_LIVE: 'TRUE' })).toBe(false);
+        expect(isBirthDetailsOpen('P1', { BIRTH_DETAILS_PROMPT_LIVE: 'true' })).toBe(true);
+        expect(isBirthDetailsOpen('P1', { BIRTH_DETAILS_PROMPT_LIVE: 'true', BIRTH_DETAILS_PROMPT_PATIENTS: ' , ' })).toBe(true);
+        expect(isBirthDetailsOpen('P1', { BIRTH_DETAILS_PROMPT_LIVE: 'true', BIRTH_DETAILS_PROMPT_PATIENTS: 'P9,P1' })).toBe(true);
+        expect(isBirthDetailsOpen('P1', { BIRTH_DETAILS_PROMPT_LIVE: 'true', BIRTH_DETAILS_PROMPT_PATIENTS: 'P9' })).toBe(false);
     });
 });
