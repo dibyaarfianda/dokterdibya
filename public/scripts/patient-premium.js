@@ -232,7 +232,7 @@
 
         var methodCards = state.methods.map(function (method) {
             var selected = method.key === state.selectedMethod;
-            var icon = method.type === 'qris' ? 'fa-qrcode' : 'fa-building-columns';
+            var icon = method.type === 'qris' ? 'fa-qrcode' : (method.type === 'ewallet' ? 'fa-wallet' : 'fa-building-columns');
             return '<button type="button" class="pm-method' + (selected ? ' selected' : '') + '" data-action="method" data-key="' + escapeHtml(method.key) + '" aria-pressed="' + selected + '">' +
                 '<i class="fa-solid ' + icon + '"></i><span>' + escapeHtml(method.label) + '</span></button>';
         }).join('');
@@ -260,6 +260,11 @@
     }
 
     function instructionsFor(order) {
+        if (order.method_type === 'ewallet') {
+            return '<ol class="pm-steps"><li>Ketuk tombol di atas. Halaman pembayaran terbuka.</li>' +
+                '<li>Ikuti petunjuk di halaman itu, lalu setujui pembayaran di aplikasi OVO.</li>' +
+                '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + '. Setelah selesai, kembali ke halaman ini.</li></ol>';
+        }
         if (order.method_type === 'qris') {
             return '<ol class="pm-steps"><li>Buka aplikasi bank atau e-wallet yang mendukung QRIS.</li>' +
                 '<li>Pilih bayar dengan scan QR, lalu scan kode di atas.</li>' +
@@ -289,7 +294,11 @@
     function renderPayment() {
         var order = state.order;
         var target;
-        if (order.method_type === 'qris') {
+        if (order.method_type === 'ewallet') {
+            target = /^https:\/\//i.test(order.payment_url || '')
+                ? '<a class="pm-btn primary" id="pm-ewallet" href="' + escapeHtml(order.payment_url) + '">Bayar dengan ' + escapeHtml(order.method_label) + '</a>'
+                : '<p class="pm-note" role="status">Halaman pembayaran belum tersedia. Muat ulang halaman.</p>';
+        } else if (order.method_type === 'qris') {
             target = '<div class="pm-qr" id="pm-qr-holder"><p class="pm-note">Menyiapkan kode QR...</p></div>';
         } else {
             var vaTitle = order.method_interbank
@@ -565,6 +574,13 @@
     });
 
     window.addEventListener('pagehide', stopTimers);
+
+    // Back from the OVO payment page with the browser's back button: the page is restored with its timers stopped.
+    window.addEventListener('pageshow', function (event) {
+        if (!event.persisted || state.view !== 'payment' || !state.order) return;
+        startWatching();
+        pollOrder();
+    });
 
     if (session.isDemoMode && session.isDemoMode()) {
         renderDemo();

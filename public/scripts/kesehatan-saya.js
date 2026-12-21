@@ -2,8 +2,8 @@
 // Skrining leher rahim, KB, Vaksin HPV for a patient without an ongoing pregnancy.
 // Data: GET /api/patient/gyn-cards. The cards are drawn by gyn-cards-view.js; "Tambah riwayat" by
 // health-events-form.js. After a save or delete the cards are drawn again from a fresh GET.
-import { renderPage, saveFirstPeriod, healthEntries } from './gyn-cards-view.js?v=20261220lapor2';
-import { formHtml, readForm, saveEvent, deleteEvent, syncForm } from './health-events-form.js?v=20261220lapor2';
+import { renderPage, saveFirstPeriod, healthEntries } from './gyn-cards-view.js?v=20261221ovo1';
+import { formHtml, readForm, saveEvent, deleteEvent, syncForm } from './health-events-form.js?v=20261221ovo1';
 
 const session = window.PatientSession;
 if (!session || !session.getToken()) {

@@ -301,7 +301,7 @@
         } else {
             var methodCards = state.methods.map(function (method) {
                 var isSelected = method.key === state.selectedMethod;
-                var icon = method.type === 'qris' ? 'fa-qrcode' : 'fa-building-columns';
+                var icon = method.type === 'qris' ? 'fa-qrcode' : (method.type === 'ewallet' ? 'fa-wallet' : 'fa-building-columns');
                 return '<button type="button" class="pm-method' + (isSelected ? ' selected' : '') + '" data-action="method" data-key="' + escapeHtml(method.key) + '" aria-pressed="' + isSelected + '">' +
                     '<i class="fa-solid ' + icon + '"></i><span>' + escapeHtml(method.label) + '</span></button>';
             }).join('');
@@ -420,7 +420,7 @@
             if (bill.va_allowed) {
                 var cards = state.billMethods.map(function (method) {
                     var selected = method.key === state.billMethod;
-                    var icon = method.type === 'qris' ? 'fa-qrcode' : 'fa-building-columns';
+                    var icon = method.type === 'qris' ? 'fa-qrcode' : (method.type === 'ewallet' ? 'fa-wallet' : 'fa-building-columns');
                     return '<button type="button" class="pm-method' + (selected ? ' selected' : '') + '" data-action="bill-method" data-key="' + escapeHtml(method.key) + '" aria-pressed="' + selected + '">' +
                         '<i class="fa-solid ' + icon + '"></i><span>' + escapeHtml(method.label) + '</span></button>';
                 }).join('');
@@ -635,7 +635,7 @@
         } else {
             var cards = state.topupMethods.map(function (method) {
                 var selected = method.key === state.topupMethod;
-                var icon = method.type === 'qris' ? 'fa-qrcode' : 'fa-building-columns';
+                var icon = method.type === 'qris' ? 'fa-qrcode' : (method.type === 'ewallet' ? 'fa-wallet' : 'fa-building-columns');
                 return '<button type="button" class="pm-method' + (selected ? ' selected' : '') + '" data-action="topup-method" data-key="' + escapeHtml(method.key) + '" aria-pressed="' + selected + '">' +
                     '<i class="fa-solid ' + icon + '"></i><span>' + escapeHtml(method.label) + '</span></button>';
             }).join('');
@@ -698,6 +698,11 @@
     }
 
     function instructionsFor(order) {
+        if (order.method_type === 'ewallet') {
+            return '<ol class="pm-steps"><li>Ketuk tombol di atas. Halaman pembayaran terbuka.</li>' +
+                '<li>Ikuti petunjuk di halaman itu, lalu setujui pembayaran di aplikasi OVO.</li>' +
+                '<li>Pastikan nominal ' + escapeHtml(rupiah(order.amount_idr)) + '. Setelah selesai, kembali ke halaman ini.</li></ol>';
+        }
         if (order.method_type === 'qris') {
             return '<ol class="pm-steps"><li>Buka aplikasi bank atau e-wallet yang mendukung QRIS.</li>' +
                 '<li>Pilih bayar dengan scan QR, lalu scan kode di atas.</li>' +
@@ -728,7 +733,11 @@
         var order = state.order;
         var target;
         var isQris = order.method_type === 'qris';
-        if (isQris) {
+        if (order.method_type === 'ewallet') {
+            target = /^https:\/\//i.test(order.payment_url || '')
+                ? '<a class="pm-btn primary" id="pm-ewallet" data-tour="bill-ewallet" href="' + escapeHtml(order.payment_url) + '">Bayar dengan ' + escapeHtml(order.method_label) + '</a>'
+                : '<p class="pm-note" role="status">Halaman pembayaran belum tersedia. Muat ulang halaman.</p>';
+        } else if (isQris) {
             target = '<div class="pm-qr" id="pm-qr-holder" data-tour="bill-qris"><p class="pm-note">Menyiapkan kode QR...</p></div>' +
                 (order.qr_string ? '<button type="button" class="pm-btn secondary" data-action="download-qris" data-tour="bill-qris">Unduh QRIS</button>' +
                     '<p class="pm-note">Unduh, lalu buka aplikasi bank atau e-wallet Anda dan pilih QRIS dari galeri.</p>' : '');
@@ -747,7 +756,7 @@
             '<div class="section-head"><div><div class="section-kicker">' + escapeHtml(order.method_label) + '</div><h2 class="section-title">Selesaikan pembayaran</h2></div></div>' +
             '<div class="tool-panel pm-panel">' +
             '<div class="pm-total first"><span>' + escapeHtml(order.kind === 'topup' ? 'Total pembayaran' : (order.kind === 'clinic_bill' ? (additionalRequested ? 'Sisa tagihan tambahan' : 'Sisa tagihan Klinik Privat') : 'Estimasi ' + order.category_label)) + '</span><strong>' + escapeHtml(rupiah(order.amount_idr)) + '</strong></div>' +
-            (isQris ? '' : '<button type="button" class="pm-btn secondary small" data-action="copy-amount">Salin</button>') +
+            (order.method_type !== 'va' ? '' : '<button type="button" class="pm-btn secondary small" data-action="copy-amount">Salin</button>') +
             (order.kind === 'topup' ? '<p class="pm-note">Saldo yang masuk ' + escapeHtml(rupiah(order.credit_idr)) + '. Biaya pembayaran tidak dikembalikan bila saldo dicairkan.</p>' : '') +
             target +
             '<div class="pm-countdown"><span>Selesaikan dalam</span><strong id="pm-countdown">--:--</strong></div>' +
@@ -772,12 +781,16 @@
         qris: {
             id: 'bill-qris',
             steps: [{ selector: '#prepay-app [data-tour="bill-qris"]', text: 'Scan kode ini, atau ketuk Unduh QRIS lalu pilih QRIS dari galeri di aplikasi bank Anda.' }]
+        },
+        ewallet: {
+            id: 'bill-ewallet',
+            steps: [{ selector: '#prepay-app [data-tour="bill-ewallet"]', text: 'Ketuk tombol ini untuk membayar, lalu setujui di aplikasi OVO. Tagihan lunas otomatis.' }]
         }
     };
 
     function attachBillTour(order) {
         if (!window.GuidedTour || order.kind !== 'clinic_bill') return;
-        var tour = order.method_type === 'qris' ? BILL_TOURS.qris : BILL_TOURS.va;
+        var tour = BILL_TOURS[order.method_type] || BILL_TOURS.va;
         var panel = root.querySelector('.pm-panel');
         if (panel) window.GuidedTour.link(panel, tour.id, tour.steps);
         window.setTimeout(function () {
@@ -1178,6 +1191,13 @@
     });
 
     window.addEventListener('pagehide', stopTimers);
+
+    // Back from the OVO payment page with the browser's back button: the page is restored with its timers stopped.
+    window.addEventListener('pageshow', function (event) {
+        if (!event.persisted || state.view !== 'payment' || !state.order) return;
+        startWatching();
+        pollOrder();
+    });
 
     if (session.isDemoMode && session.isDemoMode()) {
         renderDemo();

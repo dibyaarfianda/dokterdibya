@@ -413,6 +413,54 @@ describe('disabled payment methods (DUITKU_DISABLED_METHODS)', () => {
     });
 });
 
+describe('OVO (spec 2026-12-21)', () => {
+    const METHODS = { ...PAYMENT_METHODS, ovo: { code: 'OV', type: 'ewallet', label: 'OVO' } };
+
+    function ovoSetup(options = {}) {
+        const ctx = setup({ methods: METHODS, ...options });
+        ctx.duitku.enabledPaymentMethods = jest.fn(id => (id === PATIENT.id ? METHODS : PAYMENT_METHODS));
+        return ctx;
+    }
+
+    test('a package order lives 60 minutes and carries the payment page', async () => {
+        const ctx = ovoSetup();
+        const order = await ctx.service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'ovo' });
+        expect(order).toMatchObject({ method_type: 'ewallet', method_label: 'OVO', payment_url: 'https://pay.example/x' });
+        expect(new Date(order.expires_at).getTime() - T0.getTime()).toBe(60 * 60 * 1000);
+        expect(ctx.duitku.createTransaction).toHaveBeenCalledWith(expect.objectContaining({ methodCode: 'OV', expiryMinutes: 60 }));
+        const bni = await ctx.service.createOrder({ patient: PATIENT, category: 'obstetri', paymentMethod: 'va_bni' });
+        expect(bni.payment_url).toBeNull();
+    });
+
+    test('a bill can be paid with OVO for 60 minutes', async () => {
+        const ctx = ovoSetup({ production: true, live: true, envExtra: { CLINIC_BILL_PAY_LIVE: 'true' } });
+        ctx.fake.state.billings.push({ id: 9, mr_id: 'DRD0009', patient_id: PATIENT.id, total: 155000, status: 'confirmed', pending_changes: null });
+        const order = await ctx.service.createBillOrder({ patient: PATIENT, mrId: 'DRD0009', paymentMethod: 'ovo' });
+        expect(order).toMatchObject({ kind: 'clinic_bill', method_type: 'ewallet', amount_idr: 155000 });
+        expect(new Date(order.expires_at).getTime() - T0.getTime()).toBe(60 * 60 * 1000);
+    });
+
+    test('a patient outside the pilot neither sees nor uses it', async () => {
+        const ctx = ovoSetup();
+        const keys = list => list.map(method => method.key);
+        expect(keys((await ctx.service.getStatus(PATIENT.id)).payment_methods)).toContain('ovo');
+        expect(keys((await ctx.service.getStatus('P9')).payment_methods)).not.toContain('ovo');
+        expect(keys(ctx.service.billPaymentMethodList(PATIENT.id))).toContain('ovo');
+        expect(keys(ctx.service.billPaymentMethodList('P9'))).not.toContain('ovo');
+        await expect(ctx.service.createOrder({ patient: { ...PATIENT, id: 'P9' }, category: 'obstetri', paymentMethod: 'ovo' }))
+            .rejects.toMatchObject({ code: 'INVALID_METHOD' });
+    });
+
+    test('Isi saldo never offers or accepts OVO', async () => {
+        const ctx = ovoSetup({ production: true, live: true, topupLive: true });
+        ctx.duitku.enabledPaymentMethods = jest.fn(() => METHODS);
+        ctx.duitku.getPaymentFees = jest.fn(async () => ({ I1: 3000, OV: 900 }));
+        expect((await ctx.service.getTopupFees()).map(method => method.key)).toEqual(['va_bni']);
+        await expect(ctx.service.createTopupOrder({ patient: PATIENT, amountIdr: 50000, paymentMethod: 'ovo' }))
+            .rejects.toMatchObject({ code: 'INVALID_METHOD' });
+    });
+});
+
 describe('getStatus: available saldo and the Saldo Deposit menu (Tahap 3)', () => {
     test('a pending withdrawal request is not available: live 255000 - hold 200000', async () => {
         const ctx = setup({

@@ -2276,3 +2276,16 @@ Spec: `docs/superpowers/specs/2026-12-20-pregnancy-birth-details-prompt-design.m
 - **Deploy order:** stage the staff release, run `20261220_pregnancy_birth_details_report.sql` (two columns + `pregnancy_report_pushes`) BEFORE the ff-merge, ff-merge, reload backend. **Before rolling code back past this change** nothing needs cleaning (older code ignores the columns and table).
 - **Known limits:** a birth that is known but has an empty date is not asked for the date (ruling); a group-2 bell push that fails is never retried; the native Android app is not changed.
 - **Versions:** patient `20261220lapor2`, staff `v606`.
+
+### 96. Bayar dengan OVO (21 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-21-ovo-payment-design.md`. Browser check: `CHROME_PATH=<chrome> node tests/browser/ovo-payment.cjs [output dir]` (from `staff/backend`, mocked API).
+
+- **What:** method `ovo` = Duitku `OV` (type `ewallet`), offered next to VA and QRIS for prepay packages, premium packages and Klinik Privat bills (main and additional). The patient pays on Duitku's page (`paymentUrl`, same tab) and comes back; paid status still comes only from the callback plus Check Transaction. OVO could already pay our QRIS; this only removes the download step on her own phone.
+- **Gate (closed by default):** `DUITKU_OVO_LIVE=true` opens it, `DUITKU_OVO_PATIENTS` (comma-separated ids, empty = everyone) limits it; `DUITKU_DISABLED_METHODS=ovo` also hides it. Env + `pm2 reload ... --update-env`, no deploy. `enabledPaymentMethods(patientId)` needs the patient id: without one, a pilot list hides OVO.
+- **Never for "Isi saldo"** (`getTopupFees` assumes a flat fee). Expiry 60 minutes. The clinic bears the fee.
+- `payment_url` reaches the portal only for a pending `ewallet` order with an https page (`publicPaymentUrl`). An OVO transaction without `paymentUrl` is a gateway failure, so no order stays open with no way to pay.
+- **Expiry rule everywhere:** `type === 'va'` gets the VA expiry, every other type 60 minutes. Staff labels come from the method label ("OVO", never "Virtual Account OVO").
+- **Production check 21 Dec 2026:** Get Payment Method lists `OV` (totalFee 0, as for every method; the real fee is not verified). `SA`, `DA`, `LA` are not offered.
+- **Before opening to all:** one small real OVO payment by the user, then update the patient and cashier guides in `docs/operations/pembayaran-tagihan-klinik-privat/` and the hero text of `bayar-estimasi.html` (they still name only VA and QRIS).
+- **Versions:** patient `20261221ovo1`, staff `v607`. No migration.

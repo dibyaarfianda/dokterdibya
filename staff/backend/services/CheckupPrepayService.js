@@ -26,6 +26,7 @@ const {
 } = require('./PremiumPaymentService');
 const { CONSULTATION_CATEGORIES } = require('../constants/consultationCategories');
 const { isPackageCodeFormat, productCategory, orderLabel, parseOrderSnapshot } = require('../constants/checkupPrepayProducts');
+const { publicPaymentUrl } = require('../utils/duitku-payment');
 const { toPublicEstimate } = require('./CheckupEstimateService');
 const { PORTAL_VISIBLE_SQL, portalVisibleSql } = require('../constants/clinicBillPortal');
 const {
@@ -102,6 +103,8 @@ function toPublicOrder(order, methods) {
         status: order.status,
         va_number: order.va_number || null,
         qr_string: order.qr_string || null,
+        // OVO only: Duitku's page where the patient pays.
+        payment_url: publicPaymentUrl(order, method),
         expires_at: order.expires_at,
         paid_at: order.paid_at || null
     };
@@ -135,9 +138,9 @@ function createCheckupPrepayService({
     }
 
     // `methods` labels any order (also one paid with a method switched off later);
-    // `enabledMethods()` is what a patient may pick now (DUITKU_DISABLED_METHODS).
+    // `enabledMethods(patientId)` is what this patient may pick now (DUITKU_DISABLED_METHODS, OVO pilot).
     const methods = duitku.PAYMENT_METHODS;
-    const enabledMethods = () => (typeof duitku.enabledPaymentMethods === 'function' ? duitku.enabledPaymentMethods() : methods);
+    const enabledMethods = patientId => (typeof duitku.enabledPaymentMethods === 'function' ? duitku.enabledPaymentMethods(patientId) : methods);
     const environment = () => env || process.env;
     const portalOrigin = () => String(environment().PATIENT_PORTAL_ORIGIN || DEFAULT_PORTAL_ORIGIN).replace(/\/+$/, '');
 
@@ -167,25 +170,25 @@ function createCheckupPrepayService({
             : { available: false, mode: 'sandbox', reason: 'review_only' };
     }
 
-    function paymentMethodList() {
-        return Object.entries(enabledMethods()).map(([key, method]) => ({ key, label: method.label, type: method.type }));
+    function paymentMethodList(patientId) {
+        return Object.entries(enabledMethods(patientId)).map(([key, method]) => ({ key, label: method.label, type: method.type }));
     }
 
     // Klinik Privat bills accept every enabled method, QRIS included (Boss decision 2026-12-10; it was VA only
     // since 2026-12-05). The clinic pays the Duitku fee either way (flat for VA, a percentage for QRIS).
-    function billPaymentMethodList() {
-        return paymentMethodList();
+    function billPaymentMethodList(patientId) {
+        return paymentMethodList(patientId);
     }
 
-    /** A bill order lives 180 minutes by VA; QRIS keeps its usual 60-minute expiry. */
+    /** A bill order lives 180 minutes by VA; QRIS and OVO keep their usual 60-minute expiry. */
     function billExpiryMinutes(method) {
-        return method.type === 'qris' ? QRIS_EXPIRY_MINUTES : BILL_EXPIRY_MINUTES;
+        return method.type === 'va' ? BILL_EXPIRY_MINUTES : QRIS_EXPIRY_MINUTES;
     }
 
     // `category` is the prepay product code (constants/checkupPrepayProducts.js), e.g. 'obstetri' or
     // 'obstetri_usg4d'; the field keeps its old name so existing clients and links stay valid.
     async function createOrder({ patient, category, paymentMethod }) {
-        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(patient.id), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
         if (!isPackageCodeFormat(category)) throw new PremiumError('INVALID_CATEGORY', 'Kategori kunjungan tidak valid', 400);
         // 'isi_saldo' is reserved for free-amount top-ups (createTopupOrder); never a package.
@@ -224,7 +227,7 @@ function createCheckupPrepayService({
         }
 
         const orderRef = `${ORDER_PREFIX}${uuid()}`;
-        const expiryMinutes = method.type === 'qris' ? QRIS_EXPIRY_MINUTES : VA_EXPIRY_MINUTES;
+        const expiryMinutes = method.type === 'va' ? VA_EXPIRY_MINUTES : QRIS_EXPIRY_MINUTES;
         const expiresAt = new Date(now.getTime() + expiryMinutes * MS_PER_MINUTE);
         const snapshot = {
             package_code: estimate.code,
@@ -298,6 +301,7 @@ function createCheckupPrepayService({
     async function getTopupFees() {
         const fees = await duitku.getPaymentFees(TOPUP_MIN_IDR);
         return Object.entries(enabledMethods())
+            .filter(([, method]) => method.type !== 'ewallet')
             .map(([key, method]) => ({ key, label: method.label, type: method.type, fee_idr: fees ? fees[method.code] : undefined }))
             .filter(item => Number.isInteger(item.fee_idr) && item.fee_idr > 0);
     }
@@ -335,8 +339,9 @@ function createCheckupPrepayService({
      * transaction with the INSERT so two checkouts at once cannot both pass.
      */
     async function createTopupOrder({ patient, amountIdr, paymentMethod }) {
-        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
-        if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(patient.id), paymentMethod) ? methods[paymentMethod] : null;
+        // No e-wallet here: the fee preview (getTopupFees) assumes a flat fee.
+        if (!method || method.type === 'ewallet') throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
         if (typeof amountIdr !== 'number' || !Number.isInteger(amountIdr)
             || amountIdr < TOPUP_MIN_IDR || amountIdr % TOPUP_STEP_IDR !== 0) {
             throw new PremiumError('INVALID_AMOUNT', 'Nominal isi saldo minimal Rp50.000, kelipatan Rp1.000.', 400);
@@ -354,7 +359,7 @@ function createCheckupPrepayService({
         const total = amountIdr + fee;
         const now = clock();
         const orderRef = `${ORDER_PREFIX}${uuid()}`;
-        const expiryMinutes = method.type === 'qris' ? QRIS_EXPIRY_MINUTES : VA_EXPIRY_MINUTES;
+        const expiryMinutes = method.type === 'va' ? VA_EXPIRY_MINUTES : QRIS_EXPIRY_MINUTES;
         const expiresAt = new Date(now.getTime() + expiryMinutes * MS_PER_MINUTE);
         const snapshot = {
             kind: 'topup',
@@ -711,7 +716,7 @@ function createCheckupPrepayService({
      * One open bill VA per patient (insertBillOrderLocked): another bill's open VA is a 409 BILL_VA_OPEN.
      */
     async function createBillOrder({ patient, mrId, paymentMethod }) {
-        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(patient.id), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
 
         const availability = await getBillPayAvailability(patient.id);
@@ -875,7 +880,7 @@ function createCheckupPrepayService({
      * marks that bill, not the main one.
      */
     async function createAdditionalBillOrder({ patient, mrId, additionalId, paymentMethod }) {
-        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(patient.id), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
 
         const availability = await getBillPayAvailability(patient.id);
@@ -1045,7 +1050,7 @@ function createCheckupPrepayService({
             available_idr: Math.max(0, live - hold),
             saldo_menu_visible: saldoMenuVisible,
             orders: orders.map(order => toPublicOrder(order, methods)),
-            payment_methods: paymentMethodList()
+            payment_methods: paymentMethodList(patientId)
         };
     }
 

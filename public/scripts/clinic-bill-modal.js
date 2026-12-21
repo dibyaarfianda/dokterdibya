@@ -36,6 +36,7 @@
         choose: 'Pilih cara bayar',
         va: 'Virtual Account (transfer bank)',
         qris: 'QRIS (scan dari aplikasi bank atau e-wallet)',
+        ovo: 'OVO (bayar dari aplikasi OVO)',
         cash: 'Bayar tunai di kasir',
         saldo: 'Bayar dengan saldo',
         saldoPaid: 'Tagihan lunas dibayar dengan saldo.',
@@ -391,6 +392,10 @@
         return state.methods.find(function (method) { return method.type === 'qris' && METHOD_KEY_PATTERN.test(method.key || ''); }) || null;
     }
 
+    function ovoMethod() {
+        return state.methods.find(function (method) { return method.key === 'ovo'; }) || null;
+    }
+
     function doublePayWarning(order) {
         var label = order.method_label || 'online';
         return '<p class="cbm-warn" role="status">' + escapeHtml('Anda sudah membuat pembayaran ' + label +
@@ -409,12 +414,13 @@
             '<div class="cbm-line grand"><span>Yang perlu dibayar</span><span>' + escapeHtml(rupiah(bill.amount_due_idr)) + '</span></div>' +
             '<div class="cbm-choices" data-tour="bill-choices">';
         if (bill.open_order) {
-            html += choiceButton('continue', bill.open_order.method_type === 'qris' ? 'fa-qrcode' : 'fa-building-columns',
+            html += choiceButton('continue', bill.open_order.method_type === 'qris' ? 'fa-qrcode' : (bill.open_order.method_type === 'ewallet' ? 'fa-wallet' : 'fa-building-columns'),
                 'Lanjutkan pembayaran ' + (bill.open_order.method_label || ''), false, '');
         } else {
             var onlineOk = bill.va_allowed;
             html += choiceButton('va', 'fa-building-columns', COPY.va, !onlineOk || !vaMethods().length, '');
             html += choiceButton('qris', 'fa-qrcode', COPY.qris, !onlineOk || !qrisMethod(), onlineOk && !qrisMethod() ? 'Belum tersedia' : '');
+            if (ovoMethod()) html += choiceButton('ovo', 'fa-wallet', COPY.ovo, !onlineOk, '');
             if (!onlineOk) {
                 html += '<p class="cbm-note">' + escapeHtml(REASON_COPY[bill.va_reason] || REASON_COPY.not_available) + '</p>';
             }
@@ -637,6 +643,8 @@
         } else if (action === 'qris') {
             var qris = qrisMethod();
             if (qris) window.location.href = payPageUrl(qris.key);
+        } else if (action === 'ovo') {
+            if (ovoMethod()) window.location.href = payPageUrl('ovo');
         } else if (action === 'continue') {
             window.location.href = payPageUrl('');
         } else if (action === 'cash') {

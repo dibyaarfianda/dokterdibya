@@ -181,7 +181,7 @@ function createPatientCheckupPrepayRouter({
                 return res.json({ success: true, available: false, bill: null, methods: [] });
             }
             const bill = await prepay().getBillForPatient(req.patient.id, req.params.mrId);
-            res.json({ success: true, available: true, bill, methods: prepay().billPaymentMethodList() });
+            res.json({ success: true, available: true, bill, methods: prepay().billPaymentMethodList(req.patient.id) });
         } catch (error) {
             fail(res, error, 'Gagal memuat tagihan');
         }
@@ -217,7 +217,7 @@ function createPatientCheckupPrepayRouter({
                 return res.json({ success: true, available: false, bill: null, methods: [] });
             }
             const bill = await prepay().getAdditionalBillForPatient(req.patient.id, req.params.mrId, Number(req.params.id));
-            res.json({ success: true, available: true, bill, methods: prepay().billPaymentMethodList() });
+            res.json({ success: true, available: true, bill, methods: prepay().billPaymentMethodList(req.patient.id) });
         } catch (error) {
             fail(res, error, 'Gagal memuat tagihan');
         }

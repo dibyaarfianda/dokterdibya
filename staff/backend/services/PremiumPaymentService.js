@@ -20,6 +20,7 @@
  */
 
 const crypto = require('crypto');
+const { publicPaymentUrl } = require('../utils/duitku-payment');
 const { isClinicBillOrder } = require('../constants/clinicBillPay');
 
 const MS_PER_MINUTE = 60 * 1000;
@@ -28,6 +29,7 @@ const MS_PER_DAY = 24 * 60 * MS_PER_MINUTE;
 const QRIS_EXPIRY_MINUTES = 60;
 const VA_EXPIRY_MINUTES = 24 * 60;
 const MAX_PENDING_ORDERS_PER_PATIENT = 5;
+const PREMIUM_RETURN_URL = 'https://sisiwanita.id/paket-premium.html';
 const FALLBACK_EMAIL = 'pembayaran@dokterdibya.com';
 
 const RECONCILE_MIN_AGE_MINUTES = 10;
@@ -67,6 +69,7 @@ function toPublicOrder(order, methods) {
         status: order.status,
         va_number: order.va_number || null,
         qr_string: order.qr_string || null,
+        payment_url: publicPaymentUrl(order, method),
         expires_at: order.expires_at,
         paid_at: order.paid_at || null
     };
@@ -74,7 +77,7 @@ function toPublicOrder(order, methods) {
 
 function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfillers = {}, onPrepayPaid = null, clock = () => new Date(), uuid = () => crypto.randomUUID() }) {
     const methods = duitku.PAYMENT_METHODS;
-    const enabledMethods = () => (typeof duitku.enabledPaymentMethods === 'function' ? duitku.enabledPaymentMethods() : methods);
+    const enabledMethods = patientId => (typeof duitku.enabledPaymentMethods === 'function' ? duitku.enabledPaymentMethods(patientId) : methods);
 
     async function recordEvent(orderRef, patientId, eventType, detail, executor = db) {
         try {
@@ -113,7 +116,7 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
     }
 
     async function createOrder({ patient, planCode, paymentMethod }) {
-        const method = Object.prototype.hasOwnProperty.call(enabledMethods(), paymentMethod) ? methods[paymentMethod] : null;
+        const method = Object.prototype.hasOwnProperty.call(enabledMethods(patient.id), paymentMethod) ? methods[paymentMethod] : null;
         if (!method) throw new PremiumError('INVALID_METHOD', 'Metode pembayaran tidak valid', 400);
         if (!duitku.isConfigured()) {
             throw new PremiumError('GATEWAY_NOT_CONFIGURED', 'Pembayaran belum tersedia. Silakan coba lagi nanti.', 503);
@@ -139,7 +142,7 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
         }
 
         const orderRef = `PRM-${uuid()}`;
-        const expiryMinutes = method.type === 'qris' ? QRIS_EXPIRY_MINUTES : VA_EXPIRY_MINUTES;
+        const expiryMinutes = method.type === 'va' ? VA_EXPIRY_MINUTES : QRIS_EXPIRY_MINUTES;
         const expiresAt = addMinutes(now, expiryMinutes);
         const amount = Number(plan.price_idr);
 
@@ -162,7 +165,9 @@ function createPremiumPaymentService({ db, duitku, entitlements, logger, fulfill
                 email: patient.email || process.env.DUITKU_FALLBACK_EMAIL || FALLBACK_EMAIL,
                 customerName: patient.name,
                 phone: patient.phone,
-                expiryMinutes
+                expiryMinutes,
+                // OVO is paid on Duitku's page: bring the patient back to her package.
+                ...(method.type === 'ewallet' ? { returnUrl: PREMIUM_RETURN_URL } : {})
             });
         } catch (error) {
             await db.query("UPDATE payment_orders SET status = 'failed' WHERE order_ref = ? AND status = 'pending'", [orderRef]);

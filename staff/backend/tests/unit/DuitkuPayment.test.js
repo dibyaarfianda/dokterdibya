@@ -406,7 +406,7 @@ describe('payment methods offered to patients', () => {
     test('every method is enabled when DUITKU_DISABLED_METHODS is not set', () => {
         delete process.env.DUITKU_DISABLED_METHODS;
         const { client } = loadClient();
-        expect(Object.keys(client.enabledPaymentMethods())).toEqual(Object.keys(client.PAYMENT_METHODS));
+        expect(Object.keys(client.enabledPaymentMethods())).toEqual(Object.keys(client.PAYMENT_METHODS).filter(key => key !== 'ovo'));
     });
 
     test('DUITKU_DISABLED_METHODS hides the listed keys (spaces and case ignored), read on every call', () => {
@@ -415,6 +415,46 @@ describe('payment methods offered to patients', () => {
         process.env.DUITKU_DISABLED_METHODS = 'va_bca';
         expect(Object.keys(client.enabledPaymentMethods())).toEqual(['qris', 'va_bni', 'va_bri', 'va_mandiri', 'va_bsi', 'va_cimb', 'va_permata', 'va_danamon', 'va_maybank', 'va_atm_bersama']);
         delete process.env.DUITKU_DISABLED_METHODS;
+    });
+
+    test('OVO is offered only with DUITKU_OVO_LIVE=true, to the pilot list when one is set', () => {
+        const { client } = loadClient();
+        const has = patientId => Object.keys(client.enabledPaymentMethods(patientId)).includes('ovo');
+        const keys = ['DUITKU_OVO_LIVE', 'DUITKU_OVO_PATIENTS', 'DUITKU_DISABLED_METHODS'];
+        try {
+            expect(client.PAYMENT_METHODS.ovo).toEqual({ code: 'OV', type: 'ewallet', label: 'OVO' });
+            keys.forEach(key => delete process.env[key]);
+            expect(has('P1')).toBe(false);
+            process.env.DUITKU_OVO_LIVE = 'true';
+            expect(has('P1')).toBe(true);
+            process.env.DUITKU_OVO_PATIENTS = ' P1 , P2';
+            expect([has('P1'), has('P2'), has('P3'), has()]).toEqual([true, true, false, false]);
+            process.env.DUITKU_DISABLED_METHODS = 'ovo';
+            expect(has('P1')).toBe(false);
+        } finally {
+            keys.forEach(key => delete process.env[key]);
+        }
+    });
+
+    test('an OVO transaction without a payment page is a failure; other methods do not need one', async () => {
+        const { client, axios } = loadClient();
+        const params = { orderRef: 'DPK-1', amount: 50000, productDetails: 'x', email: 'a@b.co' };
+        axios.post.mockResolvedValue({ data: { statusCode: '00', reference: 'R1' } });
+        await expect(client.createTransaction({ ...params, methodCode: 'OV' })).rejects.toThrow('halaman pembayaran');
+        await expect(client.createTransaction({ ...params, methodCode: 'I1' })).resolves.toMatchObject({ paymentUrl: null });
+        axios.post.mockResolvedValue({ data: { statusCode: '00', reference: 'R1', paymentUrl: 'https://passport.duitku.com/ovo/1' } });
+        await expect(client.createTransaction({ ...params, methodCode: 'OV' })).resolves.toMatchObject({ paymentUrl: 'https://passport.duitku.com/ovo/1' });
+    });
+
+    test('publicPaymentUrl: only a pending e-wallet order with an https page', () => {
+        const { client } = loadClient();
+        const ovo = { type: 'ewallet' };
+        const order = { status: 'pending', payment_url: 'https://passport.duitku.com/ovo/1' };
+        expect(client.publicPaymentUrl(order, ovo)).toBe(order.payment_url);
+        expect(client.publicPaymentUrl(order, { type: 'va' })).toBeNull();
+        expect(client.publicPaymentUrl({ ...order, status: 'paid' }, ovo)).toBeNull();
+        expect(client.publicPaymentUrl({ ...order, payment_url: 'javascript:alert(1)' }, ovo)).toBeNull();
+        expect(client.publicPaymentUrl({ ...order, payment_url: null }, ovo)).toBeNull();
     });
 
     test('the Dec 2026 banks map to the Duitku codes, and only ATM Bersama is an interbank transfer to Maybank 016', () => {

@@ -38,6 +38,9 @@ const DEFAULT_RETURN_URL = 'https://sisiwanita.id/patient-menu.html';
 // used ShopeePay QRIS (SP) until then. Expiry 60 minutes.
 const PAYMENT_METHODS = Object.freeze({
     qris: { code: 'SQ', type: 'qris', label: 'QRIS' },
+    // OVO (redirect): the patient pays on Duitku's page behind paymentUrl. Production offers it since Dec 2026.
+    // Closed unless DUITKU_OVO_LIVE=true (see enabledPaymentMethods).
+    ovo: { code: 'OV', type: 'ewallet', label: 'OVO' },
     va_bni: { code: 'I1', type: 'va', label: 'VA BNI' },
     va_bri: { code: 'BR', type: 'va', label: 'VA BRI' },
     va_mandiri: { code: 'M2', type: 'va', label: 'VA Mandiri' },
@@ -60,13 +63,29 @@ const PAYMENT_METHODS = Object.freeze({
  * only needs an .env change and a reload. Production (Dec 2026): QRIS waits for Duitku's
  * provider approval and VA BCA needs a business account. Old orders keep their labels through
  * PAYMENT_METHODS.
+ * OVO also needs DUITKU_OVO_LIVE=true; DUITKU_OVO_PATIENTS (comma-separated ids, empty = everyone)
+ * is its pilot list, so with a list set a caller without a patient id never gets OVO.
+ * @param {string} [patientId]
  */
-function enabledPaymentMethods() {
+function enabledPaymentMethods(patientId) {
     const disabled = new Set(String(process.env.DUITKU_DISABLED_METHODS || '')
         .split(',')
         .map(key => key.trim().toLowerCase())
         .filter(Boolean));
-    return Object.fromEntries(Object.entries(PAYMENT_METHODS).filter(([key]) => !disabled.has(key)));
+    return Object.fromEntries(Object.entries(PAYMENT_METHODS).filter(([key]) => !disabled.has(key)
+        && (key !== 'ovo' || ovoOpenFor(patientId))));
+}
+
+function ovoOpenFor(patientId) {
+    if (process.env.DUITKU_OVO_LIVE !== 'true') return false;
+    const pilot = String(process.env.DUITKU_OVO_PATIENTS || '').split(',').map(id => id.trim()).filter(Boolean);
+    return !pilot.length || pilot.includes(String(patientId || ''));
+}
+
+/** The page where the patient pays an e-wallet order (null for every other method, a closed order or a non-https URL). */
+function publicPaymentUrl(order, method) {
+    if (!method || method.type !== 'ewallet' || order.status !== 'pending') return null;
+    return /^https:\/\//i.test(order.payment_url || '') ? order.payment_url : null;
 }
 
 function readConfig() {
@@ -236,7 +255,7 @@ function requireConfigured() {
 }
 
 /**
- * Create a QRIS or virtual account transaction.
+ * Create a QRIS, virtual account or OVO transaction.
  * @param {Object} params
  * @param {string} params.orderRef - our unique merchantOrderId (max 50 chars)
  * @param {number} params.amount - integer IDR, at least 10.000
@@ -305,6 +324,11 @@ async function createTransaction({ orderRef, amount, methodCode, productDetails,
     if (String(data.statusCode) !== '00') {
         logger.error('[Duitku] Create transaction rejected', { orderRef, statusCode: data.statusCode, statusMessage: data.statusMessage });
         throw new Error(data.statusMessage || data.Message || 'Duitku menolak transaksi');
+    }
+    // OVO can only be paid on that page: without it the order would stay open with no way to pay.
+    if (methodCode === PAYMENT_METHODS.ovo.code && !/^https:\/\//i.test(data.paymentUrl || '')) {
+        logger.error('[Duitku] OVO transaction without a payment page', { orderRef });
+        throw new Error('Duitku tidak mengirim halaman pembayaran OVO');
     }
 
     return {
@@ -410,6 +434,7 @@ module.exports = {
     MIN_AMOUNT_IDR,
     PAYMENT_METHODS,
     enabledPaymentMethods,
+    publicPaymentUrl,
     isConfigured,
     isProduction,
     signInquiry,

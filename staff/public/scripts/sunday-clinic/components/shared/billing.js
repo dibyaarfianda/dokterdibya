@@ -1133,8 +1133,8 @@ function billPaymentAction(bill, saldo = {}, now = new Date()) {
         return { state: 'cash', label: 'Tandai Lunas', enabled: true, note, canSwitch: false };
     }
     if (vaOpen) {
-        const method = va.method_type === 'qris'
-            ? 'QRIS'
+        const method = va.method_type === 'qris' || va.method_type === 'ewallet'
+            ? (billPaymentMethodName(va) || 'QRIS')
             : `Virtual Account ${billPaymentMethodName(va).replace(/^VA\s+/i, '')}`;
         return {
             state: 'waiting',
@@ -2231,7 +2231,7 @@ export default {
         if (vaOrder && vaOrder.status === 'pending') {
             vaHtml = `<div class="small text-muted mb-2 sc-billing-va">${escapeHtml(billPaymentMethodName(vaOrder))} dibuat ${escapeHtml(vaTime(vaOrder.created_at))}, menunggu pembayaran Rp${escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }))}</div>`;
         } else if (vaOrder && vaOrder.status === 'paid') {
-            const bank = escapeHtml(String(vaOrder.method_label || '').replace(/^VA\s+/i, ''));
+            const methodName = escapeHtml(billPaymentMethodName(vaOrder)); // "VA BNI", "QRIS", "OVO"
             const paidTime = escapeHtml(vaTime(vaOrder.paid_at));
             if (status === 'paid' && vaOrder.bill_paid_by_va === true) {
                 // Shown by portalStatusHtml: "Lunas otomatis, dibayar online (...) HH.MM".
@@ -2239,9 +2239,9 @@ export default {
             } else if (status === 'paid') {
                 // The bill was already lunas when the VA money arrived: it stays in the patient's saldo.
                 const vaAmount = escapeHtml((Math.round(Number(vaOrder.amount_idr) || 0)).toLocaleString('id-ID', { maximumFractionDigits: 0 }));
-                vaHtml = `<div class="small text-warning mb-2 sc-billing-va"${BILL_WARNING_STYLE}>VA ${bank} dibayar ${paidTime} setelah tagihan lunas — Rp${vaAmount} masuk saldo pasien</div>`;
+                vaHtml = `<div class="small text-warning mb-2 sc-billing-va"${BILL_WARNING_STYLE}>${methodName} dibayar ${paidTime} setelah tagihan lunas — Rp${vaAmount} masuk saldo pasien</div>`;
             } else {
-                vaHtml = `<div class="small text-warning mb-2 sc-billing-va"${BILL_WARNING_STYLE}>VA ${bank} dibayar ${paidTime} — masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.</div>`;
+                vaHtml = `<div class="small text-warning mb-2 sc-billing-va"${BILL_WARNING_STYLE}>${methodName} dibayar ${paidTime} — masuk saldo. Pakai "Pasien mengganti pembayaran", lalu Tandai Lunas.</div>`;
             }
         }
         const markPaidLabel = prepayPreview ? `Tandai Lunas (sisa ${formatRupiahLocal(prepayInfo.remaining)})` : 'Tandai Lunas';

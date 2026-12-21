@@ -820,7 +820,7 @@
         var token = getToken();
         if (!token || isMockToken(token) || window.PatientSession?.isDemoMode?.()) return;
         window.__preAnamnesaLockStarted = true;
-        import('/scripts/patient-shell/pre-anamnesa-lock.js?v=20261220lapor2').then(function (mod) {
+        import('/scripts/patient-shell/pre-anamnesa-lock.js?v=20261221ovo1').then(function (mod) {
             return mod.runPreAnamnesaLock({ token: token });
         }).catch(function () {});
     }

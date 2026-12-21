@@ -251,6 +251,8 @@ describe('bill card button follows the patient choice (spec 2026-12-10 payment c
         const va = billPaymentAction({ status: 'confirmed', va_payment: openVa }, {}, now);
         expect(va).toMatchObject({ state: 'waiting', label: 'Menunggu pembayaran pasien', enabled: false, note: 'Virtual Account BNI', canSwitch: true });
         expect(billPaymentAction({ status: 'confirmed', va_payment: openQris }, {}, now).note).toBe('QRIS');
+        const ovo = { ...openVa, method_type: 'ewallet', method_label: 'OVO' };
+        expect(billPaymentAction({ status: 'confirmed', va_payment: ovo }, {}, now).note).toBe('OVO');
         const maybank = { ...openVa, method_label: 'VA Maybank (bisa dari bank lain)' };
         expect(billPaymentAction({ status: 'confirmed', va_payment: maybank }, { deduct: 50000, remaining: 155000 }, now).note)
             .toBe('Saldo Rp50.000 + Virtual Account Maybank');

@@ -366,13 +366,13 @@ test('script has no vh and no innerHTML; both pages load it before the old promp
     expect(source).not.toMatch(/innerHTML|insertAdjacentHTML/);
     for (const page of ['public/patient-menu.html', 'public/album-usg.html']) {
         const html = fs.readFileSync(path.join(repoRoot, page), 'utf8');
-        const birthTag = '<script src="/scripts/birth-details-prompt.js?v=20261220lapor2"></script>';
-        const oldTag = '<script src="/scripts/pregnancy-report-prompt.js?v=20261220lapor2"></script>';
+        const birthTag = '<script src="/scripts/birth-details-prompt.js?v=20261221ovo1"></script>';
+        const oldTag = '<script src="/scripts/pregnancy-report-prompt.js?v=20261221ovo1"></script>';
         expect(html).toContain(birthTag);
         expect(html).toContain(oldTag);
         expect(html.indexOf(birthTag)).toBeLessThan(html.indexOf(oldTag));
     }
     const sw = fs.readFileSync(path.join(repoRoot, 'public/sw.js'), 'utf8');
-    expect(sw).toContain("const CACHE_VERSION = '20261220lapor2';");
+    expect(sw).toContain("const CACHE_VERSION = '20261221ovo1';");
     expect(sw).toContain("'/scripts/birth-details-prompt.js',");
 });
