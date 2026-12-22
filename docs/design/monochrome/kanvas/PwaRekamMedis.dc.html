@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>PWA rekam medis</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#000;text-decoration:none}a:hover{color:#5C5C5C}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid #000;outline-offset:2px}
+
+</style>
+</helmet>
+<div style="font-family:'Hanken Grotesk','Segoe UI',system-ui,sans-serif;color:#000;font-variant-numeric:tabular-nums;width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:#FFF"><div style="background:#000;color:#FFF;padding:52px 20px 18px"><div style="display:flex;align-items:center;gap:4px"><a href="PwaJanjiTemu.dc.html" aria-label="Kembali" style="width:44px;height:44px;margin-left:-14px;display:grid;place-items:center;color:#FFF"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block"><path d="M14 6l-6 6 6 6"/></svg></a><span style="flex:1;font-size:14px;color:#BDBDBD">DRD1902</span><span style="font-size:20px">08:42</span></div><div style="font-size:28px;font-weight:600;letter-spacing:-.025em;line-height:1.2">Ratna Kusuma</div><div style="font-size:15px;color:#D6D6D6;padding:3px 0 14px">28 tahun, G2 P1 A0, 24 minggu 0 hari</div><div style="display:flex;align-items:center;gap:10px;background:#C8102E;color:#FFF;border-radius:10px;padding:11px 14px;font-size:15px;font-weight:700"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none;display:block"><path d="M12 4l9 16H3zM12 10v4.500M12 17.200v.01"/></svg>Alergi amoksisilin</div></div>
+<nav aria-label="Bagian rekam medis" style="display:flex;padding:0 8px;border-bottom:1px solid #C9C9C9;overflow:hidden"><a href="#" style="padding:14px 12px;margin-bottom:-1px;font-size:15px;white-space:nowrap;font-weight:700;border-bottom:3px solid #000">Anamnesa</a><a href="#" style="padding:14px 12px;margin-bottom:-1px;font-size:15px;white-space:nowrap;font-weight:500;border-bottom:3px solid transparent">Fisik</a><a href="#" style="padding:14px 12px;margin-bottom:-1px;font-size:15px;white-space:nowrap;font-weight:500;border-bottom:3px solid transparent">Obstetri</a><a href="#" style="padding:14px 12px;margin-bottom:-1px;font-size:15px;white-space:nowrap;font-weight:500;border-bottom:3px solid transparent">USG</a><a href="#" style="padding:14px 12px;margin-bottom:-1px;font-size:15px;white-space:nowrap;font-weight:500;border-bottom:3px solid transparent">Penunjang</a></nav>
+<div style="padding:18px 20px;display:flex;flex-direction:column;gap:16px"><div style="flex:0 0 auto;min-width:0;display:flex;flex-direction:column;gap:6px"><label for="keluhanutama" style="font-size:14px;font-weight:600">Keluhan Utama</label><textarea id="keluhanutama" style="box-sizing:border-box;width:100%;border:1px solid #B5B5B5;border-radius:8px;background:#FFF;font-size:15px;padding:0 12px;height:68px;padding:10px 12px;line-height:1.5;resize:vertical">Ingin USG skrining kelainan janin</textarea></div><div style="flex:0 0 auto;min-width:0;display:flex;flex-direction:column;gap:6px"><label for="riwayatkehamilansaatini" style="font-size:14px;font-weight:600">Riwayat Kehamilan Saat Ini</label><textarea id="riwayatkehamilansaatini" style="box-sizing:border-box;width:100%;border:1px solid #B5B5B5;border-radius:8px;background:#FFF;font-size:15px;padding:0 12px;height:68px;padding:10px 12px;line-height:1.5;resize:vertical">Gerakan janin aktif. Tidak ada perdarahan.</textarea></div><div style="display:flex;gap:12px"><div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px"><label for="hpht" style="font-size:14px;font-weight:600">HPHT</label><input id="hpht" value="12 Juli 2026" style="box-sizing:border-box;width:100%;border:1px solid #B5B5B5;border-radius:8px;background:#FFF;font-size:15px;padding:0 12px;height:42px"></div><div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px"><label for="hpl" style="font-size:14px;font-weight:600">HPL</label><input id="hpl" value="18 April 2027" style="box-sizing:border-box;width:100%;border:1px solid #B5B5B5;border-radius:8px;background:#FFF;font-size:15px;padding:0 12px;height:42px"></div></div><div style="display:flex;gap:12px"><div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px"><label for="gravida" style="font-size:14px;font-weight:600">Gravida</label><input id="gravida" value="2" style="box-sizing:border-box;width:100%;border:1px solid #B5B5B5;border-radius:8px;background:#FFF;font-size:15px;padding:0 12px;height:42px"></div><div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px"><label for="para" style="font-size:14px;font-weight:600">Para</label><input id="para" value="1" style="box-sizing:border-box;width:100%;border:1px solid #B5B5B5;border-radius:8px;background:#FFF;font-size:15px;padding:0 12px;height:42px"></div><div style="flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:6px"><label for="abortus" style="font-size:14px;font-weight:600">Abortus</label><input id="abortus" value="0" style="box-sizing:border-box;width:100%;border:1px solid #B5B5B5;border-radius:8px;background:#FFF;font-size:15px;padding:0 12px;height:42px"></div></div></div>
+<div style="position:absolute;left:0;right:0;bottom:0;background:#FFF;border-top:1px solid #DADADA;padding:12px 20px 34px;display:flex"><button type="button" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;height:50px;box-sizing:border-box;padding:0 14px;border-radius:8px;font-size:14px;font-weight:600;white-space:nowrap;cursor:pointer;background:#000;color:#FFF;border:1px solid #000;flex:1;font-size:16px;border-radius:10px">Simpan anamnesa</button></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

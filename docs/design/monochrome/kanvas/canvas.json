@@ -1,0 +1,189 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T03:00:00Z"
+ },
+ "title": "Monochrome",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 950,
+   "title": "Dashboard",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "KlinikPrivat.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 950,
+   "title": "Klinik Privat",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "RekamMedis.dc.html": {
+   "x": 3040,
+   "y": 0,
+   "w": 1440,
+   "h": 950,
+   "title": "Rekam medis",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "Masuk.dc.html": {
+   "x": 4560,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Masuk",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "PwaPembuka.dc.html": {
+   "x": 0,
+   "y": 1400,
+   "w": 390,
+   "h": 844,
+   "title": "Pembuka (HP)"
+  },
+  "PwaMasuk.dc.html": {
+   "x": 470,
+   "y": 1400,
+   "w": 390,
+   "h": 844,
+   "title": "Masuk (HP)",
+   "is_interactive": true
+  },
+  "PwaDashboard.dc.html": {
+   "x": 940,
+   "y": 1400,
+   "w": 390,
+   "h": 844,
+   "title": "Dashboard (HP)",
+   "is_interactive": true
+  },
+  "PwaJanjiTemu.dc.html": {
+   "x": 1410,
+   "y": 1400,
+   "w": 390,
+   "h": 844,
+   "title": "Janji temu (HP)",
+   "is_interactive": true
+  },
+  "PwaRekamMedis.dc.html": {
+   "x": 1880,
+   "y": 1400,
+   "w": 390,
+   "h": 844,
+   "title": "Rekam medis (HP)",
+   "is_interactive": true
+  },
+  "PwaLainnya.dc.html": {
+   "x": 2350,
+   "y": 1400,
+   "w": 390,
+   "h": 844,
+   "title": "Menu lainnya (HP)",
+   "is_interactive": true
+  },
+  "RekamUsg.dc.html": {
+   "x": 0,
+   "y": 3620,
+   "w": 1440,
+   "h": 1120,
+   "title": "USG",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "RekamPlanning.dc.html": {
+   "x": 1520,
+   "y": 3620,
+   "w": 1440,
+   "h": 950,
+   "title": "Planning",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "RekamTagihan.dc.html": {
+   "x": 3040,
+   "y": 3620,
+   "w": 1440,
+   "h": 950,
+   "title": "Tagihan",
+   "expand": "fill",
+   "is_interactive": true
+  },
+  "PwaUsg.dc.html": {
+   "x": 4560,
+   "y": 3620,
+   "w": 390,
+   "h": 844,
+   "title": "USG (HP)",
+   "is_interactive": true
+  },
+  "PwaTagihan.dc.html": {
+   "x": 5030,
+   "y": 3620,
+   "w": 390,
+   "h": 844,
+   "title": "Tagihan (HP)",
+   "is_interactive": true
+  },
+  "Gaya.dc.html": {
+   "x": 0,
+   "y": 2500,
+   "w": 1440,
+   "h": 730,
+   "title": "Dasar gaya"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "KlinikPrivat.dc.html",
+  "RekamMedis.dc.html",
+  "Masuk.dc.html",
+  "PwaPembuka.dc.html",
+  "PwaMasuk.dc.html",
+  "PwaDashboard.dc.html",
+  "PwaJanjiTemu.dc.html",
+  "PwaRekamMedis.dc.html",
+  "PwaLainnya.dc.html",
+  "RekamUsg.dc.html",
+  "RekamPlanning.dc.html",
+  "RekamTagihan.dc.html",
+  "PwaUsg.dc.html",
+  "PwaTagihan.dc.html",
+  "Gaya.dc.html"
+ ],
+ "notes": {
+  "web": {
+   "x": 0,
+   "y": -260,
+   "text": "Web",
+   "kind": "title1",
+   "maxW": 1440
+  },
+  "pwa": {
+   "x": 0,
+   "y": 1140,
+   "text": "PWA DB Staff",
+   "kind": "title1",
+   "maxW": 1840
+  },
+  "periksa": {
+   "x": 0,
+   "y": 3360,
+   "text": "Halaman periksa",
+   "kind": "title1",
+   "maxW": 2960
+  }
+ },
+ "designSystems": []
+}
