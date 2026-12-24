@@ -25,7 +25,7 @@ const pendingRequest = (overrides = {}) => ({
 // A tiny stateful stand-in for the tables the service touches.
 function world({ request = null, data = fixture(), affected = {} } = {}) {
     const state = { request, data };
-    if (!state.data.saleRows) {
+    if (!state.data.keepSales) {
         state.data.sales = SALE_IDS.map((id) => ({
             id, cost_total: id === 1360 ? '81263.15' : '100.00', profit: id === 1360 ? '10000.00' : '50.00'
         }));
@@ -263,6 +263,25 @@ describe('approveCorrection', () => {
             expect(cache.delPattern).not.toHaveBeenCalled();
         }
     );
+
+    test('a return UPDATE with 0 affected rows rolls everything back', async () => {
+        const data = fixture();
+        data.returns = [{ id: 31, stock_allocations: JSON.stringify([{ batch_id: 292, cost_price: 5.65, quantity: 2 }]) }];
+        const { connection, state, approve } = await approvable({ data, affected: { return: 0 } });
+        await expect(approve()).rejects.toMatchObject({ code: 'APPLY_MISMATCH', statusCode: 500 });
+        expect(connection.rollback).toHaveBeenCalledTimes(1);
+        expect(connection.commit).not.toHaveBeenCalled();
+        expect(state.request.status).toBe('pending');
+        expect(cache.delPattern).not.toHaveBeenCalled();
+    });
+
+    test('a sale without a stored profit keeps it empty', async () => {
+        const { calls, state, approve } = await approvable();
+        state.data.sales.find((s) => s.id === 1360).profit = null;
+        const view = await approve();
+        expect(updates(calls, 'obat_sales').find((c) => c.params[2] === 1360).params[4]).toBeNull();
+        expect(view.applied_json.sales.find((s) => s.id === 1360)).toMatchObject({ profit_before: null, profit_after: null });
+    });
 
     test('the base price follows when it held the wrong price', async () => {
         const data = fixture();
