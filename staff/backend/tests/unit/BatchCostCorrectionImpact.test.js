@@ -71,6 +71,19 @@ describe('computeImpact', () => {
         expect(impact.warnings).toEqual([{ code: 'MOVEMENT_OTHER_COST', message: expect.any(String), ids: [9100] }]);
     });
 
+    test('a sale still being confirmed is left out and warned about, its movement stays', async () => {
+        const data = fixture();
+        data.movements.push(movement(9400, 'sale', -2, 'obat_sale', 1400));
+        data.sales.push({ id: 1400, cost_total: '0.00', status: 'draft' });
+        const impact = await run(data);
+        expect(impact.sales.map((s) => s.id)).toEqual(SALE_IDS);
+        expect(impact.sales_cost_delta).toBeCloseTo(1105900.60, 2);
+        expect(impact.movements.map((m) => m.id)).toContain(9400);
+        expect(impact.warnings).toEqual([{
+            code: 'SALE_IN_PROGRESS', message: 'Ada penjualan obat yang sedang dikonfirmasi.', ids: [1400]
+        }]);
+    });
+
     test('a sale without cost_total is left out and warned about', async () => {
         const data = fixture();
         data.sales.find((s) => s.id === 1360).cost_total = null;

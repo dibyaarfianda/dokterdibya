@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const db = require('../db');
 const cache = require('../utils/cache');
+const logger = require('../utils/logger');
 const {
     parseWholeRupiah, oddPriceComparator, oddPriceMessage, loadPriceComparators
 } = require('../utils/rupiah-price');
@@ -121,13 +122,25 @@ async function computeImpact(connection, batchId, newCost) {
     const saleIds = ascending([...saleUnits.keys()]);
     let saleRows = [];
     if (saleIds.length) {
-        [saleRows] = await connection.query('SELECT id, cost_total FROM obat_sales WHERE id IN (?)', [saleIds]);
+        [saleRows] = await connection.query('SELECT id, cost_total, status FROM obat_sales WHERE id IN (?)', [saleIds]);
+    }
+    // Sale confirmation commits the movements first and writes cost_total afterwards, so a draft
+    // sale that already has movements is in progress: its totals are not there to correct yet.
+    const draftSales = new Set(saleRows.filter((s) => s.status === 'draft').map((s) => Number(s.id)));
+    const inProgressIds = saleIds.filter((id) => draftSales.has(id));
+    if (inProgressIds.length) {
+        warnings.push({
+            code: 'SALE_IN_PROGRESS',
+            message: 'Ada penjualan obat yang sedang dikonfirmasi.',
+            ids: inProgressIds
+        });
     }
     const costedSales = new Set(saleRows.filter((s) => s.cost_total !== null).map((s) => Number(s.id)));
     const sales = saleIds
+        .filter((id) => !draftSales.has(id))
         .filter((id) => costedSales.has(id))
         .map((id) => ({ id, quantity: saleUnits.get(id), delta: (saleUnits.get(id) * diffSen) / 100 }));
-    const uncostedIds = saleIds.filter((id) => !costedSales.has(id));
+    const uncostedIds = saleIds.filter((id) => !draftSales.has(id) && !costedSales.has(id));
     if (uncostedIds.length) {
         warnings.push({
             code: 'SALE_NO_COST_TOTAL',
@@ -182,7 +195,11 @@ async function inTransaction(work) {
         await connection.commit();
         return result;
     } catch (error) {
-        await connection.rollback();
+        try {
+            await connection.rollback();
+        } catch (rollbackError) {
+            logger.error('Batch cost correction rollback failed', { error: rollbackError.message });
+        }
         throw error;
     } finally {
         connection.release();
@@ -461,6 +478,10 @@ async function approveCorrection(id, actor, { fingerprint, decision_note } = {})
         }
 
         const impact = await computeImpact(connection, request.batch_id, request.new_cost);
+        if (impact.warnings.some((w) => w.code === 'SALE_IN_PROGRESS')) {
+            throw correctionError(
+                'Ada penjualan obat yang sedang dikonfirmasi. Coba lagi sebentar.', 409, 'SALE_IN_PROGRESS');
+        }
         if (impact.fingerprint !== fingerprint) {
             const error = correctionError(
                 'Dampak koreksi sudah berubah. Periksa lagi sebelum menyetujui.', 409, 'IMPACT_CHANGED');

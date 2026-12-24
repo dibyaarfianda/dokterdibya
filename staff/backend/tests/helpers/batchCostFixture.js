@@ -18,7 +18,7 @@ function fixture() {
             movement(9014, 'sale', -15, 'sunday_clinic_billing', 502),
             movement(9015, 'sale', -8, 'sunday_clinic_billing', 503)
         ],
-        sales: SALE_IDS.map((id) => ({ id, cost_total: '100.00' })),
+        sales: SALE_IDS.map((id, i) => ({ id, cost_total: '100.00', status: i % 2 ? 'payment_pending' : 'paid' })),
         returns: []
     };
 }

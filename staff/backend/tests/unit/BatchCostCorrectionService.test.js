@@ -1,5 +1,5 @@
 const { createFakeConnection } = require('../helpers/fakeConnection');
-const { SALE_IDS, fixture } = require('../helpers/batchCostFixture');
+const { SALE_IDS, movement, fixture } = require('../helpers/batchCostFixture');
 
 let mockConnection;
 
@@ -11,6 +11,7 @@ jest.mock('../../utils/cache', () => ({ delPattern: jest.fn() }));
 jest.mock('../../utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const cache = require('../../utils/cache');
+const logger = require('../../utils/logger');
 const Service = require('../../services/BatchCostCorrectionService');
 
 const STAFF = { id: 'S1', name: 'Staf Uji' };
@@ -27,7 +28,7 @@ function world({ request = null, data = fixture(), affected = {} } = {}) {
     const state = { request, data };
     if (!state.data.keepSales) {
         state.data.sales = SALE_IDS.map((id) => ({
-            id, cost_total: id === 1360 ? '81263.15' : '100.00', profit: id === 1360 ? '10000.00' : '50.00'
+            id, cost_total: id === 1360 ? '81263.15' : '100.00', profit: id === 1360 ? '10000.00' : '50.00', status: 'paid'
         }));
     }
     const view = () => ({
@@ -310,6 +311,29 @@ describe('approveCorrection', () => {
         expect(returnUpdate.sql).toMatch(/WHERE id = \? AND stock_allocations = \?/);
         expect(returnUpdate.params).toEqual([JSON.stringify(after), 31, raw]);
         expect(view.applied_json.returns).toEqual([{ id: 31, before: allocations, after }]);
+    });
+
+    test('a sale still being confirmed blocks approval before any sale row is locked', async () => {
+        const { calls, connection, state, approve } = await approvable();
+        state.data.movements.push(movement(9400, 'sale', -2, 'obat_sale', 1400));
+        state.data.sales.push({ id: 1400, cost_total: '0.00', profit: null, status: 'draft' });
+        await expect(approve()).rejects.toMatchObject({
+            code: 'SALE_IN_PROGRESS', statusCode: 409,
+            message: 'Ada penjualan obat yang sedang dikonfirmasi. Coba lagi sebentar.'
+        });
+        expect(connection.rollback).toHaveBeenCalledTimes(1);
+        expect(connection.commit).not.toHaveBeenCalled();
+        expect(allUpdates(calls)).toEqual([]);
+        expect(calls.some((c) => /FROM obat_sales[\s\S]*FOR UPDATE/.test(c.sql))).toBe(false);
+        expect(state.request.status).toBe('pending');
+    });
+
+    test('a failing rollback does not hide the original error', async () => {
+        const { connection } = world({ request: pendingRequest({ status: 'approved' }) });
+        connection.rollback.mockRejectedValueOnce(new Error('connection lost'));
+        await expect(Service.approveCorrection(5, DOCTOR, {})).rejects.toMatchObject({ code: 'ALREADY_DECIDED' });
+        expect(logger.error).toHaveBeenCalled();
+        expect(connection.release).toHaveBeenCalledTimes(1);
     });
 
     test('an already approved request is not applied again', async () => {
