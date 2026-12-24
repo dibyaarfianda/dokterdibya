@@ -1,6 +1,6 @@
 # Koreksi harga batch dan aturan input rupiah
 
-**Status:** draft, menunggu persetujuan dr. Dibya (24 Desember 2026).
+**Status:** disetujui dr. Dibya di chat, 24 Desember 2026.
 
 **Why:** pada 19 Des 2026 pembelian Ossovit (batch 292, faktur 126104984, 600 tablet) tersimpan dengan harga beli
 Rp5,65, seharusnya sekitar Rp5.648. Harga batch disalin ke setiap `stock_movements.cost_price`, lalu ke
@@ -24,7 +24,7 @@ mengoreksi harga batch selain lewat database. Enam batch lama lain juga berharga
 3. Salah ketik harga tertahan saat diketik, bukan ditemukan belakangan.
 
 ## Non-goals
-- Tidak mengubah jumlah stok, harga jual, HET, `obat.default_cost_price`, tagihan pasien, atau draft order.
+- Tidak mengubah jumlah stok, harga jual, HET, tagihan pasien, atau draft order. `obat.default_cost_price` hanya berubah dalam satu kasus (lihat Dampak).
 - Tidak membuat tombol "batalkan koreksi". Jejak disimpan lengkap; pembatalan = koreksi baru.
 - Tidak mengubah field harga di Kelola Obat (harga jual, harga dasar, HET). Bisa menyusul dengan komponen yang sama.
 - Tidak mengoreksi enam batch lama secara otomatis. Tiap batch dikoreksi lewat fitur ini setelah dicocokkan dengan faktur.
@@ -43,7 +43,7 @@ mengoreksi harga batch selain lewat database. Enam batch lama lain juga berharga
 Satu modul bersama `staff/public/scripts/rupiah-input.js`, dipakai di **Harga Beli/Unit** form pembelian dan di
 **Harga benar** form koreksi.
 
-1. Harga selalu **rupiah bulat**. Tidak ada pecahan. *(Keputusan saya, turunan dari "koma dilarang". Konsekuensi:
+1. Harga selalu **rupiah bulat**. Tidak ada pecahan. *(Keputusan dr. Dibya: rupiah bulat per satuan. Konsekuensi:
    harga satuan faktur yang pecahan dibulatkan, mis. Rp5.647,90 ditulis 5.648; total bisa berbeda dari faktur paling
    banyak Rp0,50 x jumlah.)*
 2. Field bertipe teks dengan `inputmode="numeric"`, awalan "Rp". Hanya angka 0-9 yang masuk.
@@ -82,7 +82,7 @@ pengajuannya sendiri selama `pending` (tercatat sebagai `rejected` dengan catata
   `cost_total += delta`, `profit -= delta`. Penjualan dengan `cost_total` NULL tidak diubah dan tampil sebagai peringatan;
 - catatan retur klinik yang menyimpan salinan harga per alokasi (`stock_allocations` JSON, services/sunday-clinic/billing-returns.js):
   alokasi dengan `batch_id` batch itu dan `cost_price = old` ikut menjadi new, masuk hitungan baris dan jejak. *(Keputusan saya, dari temuan peninjau.)*
-- jika `obat.default_cost_price = old`: tidak diubah, tampil sebagai peringatan "harga dasar obat juga Rp...; perbaiki di Kelola Obat".
+- jika `obat.default_cost_price = old` (persis sama): ikut menjadi new, tampil di pratinjau, masuk hitungan baris dan jejak. Jika berbeda, tidak disentuh. *(Keputusan dr. Dibya.)*
 
 Pratinjau menampilkan: jumlah movement per jenis, jumlah unit keluar, jumlah penjualan obat, kenaikan/penurunan HPP,
 perubahan laba, sisa stok yang ikut harga baru, dan peringatan.
@@ -104,10 +104,6 @@ decided_by_id/name/at, decision_note. Migrasi di `staff/backend/migrations/`.
 `requireDoctorRole`. Pengaju tidak bisa menyetujui pengajuannya sendiri kecuali ia dokter.
 
 **Draft order:** tidak disentuh. Draft terbuka mengambil harga baru saat disimpan ulang (alur "analisis berubah" yang ada).
-
-## Open (menunggu dr. Dibya)
-1. Rupiah bulat (A1): harga terkecil di data Rp91 (Vit B12); pembulatan paling besar sekitar 0,5%. Alternatif: isi total baris faktur, sistem membagi.
-2. `default_cost_price` yang sama dengan harga salah: peringatan saja (sekarang) atau ikut dikoreksi. `routes/analytics.js` menghitung HPP dari harga dasar, dan `recordPurchase` mengisi harga dasar dari pembelian pertama.
 
 ## Constraints
 - Ikuti CLAUDE.md proyek: verifikasi nama fungsi di kode sebelum memakai, `getAuthToken()` untuk token, tanpa Co-Authored-By.
