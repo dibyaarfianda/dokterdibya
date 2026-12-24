@@ -15,6 +15,7 @@ const baselineService = require('../services/StockOpnameBaselineService');
 const batchRepairService = require('../services/BatchRepairService');
 const photoService = require('../services/StockOpnamePhotoService');
 const liabilityService = require('../services/StaffLiabilityService');
+const costCorrectionService = require('../services/BatchCostCorrectionService');
 const { receiveShelfPhoto } = require('../utils/stock-opname-photo-upload');
 const activityLogger = require('../services/activityLogger');
 const logger = require('../utils/logger');
@@ -23,7 +24,7 @@ const router = express.Router();
 
 const LOCK_CODES = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
 
-function respondError(res, error) {
+function respondError(res, error, fallback = 'Gagal memproses audit obat') {
     if (error && LOCK_CODES.has(error.code)) {
         return res.status(409).json({ success: false, message: 'Sedang diproses, coba lagi' });
     }
@@ -31,11 +32,12 @@ function respondError(res, error) {
         return res.status(error.statusCode).json({
             success: false,
             code: error.code || null,
-            message: error.message
+            message: error.message,
+            ...(error.data !== undefined && { data: error.data })
         });
     }
     logger.error('Drug audit route error', { message: error?.message });
-    return res.status(500).json({ success: false, message: 'Gagal memproses audit obat' });
+    return res.status(500).json({ success: false, message: fallback });
 }
 
 function parseRequestId(value) {
@@ -414,6 +416,50 @@ router.get('/stock-card/:obatId', verifyToken, requireDoctorRole, async (req, re
         res.json({ success: true, data });
     } catch (error) {
         respondError(res, error);
+    }
+});
+
+// ---- Koreksi harga batch: requested by staff (inventory routes), decided here ----
+
+const COST_CORRECTION_FAILED = 'Gagal memproses koreksi harga';
+
+function invalidCorrectionId(res) {
+    return res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Pengajuan tidak valid' });
+}
+
+router.get('/cost-corrections', verifyToken, requireDoctorRole, async (req, res) => {
+    try {
+        const parsedLimit = Number.parseInt(req.query.limit, 10);
+        const limit = Math.min(200, Math.max(1, Number.isNaN(parsedLimit) ? 50 : parsedLimit));
+        const parsedOffset = Number.parseInt(req.query.offset, 10);
+        const offset = Math.max(0, Number.isNaN(parsedOffset) ? 0 : parsedOffset);
+        const { rows, total } = await costCorrectionService.listCorrections({ status: req.query.status, limit, offset });
+        res.json({ success: true, data: rows, pagination: { total, limit, offset } });
+    } catch (error) {
+        respondError(res, error, COST_CORRECTION_FAILED);
+    }
+});
+
+router.post('/cost-corrections/:id/approve', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalidCorrectionId(res);
+    try {
+        const { fingerprint, decision_note } = req.body || {};
+        const data = await costCorrectionService.approveCorrection(id, actorFromRequest(req), { fingerprint, decision_note });
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error, COST_CORRECTION_FAILED);
+    }
+});
+
+router.post('/cost-corrections/:id/reject', verifyToken, requireDoctorRole, async (req, res) => {
+    const id = parseRequestId(req.params.id);
+    if (!id) return invalidCorrectionId(res);
+    try {
+        const data = await costCorrectionService.rejectCorrection(id, actorFromRequest(req), req.body?.decision_note);
+        res.json({ success: true, data });
+    } catch (error) {
+        respondError(res, error, COST_CORRECTION_FAILED);
     }
 });
 

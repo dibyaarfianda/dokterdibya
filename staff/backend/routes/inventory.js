@@ -15,6 +15,34 @@ const { createAdjustmentRequest, actorFromRequest } = require('../services/Stock
 const {
     parseWholeRupiah, oddPriceComparator, oddPriceMessage, loadPriceComparators
 } = require('../utils/rupiah-price');
+const costCorrectionService = require('../services/BatchCostCorrectionService');
+
+const LOCK_CODES = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
+
+// Error answers of the batch cost correction routes.
+function respondCorrectionError(res, error) {
+    if (LOCK_CODES.has(error?.code)) {
+        return res.status(409).json({ success: false, message: 'Sedang diproses, coba lagi' });
+    }
+    if (error?.statusCode) {
+        return res.status(error.statusCode).json({
+            success: false,
+            code: error.code || null,
+            message: error.message,
+            ...(error.data !== undefined && { data: error.data })
+        });
+    }
+    logger.error('Batch cost correction route error', { message: error?.message });
+    return res.status(500).json({ success: false, message: 'Gagal memproses koreksi harga' });
+}
+
+// A positive integer id from the path, or null after answering 400.
+function correctionPathId(res, value) {
+    const id = /^[1-9]\d*$/.test(value) ? Number(value) : null;
+    if (Number.isSafeInteger(id) && id) return id;
+    res.status(400).json({ success: false, code: 'INVALID_ID', message: 'Pengajuan tidak valid' });
+    return null;
+}
 
 /**
  * POST /api/inventory/purchase
@@ -186,6 +214,70 @@ router.get('/batches/:obatId', verifyToken, requireMenuAccessOrAccountPermission
             success: false,
             message: 'Gagal mengambil data batch'
         });
+    }
+});
+
+/**
+ * POST /api/inventory/batches/:batchId/cost-correction/preview
+ * What a corrected batch price would change (nothing is written)
+ */
+router.post('/batches/:batchId/cost-correction/preview', verifyToken, requireMenuAccessOrAccountPermission('obat_alkes', 'inventory.purchase'), async (req, res) => {
+    const batchId = correctionPathId(res, req.params.batchId);
+    if (!batchId) return;
+    try {
+        const data = await costCorrectionService.previewCorrection(batchId, req.body?.new_cost);
+        res.json({ success: true, data });
+    } catch (error) {
+        respondCorrectionError(res, error);
+    }
+});
+
+/**
+ * POST /api/inventory/batches/:batchId/cost-corrections
+ * Ask the doctor to approve a corrected batch price
+ */
+router.post('/batches/:batchId/cost-corrections', verifyToken, requireMenuAccessOrAccountPermission('obat_alkes', 'inventory.purchase'), async (req, res) => {
+    const batchId = correctionPathId(res, req.params.batchId);
+    if (!batchId) return;
+    try {
+        const { new_cost, reason, confirm_price } = req.body || {};
+        const data = await costCorrectionService.createCorrection(
+            batchId, { new_cost, reason, confirm_price }, actorFromRequest(req));
+        res.status(201).json({ success: true, data });
+    } catch (error) {
+        respondCorrectionError(res, error);
+    }
+});
+
+/**
+ * GET /api/inventory/cost-corrections
+ * List batch price correction requests
+ */
+router.get('/cost-corrections', verifyToken, requireMenuAccessOrAccountPermission('obat_alkes', 'inventory.view'), async (req, res) => {
+    try {
+        const parsedLimit = Number.parseInt(req.query.limit, 10);
+        const limit = Math.min(200, Math.max(1, Number.isNaN(parsedLimit) ? 50 : parsedLimit));
+        const parsedOffset = Number.parseInt(req.query.offset, 10);
+        const offset = Math.max(0, Number.isNaN(parsedOffset) ? 0 : parsedOffset);
+        const { rows, total } = await costCorrectionService.listCorrections({ status: req.query.status, limit, offset });
+        res.json({ success: true, data: rows, pagination: { total, limit, offset } });
+    } catch (error) {
+        respondCorrectionError(res, error);
+    }
+});
+
+/**
+ * POST /api/inventory/cost-corrections/:id/cancel
+ * The requester withdraws a pending correction
+ */
+router.post('/cost-corrections/:id/cancel', verifyToken, requireMenuAccessOrAccountPermission('obat_alkes', 'inventory.purchase'), async (req, res) => {
+    const id = correctionPathId(res, req.params.id);
+    if (!id) return;
+    try {
+        const data = await costCorrectionService.cancelCorrection(id, actorFromRequest(req));
+        res.json({ success: true, data });
+    } catch (error) {
+        respondCorrectionError(res, error);
     }
 });
 
