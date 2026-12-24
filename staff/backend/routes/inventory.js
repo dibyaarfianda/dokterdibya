@@ -12,6 +12,9 @@ const { verifyToken, requireMenuAccessOrAccountPermission, requirePermission } =
 const InventoryService = require('../services/InventoryService');
 const { expiryProblem, findDuplicateBatch, DUPLICATE_MESSAGE } = require('../services/PurchaseEntryRules');
 const { createAdjustmentRequest, actorFromRequest } = require('../services/StockAdjustmentRequestService');
+const { parseWholeRupiah, oddPriceComparator, loadPriceComparators } = require('../utils/rupiah-price');
+
+const formatRupiah = (value) => `Rp${Math.round(value).toLocaleString('id-ID')}`;
 
 /**
  * POST /api/inventory/purchase
@@ -39,11 +42,11 @@ router.post('/purchase', verifyToken, requireMenuAccessOrAccountPermission('obat
             });
         }
 
-        if (!cost_price || cost_price <= 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'Harga beli harus diisi'
-            });
+        let costPrice;
+        try {
+            costPrice = parseWholeRupiah(cost_price);
+        } catch (error) {
+            return res.status(error.statusCode).json({ success: false, code: error.code, message: error.message });
         }
 
         if (!quantity || quantity <= 0) {
@@ -72,6 +75,18 @@ router.post('/purchase', verifyToken, requireMenuAccessOrAccountPermission('obat
             return res.status(400).json({ success: false, message: expiryError });
         }
 
+        if (req.body.confirm_price !== true) {
+            const odd = oddPriceComparator(costPrice, await loadPriceComparators(db, obat_id));
+            if (odd) {
+                return res.status(409).json({
+                    success: false,
+                    code: 'PRICE_OUT_OF_RANGE',
+                    message: `Harga ${formatRupiah(costPrice)} jauh ${odd.direction} ${odd.label} ${formatRupiah(odd.cost)}. Yakin?`,
+                    comparator: { label: odd.label, cost: odd.cost }
+                });
+            }
+        }
+
         if (req.body.confirm_duplicate !== true) {
             const duplicate = await findDuplicateBatch(db, { obatId: obat_id, batchNumber: batch_number, purchaseDate: purchase_date });
             if (duplicate) {
@@ -85,7 +100,7 @@ router.post('/purchase', verifyToken, requireMenuAccessOrAccountPermission('obat
             batchNumber: String(batch_number).trim(),
             purchaseDate: purchase_date,
             expiryDate: expiry_date ? String(expiry_date).trim() : null,
-            costPrice: cost_price,
+            costPrice,
             quantity: parseInt(quantity),
             invoiceNumber: invoice_number,
             notes,
