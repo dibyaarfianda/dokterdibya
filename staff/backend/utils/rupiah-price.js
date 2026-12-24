@@ -28,6 +28,13 @@ function oddPriceComparator(newCost, comparators) {
     return null;
 }
 
+const formatRupiah = (value) => `Rp${Math.round(value).toLocaleString('id-ID')}`;
+
+// The confirmation question for a price that oddPriceComparator flagged.
+function oddPriceMessage(newCost, odd) {
+    return `Harga ${formatRupiah(newCost)} jauh ${odd.direction} ${odd.label} ${formatRupiah(odd.cost)}. Yakin?`;
+}
+
 async function loadPriceComparators(queryable, obatId, excludeBatchId) {
     const exclude = excludeBatchId ? ' AND id <> ?' : '';
     const [batches] = await queryable.query(
@@ -45,4 +52,4 @@ async function loadPriceComparators(queryable, obatId, excludeBatchId) {
     ].filter((comparator) => comparator.cost > 0);
 }
 
-module.exports = { parseWholeRupiah, oddPriceComparator, loadPriceComparators };
+module.exports = { parseWholeRupiah, oddPriceComparator, oddPriceMessage, loadPriceComparators };

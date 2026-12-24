@@ -12,9 +12,9 @@ const { verifyToken, requireMenuAccessOrAccountPermission, requirePermission } =
 const InventoryService = require('../services/InventoryService');
 const { expiryProblem, findDuplicateBatch, DUPLICATE_MESSAGE } = require('../services/PurchaseEntryRules');
 const { createAdjustmentRequest, actorFromRequest } = require('../services/StockAdjustmentRequestService');
-const { parseWholeRupiah, oddPriceComparator, loadPriceComparators } = require('../utils/rupiah-price');
-
-const formatRupiah = (value) => `Rp${Math.round(value).toLocaleString('id-ID')}`;
+const {
+    parseWholeRupiah, oddPriceComparator, oddPriceMessage, loadPriceComparators
+} = require('../utils/rupiah-price');
 
 /**
  * POST /api/inventory/purchase
@@ -81,7 +81,7 @@ router.post('/purchase', verifyToken, requireMenuAccessOrAccountPermission('obat
                 return res.status(409).json({
                     success: false,
                     code: 'PRICE_OUT_OF_RANGE',
-                    message: `Harga ${formatRupiah(costPrice)} jauh ${odd.direction} ${odd.label} ${formatRupiah(odd.cost)}. Yakin?`,
+                    message: oddPriceMessage(costPrice, odd),
                     comparator: { label: odd.label, cost: odd.cost }
                 });
             }

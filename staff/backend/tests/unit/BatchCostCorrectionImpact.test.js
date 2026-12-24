@@ -1,31 +1,13 @@
 const crypto = require('crypto');
 const { createFakeConnection } = require('../helpers/fakeConnection');
+const { SALE_IDS, movement, fixture } = require('../helpers/batchCostFixture');
+
+// The service file also holds the transactional functions; loading the real db.js would connect.
+jest.mock('../../db', () => ({}));
+jest.mock('../../utils/cache', () => ({ delPattern: jest.fn() }));
+jest.mock('../../utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
 const { computeImpact } = require('../../services/BatchCostCorrectionService');
-
-// Batch 292 as in production. Sale ids between 1352 and 1366 are picked for the test.
-const SALE_IDS = [1352, 1353, 1354, 1355, 1357, 1358, 1359, 1360, 1362, 1364, 1366];
-const SALE_QTY = [30, 30, 15, 30, 15, 15, 15, 1, 15, 15, 15];
-
-const movement = (id, movement_type, quantity, reference_type, reference_id, cost_price = '5.65') =>
-    ({ id, movement_type, reference_type, reference_id, quantity, cost_price });
-
-function fixture() {
-    return {
-        batch: {
-            id: 292, obat_id: 77, obat_name: 'Obat Uji', unit: 'tablet', batch_number: 'B292',
-            invoice_number: 'INV-292', quantity_remaining: 366, cost_price: '5.65', default_cost_price: '5925.00'
-        },
-        movements: [
-            movement(9001, 'purchase', 600, 'purchase', 292),
-            ...SALE_IDS.map((saleId, i) => movement(9002 + i, 'sale', -SALE_QTY[i], 'obat_sale', saleId)),
-            movement(9013, 'sale', -15, 'sunday_clinic_billing', 501),
-            movement(9014, 'sale', -15, 'sunday_clinic_billing', 502),
-            movement(9015, 'sale', -8, 'sunday_clinic_billing', 503)
-        ],
-        sales: SALE_IDS.map((id) => ({ id, cost_total: '100.00' })),
-        returns: []
-    };
-}
 
 function connectionFor(data) {
     return createFakeConnection([
@@ -174,6 +156,15 @@ describe('computeImpact', () => {
             movement(9303, 'expired', -2, null, null)
         ];
         expect((await run(data)).units_out).toBe(5);
+    });
+
+    test('movement quantities that arrive as strings are summed as numbers', async () => {
+        const data = fixture();
+        data.movements = data.movements.map((m) => ({ ...m, quantity: String(m.quantity) }));
+        const impact = await run(data);
+        expect(impact.movements[0].quantity).toBe(600);
+        expect(impact.movement_summary[1].quantity).toBe(-196);
+        expect(impact.units_out).toBe(234);
     });
 
     test('rejects the current price and an unknown batch', async () => {

@@ -1,7 +1,21 @@
 const crypto = require('crypto');
+const db = require('../db');
+const cache = require('../utils/cache');
+const {
+    parseWholeRupiah, oddPriceComparator, oddPriceMessage, loadPriceComparators
+} = require('../utils/rupiah-price');
+const { lockObatRow } = require('./StockLedgerService');
 
 // Correction of a wrong batch purchase price. computeImpact works out every stored copy of the
-// price that has to change; it only reads and does not lock, callers lock.
+// price that has to change; it only reads and does not lock, callers lock. A correction is
+// requested by staff and applied, all copies in one transaction, when a doctor approves it.
+
+const LIST_STATUSES = ['pending', 'approved', 'rejected', 'all'];
+const REASON_MIN = 5;
+const REASON_MAX = 1000;
+const NOTE_MAX = 1000;
+const PRICE_CHANGED_NOTE = 'harga batch sudah berubah';
+const CANCELLED_NOTE = 'dibatalkan pengaju';
 
 function correctionError(message, statusCode, code) {
     const error = new Error(message);
@@ -41,10 +55,12 @@ function unitsPerSale(movements) {
     return units;
 }
 
-// Allocations of one billing return that carry this batch at the old price.
+const parseAllocations = (value) => (typeof value === 'string' ? JSON.parse(value) : (value || []));
+// An allocation of a billing return that carries this batch at the old price.
+const isOldAllocation = (a, batchId, oldSen) => Number(a.batch_id) === batchId && hasCost(a.cost_price, oldSen);
+
 function countAllocations(stockAllocations, batchId, oldSen) {
-    const allocations = typeof stockAllocations === 'string' ? JSON.parse(stockAllocations) : (stockAllocations || []);
-    return allocations.filter((a) => Number(a.batch_id) === batchId && hasCost(a.cost_price, oldSen)).length;
+    return parseAllocations(stockAllocations).filter((a) => isOldAllocation(a, batchId, oldSen)).length;
 }
 
 function fingerprintOf({ batchId, oldSen, newSen, movements, sales, returns, defaultCostFollows }) {
@@ -87,7 +103,7 @@ async function computeImpact(connection, batchId, newCost) {
     const movements = [];
     const otherCostIds = [];
     for (const { cost_price, ...movement } of allMovements) {
-        if (hasCost(cost_price, oldSen)) movements.push(movement);
+        if (hasCost(cost_price, oldSen)) movements.push({ ...movement, quantity: Number(movement.quantity) });
         else otherCostIds.push(movement.id);
     }
     if (otherCostIds.length) {
@@ -157,4 +173,343 @@ async function computeImpact(connection, batchId, newCost) {
     };
 }
 
-module.exports = { computeImpact };
+// Commits what work() returns, rolls back what it throws.
+async function inTransaction(work) {
+    const connection = await db.getConnection();
+    try {
+        await connection.beginTransaction();
+        const result = await work(connection);
+        await connection.commit();
+        return result;
+    } catch (error) {
+        await connection.rollback();
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+const VIEW_SELECT = `SELECT c.*, o.name AS obat_name, o.unit, b.batch_number, b.invoice_number,
+        b.cost_price AS batch_cost_price
+ FROM batch_cost_corrections c
+ LEFT JOIN obat o ON o.id = c.obat_id
+ LEFT JOIN obat_batches b ON b.id = c.batch_id`;
+
+const parseJson = (value) => (typeof value === 'string' ? JSON.parse(value) : value);
+
+function toView({ batch_cost_price, ...row }) {
+    return { ...row, impact_at_request: parseJson(row.impact_at_request), applied_json: parseJson(row.applied_json) };
+}
+
+async function loadView(connection, id) {
+    const [[row]] = await connection.query(`${VIEW_SELECT} WHERE c.id = ?`, [id]);
+    return toView(row);
+}
+
+async function oddPrice(connection, impact, price) {
+    const comparators = await loadPriceComparators(connection, impact.batch.obat_id, impact.batch.id);
+    return oddPriceComparator(price, comparators);
+}
+
+async function previewCorrection(batchId, newCost) {
+    const price = parseWholeRupiah(newCost);
+    return inTransaction(async (connection) => {
+        const impact = await computeImpact(connection, batchId, price);
+        return { ...impact, odd_price: await oddPrice(connection, impact, price) };
+    });
+}
+
+function cleanReason(reason) {
+    const trimmed = typeof reason === 'string' ? reason.trim() : '';
+    if (trimmed.length < REASON_MIN || trimmed.length > REASON_MAX) {
+        throw correctionError('Alasan wajib diisi (5-1000 karakter).', 400, 'INVALID_REASON');
+    }
+    return trimmed;
+}
+
+async function lockBatch(connection, batchId) {
+    const [[batch]] = await connection.query(
+        'SELECT id, cost_price FROM obat_batches WHERE id = ? FOR UPDATE',
+        [batchId]
+    );
+    if (!batch) throw correctionError('Batch tidak ditemukan.', 404, 'BATCH_NOT_FOUND');
+    return batch;
+}
+
+async function createCorrection(batchId, input, actor) {
+    const { new_cost, reason, confirm_price } = input || {};
+    const price = parseWholeRupiah(new_cost);
+    const cleanedReason = cleanReason(reason);
+
+    // Read before the transaction: a plain read inside it would fix the snapshot before the locks.
+    const [[target]] = await db.query('SELECT obat_id FROM obat_batches WHERE id = ?', [batchId]);
+    if (!target) throw correctionError('Batch tidak ditemukan.', 404, 'BATCH_NOT_FOUND');
+
+    return inTransaction(async (connection) => {
+        await lockObatRow(connection, target.obat_id);
+        const batch = await lockBatch(connection, batchId);
+
+        // Not FOR UPDATE: approval locks a request before its batch, so that would invert the order.
+        const [pending] = await connection.query(
+            "SELECT id FROM batch_cost_corrections WHERE batch_id = ? AND status = 'pending' LIMIT 1",
+            [batch.id]
+        );
+        if (pending.length) {
+            throw correctionError('Batch ini sudah punya pengajuan koreksi yang menunggu.', 409, 'CORRECTION_PENDING');
+        }
+
+        const impact = await computeImpact(connection, batch.id, price);
+        const odd = confirm_price === true ? null : await oddPrice(connection, impact, price);
+        if (odd) {
+            const error = correctionError(oddPriceMessage(price, odd), 409, 'PRICE_OUT_OF_RANGE');
+            error.data = { comparator: { label: odd.label, cost: odd.cost } };
+            throw error;
+        }
+
+        const [result] = await connection.query(
+            `INSERT INTO batch_cost_corrections
+             (batch_id, obat_id, old_cost, new_cost, reason, status, impact_at_request,
+              requested_by_id, requested_by_name)
+             VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+            [batch.id, impact.batch.obat_id, impact.old_cost, impact.new_cost, cleanedReason,
+                JSON.stringify(impact), actor.id, actor.name]
+        );
+        return loadView(connection, result.insertId);
+    });
+}
+
+async function listCorrections({ status = 'pending', limit = 50, offset = 0 } = {}) {
+    if (!LIST_STATUSES.includes(status)) {
+        throw correctionError('Status tidak valid', 400, 'INVALID_STATUS');
+    }
+    const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
+    const safeOffset = Math.max(parseInt(offset, 10) || 0, 0);
+    const where = status === 'all' ? '' : 'WHERE c.status = ?';
+    const filterParams = status === 'all' ? [] : [status];
+
+    return inTransaction(async (connection) => {
+        const [found] = await connection.query(
+            `${VIEW_SELECT} ${where} ORDER BY c.requested_at DESC, c.id DESC LIMIT ? OFFSET ?`,
+            [...filterParams, safeLimit, safeOffset]
+        );
+        const [[count]] = await connection.query(
+            `SELECT COUNT(*) AS total FROM batch_cost_corrections c ${where}`,
+            filterParams
+        );
+
+        const rows = [];
+        for (const row of found) {
+            const view = toView(row);
+            if (row.status === 'pending') {
+                // Checked first: computeImpact rejects a batch that already has the new price.
+                if (hasCost(row.batch_cost_price, toSen(row.old_cost))) {
+                    view.current_impact = await computeImpact(connection, row.batch_id, row.new_cost);
+                } else {
+                    view.current_impact = null;
+                    view.stale = true;
+                }
+            }
+            rows.push(view);
+        }
+        return { rows, total: Number(count.total) };
+    });
+}
+
+async function lockCorrection(connection, id) {
+    const [[request]] = await connection.query(
+        'SELECT * FROM batch_cost_corrections WHERE id = ? FOR UPDATE',
+        [id]
+    );
+    if (!request) throw correctionError('Pengajuan koreksi tidak ditemukan.', 404, 'CORRECTION_NOT_FOUND');
+    return request;
+}
+
+function assertPending(request) {
+    if (request.status !== 'pending') {
+        throw correctionError('Pengajuan sudah diputuskan', 409, 'ALREADY_DECIDED');
+    }
+}
+
+function expectRows(result, expected) {
+    if (result.affectedRows !== expected) {
+        throw correctionError('Jumlah baris yang berubah tidak sesuai. Koreksi dibatalkan.', 500, 'APPLY_MISMATCH');
+    }
+}
+
+async function decide(connection, id, status, actor, note, applied = null) {
+    const cleaned = typeof note === 'string' ? note.trim().slice(0, NOTE_MAX) : '';
+    const setApplied = applied ? 'applied_json = ?, ' : '';
+    const [result] = await connection.query(
+        `UPDATE batch_cost_corrections
+         SET status = '${status}', ${setApplied}decided_by_id = ?, decided_by_name = ?,
+             decided_at = NOW(), decision_note = ?
+         WHERE id = ? AND status = 'pending'`,
+        [...(applied ? [JSON.stringify(applied)] : []), actor.id, actor.name, cleaned || null, id]
+    );
+    expectRows(result, 1);
+}
+
+// Current values of the sale and return rows about to change, locked until commit.
+async function lockAffectedRows(connection, impact) {
+    let sales = [];
+    if (impact.sales.length) {
+        [sales] = await connection.query(
+            'SELECT id, cost_total, profit FROM obat_sales WHERE id IN (?) ORDER BY id FOR UPDATE',
+            [impact.sales.map((s) => s.id)]
+        );
+    }
+    let returns = [];
+    if (impact.returns.length) {
+        // As text, so the UPDATE can compare the column with exactly what was read.
+        [returns] = await connection.query(
+            `SELECT id, CAST(stock_allocations AS CHAR) AS stock_allocations
+             FROM sunday_clinic_billing_returns WHERE id IN (?) ORDER BY id FOR UPDATE`,
+            [impact.returns.map((r) => r.id)]
+        );
+    }
+    expectRows({ affectedRows: sales.length }, impact.sales.length);
+    expectRows({ affectedRows: returns.length }, impact.returns.length);
+    return { sales, returns };
+}
+
+// Before and after of every value the approval changes.
+function buildApplied(impact, rows) {
+    const { old_cost: before, new_cost: after } = impact;
+    const oldSen = toSen(before);
+    const money = (value, deltaSen) => (value === null ? null : (toSen(value) + deltaSen) / 100);
+    const saleRows = new Map(rows.sales.map((row) => [Number(row.id), row]));
+
+    const sales = impact.sales.map(({ id, delta }) => {
+        const row = saleRows.get(id);
+        return {
+            id,
+            cost_total_before: money(row.cost_total, 0),
+            cost_total_after: money(row.cost_total, toSen(delta)),
+            profit_before: money(row.profit, 0),
+            profit_after: money(row.profit, -toSen(delta))
+        };
+    });
+    const returns = rows.returns.map((row) => {
+        const allocations = parseAllocations(row.stock_allocations);
+        return {
+            id: row.id,
+            before: allocations,
+            after: allocations.map((a) => (isOldAllocation(a, impact.batch.id, oldSen) ? { ...a, cost_price: after } : a))
+        };
+    });
+
+    return {
+        batch: { id: impact.batch.id, before, after },
+        movements: impact.movements.map((m) => ({ id: m.id, before, after })),
+        sales,
+        returns,
+        default_cost: impact.default_cost_follows ? { before, after } : null
+    };
+}
+
+// Every UPDATE is guarded on the old value and must change exactly the rows it was computed for.
+async function applyUpdates(connection, impact, applied, rows) {
+    const { old_cost: before, new_cost: after } = impact;
+    const update = async (expected, sql, params) => {
+        const [result] = await connection.query(sql, params);
+        expectRows(result, expected);
+    };
+
+    await update(1, 'UPDATE obat_batches SET cost_price = ? WHERE id = ? AND cost_price = ?',
+        [after, impact.batch.id, before]);
+    if (impact.movements.length) {
+        await update(impact.movements.length,
+            'UPDATE stock_movements SET cost_price = ? WHERE id IN (?) AND cost_price = ?',
+            [after, impact.movements.map((m) => m.id), before]);
+    }
+    const deltas = new Map(impact.sales.map((s) => [s.id, s.delta]));
+    for (const sale of applied.sales) {
+        const delta = deltas.get(sale.id);
+        await update(1,
+            `UPDATE obat_sales SET cost_total = cost_total + ?, profit = profit - ?
+             WHERE id = ? AND cost_total = ? AND profit <=> ?`,
+            [delta, delta, sale.id, sale.cost_total_before, sale.profit_before]);
+    }
+    const originals = new Map(rows.returns.map((row) => [row.id, row.stock_allocations]));
+    for (const entry of applied.returns) {
+        // The impact counted these allocations; the locked row must still hold as many.
+        const changed = entry.after.filter((a, i) => a !== entry.before[i]).length;
+        expectRows({ affectedRows: changed }, impact.returns.find((r) => r.id === entry.id).allocations);
+        await update(1,
+            'UPDATE sunday_clinic_billing_returns SET stock_allocations = ? WHERE id = ? AND stock_allocations = ?',
+            [JSON.stringify(entry.after), entry.id, originals.get(entry.id)]);
+    }
+    if (applied.default_cost) {
+        await update(1, 'UPDATE obat SET default_cost_price = ? WHERE id = ? AND default_cost_price = ?',
+            [after, impact.batch.obat_id, before]);
+    }
+}
+
+async function approveCorrection(id, actor, { fingerprint, decision_note } = {}) {
+    const outcome = await inTransaction(async (connection) => {
+        // Locks first, in this order; the first plain read after them fixes the snapshot, so a sale
+        // committed while waiting is seen.
+        const request = await lockCorrection(connection, id);
+        assertPending(request);
+        await lockObatRow(connection, request.obat_id);
+        const batch = await lockBatch(connection, request.batch_id);
+
+        if (!hasCost(batch.cost_price, toSen(request.old_cost))) {
+            await decide(connection, request.id, 'rejected', actor, PRICE_CHANGED_NOTE);
+            // Returned, not thrown: the rejection has to be committed.
+            return { priceChanged: true };
+        }
+
+        const impact = await computeImpact(connection, request.batch_id, request.new_cost);
+        if (impact.fingerprint !== fingerprint) {
+            const error = correctionError(
+                'Dampak koreksi sudah berubah. Periksa lagi sebelum menyetujui.', 409, 'IMPACT_CHANGED');
+            error.data = { impact };
+            throw error;
+        }
+
+        const rows = await lockAffectedRows(connection, impact);
+        const applied = buildApplied(impact, rows);
+        await applyUpdates(connection, impact, applied, rows);
+        await decide(connection, request.id, 'approved', actor, decision_note, applied);
+        // Read before the commit, so a failed read cannot report an error on an applied correction.
+        return { view: await loadView(connection, request.id) };
+    });
+
+    if (outcome.priceChanged) {
+        throw correctionError('Harga batch sudah berubah. Pengajuan ditolak otomatis.', 409, 'BATCH_COST_CHANGED');
+    }
+    cache.delPattern('obat:');
+    return outcome.view;
+}
+
+async function rejectCorrection(id, actor, decisionNote) {
+    return inTransaction(async (connection) => {
+        const request = await lockCorrection(connection, id);
+        assertPending(request);
+        await decide(connection, request.id, 'rejected', actor, decisionNote);
+        return loadView(connection, request.id);
+    });
+}
+
+async function cancelCorrection(id, actor) {
+    return inTransaction(async (connection) => {
+        const request = await lockCorrection(connection, id);
+        if (String(request.requested_by_id) !== String(actor.id)) {
+            throw correctionError('Hanya pengaju yang bisa membatalkan.', 403, 'NOT_REQUESTER');
+        }
+        assertPending(request);
+        await decide(connection, request.id, 'rejected', actor, CANCELLED_NOTE);
+        return loadView(connection, request.id);
+    });
+}
+
+module.exports = {
+    computeImpact,
+    previewCorrection,
+    createCorrection,
+    listCorrections,
+    approveCorrection,
+    rejectCorrection,
+    cancelCorrection
+};
