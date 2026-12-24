@@ -28,9 +28,10 @@
 
     // A paste is all or nothing: never cut or reinterpret a price someone copied.
     function applyPaste(text) {
-        const rest = text.replace(/^\s*rp/i, '').replace(/[\s.]/g, '');
-        if (!/^\d+$/.test(rest)) return { ok: false };
-        const digits = rest.replace(/^0+/, '');
+        const rest = text.replace(/^\s*rp/i, '').replace(/\s/g, '');
+        // Dots only as thousand separators: "5648.00" must not become 564800.
+        if (!/^(\d+|\d{1,3}(\.\d{3})*)$/.test(rest)) return { ok: false };
+        const digits = rest.replace(/\./g, '').replace(/^0+/, '');
         if (!digits || digits.length > MAX_DIGITS) return { ok: false };
         return { ok: true, display: formatDigits(digits), value: Number(digits) };
     }

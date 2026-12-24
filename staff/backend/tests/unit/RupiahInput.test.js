@@ -134,3 +134,11 @@ test('attach setValue shows whole rupiah only and clears the warning', () => {
     expect(t.field.getValue()).toBeNull();
   }
 });
+
+test('a paste with dots outside thousand positions is rejected whole', () => {
+  for (const text of ['5648.00', '5.6', '56.48', '5..648', '5648.', '.5648', '1250.000']) {
+    expect([text, R.applyPaste(text)]).toEqual([text, { ok: false }]);
+  }
+  expect(R.applyPaste('1.250.000')).toEqual({ ok: true, display: '1.250.000', value: 1250000 });
+  expect(R.applyPaste('5648')).toEqual({ ok: true, display: '5.648', value: 5648 });
+});
