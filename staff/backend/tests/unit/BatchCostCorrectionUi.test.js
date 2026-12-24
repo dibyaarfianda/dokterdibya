@@ -79,3 +79,16 @@ describe('Batch price correction form', () => {
         ].forEach(text => expect(all).toContain(text));
     });
 });
+
+describe('Batch price correction toasts', () => {
+    test('escape every dynamic string, because toast.js inserts it as HTML', () => {
+        const source = read('public', 'scripts', 'legacy', 'patient-tools.js');
+        const block = source.slice(
+            source.indexOf('batch price correction: start'),
+            source.indexOf('// Batch price correction: end'));
+        const args = [...block.matchAll(/show(?:Error|Warning|Success|Info)\((.*)\);/g)].map(match => match[1]);
+        expect(args.length).toBeGreaterThanOrEqual(6);
+        const unsafe = args.filter(arg => !/^'[^'+]*'$/.test(arg) && !/^escapeHtmlSafe\(.*\)$/.test(arg));
+        expect(unsafe).toEqual([]);
+    });
+});

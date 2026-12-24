@@ -4272,7 +4272,7 @@ Apakah Anda yakin ingin melanjutkan?`;
             if (!res.ok) throw new Error(body.message || 'Gagal membatalkan pengajuan');
             showSuccess('Pengajuan koreksi dibatalkan.');
         } catch (error) {
-            showError('Error: ' + error.message);
+            showError(escapeHtmlSafe('Error: ' + error.message));
         }
         await reloadPurchaseBatches();
     }
@@ -4411,7 +4411,7 @@ Apakah Anda yakin ingin melanjutkan?`;
             const body = await res.json().catch(() => ({}));
             const stillOpen = correctionBatch === batch;
             if (!res.ok) {
-                showError(body.message || 'Gagal mengirim pengajuan');
+                showError(escapeHtmlSafe(body.message || 'Gagal mengirim pengajuan'));
                 if (body.code === 'CORRECTION_PENDING') {
                     if (stillOpen) $('#batchCostCorrectionModal').modal('hide');
                     await reloadPurchaseBatches();
@@ -4425,7 +4425,7 @@ Apakah Anda yakin ingin melanjutkan?`;
             if (stillOpen) $('#batchCostCorrectionModal').modal('hide');
             await reloadPurchaseBatches();
         } catch (error) {
-            showError('Error: ' + error.message);
+            showError(escapeHtmlSafe('Error: ' + error.message));
         } finally {
             correctionSubmitting = false;
             updateCorrectionSubmit();
