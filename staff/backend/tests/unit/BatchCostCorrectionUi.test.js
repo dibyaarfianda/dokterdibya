@@ -155,7 +155,7 @@ describe('Doctor approval list', () => {
         expect(source).toContain('JSON.stringify({ fingerprint })');
         const start = source.indexOf("=== 'IMPACT_CHANGED'");
         expect(start).toBeGreaterThan(-1);
-        const handler = source.slice(start, source.indexOf('} else', start));
+        const handler = source.slice(start, source.indexOf('\n    } else', start));
         expect(handler).not.toMatch(/approve|fetch|api\(|post/i);
         // The page is loaded with ?v=: importing it back would evaluate it a second time.
         expect(source).not.toMatch(/^import /m);
@@ -330,6 +330,26 @@ describe('Doctor approval list', () => {
         expect(harness.get('drug-audit-cost-message').textContent).toBe('Koreksi harga disetujui.');
         await harness.context.loadCostCorrections('approved');
         expect(harness.get('drug-audit-cost-message').textContent).toBe('');
+    });
+
+    test('IMPACT_CHANGED that arrives while the list reloads is still reported', async () => {
+        const harness = mount([listOf(row())]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        const sent = [];
+        let answer;
+        harness.context.fetch = (url, options = {}) => new Promise((resolve) => {
+            sent.push(options.method || 'GET');
+            if (options.method === 'POST') answer = resolve;
+        });
+        const approval = harness.press('approve');
+        harness.context.loadCostCorrections('approved');
+        answer({ ok: false, status: 409, json: async () => ({ code: 'IMPACT_CHANGED', data: { impact: impact() } }) });
+        await approval;
+        expect(harness.get('drug-audit-cost-message').textContent)
+            .toBe('Dampak berubah karena ada transaksi baru. Periksa lagi lalu setujui.');
+        expect(harness.list()).toContain('Memuat...');
+        expect(sent).toEqual(['POST', 'GET']);
     });
 
     test('Tolak posts an optional note to the correction, then reloads', async () => {

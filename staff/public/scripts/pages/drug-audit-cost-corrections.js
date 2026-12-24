@@ -154,6 +154,8 @@ export async function loadCostCorrections(status = 'pending') {
 }
 
 const findRow = (id) => rows.find((row) => Number(row.id) === id);
+// After an answer: a list that is loading (or failed to load) has no rows and must not be drawn over.
+const redraw = (id) => { if (findRow(id)) render(); };
 const decide = (id, action, body) => api(`/cost-corrections/${id}/${action}`, { method: 'POST', body });
 
 async function approveCostCorrection(id) {
@@ -187,12 +189,15 @@ async function approveCostCorrection(id) {
         if (current) {
             current.current_impact = res.data.data.impact;
             notices.set(id, IMPACT_CHANGED_NOTICE);
+            render();
+        } else {
+            // The list is reloading, so there is no card to say it on.
+            showMessage(IMPACT_CHANGED_NOTICE);
         }
-        render();
     } else {
         showMessage(res.data?.message || 'Gagal menyetujui koreksi harga');
         if (RELOAD_CODES.includes(code) || code === 'IMPACT_CHANGED') await loadCostCorrections(filter);
-        else render();
+        else redraw(id);
     }
 }
 
@@ -249,7 +254,7 @@ async function submitReject() {
     const failure = res?.data?.message || 'Gagal menolak pengajuan';
     if (sameModal) showRejectError(failure);
     else showMessage(failure);
-    render();
+    redraw(id);
 }
 
 function onListClick(event) {
