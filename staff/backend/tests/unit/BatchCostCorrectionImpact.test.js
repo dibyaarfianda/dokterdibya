@@ -16,7 +16,7 @@ function fixture() {
             invoice_number: 'INV-292', quantity_remaining: 366, cost_price: '5.65', default_cost_price: '5925.00'
         },
         movements: [
-            movement(9001, 'purchase', 600, null, null),
+            movement(9001, 'purchase', 600, 'purchase', 292),
             ...SALE_IDS.map((saleId, i) => movement(9002 + i, 'sale', -SALE_QTY[i], 'obat_sale', saleId)),
             movement(9013, 'sale', -15, 'sunday_clinic_billing', 501),
             movement(9014, 'sale', -15, 'sunday_clinic_billing', 502),
@@ -49,9 +49,9 @@ describe('computeImpact', () => {
         expect(impact.old_cost).toBe(5.65);
         expect(impact.new_cost).toBe(5648);
         expect(impact.movements).toHaveLength(15);
-        expect(impact.movements[0]).toEqual({ id: 9001, movement_type: 'purchase', reference_type: null, reference_id: null, quantity: 600 });
+        expect(impact.movements[0]).toEqual({ id: 9001, movement_type: 'purchase', reference_type: 'purchase', reference_id: 292, quantity: 600 });
         expect(impact.movement_summary).toEqual([
-            { movement_type: 'purchase', reference_type: null, count: 1, quantity: 600 },
+            { movement_type: 'purchase', reference_type: 'purchase', count: 1, quantity: 600 },
             { movement_type: 'sale', reference_type: 'obat_sale', count: 11, quantity: -196 },
             { movement_type: 'sale', reference_type: 'sunday_clinic_billing', count: 3, quantity: -38 }
         ]);
@@ -152,6 +152,28 @@ describe('computeImpact', () => {
             expect(sql.trim()).toMatch(/^SELECT/);
             expect(sql).not.toMatch(/FOR UPDATE|LOCK IN SHARE MODE/);
         }
+    });
+
+    test('stock that came in through the adjustment that created the batch is not counted as out', async () => {
+        const data = fixture();
+        data.movements = [
+            movement(9300, 'adjustment', 20, 'stock_adjustment_request', 12),
+            movement(9301, 'sale', -5, 'sunday_clinic_billing', 601)
+        ];
+        const impact = await run(data);
+        expect(impact.units_out).toBe(5);
+        expect(impact.hpp_delta).toBeCloseTo(5 * 5642.35, 2);
+        expect(impact.movements.map((m) => m.id)).toEqual([9300, 9301]);
+    });
+
+    test('a negative adjustment and expired stock count as out', async () => {
+        const data = fixture();
+        data.movements = [
+            movement(9300, 'adjustment', 20, 'stock_adjustment_request', 12),
+            movement(9302, 'adjustment', -3, 'stock_adjustment_request', 13),
+            movement(9303, 'expired', -2, null, null)
+        ];
+        expect((await run(data)).units_out).toBe(5);
     });
 
     test('rejects the current price and an unknown batch', async () => {

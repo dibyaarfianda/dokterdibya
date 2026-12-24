@@ -15,6 +15,8 @@ const toSen = (value) => Math.round(Number(value) * 100);
 // A missing price is never a match (Number(null) is 0).
 const hasCost = (value, sen) => value !== null && value !== undefined && toSen(value) === sen;
 const ascending = (ids) => ids.map(Number).sort((a, b) => a - b);
+// Stock coming into the batch in the first place: a purchase, or the adjustment that added it.
+const isInboundOrigin = (m) => m.movement_type === 'purchase' || (m.movement_type === 'adjustment' && m.quantity > 0);
 
 function summarizeMovements(movements) {
     const groups = new Map();
@@ -96,7 +98,7 @@ async function computeImpact(connection, batchId, newCost) {
         });
     }
     const unitsOut = movements
-        .filter((m) => m.movement_type !== 'purchase')
+        .filter((m) => !isInboundOrigin(m))
         .reduce((sum, m) => sum - m.quantity, 0);
 
     const saleUnits = unitsPerSale(movements);
