@@ -4315,8 +4315,10 @@ Apakah Anda yakin ingin melanjutkan?`;
         const hpp = Math.round(data.hpp_delta);
         if (hpp) {
             lines.push(`HPP ${hpp > 0 ? 'naik' : 'turun'} ${purchaseRupiahWhole(Math.abs(hpp))}`);
-            lines.push(`Laba laporan ${hpp > 0 ? 'turun' : 'naik'} ${purchaseRupiahWhole(Math.abs(hpp))}`);
         }
+        // The profit report counts sales only, so its change is not the HPP change.
+        const profit = Math.round(Number(data.report_profit_delta) || 0);
+        if (profit) lines.push(`Laba laporan ${profit < 0 ? 'turun' : 'naik'} ${purchaseRupiahWhole(Math.abs(profit))}`);
         lines.push(`${data.batch.quantity_remaining} ${unit} sisa ikut harga baru`);
         if (data.default_cost_follows) lines.push(`Harga dasar obat ikut menjadi ${purchaseRupiahExact(data.new_cost)}`);
 

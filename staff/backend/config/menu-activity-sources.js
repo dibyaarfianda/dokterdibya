@@ -77,7 +77,8 @@ const MENU_ACTIVITY_SOURCES = {
     'nav-invoice-history': [{ table: 'sunday_clinic_billings' }],
     'nav-drug-audit': [
         { table: 'stock_adjustment_requests' },
-        { table: 'stock_opname_sessions', columns: ['submitted_at'] }
+        { table: 'stock_opname_sessions', columns: ['submitted_at'] },
+        { table: 'batch_cost_corrections', columns: ['requested_at'] }
     ],
     // Staff see a dot only for open sessions they can count. Scheduled and doctor-only ones stay
     // invisible, and a later submit/close must not light the dot (blind count: no hint about results).

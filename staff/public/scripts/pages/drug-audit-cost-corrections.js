@@ -67,10 +67,10 @@ function costImpactLines(impact) {
         && !(m.movement_type === 'adjustment' && Number(m.quantity) > 0)).length;
     const lines = [`${purchases} pembelian, ${out} stok keluar (${impact.units_out} ${unit}), ${(impact.sales || []).length} penjualan obat`];
     const hpp = Math.round(Number(impact.hpp_delta) || 0);
-    if (hpp) {
-        lines.push(hppLine(impact));
-        lines.push(`Laba laporan ${hpp > 0 ? 'turun' : 'naik'} ${rupiahWhole(Math.abs(hpp))}`);
-    }
+    if (hpp) lines.push(hppLine(impact));
+    // The profit report counts sales only, so its change is not the HPP change.
+    const profit = Math.round(Number(impact.report_profit_delta) || 0);
+    if (profit) lines.push(`Laba laporan ${profit < 0 ? 'turun' : 'naik'} ${rupiahWhole(Math.abs(profit))}`);
     lines.push(`${impact.batch.quantity_remaining} ${unit} sisa ikut harga baru`);
     if (impact.default_cost_follows) lines.push(`Harga dasar obat ikut menjadi ${rupiahExact(impact.new_cost)}`);
     return lines;

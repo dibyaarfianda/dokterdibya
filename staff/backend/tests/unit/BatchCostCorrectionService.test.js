@@ -276,6 +276,13 @@ describe('approveCorrection', () => {
         expect(cache.delPattern).not.toHaveBeenCalled();
     });
 
+    test('a row count mismatch carries the counts and the batch for the log', async () => {
+        const { approve } = await approvable({ affected: { movements: 14 } });
+        await expect(approve()).rejects.toMatchObject({
+            code: 'APPLY_MISMATCH', data: { expected: 15, actual: 14, batchId: 292 }
+        });
+    });
+
     test('a sale without a stored profit keeps it empty', async () => {
         const { calls, state, approve } = await approvable();
         state.data.sales.find((s) => s.id === 1360).profit = null;
@@ -347,6 +354,47 @@ describe('approveCorrection', () => {
     test('an unknown request is 404', async () => {
         world();
         await expect(Service.approveCorrection(9, DOCTOR, {})).rejects.toMatchObject({ statusCode: 404 });
+    });
+});
+
+describe('self approval', () => {
+    const own = async (actor) => {
+        const { calls, connection, state, fingerprint } = await approvable();
+        const run = Service.approveCorrection(5, actor, { fingerprint });
+        return { calls, connection, state, run };
+    };
+
+    test.each([
+        ['isDoctor false', { id: 'S1', name: 'Staf Uji', isDoctor: false }],
+        ['no isDoctor flag', STAFF]
+    ])('a requester who is not a doctor cannot approve their own request (%s)', async (_name, actor) => {
+        const { calls, connection, state, run } = await own(actor);
+        await expect(run).rejects.toMatchObject({
+            code: 'SELF_APPROVAL', statusCode: 403, message: 'Permintaan Anda sendiri harus disetujui dokter.'
+        });
+        expect(allUpdates(calls)).toEqual([]);
+        expect(state.request.status).toBe('pending');
+        expect(connection.commit).not.toHaveBeenCalled();
+        expect(connection.rollback).toHaveBeenCalledTimes(1);
+    });
+
+    test('it is refused before a changed batch price would auto-reject the request', async () => {
+        const data = fixture();
+        data.batch.cost_price = '9.00';
+        const { calls, state } = world({ request: pendingRequest(), data });
+        await expect(Service.approveCorrection(5, STAFF, {})).rejects.toMatchObject({ code: 'SELF_APPROVAL' });
+        expect(allUpdates(calls)).toEqual([]);
+        expect(state.request.status).toBe('pending');
+    });
+
+    test('a doctor may approve their own request', async () => {
+        const { run } = await own({ id: 'S1', name: 'dr. Uji', isDoctor: true });
+        await expect(run).resolves.toMatchObject({ status: 'approved' });
+    });
+
+    test('someone who is not a doctor may approve another person\'s request', async () => {
+        const { run } = await own({ id: 'F1', name: 'Keuangan', isDoctor: false });
+        await expect(run).resolves.toMatchObject({ status: 'approved' });
     });
 });
 

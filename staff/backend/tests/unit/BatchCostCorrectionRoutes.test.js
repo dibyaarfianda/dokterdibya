@@ -5,7 +5,8 @@ const request = require('supertest');
 
 jest.mock('../../middleware/auth', () => {
     const verifyToken = (req, res, next) => {
-        req.user = { id: 'U1', name: 'Pengguna Uji', doctor: req.headers['x-test-doctor'] === '1' };
+        req.user = { id: 'U1', name: 'Pengguna Uji', doctor: req.headers['x-test-doctor'] === '1',
+            role_id: Number(req.headers['x-test-role-id'] || 27) };
         next();
     };
     const guard = (...required) => (req, res, next) => {
@@ -109,7 +110,32 @@ describe('doctor routes', () => {
             { fingerprint: 'abc', decision_note: 'cocok' });
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ success: true, data: { id: 9 } });
-        expect(service.approveCorrection).toHaveBeenCalledWith(9, ACTOR, { fingerprint: 'abc', decision_note: 'cocok' });
+        expect(service.approveCorrection).toHaveBeenCalledWith(9, { ...ACTOR, isDoctor: false }, { fingerprint: 'abc', decision_note: 'cocok' });
+    });
+
+    test('approve says when the actor is a doctor, from role_id and never from the body', async () => {
+        await call('post', '/api/drug-audit/cost-corrections/9/approve', { fingerprint: 'abc' }).set('x-test-role-id', '1');
+        expect(service.approveCorrection).toHaveBeenLastCalledWith(9, { ...ACTOR, isDoctor: true }, expect.anything());
+        await call('post', '/api/drug-audit/cost-corrections/9/approve', { fingerprint: 'abc', isDoctor: true });
+        expect(service.approveCorrection).toHaveBeenLastCalledWith(9, { ...ACTOR, isDoctor: false }, expect.anything());
+    });
+
+    test('APPLY_MISMATCH is logged with its ids and counts, and the answer carries none of them', async () => {
+        service.approveCorrection.mockRejectedValue(serviceError(500, 'APPLY_MISMATCH', 'Jumlah baris tidak sesuai.',
+            { expected: 15, actual: 14, batchId: 292 }));
+        const res = await call('post', '/api/drug-audit/cost-corrections/9/approve', { fingerprint: 'abc' });
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ success: false, code: 'APPLY_MISMATCH', message: 'Jumlah baris tidak sesuai.' });
+        expect(logger.error).toHaveBeenCalledWith('Drug audit route error', {
+            code: 'APPLY_MISMATCH', correctionId: 9, batchId: 292, expected: 15, actual: 14,
+            message: 'Jumlah baris tidak sesuai.'
+        });
+    });
+
+    test('a refusal below 500 is not logged as an error', async () => {
+        service.approveCorrection.mockRejectedValue(serviceError(403, 'SELF_APPROVAL', 'Harus dokter.'));
+        await call('post', '/api/drug-audit/cost-corrections/9/approve', { fingerprint: 'abc' });
+        expect(logger.error).not.toHaveBeenCalled();
     });
 
     test('reject passes the id, the actor and the note', async () => {
@@ -171,6 +197,19 @@ describe.each([
     });
 });
 
+describe('inventory error log', () => {
+    test.each([
+        ['/api/inventory/batches/5/cost-corrections', 'createCorrection', { batchId: 5 }],
+        ['/api/inventory/cost-corrections/9/cancel', 'cancelCorrection', { correctionId: 9 }]
+    ])('a 500 of %s is logged with its id', async (url, fn, ids) => {
+        service[fn].mockRejectedValue(serviceError(500, 'APPLY_MISMATCH', 'Tidak sesuai.', { expected: 1, actual: 0 }));
+        const res = await call('post', url);
+        expect(res.body).toEqual({ success: false, code: 'APPLY_MISMATCH', message: 'Tidak sesuai.' });
+        expect(logger.error).toHaveBeenCalledWith('Batch cost correction route error',
+            { code: 'APPLY_MISMATCH', ...ids, expected: 1, actual: 0, message: 'Tidak sesuai.' });
+    });
+});
+
 describe.each(ROUTES)('errors of %s %s', (method, url, fn) => {
     test('a service error keeps its status, code and data', async () => {
         service[fn].mockRejectedValue(serviceError(409, 'IMPACT_CHANGED', 'Dampak berubah.', { impact: { fingerprint: 'x' } }));
@@ -203,6 +242,7 @@ describe.each(ROUTES)('errors of %s %s', (method, url, fn) => {
         const res = await call(method, url);
         expect(res.status).toBe(500);
         expect(res.body).toEqual({ success: false, message: 'Gagal memproses koreksi harga' });
-        expect(logger.error).toHaveBeenCalledWith(expect.any(String), { message: 'secret table missing' });
+        expect(logger.error).toHaveBeenCalledWith(expect.any(String),
+            expect.objectContaining({ code: 'ER_NO_SUCH_TABLE', message: 'secret table missing' }));
     });
 });

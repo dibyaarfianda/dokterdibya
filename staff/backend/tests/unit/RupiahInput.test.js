@@ -82,7 +82,7 @@ test('attach ignores dropped leading zeros when placing the caret', () => {
   expect(t.input.selectionStart).toBe(0);
 });
 
-test('attach refuses a comma from a mobile keyboard', () => {
+test('attach refuses a comma from a mobile keyboard and every digit after it', () => {
   const t = setup();
   t.edit('5');
   t.onChange.mockClear();
@@ -91,11 +91,92 @@ test('attach refuses a comma from a mobile keyboard', () => {
   expect(t.input.selectionStart).toBe(1);
   expect(t.warned()).toBe(true);
   expect(t.warningEl.textContent).toBe(R.COMMA_WARNING);
-  expect(t.onChange).not.toHaveBeenCalled();
-  t.edit('5a'); // a stripped letter is not an accepted digit
-  expect(t.warned()).toBe(true);
+  t.edit('5a');
   t.edit('57');
-  expect(t.field.getValue()).toBe(57);
+  expect(t.input.value).toBe('5');
+  expect(t.input.selectionStart).toBe(1);
+  expect(t.field.getValue()).toBe(5);
+  expect(t.warned()).toBe(true);
+  expect(t.onChange).not.toHaveBeenCalled();
+});
+
+// Types one character at the end the way a desktop browser does: keydown, then input unless prevented.
+function type(t, text) {
+  for (const key of text) {
+    if (!t.fire('keydown', { key }).preventDefault.mock.calls.length) t.edit(t.input.value + key);
+  }
+}
+
+test.each([['5647,90', '5.647', 5647], ['5,65', '5', 5]])('typing %s stops at the comma', (text, shown, value) => {
+  const t = setup();
+  type(t, text);
+  expect(t.input.value).toBe(shown);
+  expect(t.field.getValue()).toBe(value);
+  expect(t.warned()).toBe(true);
+  expect(t.onChange).toHaveBeenLastCalledWith(value);
+});
+
+test('backspace after the comma clears the warning and digits are accepted again', () => {
+  const t = setup();
+  type(t, '56,4');
+  t.edit('5', 1, 'deleteContentBackward');
+  expect(t.warned()).toBe(false);
+  expect(t.field.getValue()).toBe(5);
+  type(t, '648');
+  expect(t.input.value).toBe('5.648');
+  expect(t.warned()).toBe(false);
+});
+
+test.each(['deleteContentForward', 'deleteByCut', 'deleteWordBackward'])('%s unblocks the field', (inputType) => {
+  const t = setup();
+  type(t, '56,');
+  t.edit('', 0, inputType);
+  expect(t.warned()).toBe(false);
+  type(t, '7');
+  expect(t.field.getValue()).toBe(7);
+});
+
+test('emptying the field without a delete also unblocks it', () => {
+  const t = setup();
+  type(t, '56,');
+  t.edit('', 0, 'insertReplacementText');
+  expect(t.warned()).toBe(false);
+  type(t, '7');
+  expect(t.field.getValue()).toBe(7);
+});
+
+test('setValue and a valid paste unblock; a bad paste does not', () => {
+  const t = setup();
+  const paste = (text) => t.fire('paste', { clipboardData: { getData: () => text } });
+  type(t, '56,');
+  paste('5,6');
+  type(t, '7');
+  expect(t.field.getValue()).toBe(56);
+  expect(t.warned()).toBe(true);
+  paste('6.000');
+  type(t, '1');
+  expect(t.field.getValue()).toBe(60001);
+  type(t, ',');
+  t.field.setValue(12);
+  type(t, '3');
+  expect(t.field.getValue()).toBe(123);
+  expect(t.warned()).toBe(false);
+});
+
+test('a rejected digit typed in the middle leaves the caret where it was', () => {
+  const t = setup();
+  type(t, '5648,');
+  t.edit('59.648', 2);
+  expect(t.input.value).toBe('5.648');
+  expect(t.input.selectionStart).toBe(1);
+});
+
+test('a comma on an empty field warns but does not block: there is nothing to delete', () => {
+  const t = setup();
+  type(t, ',');
+  expect(t.warned()).toBe(true);
+  type(t, '5648');
+  expect(t.field.getValue()).toBe(5648);
   expect(t.warned()).toBe(false);
 });
 

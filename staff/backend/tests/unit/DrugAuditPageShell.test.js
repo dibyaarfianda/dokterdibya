@@ -65,7 +65,8 @@ describe('Audit Obat page shell', () => {
     test('menu source and navigation permission exist', () => {
         const { MENU_ACTIVITY_SOURCES } = require('../../config/menu-activity-sources');
         const { STAFF_NAVIGATION_MAP } = require('../../config/accessControlRegistry');
-        expect(MENU_ACTIVITY_SOURCES['nav-drug-audit']).toBeDefined();
+        expect(MENU_ACTIVITY_SOURCES['nav-drug-audit'])
+            .toContainEqual({ table: 'batch_cost_corrections', columns: ['requested_at'] });
         expect(STAFF_NAVIGATION_MAP['nav-drug-audit']).toBe('drug_audit.view');
     });
 

@@ -180,6 +180,33 @@ describe('computeImpact', () => {
         expect(impact.units_out).toBe(234);
     });
 
+    test('a sales-only batch changes the report profit by exactly the HPP change', async () => {
+        const impact = await run(fixture());
+        expect(impact.report_profit_delta).toBe(-impact.hpp_delta);
+        expect(impact.report_profit_delta).toBe(-1320309.9);
+    });
+
+    test('the report profit counts sale movements only, not write-offs or returns', async () => {
+        const data = fixture();
+        data.movements = [
+            data.movements[0],
+            movement(9301, 'sale', -10, 'sunday_clinic_billing', 601),
+            movement(9302, 'adjustment', -3, 'stock_adjustment_request', 13),
+            movement(9303, 'return', 2, 'sunday_clinic_return', 31)
+        ];
+        const impact = await run(data);
+        expect(impact.units_out).toBe(11);
+        expect(impact.hpp_delta).toBe(62065.85); // 11 x 5.642,35
+        expect(impact.report_profit_delta).toBe(-56423.5); // 10 sold x 5.642,35
+        expect((await run(data, 5)).report_profit_delta).toBe(6.5); // 10 x 0,65 cheaper
+    });
+
+    test('nothing sold leaves the report profit at zero, not minus zero', async () => {
+        const data = fixture();
+        data.movements = [data.movements[0]];
+        expect((await run(data)).report_profit_delta).toBe(0);
+    });
+
     test('rejects the current price and an unknown batch', async () => {
         await expect(run(fixture(), 5.65)).rejects.toMatchObject({
             code: 'SAME_COST', statusCode: 400, message: 'Harga baru sama dengan harga sekarang.'

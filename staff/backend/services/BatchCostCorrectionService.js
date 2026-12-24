@@ -158,6 +158,11 @@ async function computeImpact(connection, batchId, newCost) {
 
     const defaultCostFollows = hasCost(batch.default_cost_price, oldSen);
     const salesDeltaSen = sales.reduce((sum, s) => sum + s.quantity * diffSen, 0);
+    // The inventory profit report (InventoryService getSummary / calculateProfit) costs only
+    // 'sale' movements, of any reference type: write-offs and customer returns are not in it.
+    const reportUnits = movements
+        .filter((m) => m.movement_type === 'sale')
+        .reduce((sum, m) => sum + Math.abs(m.quantity), 0);
 
     return {
         batch: {
@@ -179,6 +184,8 @@ async function computeImpact(connection, batchId, newCost) {
         default_cost_follows: defaultCostFollows,
         hpp_delta: (unitsOut * diffSen) / 100,
         sales_cost_delta: salesDeltaSen / 100,
+        // Subtracted from 0 so that nothing sold is 0, not -0.
+        report_profit_delta: (0 - reportUnits * diffSen) / 100,
         warnings,
         fingerprint: fingerprintOf({
             batchId: batch.id, oldSen, newSen, movements, sales, returns, defaultCostFollows
@@ -349,7 +356,10 @@ function assertPending(request) {
 
 function expectRows(result, expected) {
     if (result.affectedRows !== expected) {
-        throw correctionError('Jumlah baris yang berubah tidak sesuai. Koreksi dibatalkan.', 500, 'APPLY_MISMATCH');
+        const error = correctionError('Jumlah baris yang berubah tidak sesuai. Koreksi dibatalkan.', 500, 'APPLY_MISMATCH');
+        // For the error log; the routes do not send the data of a 500.
+        error.data = { expected, actual: result.affectedRows };
+        throw error;
     }
 }
 
@@ -463,11 +473,16 @@ async function applyUpdates(connection, impact, applied, rows) {
 }
 
 async function approveCorrection(id, actor, { fingerprint, decision_note } = {}) {
+    let batchId;
     const outcome = await inTransaction(async (connection) => {
         // Locks first, in this order; the first plain read after them fixes the snapshot, so a sale
         // committed while waiting is seen.
         const request = await lockCorrection(connection, id);
         assertPending(request);
+        if (!actor.isDoctor && String(request.requested_by_id) === String(actor.id)) {
+            throw correctionError('Permintaan Anda sendiri harus disetujui dokter.', 403, 'SELF_APPROVAL');
+        }
+        batchId = request.batch_id;
         await lockObatRow(connection, request.obat_id);
         const batch = await lockBatch(connection, request.batch_id);
 
@@ -495,6 +510,9 @@ async function approveCorrection(id, actor, { fingerprint, decision_note } = {})
         await decide(connection, request.id, 'approved', actor, decision_note, applied);
         // Read before the commit, so a failed read cannot report an error on an applied correction.
         return { view: await loadView(connection, request.id) };
+    }).catch((error) => {
+        if (error.code === 'APPLY_MISMATCH') error.data = { ...error.data, batchId };
+        throw error;
     });
 
     if (outcome.priceChanged) {

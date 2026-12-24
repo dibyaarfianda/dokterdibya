@@ -56,6 +56,9 @@
         const { warningEl, onChange } = opts;
         let current = applyTyped(input.value);
         input.value = current.display;
+        // After a comma, further digits are ignored until the value is corrected: "5647,90"
+        // must not become 564790.
+        let locked = false;
 
         function showWarning() {
             warningEl.textContent = COMMA_WARNING;
@@ -66,6 +69,17 @@
             warningEl.classList.add('d-none');
         }
 
+        function refuseComma() {
+            // An empty field has nothing to delete, so locking it would leave no way out.
+            locked = current.value !== null;
+            showWarning();
+        }
+
+        function unlock() {
+            locked = false;
+            hideWarning();
+        }
+
         function setCaret(position) {
             input.setSelectionRange(position, position);
         }
@@ -73,7 +87,7 @@
         input.addEventListener('keydown', (event) => {
             if (event.key !== ',') return;
             event.preventDefault();
-            showWarning();
+            refuseComma();
         });
 
         // Mobile keyboards may skip keydown, so a comma can still arrive here.
@@ -81,21 +95,24 @@
             const raw = input.value;
             const beforeCaret = raw.slice(0, input.selectionStart).replace(/\D/g, '');
             const next = applyTyped(raw);
+            const corrected = String(event.inputType).startsWith('delete') || raw === '';
+            const refused = next.commaTyped || (locked && !corrected);
 
-            if (next.commaTyped) {
+            if (refused) {
+                // Digits the edit added are dropped again, so they must not move the caret.
+                const added = Math.max(0, countDigits(raw) - countDigits(current.display));
                 input.value = current.display;
-                setCaret(caretAfterDigits(current.display, beforeCaret.length));
-                showWarning();
+                setCaret(caretAfterDigits(current.display, Math.max(0, beforeCaret.length - added)));
+                if (next.commaTyped) refuseComma();
                 return;
             }
 
             const leadingZeros = countDigits(raw) - countDigits(raw.replace(/^\D*(0\D*)+/, ''));
-            const accepted = next.display !== current.display
-                && !String(event.inputType).startsWith('delete');
+            const accepted = next.display !== current.display;
             current = next;
             input.value = next.display;
             setCaret(caretAfterDigits(next.display, Math.max(0, beforeCaret.length - leadingZeros)));
-            if (accepted) hideWarning();
+            if (corrected || accepted) unlock();
             onChange(next.value);
         });
 
@@ -109,7 +126,7 @@
             current = pasted;
             input.value = pasted.display;
             setCaret(pasted.display.length);
-            hideWarning();
+            unlock();
             onChange(pasted.value);
         });
 
@@ -120,7 +137,7 @@
                 const valid = Number.isInteger(n) && n > 0 && String(n).length <= MAX_DIGITS;
                 current = applyTyped(valid ? String(n) : '');
                 input.value = current.display;
-                hideWarning();
+                unlock();
             }
         };
     }

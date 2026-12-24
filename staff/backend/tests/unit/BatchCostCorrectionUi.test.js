@@ -100,6 +100,7 @@ describe('Doctor approval list', () => {
         returns: [],
         default_cost_follows: true,
         hpp_delta: 1320309.9,
+        report_profit_delta: -1320309.9,
         warnings: [],
         fingerprint: 'seen-1',
         ...over
@@ -186,15 +187,22 @@ describe('Doctor approval list', () => {
         // A positive adjustment brought the stock in; a price going down; no default cost change.
         const lines = context.costImpactLines(impact({
             movements: [movement(1, 'adjustment', 30), movement(2, 'adjustment', -3)],
-            units_out: 3, sales: [], hpp_delta: -1500.4, default_cost_follows: false
+            units_out: 3, sales: [], hpp_delta: -1500.4, report_profit_delta: 900, default_cost_follows: false
         }));
         expect(Array.from(lines)).toEqual([
             '0 pembelian, 1 stok keluar (3 tablet), 0 penjualan obat',
             'HPP turun Rp1.500',
-            'Laba laporan naik Rp1.500',
+            'Laba laporan naik Rp900',
             '1766 tablet sisa ikut harga baru'
         ]);
-        expect(context.costImpactLines(impact({ hpp_delta: 0.3 })).join()).not.toMatch(/HPP|Laba/);
+        expect(context.costImpactLines(impact({ hpp_delta: 0.3, report_profit_delta: -0.3 })).join()).not.toMatch(/HPP|Laba/);
+        // Only write-offs: nothing in the profit report moves. Sold then returned: only the report does.
+        const writeOffOnly = context.costImpactLines(impact({ report_profit_delta: 0 })).join();
+        expect(writeOffOnly).toContain('HPP naik');
+        expect(writeOffOnly).not.toContain('Laba');
+        const soldAndReturned = context.costImpactLines(impact({ hpp_delta: 0 })).join();
+        expect(soldAndReturned).toContain('Laba laporan turun Rp1.320.310');
+        expect(soldAndReturned).not.toContain('HPP');
     });
 
     test('pending card: prices, escaping, warnings and both buttons', async () => {
@@ -251,7 +259,7 @@ describe('Doctor approval list', () => {
     });
 
     test('IMPACT_CHANGED shows the fresh impact and posts again only on the next press, with its fingerprint', async () => {
-        const fresh = impact({ units_out: 251, hpp_delta: 1416229.85, fingerprint: 'seen-2' });
+        const fresh = impact({ units_out: 251, hpp_delta: 1416229.85, report_profit_delta: -1416229.85, fingerprint: 'seen-2' });
         const harness = mount([
             listOf(row()),
             fail('IMPACT_CHANGED', 'Dampak koreksi sudah berubah.', { impact: fresh }),
@@ -273,6 +281,17 @@ describe('Doctor approval list', () => {
         expect(harness.confirms[1]).toContain('HPP naik Rp1.416.230');
         expect(harness.list()).toContain('Tidak ada pengajuan koreksi harga.');
         expect(harness.get('drug-audit-cost-message').textContent).toBe('Koreksi harga disetujui.');
+    });
+
+    test('SELF_APPROVAL shows the server message and keeps the card', async () => {
+        const message = 'Permintaan Anda sendiri harus disetujui dokter.';
+        const harness = mount([listOf(row()), [403, { success: false, code: 'SELF_APPROVAL', message }]]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        await harness.press('approve');
+        expect(harness.get('drug-audit-cost-message').textContent).toBe(message);
+        expect(button(harness.list(), 'approve')).not.toContain('disabled');
+        expect(harness.calls).toHaveLength(2);
     });
 
     test('a refused confirmation posts nothing', async () => {
@@ -362,6 +381,19 @@ describe('Doctor approval list', () => {
         expect(posts(harness.calls)).toEqual([{ url: '/api/drug-audit/cost-corrections/7/reject', method: 'POST', body: { decision_note: '' } }]);
         expect(harness.get('drug-audit-cost-message').textContent).toBe('Pengajuan koreksi ditolak.');
         expect(harness.get('drug-audit-cost-reject-submit').disabled).toBe(false);
+    });
+});
+
+describe('Profit line of the request form and the approval card', () => {
+    test.each([
+        ['scripts', 'legacy', 'patient-tools.js'],
+        ['scripts', 'pages', 'drug-audit-cost-corrections.js']
+    ])('%s/%s/%s prints the report figure, HPP keeps hpp_delta', (...parts) => {
+        const source = read('public', ...parts);
+        expect(source).toMatch(/Math\.round\([^\n]*report_profit_delta/);
+        expect(source).toMatch(/Laba laporan \$\{profit < 0 \? 'turun' : 'naik'\}/);
+        expect(source).not.toMatch(/Laba laporan \$\{hpp/);
+        expect(source).toMatch(/HPP \$\{hpp > 0 \? 'naik' : 'turun'\}/);
     });
 });
 

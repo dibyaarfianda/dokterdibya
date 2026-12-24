@@ -19,24 +19,30 @@ const costCorrectionService = require('../services/BatchCostCorrectionService');
 const { receiveShelfPhoto } = require('../utils/stock-opname-photo-upload');
 const activityLogger = require('../services/activityLogger');
 const logger = require('../utils/logger');
+const { isSuperadminRole } = require('../constants/roles');
 
 const router = express.Router();
 
 const LOCK_CODES = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
 
-function respondError(res, error, fallback = 'Gagal memproses audit obat') {
+function respondError(res, error, fallback = 'Gagal memproses audit obat', context = {}) {
     if (error && LOCK_CODES.has(error.code)) {
         return res.status(409).json({ success: false, message: 'Sedang diproses, coba lagi' });
+    }
+    const serverFault = !error?.statusCode || error.statusCode >= 500;
+    if (serverFault) {
+        logger.error('Drug audit route error',
+            { code: error?.code, ...context, ...error?.data, message: error?.message });
     }
     if (error && error.statusCode) {
         return res.status(error.statusCode).json({
             success: false,
             code: error.code || null,
             message: error.message,
-            ...(error.data !== undefined && { data: error.data })
+            // The data of a 500 is for the log only.
+            ...(!serverFault && error.data !== undefined && { data: error.data })
         });
     }
-    logger.error('Drug audit route error', { message: error?.message });
     return res.status(500).json({ success: false, message: fallback });
 }
 
@@ -445,10 +451,12 @@ router.post('/cost-corrections/:id/approve', verifyToken, requireDoctorRole, asy
     if (!id) return invalidCorrectionId(res);
     try {
         const { fingerprint, decision_note } = req.body || {};
-        const data = await costCorrectionService.approveCorrection(id, actorFromRequest(req), { fingerprint, decision_note });
+        // From the database role: the role claim may be rewritten to "dokter" at login.
+        const actor = { ...actorFromRequest(req), isDoctor: isSuperadminRole(Number(req.user.role_id)) };
+        const data = await costCorrectionService.approveCorrection(id, actor, { fingerprint, decision_note });
         res.json({ success: true, data });
     } catch (error) {
-        respondError(res, error, COST_CORRECTION_FAILED);
+        respondError(res, error, COST_CORRECTION_FAILED, { correctionId: id });
     }
 });
 
@@ -459,7 +467,7 @@ router.post('/cost-corrections/:id/reject', verifyToken, requireDoctorRole, asyn
         const data = await costCorrectionService.rejectCorrection(id, actorFromRequest(req), req.body?.decision_note);
         res.json({ success: true, data });
     } catch (error) {
-        respondError(res, error, COST_CORRECTION_FAILED);
+        respondError(res, error, COST_CORRECTION_FAILED, { correctionId: id });
     }
 });
 

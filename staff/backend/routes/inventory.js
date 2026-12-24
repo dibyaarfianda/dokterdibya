@@ -20,19 +20,24 @@ const costCorrectionService = require('../services/BatchCostCorrectionService');
 const LOCK_CODES = new Set(['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT']);
 
 // Error answers of the batch cost correction routes.
-function respondCorrectionError(res, error) {
+function respondCorrectionError(res, error, context = {}) {
     if (LOCK_CODES.has(error?.code)) {
         return res.status(409).json({ success: false, message: 'Sedang diproses, coba lagi' });
+    }
+    const serverFault = !error?.statusCode || error.statusCode >= 500;
+    if (serverFault) {
+        logger.error('Batch cost correction route error',
+            { code: error?.code, ...context, ...error?.data, message: error?.message });
     }
     if (error?.statusCode) {
         return res.status(error.statusCode).json({
             success: false,
             code: error.code || null,
             message: error.message,
-            ...(error.data !== undefined && { data: error.data })
+            // The data of a 500 is for the log only.
+            ...(!serverFault && error.data !== undefined && { data: error.data })
         });
     }
-    logger.error('Batch cost correction route error', { message: error?.message });
     return res.status(500).json({ success: false, message: 'Gagal memproses koreksi harga' });
 }
 
@@ -228,7 +233,7 @@ router.post('/batches/:batchId/cost-correction/preview', verifyToken, requireMen
         const data = await costCorrectionService.previewCorrection(batchId, req.body?.new_cost);
         res.json({ success: true, data });
     } catch (error) {
-        respondCorrectionError(res, error);
+        respondCorrectionError(res, error, { batchId });
     }
 });
 
@@ -245,7 +250,7 @@ router.post('/batches/:batchId/cost-corrections', verifyToken, requireMenuAccess
             batchId, { new_cost, reason, confirm_price }, actorFromRequest(req));
         res.status(201).json({ success: true, data });
     } catch (error) {
-        respondCorrectionError(res, error);
+        respondCorrectionError(res, error, { batchId });
     }
 });
 
@@ -277,7 +282,7 @@ router.post('/cost-corrections/:id/cancel', verifyToken, requireMenuAccessOrAcco
         const data = await costCorrectionService.cancelCorrection(id, actorFromRequest(req));
         res.json({ success: true, data });
     } catch (error) {
-        respondCorrectionError(res, error);
+        respondCorrectionError(res, error, { correctionId: id });
     }
 });
 
