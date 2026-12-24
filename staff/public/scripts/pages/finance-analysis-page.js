@@ -756,7 +756,7 @@
             plTable.innerHTML = `
                 <tr class="bg-light"><td colspan="2"><strong>PENDAPATAN</strong></td></tr>
                 <tr><td class="pl-4">Tindakan (Jasa Medis)</td><td class="text-right">${formatRp(data.summary.pendapatanTindakan)}</td></tr>
-                <tr><td class="pl-4">Penjualan Obat</td><td class="text-right">${formatRp(data.summary.pendapatanObat)}</td></tr>
+                <tr><td class="pl-4">Obat (tagihan klinik)</td><td class="text-right">${formatRp(data.summary.pendapatanObat)}</td></tr>
                 <tr class="font-weight-bold"><td>Total Pendapatan Kotor</td><td class="text-right">${formatRp(data.summary.pendapatanKotor)}</td></tr>
                 <tr class="bg-light"><td colspan="2"><strong>HPP (HARGA POKOK)</strong></td></tr>
                 <tr><td class="pl-4">HPP Obat</td><td class="text-right text-danger">(${formatRp(data.summary.totalHPP)})</td></tr>
