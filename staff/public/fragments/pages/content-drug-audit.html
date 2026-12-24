@@ -101,6 +101,12 @@
                     <option value="all">Semua</option>
                 </select>
             </div>
+            <div class="mb-3">
+                <h6 class="font-weight-bold">Koreksi harga batch</h6>
+                <div id="drug-audit-cost-message" class="alert d-none" role="alert"></div>
+                <div id="drug-audit-cost-corrections"><div class="text-muted">Memuat...</div></div>
+                <hr>
+            </div>
             <div id="drug-audit-bulk-bar" class="drug-audit-bulk-bar d-none">
                 <span id="drug-audit-bulk-summary"></span>
                 <button type="button" id="drug-audit-bulk-approve" class="btn btn-sm btn-success" onclick="window.approveSelectedDrugAuditRequests()">Setujui terpilih</button>
@@ -176,6 +182,25 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
                 <button type="button" class="btn btn-danger" onclick="window.submitDrugAuditReject()">Tolak</button>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="modal fade" id="drug-audit-cost-reject-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Tolak Koreksi Harga</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Tutup"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body">
+                <div id="drug-audit-cost-reject-error" class="alert alert-danger d-none"></div>
+                <label for="drug-audit-cost-reject-note">Catatan penolakan (opsional)</label>
+                <textarea id="drug-audit-cost-reject-note" class="form-control" rows="3" maxlength="1000"></textarea>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
+                <button type="button" id="drug-audit-cost-reject-submit" class="btn btn-danger">Tolak</button>
             </div>
         </div>
     </div>

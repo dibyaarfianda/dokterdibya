@@ -5,6 +5,7 @@ import {
     loadDrugAuditBatchRepair, applyDrugAuditBatchRepair, ignoreDrugAuditBatchRepair
 } from './drug-audit-opname.js';
 import { bindLiabilityTab, openLiabilityAssign, formatRupiah } from './drug-audit-liabilities.js';
+import { loadCostCorrections, bindCostCorrections } from './drug-audit-cost-corrections.js';
 const API_BASE = '/api/drug-audit';
 const CATEGORY_LABELS = {
     rusak: 'Rusak', pecah: 'Pecah', kedaluwarsa: 'Kedaluwarsa', hilang: 'Hilang',
@@ -306,7 +307,10 @@ function initDrugAuditPage() {
     const status = el('drug-audit-status');
     if (!bound && status) {
         bound = true;
-        status.addEventListener('change', () => loadDrugAuditRequests(status.value));
+        status.addEventListener('change', () => {
+            loadDrugAuditRequests(status.value);
+            loadCostCorrections(status.value);
+        });
         el('drug-audit-only-mismatch')?.addEventListener('change', loadDrugAuditReconciliation);
         bindOpnameTabs();
         bindLiabilityTab();
@@ -319,6 +323,8 @@ function initDrugAuditPage() {
         }
     }
     if (status) status.value = 'pending';
+    bindCostCorrections();
+    loadCostCorrections('pending');
     return loadDrugAuditRequests('pending');
 }
 

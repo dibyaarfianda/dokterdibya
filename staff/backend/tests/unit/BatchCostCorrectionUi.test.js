@@ -80,6 +80,271 @@ describe('Batch price correction form', () => {
     });
 });
 
+describe('Doctor approval list', () => {
+    const vm = require('vm');
+    const listSource = () => read('public', 'scripts', 'pages', 'drug-audit-cost-corrections.js');
+    const fragment = () => read('public', 'fragments', 'pages', 'content-drug-audit.html');
+    const page = () => read('public', 'scripts', 'pages', 'drug-audit-page.js');
+
+    const movement = (id, movement_type, quantity) => ({ id, movement_type, quantity });
+    // Batch 292: 1 purchase of 2000, 14 stock-out rows of 234 tablets in total.
+    const impact = (over = {}) => ({
+        batch: { id: 292, unit: 'tablet', quantity_remaining: 1766 },
+        old_cost: 5.65,
+        new_cost: 5648,
+        movements: [movement(1, 'purchase', 2000)]
+            .concat(Array.from({ length: 13 }, (_, i) => movement(i + 2, 'sale', -17)))
+            .concat([movement(15, 'sale', -13)]),
+        units_out: 234,
+        sales: Array.from({ length: 11 }, (_, i) => ({ id: 1350 + i })),
+        returns: [],
+        default_cost_follows: true,
+        hpp_delta: 1320309.9,
+        warnings: [],
+        fingerprint: 'seen-1',
+        ...over
+    });
+    const row = (over = {}) => ({
+        id: 7, batch_id: 292, obat_id: 12, obat_name: 'Asam Folat', unit: 'tablet', batch_number: 'B-292',
+        invoice_number: 'INV-9', old_cost: '5.65', new_cost: '5648.00', reason: 'Salah ketik koma', status: 'pending',
+        requested_by_name: 'Sari', requested_at: '2026-12-24T09:05:00', current_impact: impact(), ...over
+    });
+
+    // The module in a bare context: elements are plain objects, fetch answers from a queue.
+    function mount(responses) {
+        const elements = new Map();
+        const element = () => {
+            const listeners = {};
+            return {
+                innerHTML: '', textContent: '', value: '', className: '', disabled: false, dataset: {}, listeners,
+                classList: { add() {}, remove() {} },
+                addEventListener(type, handler) { listeners[type] = handler; }
+            };
+        };
+        const calls = [];
+        const confirms = [];
+        const context = {
+            document: { getElementById: (id) => elements.get(id) || elements.set(id, element()).get(id) },
+            window: { getAuthToken: () => 't', confirm: (text) => { confirms.push(text); return true; } },
+            fetch: async (url, options = {}) => {
+                calls.push({ url, method: options.method || 'GET', body: options.body && JSON.parse(options.body) });
+                const next = responses.shift();
+                if (next instanceof Error) throw next;
+                const [status, body] = next;
+                return { ok: status < 400, status, json: async () => body };
+            }
+        };
+        vm.createContext(context);
+        vm.runInContext(listSource().replace(/^export /gm, ''), context);
+        const get = (id) => context.document.getElementById(id);
+        const press = (action, id = 7) => {
+            const button = { dataset: { costAction: action, id: String(id) }, disabled: false };
+            return get('drug-audit-cost-corrections').listeners.click({ target: { closest: () => button } });
+        };
+        return { context, calls, confirms, get, press, list: () => get('drug-audit-cost-corrections').innerHTML };
+    }
+    const listOf = (...rows) => [200, { success: true, data: rows, pagination: { total: rows.length } }];
+    const fail = (code, message, data) => [409, { success: false, ...(code && { code }), message, ...(data && { data }) }];
+    const posts = (calls) => calls.filter((c) => c.method === 'POST');
+    const button = (html, action) => (html.match(new RegExp(`<button[^>]*data-cost-action="${action}"[^>]*>`)) || [''])[0];
+
+    test('source: exports, posts the fingerprint, IMPACT_CHANGED never approves again, page mounts it', () => {
+        const source = listSource();
+        expect(source).toContain("export async function loadCostCorrections(status = 'pending')");
+        expect(source).toContain('export function bindCostCorrections()');
+        expect(source).toContain('JSON.stringify({ fingerprint })');
+        const start = source.indexOf("=== 'IMPACT_CHANGED'");
+        expect(start).toBeGreaterThan(-1);
+        const handler = source.slice(start, source.indexOf('} else', start));
+        expect(handler).not.toMatch(/approve|fetch|api\(|post/i);
+        // The page is loaded with ?v=: importing it back would evaluate it a second time.
+        expect(source).not.toMatch(/^import /m);
+        expect(page()).toContain("import { loadCostCorrections, bindCostCorrections } from './drug-audit-cost-corrections.js';");
+        expect(page()).toContain("loadCostCorrections('pending')");
+        expect(page()).toContain('loadCostCorrections(status.value)');
+    });
+
+    test('markup: section in the approvals tab and its own reject modal', () => {
+        const markup = fragment();
+        expect(markup).toContain('Koreksi harga batch');
+        expect(markup).toContain('id="drug-audit-cost-corrections"');
+        expect(markup).toContain('id="drug-audit-cost-message"');
+        expect(markup).toContain('id="drug-audit-cost-reject-modal"');
+        expect(markup.indexOf('id="drug-audit-cost-corrections"'))
+            .toBeLessThan(markup.indexOf('id="drug-audit-tab-reconciliation" role="tabpanel"'));
+    });
+
+    test('impact lines for batch 292 use the counting rule of the request form', () => {
+        const { context } = mount([]);
+        expect(Array.from(context.costImpactLines(impact()))).toEqual([
+            '1 pembelian, 14 stok keluar (234 tablet), 11 penjualan obat',
+            'HPP naik Rp1.320.310',
+            'Laba laporan turun Rp1.320.310',
+            '1766 tablet sisa ikut harga baru',
+            'Harga dasar obat ikut menjadi Rp5.648'
+        ]);
+        // A positive adjustment brought the stock in; a price going down; no default cost change.
+        const lines = context.costImpactLines(impact({
+            movements: [movement(1, 'adjustment', 30), movement(2, 'adjustment', -3)],
+            units_out: 3, sales: [], hpp_delta: -1500.4, default_cost_follows: false
+        }));
+        expect(Array.from(lines)).toEqual([
+            '0 pembelian, 1 stok keluar (3 tablet), 0 penjualan obat',
+            'HPP turun Rp1.500',
+            'Laba laporan naik Rp1.500',
+            '1766 tablet sisa ikut harga baru'
+        ]);
+        expect(context.costImpactLines(impact({ hpp_delta: 0.3 })).join()).not.toMatch(/HPP|Laba/);
+    });
+
+    test('pending card: prices, escaping, warnings and both buttons', async () => {
+        const harness = mount([listOf(row({
+            obat_name: '<img src=x>', reason: '"a" & b',
+            current_impact: impact({ warnings: [{ code: 'MOVEMENT_OTHER_COST', message: 'Harga <lain>', ids: [3] }] })
+        }))]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        expect(harness.calls[0].url).toBe('/api/drug-audit/cost-corrections?status=pending&limit=100');
+        const card = harness.list();
+        expect(card).toContain('Rp5,65 → Rp5.648');
+        expect(card).toContain('&lt;img src=x&gt;');
+        expect(card).not.toContain('<img');
+        expect(card).toContain('&quot;a&quot; &amp; b');
+        expect(card).toContain('<div class="text-warning">Harga &lt;lain&gt;</div>');
+        expect(card).not.toContain('Penjualan obat #');
+        expect(button(card, 'approve')).not.toContain('disabled');
+        expect(button(card, 'reject')).not.toContain('disabled');
+    });
+
+    test('empty list', async () => {
+        const harness = mount([listOf()]);
+        await harness.context.loadCostCorrections();
+        expect(harness.list()).toContain('Tidak ada pengajuan koreksi harga.');
+    });
+
+    test('a sale in progress names the sales and blocks only Setujui', async () => {
+        const blocked = impact({ warnings: [{ code: 'SALE_IN_PROGRESS', message: 'Ada penjualan obat yang sedang dikonfirmasi.', ids: [1402, 1403] }] });
+        const harness = mount([listOf(row({ current_impact: blocked }))]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        expect(harness.list()).toContain('Penjualan obat #1402, Penjualan obat #1403');
+        expect(button(harness.list(), 'approve')).toContain('disabled');
+        expect(button(harness.list(), 'reject')).not.toContain('disabled');
+        await harness.press('approve');
+        expect(posts(harness.calls)).toHaveLength(0);
+    });
+
+    test('a stale row offers only Tolak; a decided row has no buttons', async () => {
+        const harness = mount([listOf(
+            row({ current_impact: null, stale: true }),
+            row({ id: 8, status: 'approved', current_impact: undefined, decided_by_name: 'dr. Dibya', decided_at: '2026-12-24T10:00:00', decision_note: 'ok' })
+        )]);
+        await harness.context.loadCostCorrections('all');
+        const [stale, decided] = harness.list().split('data-correction-id="8"');
+        expect(stale).toContain('Harga batch sudah berubah');
+        expect(button(stale, 'approve')).toBe('');
+        expect(button(stale, 'reject')).not.toBe('');
+        expect(decided).toContain('Disetujui');
+        expect(decided).toContain('dr. Dibya · 24/12/2026 10:00');
+        expect(decided).toContain('Catatan keputusan: ok');
+        expect(decided).not.toContain('<button');
+    });
+
+    test('IMPACT_CHANGED shows the fresh impact and posts again only on the next press, with its fingerprint', async () => {
+        const fresh = impact({ units_out: 251, hpp_delta: 1416229.85, fingerprint: 'seen-2' });
+        const harness = mount([
+            listOf(row()),
+            fail('IMPACT_CHANGED', 'Dampak koreksi sudah berubah.', { impact: fresh }),
+            [200, { success: true, data: {} }],
+            listOf()
+        ]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+
+        await harness.press('approve');
+        expect(posts(harness.calls)).toEqual([{ url: '/api/drug-audit/cost-corrections/7/approve', method: 'POST', body: { fingerprint: 'seen-1' } }]);
+        expect(harness.confirms[0]).toBe('Setujui koreksi harga Asam Folat, batch B-292?\nRp5,65 → Rp5.648\nHPP naik Rp1.320.310');
+        expect(harness.list()).toContain('Dampak berubah karena ada transaksi baru. Periksa lagi lalu setujui.');
+        expect(harness.list()).toContain('(251 tablet)');
+        expect(button(harness.list(), 'approve')).not.toContain('disabled');
+
+        await harness.press('approve');
+        expect(posts(harness.calls)[1].body).toEqual({ fingerprint: 'seen-2' });
+        expect(harness.confirms[1]).toContain('HPP naik Rp1.416.230');
+        expect(harness.list()).toContain('Tidak ada pengajuan koreksi harga.');
+        expect(harness.get('drug-audit-cost-message').textContent).toBe('Koreksi harga disetujui.');
+    });
+
+    test('a refused confirmation posts nothing', async () => {
+        const harness = mount([listOf(row())]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        harness.context.window.confirm = () => false;
+        await harness.press('approve');
+        expect(posts(harness.calls)).toHaveLength(0);
+    });
+
+    test('both buttons are disabled while the decision is in flight and a second press posts nothing', async () => {
+        const harness = mount([listOf(row())]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        let release;
+        const sent = [];
+        harness.context.fetch = (url, options = {}) => new Promise((resolve) => {
+            sent.push(options.method || 'GET');
+            release = () => resolve({ ok: false, status: 500, json: async () => ({ message: 'Gagal' }) });
+        });
+        const first = harness.press('approve');
+        expect(button(harness.list(), 'approve')).toContain('disabled');
+        expect(button(harness.list(), 'reject')).toContain('disabled');
+        await harness.press('approve');
+        expect(sent).toEqual(['POST']);
+        release();
+        await first;
+        // Any other error: the card stays, unlocked, with the server message.
+        expect(button(harness.list(), 'approve')).not.toContain('disabled');
+        expect(harness.get('drug-audit-cost-message').textContent).toBe('Gagal');
+    });
+
+    test.each([
+        ['SALE_IN_PROGRESS', fail('SALE_IN_PROGRESS', 'Ada penjualan obat yang sedang dikonfirmasi. Coba lagi sebentar.'), 'Ada penjualan obat yang sedang dikonfirmasi. Coba lagi sebentar.'],
+        ['BATCH_COST_CHANGED', fail('BATCH_COST_CHANGED', 'Harga batch sudah berubah. Pengajuan ditolak otomatis.'), 'Harga batch sudah berubah. Pengajuan ditolak otomatis.'],
+        ['ALREADY_DECIDED', fail('ALREADY_DECIDED', 'Pengajuan sudah diputuskan'), 'Pengajuan sudah diputuskan'],
+        ['no answer', new Error('offline'), 'Hasil persetujuan belum pasti. Periksa daftar sebelum mencoba lagi.']
+    ])('%s: shows the message and reloads, without posting again', async (_name, answer, message) => {
+        const harness = mount([listOf(row()), answer, listOf()]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        await harness.press('approve');
+        expect(posts(harness.calls)).toHaveLength(1);
+        expect(harness.calls).toHaveLength(3);
+        expect(harness.calls[2].method).toBe('GET');
+        expect(harness.get('drug-audit-cost-message').textContent).toBe(message);
+    });
+
+    test('switching the status filter drops the message of the previous list', async () => {
+        const harness = mount([listOf(row()), [200, { success: true, data: {} }], listOf(), listOf()]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        await harness.press('approve');
+        expect(harness.get('drug-audit-cost-message').textContent).toBe('Koreksi harga disetujui.');
+        await harness.context.loadCostCorrections('approved');
+        expect(harness.get('drug-audit-cost-message').textContent).toBe('');
+    });
+
+    test('Tolak posts an optional note to the correction, then reloads', async () => {
+        const harness = mount([listOf(row()), [200, { success: true, data: {} }], listOf()]);
+        harness.context.bindCostCorrections();
+        await harness.context.loadCostCorrections();
+        await harness.press('reject');
+        expect(posts(harness.calls)).toHaveLength(0);
+        await harness.get('drug-audit-cost-reject-submit').listeners.click();
+        expect(posts(harness.calls)).toEqual([{ url: '/api/drug-audit/cost-corrections/7/reject', method: 'POST', body: { decision_note: '' } }]);
+        expect(harness.get('drug-audit-cost-message').textContent).toBe('Pengajuan koreksi ditolak.');
+        expect(harness.get('drug-audit-cost-reject-submit').disabled).toBe(false);
+    });
+});
+
 describe('Batch price correction toasts', () => {
     test('escape every dynamic string, because toast.js inserts it as HTML', () => {
         const source = read('public', 'scripts', 'legacy', 'patient-tools.js');
