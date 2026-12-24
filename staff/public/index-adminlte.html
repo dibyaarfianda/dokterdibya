@@ -3744,6 +3744,7 @@
 <script defer src="scripts/shell/actions.js?v=v607"></script>
 <script defer src="scripts/shell/compact-sidebar.js?v=v607"></script>
 <script defer src="scripts/shell/drd-links.js?v=v607"></script>
+<script defer src="scripts/rupiah-input.js?v=v607"></script>
 <script defer src="scripts/patient-demo-manager.js?v=v607"></script>
 
 <!-- Force mobile action bar visible in mobile-app-mode -->
@@ -4419,7 +4420,12 @@
                         <div class="col-md-4">
                             <div class="form-group">
                                 <label>Harga Beli/Unit <span class="text-danger">*</span></label>
-                                <input type="number" id="purchase-cost-price" class="form-control" min="0" required>
+                                <div class="input-group">
+                                    <div class="input-group-prepend"><span class="input-group-text">Rp</span></div>
+                                    <input type="text" id="purchase-cost-price" class="form-control" inputmode="numeric" autocomplete="off" required>
+                                </div>
+                                <small id="purchase-cost-warning" class="text-danger d-none"></small>
+                                <small id="purchase-cost-readback" class="text-muted d-block"></small>
                             </div>
                         </div>
                         <div class="col-md-4">
@@ -4468,7 +4474,7 @@
                 <!-- Existing Batches Section -->
                 <div class="mt-3 pt-3 border-top">
                     <h6 class="text-muted mb-2">
-                        <i class="fas fa-boxes mr-1"></i>Batch yang Ada (Stok Tersisa)
+                        <i class="fas fa-boxes mr-1"></i>Batch yang Ada
                     </h6>
                     <div id="existing-batches-container" style="max-height: 150px; overflow-y: auto;">
                         <p class="text-muted small mb-0">Memuat...</p>
@@ -4480,6 +4486,56 @@
                 <button type="button" class="btn btn-success" id="purchase-submit-btn" onclick="submitPurchaseStock()">
                     <i class="fas fa-save mr-1"></i>Simpan
                 </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Batch price correction (opened from the batch table of Tambah Stok) -->
+<div class="modal fade" id="batchCostCorrectionModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-warning">
+                <h5 class="modal-title"><i class="fas fa-pen mr-2"></i>Koreksi Harga Beli</h5>
+                <button type="button" class="close" data-dismiss="modal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label for="correction-obat-name">Obat</label>
+                    <input type="text" id="correction-obat-name" class="form-control" readonly>
+                </div>
+                <div class="form-row">
+                    <div class="form-group col-6">
+                        <label for="correction-batch-number">No. Batch</label>
+                        <input type="text" id="correction-batch-number" class="form-control" readonly>
+                    </div>
+                    <div class="form-group col-6">
+                        <label for="correction-invoice">No. Faktur</label>
+                        <input type="text" id="correction-invoice" class="form-control" readonly>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label for="correction-old-cost">Harga sekarang</label>
+                    <input type="text" id="correction-old-cost" class="form-control" readonly>
+                </div>
+                <div class="form-group">
+                    <label for="correction-new-cost">Harga benar <span class="text-danger">*</span></label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text">Rp</span></div>
+                        <input type="text" id="correction-new-cost" class="form-control" inputmode="numeric" autocomplete="off">
+                    </div>
+                    <small id="correction-cost-warning" class="text-danger d-none"></small>
+                    <small id="correction-cost-readback" class="text-muted d-block"></small>
+                </div>
+                <div class="form-group">
+                    <label for="correction-reason">Alasan <span class="text-danger">*</span></label>
+                    <textarea id="correction-reason" class="form-control" rows="2" maxlength="1000" required></textarea>
+                </div>
+                <div id="correction-preview" class="small"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal">Batal</button>
+                <button type="button" class="btn btn-warning" id="correction-submit-btn" disabled>Ajukan koreksi</button>
             </div>
         </div>
     </div>

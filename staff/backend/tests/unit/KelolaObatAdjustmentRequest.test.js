@@ -101,7 +101,7 @@ describe('Kelola Obat escapes server text', () => {
         expect(src).toContain("escapeAttr(item.name || '-')");
         expect(src).toContain('escapeAttr(item.supplier_name');
         expect(src).toContain('escapeAttr(item.category || ');
-        expect(src).toContain('window.openPurchaseModal(this.dataset.obatId, this.dataset.obatName)');
+        expect(src).toContain('window.openPurchaseModal(this.dataset.obatId, this.dataset.obatName, this.dataset.obatUnit)');
     });
 });
 });

@@ -464,7 +464,7 @@ function renderObatTable(obat) {
                 ? `<span class="badge badge-danger">${item.stock}</span>`
                 : `<span class="badge badge-success">${item.stock}</span>`;
             const purchaseButton = hasAccountPermission('inventory.purchase') ? `
-                        <button class="btn btn-xs btn-success mr-1" data-obat-id="${escapeAttr(item.id)}" data-obat-name="${escapeAttr(item.name || '')}" onclick="window.openPurchaseModal(this.dataset.obatId, this.dataset.obatName)" title="Tambah Stok">
+                        <button class="btn btn-xs btn-success mr-1" data-obat-id="${escapeAttr(item.id)}" data-obat-name="${escapeAttr(item.name || '')}" data-obat-unit="${escapeAttr(item.unit || '')}" onclick="window.openPurchaseModal(this.dataset.obatId, this.dataset.obatName, this.dataset.obatUnit)" title="Tambah Stok">
                             <i class="fas fa-plus"></i>
                         </button>` : '';
             const adjustmentButton = hasAccountPermission('inventory.adjust') ? `

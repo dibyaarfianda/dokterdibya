@@ -30,6 +30,7 @@ const STAFF_SHELL_SCRIPTS = [
   '/staff/public/scripts/patient-list-pages.js',
   '/staff/public/scripts/realtime-sync.js',
   '/staff/public/scripts/role-constants.js',
+  '/staff/public/scripts/rupiah-input.js',
   '/staff/public/scripts/rum.js',
   '/staff/public/scripts/safe-render.js',
   '/staff/public/scripts/session-manager.js',

@@ -4047,7 +4047,7 @@ Apakah Anda yakin ingin melanjutkan?`;
     // Purchase Stock (Tambah Stok) Functions
     // ============================================
 
-    window.openPurchaseModal = async function(obatId, obatName) {
+    window.openPurchaseModal = async function(obatId, obatName, obatUnit) {
         if (!hasPatientToolsPermission('inventory.purchase')) return;
         // Set obat info
         document.getElementById('purchase-obat-id').value = obatId;
@@ -4059,8 +4059,11 @@ Apakah Anda yakin ingin melanjutkan?`;
         // Clear other fields
         document.getElementById('purchase-supplier').value = '';
         document.getElementById('purchase-quantity').value = '';
-        document.getElementById('purchase-cost-price').value = '';
+        purchaseUnit = obatUnit || '';
+        getPurchaseCostField()?.setValue(null);
         document.getElementById('purchase-total-cost').value = '';
+        const readbackEl = document.getElementById('purchase-cost-readback');
+        if (readbackEl) readbackEl.textContent = '';
         document.getElementById('purchase-expiry-date').value = '';
         document.getElementById('purchase-batch-number').value = '';
         document.getElementById('purchase-invoice').value = '';
@@ -4124,61 +4127,311 @@ Apakah Anda yakin ingin melanjutkan?`;
         }
     }
 
-    async function loadPurchaseExistingBatches(obatId, token) {
-        {
-            const batchesContainer = document.getElementById('existing-batches-container');
-            batchesContainer.innerHTML = '<p class="text-muted small mb-0">Memuat batch...</p>';
+    // ============================================
+    // Purchase price field, batch table and batch price correction: start
+    // Price rules live in scripts/rupiah-input.js (window.RupiahInput).
+    // ============================================
 
-            const batchesRes = await fetch(`/api/inventory/batches/${obatId}`, {
-                headers: { 'Authorization': `Bearer ${token}` }
-            });
-            const batchesData = await batchesRes.json();
-            const batches = batchesData.data || [];
+    let purchaseCostField = null;
+    let purchaseUnit = '';
+    let purchaseBatches = new Map();
+    let correctionCostField = null;
+    let correctionBatch = null;
+    let correctionPreview = null; // { cost, data } of the price now in the field
+    let correctionSeq = 0; // a preview answer for an older value is dropped
+    let correctionTimer = null;
+    let correctionSubmitting = false;
 
-            if (batches.length === 0) {
-                batchesContainer.innerHTML = '<p class="text-muted small mb-0"><i class="fas fa-info-circle mr-1"></i>Belum ada batch tercatat untuk obat ini</p>';
-            } else {
-                let html = '<table class="table table-sm table-bordered mb-0"><thead class="bg-light"><tr><th>Batch</th><th>Supplier</th><th class="text-center">Sisa</th><th>Harga Beli</th><th>Kadaluarsa</th></tr></thead><tbody>';
-                batches.forEach(b => {
-                    const expDate = b.expiry_date ? DibyaDateTime.date(new Date(b.expiry_date)) : '-';
-                    const daysLeft = b.expiry_date ? Math.ceil((new Date(b.expiry_date) - new Date()) / (1000 * 60 * 60 * 24)) : null;
-                    let expBadge = '';
-                    if (daysLeft !== null) {
-                        if (daysLeft <= 0) expBadge = '<span class="badge badge-danger ml-1">Expired</span>';
-                        else if (daysLeft <= 30) expBadge = '<span class="badge badge-warning ml-1">' + daysLeft + ' hari</span>';
-                        else if (daysLeft <= 60) expBadge = '<span class="badge badge-info ml-1">' + daysLeft + ' hari</span>';
-                    }
-                    html += `<tr>
-                        <td><code>${b.batch_number || '-'}</code></td>
-                        <td>${b.supplier_name || '-'}</td>
-                        <td class="text-center"><strong>${b.quantity_remaining}</strong></td>
-                        <td>Rp ${parseFloat(b.cost_price).toLocaleString('id-ID')}</td>
-                        <td>${expDate}${expBadge}</td>
-                    </tr>`;
-                });
-                html += '</tbody></table>';
-                batchesContainer.innerHTML = html;
-            }
+    const purchaseAuthHeaders = () => ({ 'Authorization': `Bearer ${window.getAuthToken ? window.getAuthToken() : ''}` });
+    // Old batch prices may carry decimals (5,65): show them as they are.
+    const purchaseRupiahExact = (value) => `Rp${Number(value).toLocaleString('id-ID', { maximumFractionDigits: 2 })}`;
+    const purchaseRupiahWhole = (value) => `Rp${Math.round(value).toLocaleString('id-ID')}`;
+
+    // attach() must run once per element; the field is reset with setValue(null), never input.value.
+    function getPurchaseCostField() {
+        if (purchaseCostField) return purchaseCostField;
+        const input = document.getElementById('purchase-cost-price');
+        const warningEl = document.getElementById('purchase-cost-warning');
+        if (!input || !warningEl || !window.RupiahInput) return null;
+        purchaseCostField = window.RupiahInput.attach(input, { warningEl, onChange: updatePurchaseTotal });
+        return purchaseCostField;
+    }
+
+    function updatePurchaseTotal() {
+        const field = getPurchaseCostField();
+        if (!field) return;
+        const price = field.getValue();
+        const quantity = Math.max(parseInt(document.getElementById('purchase-quantity').value, 10) || 0, 0);
+        document.getElementById('purchase-total-cost').value =
+            price && quantity ? `Rp${window.RupiahInput.formatDigits(String(price * quantity))}` : '';
+        document.getElementById('purchase-cost-readback').textContent =
+            window.RupiahInput.readback(price, quantity, purchaseUnit);
+    }
+
+    onPatientToolsReady(function() {
+        getPurchaseCostField();
+        document.getElementById('purchase-quantity')?.addEventListener('input', updatePurchaseTotal);
+    });
+
+    // Without the list the table still works: the server refuses a second pending request.
+    async function loadPendingCorrections() {
+        try {
+            const res = await fetch('/api/inventory/cost-corrections?status=pending&limit=200', { headers: purchaseAuthHeaders() });
+            const body = await res.json();
+            return new Map((body.data || []).map(row => [String(row.batch_id), row]));
+        } catch (error) {
+            console.error('Load pending cost corrections error:', error);
+            return new Map();
         }
     }
 
-    // Calculate total on input change
-    onPatientToolsReady(function() {
-        const qtyInput = document.getElementById('purchase-quantity');
-        const costInput = document.getElementById('purchase-cost-price');
-        const totalInput = document.getElementById('purchase-total-cost');
-
-        function updateTotal() {
-            const qty = parseInt(qtyInput?.value) || 0;
-            const cost = parseFloat(costInput?.value) || 0;
-            if (totalInput) {
-                totalInput.value = 'Rp ' + (qty * cost).toLocaleString('id-ID');
-            }
+    function batchCorrectionCell(batch, request) {
+        const id = escapeHtmlSafe(String(batch.id));
+        if (!request) {
+            return `<button type="button" class="btn btn-xs btn-outline-warning batch-correct-btn" data-batch-id="${id}">Koreksi harga</button>`;
         }
+        const mine = String(request.requested_by_id) === String(window.currentStaffUser?.id);
+        const cancel = mine
+            ? ` <button type="button" class="btn btn-xs btn-outline-secondary batch-cancel-btn" data-batch-id="${id}" data-correction-id="${escapeHtmlSafe(String(request.id))}">Batalkan</button>`
+            : '';
+        return `<span class="badge badge-warning">Koreksi menunggu</span>${cancel}`;
+    }
 
-        qtyInput?.addEventListener('input', updateTotal);
-        costInput?.addEventListener('input', updateTotal);
-    });
+    async function loadPurchaseExistingBatches(obatId, token) {
+        const batchesContainer = document.getElementById('existing-batches-container');
+        batchesContainer.innerHTML = '<p class="text-muted small mb-0">Memuat batch...</p>';
+
+        const batchesRes = await fetch(`/api/inventory/batches/${obatId}?include_empty=true`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+        });
+        const batchesData = await batchesRes.json();
+        const batches = batchesData.data || [];
+        const canCorrect = hasPatientToolsPermission('inventory.purchase');
+        const pending = canCorrect && batches.length ? await loadPendingCorrections() : new Map();
+        // The modal may have been reopened for another drug while this was loading.
+        if (document.getElementById('purchase-obat-id').value !== String(obatId)) return;
+        purchaseBatches = new Map(batches.map(b => [String(b.id), b]));
+
+        if (batches.length === 0) {
+            batchesContainer.innerHTML = '<p class="text-muted small mb-0"><i class="fas fa-info-circle mr-1"></i>Belum ada batch tercatat untuk obat ini</p>';
+            return;
+        }
+        let html = '<table class="table table-sm table-bordered mb-0"><thead class="bg-light"><tr><th>Batch</th><th>Supplier</th><th class="text-center">Sisa</th><th>Harga Beli</th><th>Kadaluarsa</th>' +
+            (canCorrect ? '<th>Koreksi</th>' : '') + '</tr></thead><tbody>';
+        batches.forEach(b => {
+            const expDate = b.expiry_date ? DibyaDateTime.date(new Date(b.expiry_date)) : '-';
+            const daysLeft = b.expiry_date ? Math.ceil((new Date(b.expiry_date) - new Date()) / (1000 * 60 * 60 * 24)) : null;
+            let expBadge = '';
+            if (daysLeft !== null) {
+                if (daysLeft <= 0) expBadge = '<span class="badge badge-danger ml-1">Expired</span>';
+                else if (daysLeft <= 30) expBadge = '<span class="badge badge-warning ml-1">' + daysLeft + ' hari</span>';
+                else if (daysLeft <= 60) expBadge = '<span class="badge badge-info ml-1">' + daysLeft + ' hari</span>';
+            }
+            html += `<tr>
+                <td><code>${escapeHtmlSafe(b.batch_number || '-')}</code></td>
+                <td>${escapeHtmlSafe(b.supplier_name || '-')}</td>
+                <td class="text-center"><strong>${escapeHtmlSafe(String(b.quantity_remaining))}</strong></td>
+                <td>${escapeHtmlSafe(purchaseRupiahExact(b.cost_price))}</td>
+                <td>${escapeHtmlSafe(expDate)}${expBadge}</td>
+                ${canCorrect ? `<td class="text-nowrap">${batchCorrectionCell(b, pending.get(String(b.id)))}</td>` : ''}
+            </tr>`;
+        });
+        batchesContainer.innerHTML = html + '</tbody></table>';
+        batchesContainer.onclick = onBatchTableClick;
+    }
+
+    async function reloadPurchaseBatches() {
+        const obatId = document.getElementById('purchase-obat-id').value;
+        try {
+            await loadPurchaseExistingBatches(obatId, window.getAuthToken ? window.getAuthToken() : '');
+        } catch (error) {
+            console.error('Reload batches error:', error);
+            document.getElementById('existing-batches-container').innerHTML = '<p class="text-danger small mb-0">Gagal memuat data</p>';
+        }
+    }
+
+    function onBatchTableClick(event) {
+        const button = event.target.closest('button[data-batch-id]');
+        if (!button) return;
+        if (button.classList.contains('batch-cancel-btn')) {
+            cancelBatchCorrection(button);
+            return;
+        }
+        const batch = purchaseBatches.get(button.dataset.batchId);
+        if (batch) openBatchCostCorrection(batch);
+    }
+
+    async function cancelBatchCorrection(button) {
+        button.disabled = true;
+        try {
+            const res = await fetch(`/api/inventory/cost-corrections/${button.dataset.correctionId}/cancel`, {
+                method: 'POST',
+                headers: purchaseAuthHeaders()
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(body.message || 'Gagal membatalkan pengajuan');
+            showSuccess('Pengajuan koreksi dibatalkan.');
+        } catch (error) {
+            showError('Error: ' + error.message);
+        }
+        await reloadPurchaseBatches();
+    }
+
+    // Forget the preview of the previous value, including any answer still on its way.
+    function clearCorrectionPreview() {
+        correctionSeq += 1;
+        clearTimeout(correctionTimer);
+        correctionPreview = null;
+        document.getElementById('correction-preview').innerHTML = '';
+    }
+
+    function updateCorrectionSubmit() {
+        const reason = document.getElementById('correction-reason').value.trim();
+        document.getElementById('correction-submit-btn').disabled = correctionSubmitting
+            || !correctionPreview
+            || correctionPreview.cost !== correctionCostField.getValue()
+            || reason.length < 5;
+    }
+
+    function onCorrectionCostChange() {
+        clearCorrectionPreview();
+        const cost = correctionCostField.getValue();
+        document.getElementById('correction-cost-readback').textContent =
+            window.RupiahInput.readback(cost, correctionBatch.quantity_purchased, purchaseUnit);
+        updateCorrectionSubmit();
+        if (cost === null) return;
+        const seq = correctionSeq;
+        correctionTimer = setTimeout(() => loadCorrectionPreview(cost, seq), 400);
+    }
+
+    function correctionImpactHtml(data) {
+        const unit = data.batch.unit || 'satuan';
+        const movements = data.movements || [];
+        const purchases = movements.filter(m => m.movement_type === 'purchase').length;
+        // Stock coming in (purchase, or the adjustment that added the batch) is not stock that left.
+        const out = movements.filter(m => m.movement_type !== 'purchase'
+            && !(m.movement_type === 'adjustment' && Number(m.quantity) > 0)).length;
+        const lines = [`${purchases} pembelian, ${out} stok keluar (${data.units_out} ${unit}), ${data.sales.length} penjualan obat`];
+        const hpp = Math.round(data.hpp_delta);
+        if (hpp) {
+            lines.push(`HPP ${hpp > 0 ? 'naik' : 'turun'} ${purchaseRupiahWhole(Math.abs(hpp))}`);
+            lines.push(`Laba laporan ${hpp > 0 ? 'turun' : 'naik'} ${purchaseRupiahWhole(Math.abs(hpp))}`);
+        }
+        lines.push(`${data.batch.quantity_remaining} ${unit} sisa ikut harga baru`);
+        if (data.default_cost_follows) lines.push(`Harga dasar obat ikut menjadi ${purchaseRupiahExact(data.new_cost)}`);
+
+        let html = lines.map(line => `<div>${escapeHtmlSafe(line)}</div>`).join('');
+        html += (data.warnings || []).map(w => `<div class="text-warning">${escapeHtmlSafe(w.message)}</div>`).join('');
+        const odd = data.odd_price;
+        if (odd) {
+            html += `<div class="alert alert-warning mt-2 mb-0">
+                <div>${escapeHtmlSafe(`Harga jauh ${odd.direction} ${odd.label} ${purchaseRupiahExact(odd.cost)}.`)}</div>
+                <div class="custom-control custom-checkbox">
+                    <input type="checkbox" class="custom-control-input" id="correction-confirm-price">
+                    <label class="custom-control-label" for="correction-confirm-price">Saya sudah mencocokkan dengan faktur</label>
+                </div>
+            </div>`;
+        }
+        return html;
+    }
+
+    async function loadCorrectionPreview(cost, seq) {
+        const box = document.getElementById('correction-preview');
+        box.innerHTML = '<div class="text-muted">Menghitung dampak...</div>';
+        try {
+            const res = await fetch(`/api/inventory/batches/${correctionBatch.id}/cost-correction/preview`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...purchaseAuthHeaders() },
+                body: JSON.stringify({ new_cost: cost })
+            });
+            const body = await res.json().catch(() => ({}));
+            if (seq !== correctionSeq) return;
+            if (!res.ok || !body.data) throw new Error(body.message || 'Gagal menghitung dampak');
+            box.innerHTML = correctionImpactHtml(body.data);
+            correctionPreview = { cost, data: body.data };
+        } catch (error) {
+            if (seq !== correctionSeq) return;
+            box.innerHTML = `<div class="text-danger">${escapeHtmlSafe(error.message)}</div>`;
+        }
+        updateCorrectionSubmit();
+    }
+
+    // First use only: the price wiring and the listeners of the correction modal.
+    function setupCorrectionModal() {
+        if (correctionCostField) return true;
+        const input = document.getElementById('correction-new-cost');
+        const warningEl = document.getElementById('correction-cost-warning');
+        if (!input || !warningEl || !window.RupiahInput) return false;
+        correctionCostField = window.RupiahInput.attach(input, { warningEl, onChange: onCorrectionCostChange });
+        document.getElementById('correction-reason').addEventListener('input', updateCorrectionSubmit);
+        document.getElementById('correction-submit-btn').addEventListener('click', submitBatchCostCorrection);
+        $('#batchCostCorrectionModal').on('hidden.bs.modal', function() {
+            clearCorrectionPreview();
+            // Bootstrap 4 drops modal-open although Tambah Stok is still open underneath.
+            if ($('#purchaseStockModal').hasClass('show')) $('body').addClass('modal-open');
+        });
+        return true;
+    }
+
+    function openBatchCostCorrection(batch) {
+        if (!hasPatientToolsPermission('inventory.purchase')) return;
+        if (!setupCorrectionModal()) {
+            showError('Kolom harga belum siap. Muat ulang halaman.');
+            return;
+        }
+        correctionBatch = batch;
+        document.getElementById('correction-obat-name').value = document.getElementById('purchase-obat-name').value;
+        document.getElementById('correction-batch-number').value = batch.batch_number || '-';
+        document.getElementById('correction-invoice').value = batch.invoice_number || '-';
+        document.getElementById('correction-old-cost').value = purchaseRupiahExact(batch.cost_price);
+        correctionCostField.setValue(null);
+        document.getElementById('correction-reason').value = '';
+        document.getElementById('correction-cost-readback').textContent = '';
+        clearCorrectionPreview();
+        updateCorrectionSubmit();
+        $('#batchCostCorrectionModal').modal('show');
+    }
+
+    async function submitBatchCostCorrection() {
+        if (correctionSubmitting || !correctionPreview) return;
+        const batch = correctionBatch;
+        const payload = {
+            new_cost: correctionPreview.cost,
+            reason: document.getElementById('correction-reason').value.trim(),
+            confirm_price: !!document.getElementById('correction-confirm-price')?.checked
+        };
+        correctionSubmitting = true;
+        updateCorrectionSubmit();
+        try {
+            const res = await fetch(`/api/inventory/batches/${batch.id}/cost-corrections`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...purchaseAuthHeaders() },
+                body: JSON.stringify(payload)
+            });
+            const body = await res.json().catch(() => ({}));
+            const stillOpen = correctionBatch === batch;
+            if (!res.ok) {
+                showError(body.message || 'Gagal mengirim pengajuan');
+                if (body.code === 'CORRECTION_PENDING') {
+                    if (stillOpen) $('#batchCostCorrectionModal').modal('hide');
+                    await reloadPurchaseBatches();
+                } else if (body.code === 'PRICE_OUT_OF_RANGE' && stillOpen) {
+                    // Preview again so the confirmation checkbox matches what the server sees now.
+                    onCorrectionCostChange();
+                }
+                return;
+            }
+            showSuccess('Pengajuan koreksi dikirim. Harga berubah setelah disetujui dokter.');
+            if (stillOpen) $('#batchCostCorrectionModal').modal('hide');
+            await reloadPurchaseBatches();
+        } catch (error) {
+            showError('Error: ' + error.message);
+        } finally {
+            correctionSubmitting = false;
+            updateCorrectionSubmit();
+        }
+    }
+    // Batch price correction: end
 
     window.submitPurchaseStockAndAdd = function() {
         return window.submitPurchaseStock({ keepOpen: true });
@@ -4196,7 +4449,7 @@ Apakah Anda yakin ingin melanjutkan?`;
         const obatId = document.getElementById('purchase-obat-id').value;
         const supplierId = document.getElementById('purchase-supplier').value;
         const quantity = document.getElementById('purchase-quantity').value;
-        const costPrice = document.getElementById('purchase-cost-price').value;
+        const costPrice = getPurchaseCostField()?.getValue() ?? null;
         const purchaseDate = document.getElementById('purchase-date').value;
         const expiryDate = document.getElementById('purchase-expiry-date').value;
         const batchNumber = document.getElementById('purchase-batch-number').value.trim();
@@ -4209,7 +4462,7 @@ Apakah Anda yakin ingin melanjutkan?`;
             showWarning('Jumlah harus diisi');
             return;
         }
-        if (!costPrice || costPrice <= 0) {
+        if (!costPrice) {
             showWarning('Harga beli harus diisi');
             return;
         }
@@ -4238,7 +4491,10 @@ Apakah Anda yakin ingin melanjutkan?`;
 
         try {
             const token = (window.getAuthToken ? window.getAuthToken() : '');
-            const send = (confirmDuplicate) => fetch('/api/inventory/purchase', {
+            // The server asks one question at a time: odd price first, then duplicate batch.
+            const confirmed = { confirm_price: false, confirm_duplicate: false };
+            const flagFor = { PRICE_OUT_OF_RANGE: 'confirm_price', DUPLICATE_BATCH: 'confirm_duplicate' };
+            const send = () => fetch('/api/inventory/purchase', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -4248,25 +4504,28 @@ Apakah Anda yakin ingin melanjutkan?`;
                     obat_id: obatId,
                     supplier_id: supplierId || null,
                     quantity: parseInt(quantity),
-                    cost_price: parseFloat(costPrice),
+                    cost_price: costPrice,
                     purchase_date: purchaseDate,
                     expiry_date: expiryDate || null,
                     no_expiry: noExpiry,
-                    confirm_duplicate: confirmDuplicate,
+                    confirm_price: confirmed.confirm_price,
+                    confirm_duplicate: confirmed.confirm_duplicate,
                     batch_number: batchNumber,
                     invoice_number: invoiceNumber || null,
                     notes: notes || null
                 })
             });
 
-            let response = await send(false);
-            if (response.status === 409) {
+            let response = await send();
+            while (response.status === 409) {
                 const conflict = await response.json().catch(() => ({}));
-                if (conflict.code !== 'DUPLICATE_BATCH') throw new Error(conflict.message || 'Gagal menyimpan');
+                const flag = flagFor[conflict.code];
+                if (!flag || confirmed[flag]) throw new Error(conflict.message || 'Gagal menyimpan');
                 showPurchaseStockLoading(false);
                 if (!window.confirm(conflict.message)) return;
                 showPurchaseStockLoading(true);
-                response = await send(true);
+                confirmed[flag] = true;
+                response = await send();
             }
 
             if (!response.ok) {
@@ -4278,7 +4537,7 @@ Apakah Anda yakin ingin melanjutkan?`;
             if (keepOpen) {
                 // Drug, supplier, invoice, purchase date and price stay; the next batch needs its own quantity, number and expiry.
                 document.getElementById('purchase-quantity').value = '';
-                document.getElementById('purchase-total-cost').value = '';
+                updatePurchaseTotal();
                 document.getElementById('purchase-batch-number').value = '';
                 document.getElementById('purchase-expiry-date').value = '';
                 setPurchaseNoExpiry(false);
