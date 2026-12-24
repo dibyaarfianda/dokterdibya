@@ -384,6 +384,142 @@ describe('Doctor approval list', () => {
     });
 });
 
+// The real price field and the real form functions of patient-tools.js, over plain-object elements.
+describe('A comma warning blocks submit', () => {
+    const vm = require('vm');
+    const RupiahInput = require('../../../public/scripts/rupiah-input.js');
+
+    function mount() {
+        const elements = new Map();
+        const element = () => {
+            const listeners = {};
+            const classes = new Set(['d-none']);
+            return {
+                value: '', innerHTML: '', textContent: '', disabled: false, checked: false, dataset: {},
+                selectionStart: 0,
+                classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+                addEventListener(type, handler) { (listeners[type] = listeners[type] || []).push(handler); },
+                fire(type, extra = {}) {
+                    const event = { preventDefault() { this.prevented = true; }, ...extra };
+                    (listeners[type] || []).forEach((handler) => handler(event));
+                    return event;
+                },
+                setSelectionRange(start) { this.selectionStart = start; },
+                focus() {}
+            };
+        };
+        const get = (id) => elements.get(id) || elements.set(id, element()).get(id);
+        const jq = () => ({ on() {}, modal() {}, hasClass: () => false, addClass() {} });
+        const context = {
+            window: { RupiahInput, getAuthToken: () => 't', loadKelolaObatList() {} },
+            document: { getElementById: get },
+            $: jq,
+            console,
+            setTimeout: () => 0,
+            clearTimeout() {},
+            fetch: jest.fn(async () => ({ ok: true, status: 200, json: async () => ({ data: [] }) })),
+            showWarning: jest.fn(),
+            showError: jest.fn(),
+            showSuccess: jest.fn(),
+            escapeHtmlSafe: (text) => text,
+            hasPatientToolsPermission: () => true,
+            onPatientToolsReady() {},
+            setPurchaseNoExpiry() {}
+        };
+        vm.createContext(context);
+        const source = read('public', 'scripts', 'legacy', 'patient-tools.js');
+        const slice = (from, to) => source.slice(source.indexOf(from), source.indexOf(to));
+        vm.runInContext(slice('let purchaseCostField = null;', '// Batch price correction: end'), context);
+        vm.runInContext(slice('window.submitPurchaseStock = async function', 'function showPurchaseStockLoading('), context);
+        vm.runInContext('function showPurchaseStockLoading() {}', context);
+        const type = (input, text) => {
+            for (const key of text) {
+                if (input.fire('keydown', { key }).prevented) continue;
+                input.value += key;
+                input.selectionStart = input.value.length;
+                input.fire('input', { inputType: 'insertText' });
+            }
+        };
+        const backspace = (input) => {
+            input.value = input.value.slice(0, -1);
+            input.selectionStart = input.value.length;
+            input.fire('input', { inputType: 'deleteContentBackward' });
+        };
+        return { context, get, type, backspace };
+    }
+
+    function purchaseForm() {
+        const h = mount();
+        h.context.getPurchaseCostField();
+        h.get('purchase-obat-id').value = '77';
+        h.get('purchase-quantity').value = '10';
+        h.get('purchase-date').value = '2026-12-24';
+        h.get('purchase-batch-number').value = 'B1';
+        h.get('purchase-expiry-date').value = '2027-12-31';
+        return { ...h, price: h.get('purchase-cost-price') };
+    }
+
+    test.each([
+        ['Simpan', undefined],
+        ['Simpan & tambah lagi', { keepOpen: true }]
+    ])('%s posts nothing while the warning is up, then posts after a correction', async (_name, options) => {
+        const form = purchaseForm();
+        form.type(form.price, '5647,90');
+        await form.context.window.submitPurchaseStock(options);
+        expect(form.context.fetch).not.toHaveBeenCalled();
+        expect(form.context.showWarning).toHaveBeenCalledWith(RupiahInput.COMMA_WARNING);
+
+        form.backspace(form.price);
+        form.type(form.price, '7');
+        await form.context.window.submitPurchaseStock(options);
+        expect(form.context.fetch.mock.calls[0][0]).toBe('/api/inventory/purchase');
+        expect(JSON.parse(form.context.fetch.mock.calls[0][1].body).cost_price).toBe(5647);
+    });
+
+    test('the price kept by Simpan & tambah lagi carries no warning typed while saving', async () => {
+        const form = purchaseForm();
+        form.type(form.price, '5648');
+        form.context.fetch.mockImplementationOnce(async () => {
+            form.type(form.price, ',');
+            return { ok: true, status: 200, json: async () => ({}) };
+        });
+        await form.context.window.submitPurchaseStock({ keepOpen: true });
+        expect(form.get('purchase-cost-warning').classList.contains('d-none')).toBe(true);
+        expect(form.context.getPurchaseCostField().getValue()).toBe(5648);
+        form.type(form.price, '1');
+        expect(form.context.getPurchaseCostField().getValue()).toBe(56481);
+    });
+
+    function correctionForm() {
+        const h = mount();
+        h.context.openBatchCostCorrection({ id: 292, cost_price: '5.65', quantity_purchased: 600 });
+        const price = h.get('correction-new-cost');
+        h.get('correction-reason').value = 'Salah ketik harga';
+        h.type(price, '5648');
+        // The preview of the typed value has answered.
+        vm.runInContext('correctionPreview = { cost: 5648, data: {} }; updateCorrectionSubmit();', h.context);
+        return { ...h, price, button: h.get('correction-submit-btn') };
+    }
+
+    test('the correction button is off while the warning is up and the handler posts nothing', async () => {
+        const form = correctionForm();
+        expect(form.button.disabled).toBe(false);
+        form.type(form.price, ',');
+        expect(form.button.disabled).toBe(true);
+        form.get('correction-reason').fire('input');
+        expect(form.button.disabled).toBe(true);
+        await form.context.submitBatchCostCorrection();
+        expect(form.context.fetch).not.toHaveBeenCalled();
+        expect(form.context.showWarning).toHaveBeenCalledWith(RupiahInput.COMMA_WARNING);
+    });
+
+    test('a rejected paste also turns the button off', () => {
+        const form = correctionForm();
+        form.price.fire('paste', { clipboardData: { getData: () => '5.647,90' } });
+        expect(form.button.disabled).toBe(true);
+    });
+});
+
 describe('Profit line of the request form and the approval card', () => {
     test.each([
         ['scripts', 'legacy', 'patient-tools.js'],

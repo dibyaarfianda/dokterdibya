@@ -4288,6 +4288,7 @@ Apakah Anda yakin ingin melanjutkan?`;
     function updateCorrectionSubmit() {
         const reason = document.getElementById('correction-reason').value.trim();
         document.getElementById('correction-submit-btn').disabled = correctionSubmitting
+            || correctionCostField.hasCommaWarning()
             || !correctionPreview
             || correctionPreview.cost !== correctionCostField.getValue()
             || reason.length < 5;
@@ -4365,6 +4366,8 @@ Apakah Anda yakin ingin melanjutkan?`;
         const warningEl = document.getElementById('correction-cost-warning');
         if (!input || !warningEl || !window.RupiahInput) return false;
         correctionCostField = window.RupiahInput.attach(input, { warningEl, onChange: onCorrectionCostChange });
+        // A refused comma or paste changes no value, so onChange does not run. Added after attach: it runs second.
+        ['keydown', 'input', 'paste'].forEach(type => input.addEventListener(type, updateCorrectionSubmit));
         document.getElementById('correction-reason').addEventListener('input', updateCorrectionSubmit);
         document.getElementById('correction-submit-btn').addEventListener('click', submitBatchCostCorrection);
         $('#batchCostCorrectionModal').on('hidden.bs.modal', function() {
@@ -4396,6 +4399,10 @@ Apakah Anda yakin ingin melanjutkan?`;
 
     async function submitBatchCostCorrection() {
         if (correctionSubmitting || !correctionPreview) return;
+        if (correctionCostField.hasCommaWarning()) {
+            showWarning(escapeHtmlSafe(window.RupiahInput.COMMA_WARNING));
+            return;
+        }
         const batch = correctionBatch;
         const payload = {
             new_cost: correctionPreview.cost,
@@ -4462,6 +4469,10 @@ Apakah Anda yakin ingin melanjutkan?`;
         // Validation
         if (!quantity || quantity <= 0) {
             showWarning('Jumlah harus diisi');
+            return;
+        }
+        if (getPurchaseCostField()?.hasCommaWarning()) {
+            showWarning(window.RupiahInput.COMMA_WARNING);
             return;
         }
         if (!costPrice) {
@@ -4539,6 +4550,8 @@ Apakah Anda yakin ingin melanjutkan?`;
             if (keepOpen) {
                 // Drug, supplier, invoice, purchase date and price stay; the next batch needs its own quantity, number and expiry.
                 document.getElementById('purchase-quantity').value = '';
+                // Keep the price, drop a warning raised by typing while the save was running.
+                getPurchaseCostField()?.setValue(getPurchaseCostField().getValue());
                 updatePurchaseTotal();
                 document.getElementById('purchase-batch-number').value = '';
                 document.getElementById('purchase-expiry-date').value = '';

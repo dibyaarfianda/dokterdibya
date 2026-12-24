@@ -59,24 +59,31 @@
         // After a comma, further digits are ignored until the value is corrected: "5647,90"
         // must not become 564790.
         let locked = false;
+        // The comma warning outlives accepted digits ("0,90" is 90): only a correction clears it.
+        let comma = false;
+        let warned = false;
 
         function showWarning() {
+            warned = true;
             warningEl.textContent = COMMA_WARNING;
             warningEl.classList.remove('d-none');
         }
 
         function hideWarning() {
+            warned = false;
             warningEl.classList.add('d-none');
         }
 
         function refuseComma() {
             // An empty field has nothing to delete, so locking it would leave no way out.
             locked = current.value !== null;
+            comma = true;
             showWarning();
         }
 
         function unlock() {
             locked = false;
+            comma = false;
             hideWarning();
         }
 
@@ -95,7 +102,9 @@
             const raw = input.value;
             const beforeCaret = raw.slice(0, input.selectionStart).replace(/\D/g, '');
             const next = applyTyped(raw);
-            const corrected = String(event.inputType).startsWith('delete') || raw === '';
+            // Some mobile keyboards report backspace as composition: fewer digits counts too.
+            const corrected = String(event.inputType).startsWith('delete') || raw === ''
+                || countDigits(raw) < countDigits(current.display);
             const refused = next.commaTyped || (locked && !corrected);
 
             if (refused) {
@@ -112,7 +121,8 @@
             current = next;
             input.value = next.display;
             setCaret(caretAfterDigits(next.display, Math.max(0, beforeCaret.length - leadingZeros)));
-            if (corrected || accepted) unlock();
+            if (corrected) unlock();
+            else if (accepted && !comma) hideWarning(); // after a rejected paste
             onChange(next.value);
         });
 
@@ -132,6 +142,7 @@
 
         return {
             getValue: () => current.value,
+            hasCommaWarning: () => warned,
             // Old fractional prices are not editable values: leave the field empty.
             setValue(n) {
                 const valid = Number.isInteger(n) && n > 0 && String(n).length <= MAX_DIGITS;

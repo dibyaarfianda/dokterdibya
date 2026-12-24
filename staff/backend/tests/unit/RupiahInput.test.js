@@ -171,13 +171,64 @@ test('a rejected digit typed in the middle leaves the caret where it was', () =>
   expect(t.input.selectionStart).toBe(1);
 });
 
-test('a comma on an empty field warns but does not block: there is nothing to delete', () => {
+test('a comma on an empty field does not block digits, but its warning stays until a correction', () => {
   const t = setup();
   type(t, ',');
   expect(t.warned()).toBe(true);
   type(t, '5648');
   expect(t.field.getValue()).toBe(5648);
+  expect(t.warned()).toBe(true);
+  expect(t.field.hasCommaWarning()).toBe(true);
+  t.edit('564', 3, 'deleteContentBackward');
   expect(t.warned()).toBe(false);
+  expect(t.field.hasCommaWarning()).toBe(false);
+});
+
+test.each([['0,90', 90], [',5', 5]])('%s keeps the warning on the value %i', (text, value) => {
+  const t = setup();
+  type(t, text);
+  expect(t.field.getValue()).toBe(value);
+  expect(t.warned()).toBe(true);
+  expect(t.field.hasCommaWarning()).toBe(true);
+});
+
+test('a comma that arrives in the input event on an empty field stays warned too', () => {
+  const t = setup();
+  t.edit(',');
+  t.edit('5');
+  expect(t.field.getValue()).toBe(5);
+  expect(t.warned()).toBe(true);
+});
+
+test.each([
+  ['a mobile backspace reported as composition', '5.64', 'insertCompositionText', 564],
+  ['typing over a selection that shortens the value', '7', 'insertText', 7],
+])('%s is a correction', (_name, raw, inputType, value) => {
+  const t = setup();
+  type(t, '5648,');
+  t.edit(raw, raw.length, inputType);
+  expect(t.field.getValue()).toBe(value);
+  expect(t.warned()).toBe(false);
+  expect(t.onChange).toHaveBeenLastCalledWith(value);
+  type(t, '1');
+  expect(t.field.getValue()).toBe(value * 10 + 1);
+});
+
+test('hasCommaWarning follows the warning through comma, bad paste and corrections', () => {
+  const t = setup();
+  const paste = (text) => t.fire('paste', { clipboardData: { getData: () => text } });
+  expect(t.field.hasCommaWarning()).toBe(false);
+  type(t, '56,');
+  expect(t.field.hasCommaWarning()).toBe(true);
+  t.field.setValue(56);
+  expect(t.field.hasCommaWarning()).toBe(false);
+  paste('5,6');
+  expect(t.field.hasCommaWarning()).toBe(true);
+  type(t, '7'); // a rejected paste changed nothing, so the next digit still clears it
+  expect(t.field.hasCommaWarning()).toBe(false);
+  type(t, ',');
+  paste('6.000');
+  expect(t.field.hasCommaWarning()).toBe(false);
 });
 
 test('attach blocks the comma key', () => {
