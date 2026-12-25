@@ -183,7 +183,7 @@ Untuk status selain "ok", kosongkan costume, color, background, dan style.
 **Aturan server**
 
 - Ikuti pola `services/BookingCategoryClassifier.js`: SDK resmi, structured output, effort `low`, batas waktu 8 detik.
-- Model usulan: `claude-haiku-5-5`, sama dengan pola itu. Perkiraan $0,0004 (sekitar Rp7) per permintaan; `claude-opus-5-6` sekitar $0,015 (Rp250). Asumsi 1.200 token masuk dan 500 token keluar, belum diukur.
+- Model: `claude-haiku-5-5` (keputusan pemilik, 25 Desember 2026), sama dengan pola itu. Perkiraan $0,0004 (sekitar Rp7) per permintaan; `claude-opus-5-6` sekitar $0,015 (Rp250). Asumsi 1.200 token masuk dan 500 token keluar, belum diukur.
 - Hanya `status` "ok" dan `stop_reason` normal yang diteruskan. Isian diperiksa lagi: huruf Latin, maksimal 150 karakter, tanpa kata terlarang.
 - Pemeriksaan gagal, waktu habis, atau AI mati: tawarkan pilihan dari daftar. Tidak pernah meneruskan tulisan asli pasien ke Hotapi.
 - Hasil terjemahan disimpan di server. Browser hanya mengirim nomor permintaan, bukan prompt.
