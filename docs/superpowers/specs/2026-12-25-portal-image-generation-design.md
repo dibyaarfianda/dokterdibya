@@ -74,7 +74,7 @@ Selain daftar ini, isi dokumen adalah usulan yang masih bisa diubah.
 **Prompt utama**
 
 ```text
-A cute fictional baby, about 6 months old, wearing {KOSTUM} in {WARNA}. The outfit is a thick, loose, full-body costume with a snug hood, long sleeves, mittens and booties, so only the baby's face is visible. Natural baby proportions: large round head, short neck, chubby short arms and legs, small rounded body, head about one quarter of total body length. Head, hood and body are correctly aligned and the costume fits the body naturally. The baby is sitting upright, facing the camera, with a gentle happy smile. Full body in frame, centered. Background: {LATAR}. Style: {GAYA}. Soft warm light, wholesome family greeting card. One baby only, two arms, two legs, no text, no logo, no watermark.
+A cute fictional baby, about 6 months old, fully dressed in {KOSTUM} in {WARNA}. The baby's face is clearly visible; hands and feet may show. Fixed body proportions: total body length equals four head heights, large round head, short neck, narrow shoulders, small rounded torso, chubby short arms and legs, arms reaching the hips. The outfit follows the body and does not change its size or shape. Fixed pose and framing: sitting upright, facing the camera at eye level, full body in frame, centered, same distance from the camera. Gentle happy smile. Background: {LATAR}. Style: {GAYA}. Soft warm light, wholesome family greeting card. One baby only, two arms, two legs, no text, no logo, no watermark.
 ```
 
 | Pilihan | Label untuk pasien | Isi prompt |
@@ -85,6 +85,11 @@ A cute fictional baby, about 6 months old, wearing {KOSTUM} in {WARNA}. The outf
 | KOSTUM | Dinosaurus | a plush dinosaur costume with soft spikes along the hood and back |
 | KOSTUM | Stroberi | a round padded strawberry costume with a green leaf hood |
 | KOSTUM | Astronot | a puffy toy astronaut suit with a soft padded hood |
+| KOSTUM | Baju kodok | soft dungarees over a short-sleeved cotton shirt, with socks |
+| KOSTUM | Romper rajut | a knitted short-sleeved romper with a matching beanie and socks |
+| KOSTUM | Gaun bunga | a floral cotton dress with leggings, a headband and socks |
+| KOSTUM | Batik | a neat little batik shirt with soft long trousers |
+| KOSTUM | Piyama | cozy star-patterned pajamas |
 | WARNA | Krem / Merah muda / Biru muda / Hijau sage / Kuning | cream / soft pink / baby blue / sage green / warm yellow |
 | LATAR | Kamar bayi | a tidy pastel nursery with soft toys |
 | LATAR | Taman bunga | a sunny flower garden, softly blurred |
@@ -94,7 +99,9 @@ A cute fictional baby, about 6 months old, wearing {KOSTUM} in {WARNA}. The outf
 | GAYA | Cat air | delicate watercolor storybook illustration |
 | GAYA | Boneka felt | handmade felt and wool toy style |
 
-**Lolos tes bila:** hanya wajah yang terlihat, kepala dan badan sejajar, jumlah tangan dan kaki benar, satu bayi, tanpa tulisan. Uji setiap kostum minimal 3 kali (18 gambar, sekitar 432 kredit atau $0,43).
+**Lolos tes bila:** bayi berpakaian lengkap dan sopan, wajah jelas, proporsi badan sama antar kostum (panjang badan sekitar 4 kali tinggi kepala), kepala dan badan sejajar, jumlah tangan dan kaki benar, satu bayi, tanpa tulisan. Uji setiap kostum minimal 3 kali (11 kostum, 33 gambar, sekitar 792 kredit atau $0,79).
+
+Kalimat proporsi dan pose tidak boleh diubah oleh pilihan pasien. Prompt saja tidak menjamin ukuran yang persis sama; bila hasil tes berbeda-beda, cek apakah model mendukung `seed`.
 
 ## Tahap 2: penjualan (belum disetujui)
 
