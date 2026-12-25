@@ -141,7 +141,8 @@ async function deletePatientWithRelationsOnConnection(connection, patientId) {
             ['contraction_sessions', 'DELETE FROM contraction_sessions WHERE patient_id = ?'],
             ['pregnancy_outcomes', 'DELETE FROM pregnancy_outcomes WHERE patient_id = ?'],
             ['birth_congratulations', 'DELETE FROM birth_congratulations WHERE patient_id = ?'],
-            ['pregnancies', 'DELETE FROM pregnancies WHERE patient_id = ?']
+            ['pregnancies', 'DELETE FROM pregnancies WHERE patient_id = ?'],
+            ['patient_image_requests', 'DELETE FROM patient_image_requests WHERE patient_id = ?']
         ];
         for (const [key, sql] of pregnancyDeletes) {
             await deleteOptionalChild(connection, sql, [patientId], deletedData, key);

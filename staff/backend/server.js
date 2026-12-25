@@ -819,6 +819,9 @@ const { createPatientWhatsAppConsentRouter } = require('./routes/patient-whatsap
 app.use('/api/patient/whatsapp-consent', createPatientWhatsAppConsentRouter());
 const { createPatientBookingCategoryRouter } = require('./routes/patient-booking-category');
 app.use('/api/patient/booking-category', createPatientBookingCategoryRouter());
+// Buat Gambar: AI pictures, stage 1 (test accounts only, off by default)
+const { createPatientImagesRouter } = require('./routes/patient-images');
+app.use('/api/patient/images', createPatientImagesRouter());
 
 // Public visit estimates for the sisiwanita.id home page (no login)
 const { createPublicCheckupEstimatesRouter } = require('./routes/public-checkup-estimates');
