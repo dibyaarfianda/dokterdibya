@@ -12,7 +12,7 @@ const defaultLogger = require('../utils/logger');
 const { OUTPUT_SCHEMA, STATUSES, fieldProblems } = require('./PatientImageRules');
 
 const DEFAULT_MODEL = 'claude-haiku-5-5';
-const DEFAULT_TIMEOUT_MS = 8000;
+const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TOKENS = 4096;
 const MAX_TRIES = 2;
 

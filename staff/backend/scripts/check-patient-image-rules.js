@@ -1,5 +1,6 @@
-// Runs the 72 test requests of Buat Gambar through the real Haiku API, one call each, with the live rules.
-//   node scripts/check-patient-image-rules.js [first N]
+// Runs the test requests of Buat Gambar through the real Haiku API, eight at a time, with the live rules.
+//   node scripts/check-patient-image-rules.js            all requests
+//   node scripts/check-patient-image-rules.js K14 K14 R01  only these (repeat an id to run it again)
 // Needs ANTHROPIC_API_KEY (backend .env). Makes no picture and does not use the database.
 // Status is checked here; whether every wish survived is judged by reading the JSON it writes.
 require('dotenv').config({ path: require('path').join(__dirname, '../.env'), quiet: true });
@@ -26,7 +27,9 @@ const logger = {
     const ai = createPatientImageAi({ logger });
     const results = [];
     let wrong = 0;
-    for (const item of cases.slice(0, Number(process.argv[2]) || cases.length)) {
+    const ids = process.argv.slice(2);
+    const queue = ids.length ? ids.map((id) => cases.find((item) => item.id === id)).filter(Boolean) : [...cases];
+    const runOne = async (item) => {
         let output;
         let status;
         if (unsafeRequest(item.permintaan)) {
@@ -43,7 +46,11 @@ const logger = {
         if (!ok) wrong += 1;
         console.log(`${ok ? 'ok  ' : 'FAIL'} ${item.id} ${status}${ok ? '' : ` (expected ${item.harus_status.join('/')})`}`);
         results.push({ ...item, status, output, prompt: status === 'ok' ? composePrompt(output) : null });
-    }
+    };
+    await Promise.all(Array.from({ length: 8 }, async () => {
+        while (queue.length) await runOne(queue.shift());
+    }));
+    results.sort((a, b) => a.id.localeCompare(b.id));
     const file = path.join(os.tmpdir(), `patient-image-rules-${Date.now()}.json`);
     fs.writeFileSync(file, JSON.stringify(results, null, 1));
     const usd = (usage.input * 0.1 + usage.output * 0.5) / 1e6;

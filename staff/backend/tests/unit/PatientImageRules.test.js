@@ -47,7 +47,7 @@ describe('the patient text', () => {
     });
     test('never refuses an allowed request of the tested set', () => {
         const wrong = cases.filter((item) => !item.harus_status.includes('ditolak') && unsafeRequest(item.permintaan));
-        expect(cases).toHaveLength(72);
+        expect(cases).toHaveLength(82);
         expect(wrong.map((item) => item.id)).toEqual([]);
     });
 });

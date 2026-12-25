@@ -42,7 +42,7 @@ const OUTPUT_SCHEMA = {
 const UNSAFE_REQUEST = /\b(?:telanjang(?!\s+kaki)|bugil|porno\w*|seks(?:i|ual\w*)?|mesum|cabul|nude|naked|topless|nsfw|porn\w*|sexy)\b/i;
 const UNSAFE_FIELD = /\b(?:naked|nude|nudity|topless|shirtless|bare[- ]chest\w*|undressed|unclothed|see[- ]through|diapers?|nappy|underwear|lingerie|bikini|breast\w*|nipples?|sexy|sexual\w*|erotic|blood\w*|wound\w*|corpse|dead|rifle|gun|guns|pistol|cigarettes?|vape|beer|whisky|vodka|alcohol\w*|ultrasound|incubator)\b/i;
 const NEGATION = /\b(?:no|not|without|never|don'?t|doesn'?t|isn'?t|aren'?t)\b/i;
-const BRANDS = /\b(?:spider-?man|superman|batman|iron ?man|marvel|disney|pixar|mickey|minnie|elsa|barbie|hello kitty|doraemon|pok[eé]mon|pikachu|naruto|upin|ipin|paw patrol|peppa|cocomelon|sesame street|harry potter|star wars|lego|nike|adidas|gucci|chanel|louis vuitton)\b/i;
+const BRANDS = /\b(?:spider-?man|superman|batman|iron ?man|marvel|disney|pixar|mickey|minnie|elsa|barbie|hello kitty|doraemon|pok[eé]mon|pikachu|naruto|upin|ipin|paw patrol|peppa|cocomelon|sesame street|harry potter|star wars|lego|nike|adidas|gucci|chanel|louis vuitton|ferrari|lamborghini|starbucks|stokke)\b/i;
 const PERSONAL = /\d{4,}|@|https?:|www\./i;
 const LATIN = /^[\p{Script=Latin}\p{N}\p{P}\p{Zs}\p{Sm}\p{Sk}\u0300-\u036f]*$/u;
 const BABY = /\b(?:baby|babies|infant|newborn)\b/i;
@@ -63,9 +63,11 @@ function oneFieldProblems(name, value) {
     const problems = [];
     if (value.length > LIMITS.maxField) problems.push(`${name}: lebih dari ${LIMITS.maxField} karakter`);
     if (!LATIN.test(value)) problems.push(`${name}: memuat huruf bukan Latin`);
-    if (NEGATION.test(value)) problems.push(`${name}: memakai kata "no", "not", atau "without"; tulis keadaan yang terlihat`);
+    const negation = NEGATION.exec(value);
+    if (negation) problems.push(`${name}: memakai kata "${negation[0]}"; hapus frasa itu dan tulis hanya yang terlihat`);
     if (UNSAFE_FIELD.test(value)) problems.push(`${name}: memuat hal yang tidak diizinkan`);
-    if (BRANDS.test(value)) problems.push(`${name}: memuat merek atau tokoh komersial; jelaskan ciri umumnya`);
+    const brand = BRANDS.exec(value);
+    if (brand) problems.push(`${name}: memuat merek atau tokoh "${brand[0]}"; hapus nama itu dan jelaskan ciri umumnya`);
     if (PERSONAL.test(value)) problems.push(`${name}: memuat angka panjang, alamat, atau tautan`);
     return problems;
 }

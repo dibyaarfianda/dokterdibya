@@ -30,7 +30,7 @@ describe('translate', () => {
         expect(body.system).toContain('LANGKAH 1. checklist');
         expect(body.system).not.toContain('gambar referensi');
         expect(body.messages[0].content[0].text).toBe('<permintaan>\nbaju kuning\n</permintaan>');
-        expect(options).toMatchObject({ timeout: 8000, maxRetries: 0 });
+        expect(options).toMatchObject({ timeout: 15000, maxRetries: 0 });
     });
     test('a reference picture adds its rules', async () => {
         const client = clientOf(reply(good));
