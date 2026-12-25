@@ -30,25 +30,26 @@
 
 ### Task 1: table, limits and gate
 Files: `migrations/20261225_patient_images.sql`, `constants/patientImage.js`, `services/patientDeletion.js`.
-- [ ] Test `PatientImageRules.test.js`: gate closed for an empty list, a missing key or either switch off.
+- [x] Test `PatientImageRules.test.js`: gate closed for an empty list, a missing key or either switch off.
 
 ### Task 2: pure rules
 Files: `services/PatientImageRules.js`, `templates/patient-image-rules.md`, `tests/fixtures/patient-image-cases.json`.
 Produces: `cleanRequest(text)`, `unsafeRequest(text)`, `fieldProblems(output)`, `composePrompt(output)`, `suggestionFrom(ringkasan)`, `OUTPUT_SCHEMA`.
-- [ ] Test each rule, and that no allowed request of the 72 cases is refused by the word list.
+- [x] Test each rule, and that no allowed request of the 72 cases is refused by the word list.
 
 ### Task 3: Haiku and image provider
 Files: `services/PatientImageAi.js` (`translate({text, reference})`, `inspect(jpeg)`), `services/PatientImageProvider.js` (`generate(prompt)` -> JPEG buffer without metadata).
-- [ ] Test: one retry on a bad field, no retry on refusal, exact request body, moderation and timeout codes.
+- [x] Test: one retry on a bad field, no retry on refusal, exact request body, moderation and timeout codes.
 
 ### Task 4: service, routes and registration
 Files: `services/PatientImageService.js`, `routes/patient-images.js`, `server.js`, `security/patientRouteAccess.js`, `.env.example`.
 Routes under `/api/patient/images`: `GET /status`, `POST /translate`, `GET /`, `GET /:id`, `POST /:id/generate`, `GET /:id/file`.
-- [ ] Test limits, ownership, double tap, stale rows and that no provider name leaves the server.
+- [x] Test limits, ownership, double tap, stale rows and that no provider name leaves the server.
 
 ### Task 5: page
 Files: `public/buat-gambar.html`, `public/scripts/buat-gambar.js`, `public/styles/buat-gambar.css`, `CACHE_VERSION`.
-- [ ] Check in a real browser at phone size with a fake API.
+- [x] Check in a real browser at phone size with a fake API.
 
 ### Task 6: verify
-- [ ] Full unit suite on base and head; `scripts/check-patient-image-rules.js` runs the 72 cases through the real API (needs the key, run on the server).
+- [x] Full unit suite on base and head: 7090 pass, the same 6 tests fail on both.
+- [ ] On the server: `scripts/verify-patient-images-isolated.js`; `scripts/check-patient-image-rules.js` runs the 72 cases through the real API (needs the key, run on the server).
