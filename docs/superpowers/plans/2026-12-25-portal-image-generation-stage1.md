@@ -52,4 +52,4 @@ Files: `public/buat-gambar.html`, `public/scripts/buat-gambar.js`, `public/style
 
 ### Task 6: verify
 - [x] Full unit suite on base and head: 7090 pass, the same 6 tests fail on both.
-- [ ] On the server: `scripts/verify-patient-images-isolated.js`; `scripts/check-patient-image-rules.js` runs the 72 cases through the real API (needs the key, run on the server).
+- [x] On the server: `scripts/verify-patient-images-isolated.js`; `scripts/check-patient-image-rules.js` runs the 72 cases through the real API (needs the key, run on the server).

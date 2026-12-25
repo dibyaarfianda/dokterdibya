@@ -1,7 +1,7 @@
 # Rencana: Buat Gambar AI di Portal Pasien (BytePlus)
 
 - **Tanggal:** 25 Desember 2026
-- **Status:** Tahap 1 disetujui pemilik 25 Desember 2026. Kodenya sudah dibuat dan mati secara bawaan. Tahap 2 belum disetujui.
+- **Status:** Tahap 1 disetujui pemilik 25 Desember 2026. Kodenya terpasang di server sejak 25 Desember 2026 (commit 56053d145) dan masih mati. Tahap 2 belum disetujui.
 - **Penyedia gambar:** BytePlus ModelArk, menggantikan Hotapi (keputusan pemilik, 25 Desember 2026).
 - **Langkah berikutnya:** pasang di server dalam keadaan mati, isi API key, lalu tes dengan akun uji. Rencana kerja: `docs/superpowers/plans/2026-12-25-portal-image-generation-stage1.md`.
 
@@ -302,7 +302,9 @@ Sumber: [harga](https://docs.byteplus.com/en/docs/ModelArk/1544106), [API gambar
 
 ## Yang masih terbuka
 
-1. Tes Tahap 1 dengan layanan asli: 72 permintaan lewat Haiku (`scripts/check-patient-image-rules.js`), database (`scripts/verify-patient-images-isolated.js`), dan 20 gambar. Batas waktu Haiku 8 detik mungkin terlalu pendek untuk jawaban sepanjang ini; ukur, lalu atur `PATIENT_IMAGE_AI_TIMEOUT_MS`.
+1. Tes Tahap 1 dengan BytePlus: 20 gambar, gambar referensi, dan pemeriksaan hasil. Sudah selesai di server 25 Desember 2026: database 13/13, dan 72 permintaan lewat Haiku API dengan status benar 71/72 (77 panggilan, $0,0565, paling lambat 8,8 detik).
+   - Belum beres: K38 ("bagusin yg kemaren") dibuatkan gambar baru, seharusnya bertanya; K14 (tanpa topi) masih diberi tudung dinosaurus; K15 (polos, tidak ramai) ditambah boneka kelinci.
+   - Saat dinyalakan, isi `PATIENT_IMAGE_AI_TIMEOUT_MS=15000`; batas 8 detik terlalu pendek.
 2. Konfirmasi kegunaan gambar bagi pasien.
 3. Akun BytePlus, cara bayar dari Indonesia, dan API key khusus tes.
 4. Sebelum Tahap 2: izin Duitku untuk menjual paket gambar AI, tarif Duitku, dan pajak.
