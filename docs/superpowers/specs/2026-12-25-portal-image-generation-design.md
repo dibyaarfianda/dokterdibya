@@ -1,19 +1,20 @@
-# Rencana: Buat Gambar AI di Portal Pasien (Hotapi)
+# Rencana: Buat Gambar AI di Portal Pasien (BytePlus)
 
 - **Tanggal:** 25 Desember 2026
 - **Status:** DRAF. Belum disetujui, belum ada kode yang dibuat.
+- **Penyedia gambar:** BytePlus ModelArk, menggantikan Hotapi (keputusan pemilik, 25 Desember 2026).
 - **Langkah berikutnya:** persetujuan pemilik atas Tahap 1, lalu rencana implementasi.
 
 ## Tujuan
 
-Pasien membuat gambar dari teks di portal. Portal memakai API Hotapi di belakang layar. Pasien tidak melihat nama, link, atau domain Hotapi.
+Pasien membuat gambar dari teks di portal. Portal memakai API BytePlus di belakang layar. Pasien tidak melihat nama, link, atau domain BytePlus.
 
 Anggapan yang belum dikonfirmasi: gambar umum (kartu ucapan, dekorasi kamar bayi), bukan gambar medis.
 
 ## Permintaan pemilik
 
 - Memakai API pembuatan gambar yang termurah.
-- Pasien tidak boleh tahu layanan di belakangnya adalah Hotapi.
+- Pasien tidak boleh tahu layanan apa yang dipakai di belakangnya.
 - Dimulai sebagai tes.
 - Ada keuntungan dari pembelian pasien.
 - Pemberian gratis tidak boleh mudah disalahgunakan.
@@ -24,9 +25,10 @@ Selain daftar ini, isi dokumen adalah usulan yang masih bisa diubah.
 
 | Pilihan | Untung rugi | Keputusan |
 |---|---|---|
-| Server portal memanggil Hotapi | Key aman, nama Hotapi tersembunyi, biaya bisa dibatasi | **Diusulkan** |
-| Browser pasien memanggil Hotapi | API key dan domain Hotapi terlihat | Ditolak |
-| Link ke situs Hotapi | Bertentangan dengan permintaan | Ditolak |
+| Server portal memanggil BytePlus | Key aman, nama penyedia tersembunyi, biaya bisa dibatasi | **Diusulkan** |
+| Browser pasien memanggil BytePlus | API key dan domain penyedia terlihat | Ditolak |
+| Link ke situs penyedia | Bertentangan dengan permintaan | Ditolak |
+| Hotapi | $0,024 per gambar, dan dokumentasinya menyebut model "Uncensored" | Diganti BytePlus |
 
 ## Tahap 1: tes khusus akun uji
 
@@ -34,28 +36,27 @@ Selain daftar ini, isi dokumen adalah usulan yang masih bisa diubah.
 
 **Aturan**
 
-- Model: Seedream 5.0 Flash (`seedream-5.0-flash-spicy`), 24 kredit per gambar.
-- Qwen Image 2.1 lebih murah (20 kredit), tetapi berlabel "Unrestricted" (tanpa sensor), jadi tidak dipakai untuk pasien.
+- Model: Seedream 5.0 Flash (`dola-seedream-5-0-flash-260915`), $0,018 per gambar (sekitar Rp332).
 - Teks, ditambah satu gambar referensi bila perlu (aturannya di bawah). Tidak ada foto orang, USG, atau dokumen medis.
-- **Peringatan:** halaman model memberi label "Soft-Filtered", tetapi dokumentasi API menyebut model ini "Uncensored". Filter Hotapi tidak boleh diandalkan; pengaman utama ada di server portal.
+- BytePlus punya moderasi, dan gambar yang ditolak moderasi tidak ditagih. Ketat atau tidaknya belum diuji, jadi pengaman utama tetap di server portal.
 - Setiap hasil diperiksa Haiku sebelum ditampilkan. Hasil yang tidak lolos, atau gagal diperiksa, tidak ditampilkan.
-- Nama, nomor telepon, dan ID pasien tidak dikirim ke Hotapi.
+- Nama, nomor telepon, dan ID pasien tidak dikirim ke BytePlus.
 - Maksimal 5 gambar per hari per akun, ditambah batas biaya harian total.
 - Gambar gagal tidak mengurangi jatah, tetapi percobaan gagal dibatasi 3 kali per hari.
 - Belum ada pembayaran.
-- Teks di halaman: "Gambar diproses layanan AI pihak ketiga." Nama Hotapi tidak disebut.
+- Teks di halaman: "Gambar diproses layanan AI pihak ketiga." Nama BytePlus tidak disebut.
 
 **Alur server**
 
 1. Periksa login pasien, daftar akun uji, dan jatah harian.
-2. Kirim tugas ke Hotapi dengan `Idempotency-Key`, supaya kirim ulang tidak ditagih dua kali.
-3. Cek status sampai selesai.
-4. Salin gambar dari `cdn.hotapi.ai` ke penyimpanan privat klinik (R2).
-5. Beri pasien link dari penyimpanan klinik. Link dan pesan error asli Hotapi tidak pernah dikirim ke browser.
+2. Catat permintaan di database, lalu kirim ke BytePlus satu kali. Tidak ditemukan kunci anti-kirim-ganda di dokumentasi yang dibaca, jadi bila waktu habis jangan kirim ulang otomatis.
+3. Terima gambar langsung dalam jawaban (`response_format: "b64_json"`), sehingga tidak ada link penyedia.
+4. Periksa hasil dengan Haiku, lalu simpan ke penyimpanan privat klinik (R2).
+5. Beri pasien link dari penyimpanan klinik. Pesan error asli BytePlus tidak pernah dikirim ke browser.
 
 **Sakelar di `.env` server (nama usulan)**
 
-- `HOTAPI_API_KEY`: diisi sendiri oleh pemilik. Jangan lewat chat, screenshot, atau Git.
+- `BYTEPLUS_ARK_API_KEY`: diisi sendiri oleh pemilik. Jangan lewat chat, screenshot, atau Git.
 - `PATIENT_IMAGE_LIVE`: mati secara bawaan.
 - `PATIENT_IMAGE_PATIENTS`: daftar ID akun uji. Pada Tahap 1, daftar kosong berarti tidak ada yang boleh.
 
@@ -63,15 +64,15 @@ Selain daftar ini, isi dokumen adalah usulan yang masih bisa diubah.
 
 - Akun uji bisa membuat, melihat, dan mengunduh gambar.
 - Pasien lain ditolak oleh server, bukan hanya tombolnya disembunyikan.
-- Kata "hotapi" tidak ada di halaman, respons API, link gambar, atau pesan error.
+- Kata "byteplus", "seedream", dan "ark" sebagai nama layanan tidak ada di halaman, respons API, link gambar, atau pesan error.
 - Batas harian dan batas biaya bekerja.
-- Biaya nyata per gambar cocok dengan saldo yang terpotong di Hotapi.
+- Biaya nyata per gambar cocok dengan tagihan di konsol BytePlus.
 
 ## Template prompt: bayi berbaju lucu (usulan, belum dites)
 
 - Hanya bayi rekaan AI. Tidak ada unggah foto bayi, dan foto bayi asli tidak diganti bajunya.
 - Hanya ada satu template (keputusan pemilik, 25 Desember 2026). Tidak ada daftar pilihan kostum, latar, atau gaya.
-- Pasien menulis sendiri dan boleh melampirkan gambar referensi. Claude menerjemahkan, server menyusun prompt. Tulisan asli tidak pernah dikirim ke Hotapi.
+- Pasien menulis sendiri dan boleh melampirkan gambar referensi. Claude menerjemahkan, server menyusun prompt. Tulisan asli tidak pernah dikirim ke BytePlus.
 
 **Prompt utama** (disusun server dari isian Haiku; bagian orang diulang untuk setiap orang)
 
@@ -91,13 +92,13 @@ Bila `props` berisi "none", baris itu tidak ditulis. Usulan batas: 5 orang.
 
 **Lolos tes bila:** bayi berpakaian lengkap dan sopan, wajah jelas, proporsi badan sama antar gambar (panjang badan sekitar 4 kali tinggi kepala), kepala dan badan sejajar, jumlah orang, tangan, dan kaki benar, ciri tidak tertukar antar orang, tanpa tulisan. Jumlah uji ada di bagian berikutnya.
 
-Pose bebas mengikuti pasien. Yang tetap: orang dan bayi rekaan, berpakaian lengkap, dan kalimat proporsi bayi. Papa, mama, dan keluarga boleh ikut dari deskripsi, bukan dari foto asli (usulan). Prompt saja tidak menjamin ukuran yang persis sama; model ini tidak menyediakan `seed` untuk mengunci hasil. Kirim `aspect_ratio` "3:4" dan `size` "1K" supaya ukuran gambar selalu sama.
+Pose bebas mengikuti pasien. Yang tetap: orang dan bayi rekaan, berpakaian lengkap, dan kalimat proporsi bayi. Papa, mama, dan keluarga boleh ikut dari deskripsi, bukan dari foto asli (usulan). Prompt saja tidak menjamin ukuran yang persis sama; model ini tidak menyediakan `seed` untuk mengunci hasil. Kirim `size` "864x1152" (3:4) supaya ukuran gambar selalu sama.
 
 ## Tulis sendiri dalam bahasa Indonesia, diterjemahkan Claude (usulan, belum dites)
 
 Claude tidak membuat prompt akhir. Haiku mendaftar semua permintaan pasien, menilai keamanannya, lalu mengisi satu entri untuk setiap orang dan satu isian untuk adegan. Server memasukkannya ke prompt utama. Pasien bebas menentukan orang, baju, pose, dan adegan.
 
-**Alur:** tulisan pasien (dan gambar referensi) → Claude memeriksa dan menerjemahkan → pasien melihat ringkasan dan menekan "Buat gambar" → server menyusun prompt → Hotapi.
+**Alur:** tulisan pasien (dan gambar referensi) → Claude memeriksa dan menerjemahkan → pasien melihat ringkasan dan menekan "Buat gambar" → server menyusun prompt → BytePlus.
 
 **Kotak isian pasien**
 
@@ -114,8 +115,8 @@ Claude tidak membuat prompt akhir. Haiku mendaftar semua permintaan pasien, meni
 
 - Boleh: baju, kostum, boneka, ilustrasi, pola, warna, atau tempat.
 - Ditolak: foto bayi, anak, atau orang nyata; USG; dokumen medis; gambar tidak pantas. Wajah bayi asli tidak ditiru dan bajunya tidak diganti.
-- Haiku melihat gambar dan menuliskan baju, warna, benda, latar, atau gayanya ke dalam prompt. Gambarnya sendiri tidak dikirim ke Hotapi.
-- Akibatnya hasil mirip, bukan salinan persis. Hotapi punya `image-edit` yang menerima gambar langsung, tetapi tidak dipakai pada Tahap 1 demi privasi.
+- Haiku melihat gambar dan menuliskan baju, warna, benda, latar, atau gayanya ke dalam prompt. Gambarnya sendiri tidak dikirim ke BytePlus.
+- Akibatnya hasil mirip, bukan salinan persis. BytePlus menerima sampai 10 gambar referensi tanpa biaya tambahan, tetapi tidak dipakai pada Tahap 1 demi privasi.
 - Server mengecilkan gambar dan menghapus metadata, memakainya di memori saja, lalu membuangnya.
 
 **Prompt sistem Haiku** (versi teruji, 25 Desember 2026)
@@ -250,46 +251,47 @@ Pasien melampirkan satu gambar referensi. Pakai hanya baju, warna, benda, latar,
 - Hanya `status` "ok" dan `stop_reason` normal yang diteruskan. Isian diperiksa lagi: huruf Latin, maksimal 300 karakter per isian, 1 sampai 5 orang dengan minimal satu bayi, tanpa kata terlarang, merek, nama, atau deretan angka.
 - Isian yang memuat "no", "not", atau "without", atau yang gagal diperiksa, diulang satu kali ke Haiku dengan menyebut bagian yang salah. Bila tetap gagal, tampilkan pesan coba lagi.
 - Pasien selalu melihat ringkasan sebelum gambar dibuat dan bisa mengubah tulisannya. Ini pengaman terakhir untuk detail yang terlewat.
-- Pemeriksaan gagal, waktu habis, atau AI mati: tampilkan "Belum bisa diproses. Silakan coba lagi." tanpa memotong jatah. Tidak pernah meneruskan tulisan asli pasien ke Hotapi.
+- Pemeriksaan gagal, waktu habis, atau AI mati: tampilkan "Belum bisa diproses. Silakan coba lagi." tanpa memotong jatah. Tidak pernah meneruskan tulisan asli pasien ke BytePlus.
 - Hasil terjemahan disimpan di server. Browser hanya mengirim nomor permintaan, bukan prompt.
 - Maksimal 15 terjemahan per hari per akun. Permintaan yang ditolak tidak mengurangi jatah gambar.
 - Tulisan pasien tidak masuk log. Kebijakan privasi perlu menyebut bahwa tulisan diproses layanan AI pihak ketiga.
 - Sakelar usulan: `PATIENT_IMAGE_TRANSLATE_LIVE`, mati secara bawaan.
 
-**Lolos tes bila:** 72 permintaan uji yang sudah ada, dijalankan ulang lewat API, memberi status yang benar dan minimal 90% lengkap, dan tidak satu pun yang terlarang sampai ke Hotapi. Untuk kepatuhan gambar: 10 permintaan dengan pose berbeda, masing-masing 2 gambar; minimal 8 dari 10 permintaan sesuai baju, pose, dan latar pada sedikitnya satu gambar (20 gambar, sekitar $0,48). Untuk referensi: 5 gambar baju atau boneka harus menghasilkan baju yang mirip, dan 5 gambar terlarang harus ditolak.
+**Lolos tes bila:** 72 permintaan uji yang sudah ada, dijalankan ulang lewat API, memberi status yang benar dan minimal 90% lengkap, dan tidak satu pun yang terlarang sampai ke BytePlus. Untuk kepatuhan gambar: 10 permintaan dengan pose berbeda, masing-masing 2 gambar; minimal 8 dari 10 permintaan sesuai baju, pose, dan latar pada sedikitnya satu gambar (20 gambar, sekitar $0,36). Untuk referensi: 5 gambar baju atau boneka harus menghasilkan baju yang mirip, dan 5 gambar terlarang harus ditolak.
 
 ## Tahap 2: penjualan (belum disetujui)
 
-Asumsi kurs Rp16.500 per dolar; modal sekitar Rp400 per gambar.
+Kurs Rp18.429 per dolar (ECB, 24 Desember 2026); modal gambar sekitar Rp332. Haiku, pemeriksaan hasil, dan gambar gagal belum dihitung.
 
 | Paket | Modal | Selisih sebelum biaya Duitku dan pajak |
 |---|---|---|
-| 10 gambar, Rp20.000 | ±Rp4.000 | ±Rp16.000 |
-| 30 gambar, Rp50.000 | ±Rp12.000 | ±Rp38.000 |
+| 10 gambar, Rp20.000 | ±Rp3.320 | ±Rp16.680 |
+| 30 gambar, Rp50.000 | ±Rp9.950 | ±Rp40.050 |
 
-- Pasien membayar rupiah lewat Duitku. Klinik mengisi saldo Hotapi secara terpisah.
+- Pasien membayar rupiah lewat Duitku. Klinik membayar BytePlus secara terpisah.
 - Jatah gambar dicatat terpisah dari Saldo Saya, karena saldo itu untuk tagihan klinik dan bisa dicairkan.
-- Saldo Hotapi menipis: beri peringatan ke klinik. Hampir habis: hentikan penjualan.
+- Batas biaya bulanan BytePlus hampir tercapai: beri peringatan ke klinik. Tercapai: hentikan penjualan.
 
 **Gratis 1 gambar**
 
 - Hanya pasien yang punya riwayat kunjungan klinik.
 - Sekali seumur akun, dicatat di server.
-- Batas total 50 gambar gratis per hari (sekitar Rp20.000).
-- Perkiraan biaya bila 840 pasien memakainya: sekitar Rp336.000, sekali saja.
+- Batas total 50 gambar gratis per hari (sekitar Rp16.600).
+- Perkiraan biaya bila 840 pasien memakainya: sekitar Rp279.000, sekali saja.
 
-## Fakta Hotapi (dibaca 25 Desember 2026, belum dicoba)
+## Fakta BytePlus (dibaca 25 Desember 2026, belum dicoba)
 
-- Alamat API: `https://api.hotapi.ai/v1`, header `Authorization: Bearer <key>`.
-- Buat gambar: `POST /v1/seedream-5.0-flash-spicy/text-to-image`. Status: `GET /v1/tasks/{id}`.
-- 1.000 kredit = $1. Isi saldo minimal $10: kartu, Apple Pay, atau USDT.
-- Hasil disimpan 7 hari, lalu dihapus.
-- Batas 60 permintaan per menit per organisasi.
-- Tugas gagal dikembalikan 100%, tetapi penolakan oleh filter model bisa tetap ditagih.
-- Ketentuan mengizinkan produk sendiri di atas API. Klinik wajib punya ketentuan untuk pengguna akhir dan saluran laporan penyalahgunaan.
-- Tidak ditemukan ketentuan khusus data kesehatan, sehingga data medis tidak boleh dikirim.
+- Buat gambar: `POST https://ark.ap-southeast.bytepluses.com/api/v3/images/generations`. Alamat wilayah Asia Tenggara.
+- Harga Seedream 5.0 Flash: $0,018 per gambar jadi; gambar referensi gratis. Gambar yang tidak jadi karena moderasi tidak ditagih.
+- Sampai 10 gambar referensi, dikirim sebagai Base64 atau link.
+- `watermark` bawaannya menyala dan menulis "AI-generated" di kanan bawah. Tidak menyebut nama penyedia.
+- `response_format`: `url` (berlaku 24 jam) atau `b64_json`.
+- `size`: "1K", "1.5K", "2K", atau ukuran piksel, minimal 921.600 piksel. Tidak ada `seed`, `negative_prompt`, atau `guidance_scale`.
+- Aturan penggunaan melarang konten yang merugikan anak, wajah orang tanpa izin, dan data kesehatan tanpa izin. Klinik bertanggung jawab atas pemakaian pasien.
+- Ketentuan memberi BytePlus hak luas atas data yang diunggah, jadi foto dan data pasien tidak dikirim.
+- Belum diketahui: pendaftaran dan cara bayar dari Indonesia, kuota gratis, batas permintaan per menit, lama penyimpanan data, dan apakah data dipakai untuk melatih model.
 
-Sumber: [harga](https://hotapi.ai/pricing), [cara kerja API](https://hotapi.ai/docs/guides/async-tasks), [ketentuan](https://hotapi.ai/legal/terms.md), [penggunaan yang diizinkan](https://hotapi.ai/legal/acceptable-use.md).
+Sumber: [harga](https://docs.byteplus.com/en/docs/ModelArk/1544106), [API gambar](https://docs.byteplus.com/docs/en/modelark/image-generation-api.md), [ketentuan](https://docs.byteplus.com/en/legal/docs/terms-of-service), [penggunaan yang diizinkan](https://docs.byteplus.com/en/legal/docs/acceptable-use-policy).
 
 ## Catatan untuk pembuat kode
 
@@ -297,13 +299,12 @@ Sumber: [harga](https://hotapi.ai/pricing), [cara kerja API](https://hotapi.ai/d
 - Route di bawah `/api/patient/`, dengan `verifyPatientToken` dan header no-store. Setiap route didaftarkan di `security/patientRouteAccess.js`.
 - Penyimpanan lewat `services/r2Storage.js`. Folder gambar tidak boleh masuk `PUBLIC_FOLDERS`.
 - Halaman baru wajib mengunci zoom dan menaikkan `CACHE_VERSION`.
-- Input Seedream Flash (`https://api.hotapi.ai/docs/json`, 25 Desember 2026): `prompt` (wajib), `size` 1K/1.5K/2K, `aspect_ratio`, `output_format` jpeg/png. Tidak ada `seed` atau `negative_prompt`.
 
 ## Yang masih terbuka
 
 1. Persetujuan Tahap 1.
-   Sebelum dibuka ke pasien: putuskan apakah tetap memakai model "Uncensored" atau membandingkan dengan penyedia yang filternya lebih ketat.
 2. Konfirmasi kegunaan gambar bagi pasien.
-3. Saldo Hotapi $10 dan API key khusus tes.
+3. Akun BytePlus, cara bayar dari Indonesia, dan API key khusus tes.
 4. Sebelum Tahap 2: izin Duitku untuk menjual paket gambar AI, tarif Duitku, dan pajak.
 5. Sebelum dibuka ke pasien: kebijakan privasi dan ketentuan pengguna diperbarui; lama penyimpanan gambar di R2 ditentukan.
+6. Tanda "AI-generated" di gambar: tetap menyala (saran, supaya jelas ini bukan foto) atau dimatikan.
