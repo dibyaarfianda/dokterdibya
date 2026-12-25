@@ -65,6 +65,37 @@ Selain daftar ini, isi dokumen adalah usulan yang masih bisa diubah.
 - Batas harian dan batas biaya bekerja.
 - Biaya nyata per gambar cocok dengan saldo yang terpotong di Hotapi.
 
+## Template prompt: bayi berbaju lucu (usulan, belum dites)
+
+- Hanya bayi rekaan AI. Tidak ada unggah foto bayi, dan foto bayi asli tidak diganti bajunya.
+- Pasien memilih kostum, warna, latar, dan gaya dari daftar. Tidak ada teks bebas, supaya isi gambar tetap aman. Ini menggantikan kolom deskripsi bebas di Tahap 1 bila disetujui.
+- Server yang menyusun prompt. Pilihan di luar daftar ditolak.
+
+**Prompt utama**
+
+```text
+A cute fictional baby, about 6 months old, wearing {KOSTUM} in {WARNA}. The outfit is a thick, loose, full-body costume with a snug hood, long sleeves, mittens and booties, so only the baby's face is visible. Natural baby proportions: large round head, short neck, chubby short arms and legs, small rounded body, head about one quarter of total body length. Head, hood and body are correctly aligned and the costume fits the body naturally. The baby is sitting upright, facing the camera, with a gentle happy smile. Full body in frame, centered. Background: {LATAR}. Style: {GAYA}. Soft warm light, wholesome family greeting card. One baby only, two arms, two legs, no text, no logo, no watermark.
+```
+
+| Pilihan | Label untuk pasien | Isi prompt |
+|---|---|---|
+| KOSTUM | Beruang | a fluffy teddy bear costume with small round ears on the hood |
+| KOSTUM | Kelinci | a soft bunny costume with long floppy ears on the hood |
+| KOSTUM | Lebah | a padded bumblebee costume with stripes and tiny soft wings |
+| KOSTUM | Dinosaurus | a plush dinosaur costume with soft spikes along the hood and back |
+| KOSTUM | Stroberi | a round padded strawberry costume with a green leaf hood |
+| KOSTUM | Astronot | a puffy toy astronaut suit with a soft padded hood |
+| WARNA | Krem / Merah muda / Biru muda / Hijau sage / Kuning | cream / soft pink / baby blue / sage green / warm yellow |
+| LATAR | Kamar bayi | a tidy pastel nursery with soft toys |
+| LATAR | Taman bunga | a sunny flower garden, softly blurred |
+| LATAR | Awan | a dreamy pastel sky with fluffy clouds |
+| LATAR | Polos | a plain pastel studio backdrop |
+| GAYA | Ilustrasi 3D | soft 3D animated illustration |
+| GAYA | Cat air | delicate watercolor storybook illustration |
+| GAYA | Boneka felt | handmade felt and wool toy style |
+
+**Lolos tes bila:** hanya wajah yang terlihat, kepala dan badan sejajar, jumlah tangan dan kaki benar, satu bayi, tanpa tulisan. Uji setiap kostum minimal 3 kali (18 gambar, sekitar 432 kredit atau $0,43).
+
 ## Tahap 2: penjualan (belum disetujui)
 
 Asumsi kurs Rp16.500 per dolar; modal sekitar Rp400 per gambar.
