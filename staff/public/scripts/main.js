@@ -2941,8 +2941,8 @@ function showForcePasswordChangeModal() {
                         <form id="force-password-change-form">
                             <div class="form-group">
                                 <label for="force-current-password">Password Saat Ini</label>
-                                <input type="password" class="form-control" id="force-current-password" value="123456" readonly>
-                                <small class="text-muted">Password default: 123456</small>
+                                <input type="password" class="form-control" id="force-current-password" required autocomplete="current-password" placeholder="Password yang dipakai saat login">
+                                <small class="text-muted">Isi dengan password yang baru saja Anda pakai untuk login.</small>
                             </div>
                             <div class="form-group">
                                 <label for="force-new-password">Password Baru <span class="text-danger">*</span></label>
@@ -2988,7 +2988,7 @@ async function handleForcePasswordChange() {
     const submitBtn = document.getElementById('force-password-submit-btn');
 
     // Validation
-    if (!newPassword || !confirmPassword) {
+    if (!currentPassword || !newPassword || !confirmPassword) {
         errorDiv.textContent = 'Semua field harus diisi';
         errorDiv.classList.remove('d-none');
         return;
@@ -3006,8 +3006,8 @@ async function handleForcePasswordChange() {
         return;
     }
 
-    if (newPassword === '123456') {
-        errorDiv.textContent = 'Password baru tidak boleh sama dengan password default';
+    if (newPassword === currentPassword || newPassword === '123456') {
+        errorDiv.textContent = 'Password baru tidak boleh sama dengan password saat ini atau password default';
         errorDiv.classList.remove('d-none');
         return;
     }
