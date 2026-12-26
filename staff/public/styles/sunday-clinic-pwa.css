@@ -51,6 +51,8 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         --sc-pwa-card-radius: 8px;
         --sc-pwa-viewport-height: 100%;
         --sc-pwa-bottom-nav-height: var(--sc-pwa-platform-bottom-nav-height, 60px);
+        /* Space taken by the bottom nav; main.js sets 0 while the keyboard covers it. */
+        --sc-pwa-nav-clearance: var(--sc-pwa-bottom-nav-height);
         width: auto !important; /* Exclude the vertical scrollbar from shell sizing. */
         max-width: 100% !important;
         overflow-x: hidden !important;
@@ -249,7 +251,7 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
     body.mobile-app-mode.sunday-clinic-embedded-active #header-queue-dropdown {
         width: calc(100vw - (2 * var(--sc-pwa-gutter))) !important;
         max-width: 340px !important;
-        max-height: calc(var(--sc-pwa-viewport-height) - 64px) !important;
+        max-height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance) - 132px - env(safe-area-inset-top, 0px)) !important;
         overflow: hidden !important;
         border-radius: var(--sc-pwa-card-radius) !important;
         font-size: var(--sc-pwa-font-body) !important;
@@ -275,7 +277,7 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         flex: 1 1 auto !important;
         min-height: 0 !important;
         height: auto !important;
-        max-height: calc(var(--sc-pwa-viewport-height) - 112px) !important;
+        max-height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance) - 180px - env(safe-area-inset-top, 0px)) !important;
         overflow-x: hidden !important;
         overflow-y: scroll !important;
         overscroll-behavior-y: contain !important;
@@ -757,6 +759,9 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
 
     /* Wave 3: canonical modal, overlay, sidebar, and chat rules. */
     body.mobile-app-mode.sunday-clinic-embedded-active .modal {
+        /* The bottom nav stacks above modals, so every modal must end above it. */
+        bottom: auto !important;
+        height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance)) !important;
         padding: 0 !important;
         font-size: var(--sc-pwa-font-body) !important;
     }
@@ -767,8 +772,17 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         width: calc(100% - 12px) !important;
         max-width: calc(100% - 12px) !important;
         min-height: 0 !important;
-        max-height: calc(var(--sc-pwa-viewport-height) - 12px) !important;
+        max-height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance) - 12px) !important;
         margin: 6px auto !important;
+    }
+
+    body.mobile-app-mode.sunday-clinic-embedded-active .modal .modal-dialog-centered::before {
+        display: none !important;
+    }
+
+    /* The chat button would sit on the modal's action buttons. */
+    body.mobile-app-mode.sunday-clinic-embedded-active.modal-open #chat-popup-container:not(.chat-is-open) {
+        clip-path: inset(50%) !important;
     }
 
     body.mobile-app-mode.sunday-clinic-embedded-active .modal .modal-content {
@@ -778,7 +792,7 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         width: 100% !important;
         min-width: 0 !important;
         min-height: 0 !important;
-        max-height: calc(var(--sc-pwa-viewport-height) - 12px) !important;
+        max-height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance) - 12px) !important;
         overflow: hidden !important;
         border-radius: var(--sc-pwa-card-radius) !important;
     }
@@ -966,7 +980,7 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
         width: 100% !important;
         max-width: 100% !important;
         min-height: 0 !important;
-        max-height: calc(var(--sc-pwa-viewport-height) - 12px) !important;
+        max-height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance) - 12px) !important;
         overflow: hidden !important;
         border-radius: var(--sc-pwa-card-radius) !important;
     }
@@ -1404,7 +1418,7 @@ body.mobile-app-mode.sunday-clinic-embedded-active #sunday-clinic-content .sc-pl
     body.mobile-app-mode.sunday-clinic-embedded-active .sc-directory {
         width: calc(100% - 24px) !important;
         max-width: 720px !important;
-        max-height: calc(var(--sc-pwa-viewport-height) - 24px) !important;
+        max-height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance) - 24px) !important;
         margin: 12px auto !important;
     }
 }

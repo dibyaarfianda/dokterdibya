@@ -73,14 +73,17 @@ function syncSundayClinicPwaViewport() {
     const nav = getVisibleSundayClinicBottomNav();
     const minimumNavHeight = document.body.classList.contains('android-pwa-compact') ? 92 : 52;
     let navHeight = document.body.classList.contains('android-pwa-compact') ? 92 : 60;
+    let navClearance = 0;
     if (nav) {
         const rect = nav.getBoundingClientRect();
         const visibleHeight = Math.round(Math.min(viewportBottom, rect.bottom) - Math.max(viewportTop, rect.top));
+        navClearance = Math.max(0, visibleHeight);
         if (visibleHeight > 0) navHeight = Math.min(140, Math.max(minimumNavHeight, visibleHeight));
     }
     const style = document.body.style;
     style.setProperty('--sc-pwa-viewport-height', viewportHeight + 'px');
     style.setProperty('--sc-pwa-bottom-nav-height', navHeight + 'px');
+    style.setProperty('--sc-pwa-nav-clearance', navClearance + 'px');
     document.dispatchEvent(new CustomEvent('sunday-clinic:viewport-synced', {
         detail: { viewportHeight, navHeight }
     }));
@@ -140,6 +143,7 @@ function deactivateSundayClinicPwaLayout() {
     }
     document.body?.style.removeProperty('--sc-pwa-viewport-height');
     document.body?.style.removeProperty('--sc-pwa-bottom-nav-height');
+    document.body?.style.removeProperty('--sc-pwa-nav-clearance');
     const contentWrapper = document.querySelector('.content-wrapper');
     const previousPadding = sundayClinicPreviousContentPaddingTop;
     if (contentWrapper && previousPadding) {

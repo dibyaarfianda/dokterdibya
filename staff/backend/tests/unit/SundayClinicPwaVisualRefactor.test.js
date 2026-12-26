@@ -114,7 +114,7 @@ describe('Sunday Clinic PWA visual refactor', () => {
         const wave3 = pwaCss.slice(pwaCss.indexOf('/* Wave 3: canonical modal, overlay, sidebar, and chat rules. */'));
 
         expect(wave3).not.toBe('');
-        expect(wave3).toContain('max-height: calc(var(--sc-pwa-viewport-height) - 12px) !important;');
+        expect(wave3).toContain('max-height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance) - 12px) !important;');
         expect(wave3).toContain('position: sticky !important;');
         expect(wave3).toContain('overflow-y: auto !important;');
         expect(wave3).toContain('font-size: var(--sc-pwa-font-control) !important;');
@@ -131,6 +131,22 @@ describe('Sunday Clinic PWA visual refactor', () => {
         expect(wave3).toContain('.modal :is(.custom-control, .form-check, .custom-control-label, .form-check-label) {');
         expect(wave3).toContain('@media (max-width: 390px)');
         expect(wave3).not.toMatch(/\d+(?:\.\d+)?vh/);
+    });
+
+    test('modals, directory and queue list end above the bottom nav', () => {
+        const pwaCss = readRepoFile('staff', 'public', 'styles', 'sunday-clinic-pwa.css');
+        const shellCss = readRepoFile('staff', 'public', 'styles', 'mobile-responsive.css');
+        const main = readRepoFile('staff', 'public', 'scripts', 'main.js');
+
+        expect(pwaCss).toContain('--sc-pwa-nav-clearance: var(--sc-pwa-bottom-nav-height);');
+        expect(pwaCss).toContain('height: calc(var(--sc-pwa-viewport-height) - var(--sc-pwa-nav-clearance)) !important;');
+        // Every height taken from the viewport must also leave room for the nav.
+        const heights = pwaCss.match(/max-height: calc\(var\(--sc-pwa-viewport-height\)[^;]*;/g);
+        expect(heights).toHaveLength(6);
+        heights.forEach(rule => expect(rule).toContain('- var(--sc-pwa-nav-clearance)'));
+        expect(main).toContain("style.setProperty('--sc-pwa-nav-clearance', navClearance + 'px');");
+        expect(main).toContain("style.removeProperty('--sc-pwa-nav-clearance');");
+        expect(shellCss).toMatch(/:not\(\.sunday-clinic-embedded-active\) \.modal \{\s*bottom: calc\(68px \+ env\(safe-area-inset-bottom, 0px\)\) !important;\s*height: auto !important;/);
     });
 
     test('wave 3 aligns directory, history sidebar, and chat to the same visual scale', () => {
