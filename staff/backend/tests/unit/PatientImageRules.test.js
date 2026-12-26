@@ -18,7 +18,7 @@ const output = (over = {}) => ({
 describe('gate', () => {
     const env = {
         PATIENT_IMAGE_LIVE: 'true', PATIENT_IMAGE_TRANSLATE_LIVE: 'true', PATIENT_IMAGE_PATIENTS: 'P1, P2',
-        ANTHROPIC_API_KEY: 'a', BYTEPLUS_ARK_API_KEY: 'b'
+        OPENROUTER_API_KEY: 'a', BYTEPLUS_ARK_API_KEY: 'b'
     };
     test('open only for listed accounts', () => {
         expect(isImageAvailable('P2', env)).toBe(true);

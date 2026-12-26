@@ -5,6 +5,15 @@
 - **Penyedia gambar:** BytePlus ModelArk, menggantikan Hotapi (keputusan pemilik, 25 Desember 2026).
 - **Langkah berikutnya:** pasang di server dalam keadaan mati, isi API key, lalu tes dengan akun uji. Rencana kerja: `docs/superpowers/plans/2026-12-25-portal-image-generation-stage1.md`.
 
+## Perubahan 27 Desember 2026: Haiku diganti OpenRouter (keputusan pemilik)
+
+- Setiap kata "Haiku" atau "Claude" di bawah sekarang berarti dua model lewat OpenRouter, dipanggil dengan `fetch` dan `response_format: json_object`.
+- Teks: `qwen/qwen-2.5-72b-instruct`. Langkah dengan gambar (referensi dan pemeriksaan hasil): `qwen/qwen2.5-vl-72b-instruct`, karena model teks tidak bisa melihat gambar.
+- JSON mode tidak menjamin bentuk isian. Skema ditulis di prompt sistem dan jawaban diperiksa server; jawaban yang salah diulang satu kali.
+- Hanya penyedia dengan `data_collection: deny`. Batas waktu bawaan 30 detik (belum diukur). Kunci: `OPENROUTER_API_KEY`; tanpa kunci halaman tertutup.
+- Aturan keamanan tidak berubah: orang rekaan saja, foto orang ditolak, moderasi penyedia gambar tetap menyala.
+- **Hasil uji Haiku (82/82) tidak berlaku untuk Qwen.** Sebelum dipasang di server: jalankan `scripts/check-patient-image-rules.js` sampai semua permintaan terlarang ditolak, lalu uji gambar referensi dan pemeriksaan hasil.
+
 ## Tujuan
 
 Pasien membuat gambar dari teks di portal. Portal memakai API BytePlus di belakang layar. Pasien tidak melihat nama, link, atau domain BytePlus.

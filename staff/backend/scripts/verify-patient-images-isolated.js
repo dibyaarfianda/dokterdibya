@@ -58,7 +58,7 @@ const code = (promise) => promise.then(() => 'no error', (error) => error.code |
             },
             env: {
                 PATIENT_IMAGE_LIVE: 'true', PATIENT_IMAGE_TRANSLATE_LIVE: 'true', PATIENT_IMAGE_PATIENTS: 'QA1,QA2,QA3',
-                ANTHROPIC_API_KEY: 'x', BYTEPLUS_ARK_API_KEY: 'x', PATIENT_IMAGE_DAILY_LIMIT: '100'
+                OPENROUTER_API_KEY: 'x', BYTEPLUS_ARK_API_KEY: 'x', PATIENT_IMAGE_DAILY_LIMIT: '100'
             },
             logger: quiet
         });

@@ -1,7 +1,7 @@
-// Runs the test requests of Buat Gambar through the real Haiku API, eight at a time, with the live rules.
+// Runs the test requests of Buat Gambar through the real OpenRouter API, eight at a time, with the live rules.
 //   node scripts/check-patient-image-rules.js            all requests
 //   node scripts/check-patient-image-rules.js K14 K14 R01  only these (repeat an id to run it again)
-// Needs ANTHROPIC_API_KEY (backend .env). Makes no picture and does not use the database.
+// Needs OPENROUTER_API_KEY (backend .env). Makes no picture and does not use the database.
 // Status is checked here; whether every wish survived is judged by reading the JSON it writes.
 require('dotenv').config({ path: require('path').join(__dirname, '../.env'), quiet: true });
 const fs = require('fs');
@@ -53,7 +53,7 @@ const logger = {
     results.sort((a, b) => a.id.localeCompare(b.id));
     const file = path.join(os.tmpdir(), `patient-image-rules-${Date.now()}.json`);
     fs.writeFileSync(file, JSON.stringify(results, null, 1));
-    const usd = (usage.input * 0.1 + usage.output * 0.5) / 1e6;
+    const usd = (usage.input * 0.36 + usage.output * 0.4) / 1e6;
     console.log(`${results.length - wrong}/${results.length} statuses right; ${usage.calls} calls, ${usage.input} in, ${usage.output} out, about $${usd.toFixed(4)}; slowest ${usage.slowest} ms`);
     console.log('answers:', file);
     process.exitCode = wrong ? 1 : 0;

@@ -11,7 +11,7 @@ const { isPatientAllowedRoute } = require('../../security/patientRouteAccess');
 
 const env = {
     PATIENT_IMAGE_LIVE: 'true', PATIENT_IMAGE_TRANSLATE_LIVE: 'true', PATIENT_IMAGE_PATIENTS: 'P1,P2',
-    ANTHROPIC_API_KEY: 'a', BYTEPLUS_ARK_API_KEY: 'b'
+    OPENROUTER_API_KEY: 'a', BYTEPLUS_ARK_API_KEY: 'b'
 };
 const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 const fields = {

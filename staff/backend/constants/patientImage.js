@@ -27,7 +27,7 @@ function pilotPatients(env) {
 function isImageAvailable(patientId, env = process.env) {
     return env.PATIENT_IMAGE_LIVE === 'true'
         && env.PATIENT_IMAGE_TRANSLATE_LIVE === 'true'
-        && Boolean(env.ANTHROPIC_API_KEY)
+        && Boolean(env.OPENROUTER_API_KEY)
         && Boolean(env.BYTEPLUS_ARK_API_KEY)
         && pilotPatients(env).includes(String(patientId));
 }

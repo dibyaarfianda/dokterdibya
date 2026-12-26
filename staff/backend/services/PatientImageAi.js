@@ -1,9 +1,12 @@
 'use strict';
 
 /**
- * The two Haiku steps of Buat Gambar: turn the patient's request into the fixed fields, and look at
- * the finished picture before the patient sees it. The patient's text and the model's text are never
- * logged, only counts and codes.
+ * The two AI steps of Buat Gambar, through OpenRouter: turn the patient's request into the fixed
+ * fields, and look at the finished picture before the patient sees it. The patient's text and the
+ * model's text are never logged, only counts and codes.
+ *
+ * JSON mode (json_object) promises valid JSON, not our fields. So the schema is written into the
+ * system prompt and every answer is checked here.
  */
 
 const fs = require('fs');
@@ -11,8 +14,11 @@ const path = require('path');
 const defaultLogger = require('../utils/logger');
 const { OUTPUT_SCHEMA, STATUSES, fieldProblems } = require('./PatientImageRules');
 
-const DEFAULT_MODEL = 'claude-haiku-5-5';
-const DEFAULT_TIMEOUT_MS = 15000;
+const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+const TEXT_MODEL = 'qwen/qwen-2.5-72b-instruct';
+// The text model cannot see pictures; every step with a picture uses this one.
+const VISION_MODEL = 'qwen/qwen2.5-vl-72b-instruct';
+const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_TOKENS = 4096;
 const MAX_TRIES = 2;
 
@@ -47,7 +53,11 @@ class PatientImageAiError extends Error {
 }
 
 function imageBlock(jpeg) {
-    return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: jpeg.toString('base64') } };
+    return { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg.toString('base64')}` } };
+}
+
+function withSchema(system, schema) {
+    return `${system}\n\nJawab hanya dengan satu objek JSON yang mengikuti skema ini, dengan urutan kunci yang sama, tanpa teks lain:\n${JSON.stringify(schema)}`;
 }
 
 function timeoutOf(env) {
@@ -55,74 +65,69 @@ function timeoutOf(env) {
     return Number.isInteger(value) && value >= 1000 && value <= 60000 ? value : DEFAULT_TIMEOUT_MS;
 }
 
-function createPatientImageAi({ client, env = process.env, logger = defaultLogger } = {}) {
-    let aiClient = client || null;
-
-    async function ask(step, { system, schema, content }) {
-        if (!aiClient) {
-            const Anthropic = require('@anthropic-ai/sdk');
-            aiClient = new Anthropic({ maxRetries: 0 });
-        }
-        const timeoutMs = timeoutOf(env);
-        const controller = new AbortController();
+function createPatientImageAi({ env = process.env, logger = defaultLogger, fetchImpl = fetch } = {}) {
+    async function ask(step, { model, system, schema, content }) {
         const started = Date.now();
-        let timer = null;
-        const timeout = new Promise((_, reject) => {
-            timer = setTimeout(() => {
-                controller.abort();
-                reject(new PatientImageAiError('timeout'));
-            }, timeoutMs);
-        });
-        let stopReason = null;
+        let status = null;
+        let finishReason = null;
         try {
-            const response = await Promise.race([
-                aiClient.messages.create({
-                    model: env.PATIENT_IMAGE_AI_MODEL || DEFAULT_MODEL,
+            const response = await fetchImpl(ENDPOINT, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.OPENROUTER_API_KEY}` },
+                body: JSON.stringify({
+                    model,
                     max_tokens: MAX_TOKENS,
-                    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
-                    system,
-                    messages: [{ role: 'user', content }]
-                }, { timeout: timeoutMs, maxRetries: 0, signal: controller.signal }),
-                timeout
-            ]);
-            stopReason = response && response.stop_reason;
-            if (stopReason !== 'end_turn') throw new PatientImageAiError(stopReason === 'refusal' ? 'refusal' : 'bad_output');
-            const block = (response.content || []).find((item) => item.type === 'text');
+                    temperature: 0,
+                    response_format: { type: 'json_object' },
+                    // Only hosts that support JSON mode and do not keep or train on what patients write.
+                    provider: { require_parameters: true, data_collection: 'deny' },
+                    messages: [{ role: 'system', content: withSchema(system, schema) }, { role: 'user', content }]
+                }),
+                signal: AbortSignal.timeout(timeoutOf(env))
+            });
+            status = response.status;
+            const body = await response.json();
+            const choice = body && Array.isArray(body.choices) ? body.choices[0] : null;
+            // OpenRouter can report a failure inside a 200 answer.
+            if (!response.ok || body.error || !choice || choice.error) throw new PatientImageAiError('ai_error');
+            finishReason = choice.finish_reason;
+            if (finishReason === 'content_filter' || (choice.message && choice.message.refusal)) throw new PatientImageAiError('refusal');
+            if (finishReason !== 'stop') throw new PatientImageAiError('bad_output');
             let parsed;
             try {
-                parsed = JSON.parse(block.text);
+                parsed = JSON.parse(choice.message.content);
             } catch (_error) {
                 throw new PatientImageAiError('bad_output');
             }
             logger.info('[PatientImage] AI step done', {
                 step, ms: Date.now() - started,
-                inputTokens: response.usage && response.usage.input_tokens,
-                outputTokens: response.usage && response.usage.output_tokens
+                inputTokens: body.usage && body.usage.prompt_tokens,
+                outputTokens: body.usage && body.usage.completion_tokens
             });
             return parsed;
         } catch (error) {
-            const code = error instanceof PatientImageAiError ? error.code : 'ai_error';
+            const timedOut = error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+            const failure = error instanceof PatientImageAiError ? error : new PatientImageAiError(timedOut ? 'timeout' : 'ai_error');
             logger.warn('[PatientImage] AI step failed', {
-                step, code, ms: Date.now() - started, error: error && error.name, status: (error && error.status) || null, stopReason
+                step, code: failure.code, ms: Date.now() - started, error: error && error.name, status, finishReason
             });
-            throw error instanceof PatientImageAiError ? error : new PatientImageAiError('ai_error');
-        } finally {
-            clearTimeout(timer);
+            throw failure;
         }
     }
 
-    /** One retry, only when the fields break a server rule. Throws PatientImageAiError. */
+    /** One retry, only when the answer breaks a server rule. Throws PatientImageAiError. */
     async function translate({ text, reference = null }) {
         const system = reference ? `${SYSTEM_PROMPT}\n\n${REFERENCE_PROMPT}` : SYSTEM_PROMPT;
+        const model = reference ? VISION_MODEL : TEXT_MODEL;
         let note = '';
         for (let attempt = 1; attempt <= MAX_TRIES; attempt += 1) {
             const content = [];
             if (reference) content.push(imageBlock(reference));
             content.push({ type: 'text', text: `<permintaan>\n${text}\n</permintaan>${note}` });
-            const output = await ask('translate', { system, schema: OUTPUT_SCHEMA, content });
-            if (!output || !STATUSES.includes(output.status)) throw new PatientImageAiError('bad_output');
-            if (output.status !== 'ok') return output;
-            const problems = fieldProblems(output);
+            const output = await ask('translate', { model, system, schema: OUTPUT_SCHEMA, content });
+            const known = Boolean(output) && STATUSES.includes(output.status);
+            if (known && output.status !== 'ok') return output;
+            const problems = known ? fieldProblems(output) : [`status: harus salah satu dari ${STATUSES.join(', ')}`];
             if (!problems.length) return output;
             // Field names and rule texts only; the values may echo the request.
             logger.warn('[PatientImage] fields refused', { attempt, problems: problems.slice(0, 5) });
@@ -131,9 +136,10 @@ function createPatientImageAi({ client, env = process.env, logger = defaultLogge
         throw new PatientImageAiError('bad_fields');
     }
 
-    /** true only when Haiku clearly approves the picture. */
+    /** true only when the model clearly approves the picture. */
     async function inspect(jpeg) {
         const verdict = await ask('inspect', {
+            model: VISION_MODEL,
             system: INSPECT_PROMPT,
             schema: INSPECT_SCHEMA,
             content: [imageBlock(jpeg), { type: 'text', text: 'Periksa gambar ini.' }]
@@ -144,4 +150,4 @@ function createPatientImageAi({ client, env = process.env, logger = defaultLogge
     return { translate, inspect };
 }
 
-module.exports = { createPatientImageAi, PatientImageAiError };
+module.exports = { createPatientImageAi, PatientImageAiError, ENDPOINT, TEXT_MODEL, VISION_MODEL };

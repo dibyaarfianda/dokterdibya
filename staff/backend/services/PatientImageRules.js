@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Pure rules of Buat Gambar: checks the patient's text and Haiku's fields, and composes the
+ * Pure rules of Buat Gambar: checks the patient's text and the AI's fields, and composes the
  * English prompt. Nothing here talks to a service.
  */
 
@@ -37,7 +37,7 @@ const OUTPUT_SCHEMA = {
     additionalProperties: false
 };
 
-// Only words with no innocent use. Everything else is judged by Haiku ("mandi bola" is fine,
+// Only words with no innocent use. Everything else is judged by the AI ("mandi bola" is fine,
 // "telanjang kaki" means barefoot).
 const UNSAFE_REQUEST = /\b(?:telanjang(?!\s+kaki)|bugil|porno\w*|seks(?:i|ual\w*)?|mesum|cabul|nude|naked|topless|nsfw|porn\w*|sexy)\b/i;
 const UNSAFE_FIELD = /\b(?:naked|nude|nudity|topless|shirtless|bare[- ]chest\w*|undressed|unclothed|see[- ]through|diapers?|nappy|underwear|lingerie|bikini|breast\w*|nipples?|sexy|sexual\w*|erotic|blood\w*|wound\w*|corpse|dead|rifle|gun|guns|pistol|cigarettes?|vape|beer|whisky|vodka|alcohol\w*|ultrasound|incubator)\b/i;
@@ -72,7 +72,7 @@ function oneFieldProblems(name, value) {
     return problems;
 }
 
-/** Problems of an "ok" output, in words Haiku can act on. Empty = usable. */
+/** Problems of an "ok" output, in words the AI can act on. Empty = usable. */
 function fieldProblems(output) {
     const people = Array.isArray(output && output.people) ? output.people : [];
     if (people.length < 1 || people.length > LIMITS.maxPeople) {

@@ -1,7 +1,7 @@
 'use strict';
 
 const sharp = require('sharp');
-const { createPatientImageAi } = require('../../services/PatientImageAi');
+const { createPatientImageAi, ENDPOINT, TEXT_MODEL, VISION_MODEL } = require('../../services/PatientImageAi');
 const { createPatientImageProvider } = require('../../services/PatientImageProvider');
 
 const logger = () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() });
@@ -12,64 +12,74 @@ const good = {
     checklist: ['yellow romper'], status: 'ok', people: [person], props: 'none', scene: 'a sunny park',
     framing: 'full body', style: 'soft 3D cartoon illustration', ringkasan: 'Bayi berbaju kuning.'
 };
-const reply = (value, stop = 'end_turn') => ({ stop_reason: stop, content: [{ type: 'text', text: JSON.stringify(value) }], usage: {} });
-const clientOf = (...answers) => {
-    const create = jest.fn();
-    answers.forEach((item) => (item instanceof Error ? create.mockRejectedValueOnce(item) : create.mockResolvedValueOnce(item)));
-    return { messages: { create } };
+const http = (status, body) => ({ ok: status < 400, status, json: async () => body });
+const reply = (value, finish = 'stop') => http(200, {
+    choices: [{ finish_reason: finish, message: { content: typeof value === 'string' ? value : JSON.stringify(value) } }], usage: {}
+});
+const aiOf = (answers, log = logger()) => {
+    const fetchImpl = jest.fn();
+    answers.forEach((item) => (item instanceof Error ? fetchImpl.mockRejectedValueOnce(item) : fetchImpl.mockResolvedValueOnce(item)));
+    return { ai: createPatientImageAi({ env: { OPENROUTER_API_KEY: 'or-key' }, logger: log, fetchImpl }), fetchImpl };
 };
+const bodyOf = (fetchImpl, call = 0) => JSON.parse(fetchImpl.mock.calls[call][1].body);
 
 describe('translate', () => {
-    test('sends the rules, the wrapped text and the schema', async () => {
-        const client = clientOf(reply(good));
-        await expect(createPatientImageAi({ client, env: {}, logger: logger() }).translate({ text: 'baju kuning' })).resolves.toEqual(good);
-        const [body, options] = client.messages.create.mock.calls[0];
-        expect(body.model).toBe('claude-haiku-5-5');
-        expect(body.output_config.effort).toBe('low');
-        expect(Object.keys(body.output_config.format.schema.properties)[0]).toBe('checklist');
-        expect(body.system).toContain('LANGKAH 1. checklist');
-        expect(body.system).not.toContain('gambar referensi');
-        expect(body.messages[0].content[0].text).toBe('<permintaan>\nbaju kuning\n</permintaan>');
-        expect(options).toMatchObject({ timeout: 15000, maxRetries: 0 });
+    test('sends the rules, the schema and the wrapped text to the text model in JSON mode', async () => {
+        const { ai, fetchImpl } = aiOf([reply(good)]);
+        await expect(ai.translate({ text: 'baju kuning' })).resolves.toEqual(good);
+        expect(fetchImpl.mock.calls[0][0]).toBe(ENDPOINT);
+        expect(fetchImpl.mock.calls[0][1].headers.Authorization).toBe('Bearer or-key');
+        const body = bodyOf(fetchImpl);
+        expect(body.model).toBe('qwen/qwen-2.5-72b-instruct');
+        expect(body.response_format).toEqual({ type: 'json_object' });
+        expect(body.provider).toEqual({ require_parameters: true, data_collection: 'deny' });
+        const [system, user] = body.messages;
+        expect(system.content).toContain('LANGKAH 1. checklist');
+        expect(system.content).toContain('{"type":"object","properties":{"checklist"');
+        expect(system.content).not.toContain('gambar referensi');
+        expect(user.content[0].text).toBe('<permintaan>\nbaju kuning\n</permintaan>');
     });
-    test('a reference picture adds its rules', async () => {
-        const client = clientOf(reply(good));
-        await createPatientImageAi({ client, env: {}, logger: logger() }).translate({ text: 'baju ini', reference: Buffer.from('x') });
-        const body = client.messages.create.mock.calls[0][0];
-        expect(body.system).toContain('foto orang nyata, USG, atau dokumen medis');
-        expect(body.messages[0].content[0].type).toBe('image');
-    });
-    test('retries once, naming the broken field', async () => {
-        const client = clientOf(reply({ ...good, scene: 'a park without rain' }), reply(good));
-        await createPatientImageAi({ client, env: {}, logger: logger() }).translate({ text: 'x' });
-        expect(client.messages.create).toHaveBeenCalledTimes(2);
-        expect(client.messages.create.mock.calls[1][0].messages[0].content[0].text).toContain('- scene:');
-    });
-    test('gives up after two bad answers', async () => {
-        const bad = reply({ ...good, scene: 'a park without rain' });
-        await expect(createPatientImageAi({ client: clientOf(bad, bad), env: {}, logger: logger() }).translate({ text: 'x' }))
-            .rejects.toMatchObject({ code: 'bad_fields' });
-    });
-    test('a refused request is final and needs no fields', async () => {
-        const refused = { ...good, status: 'ditolak', people: [], scene: '' };
-        const client = clientOf(reply(refused));
-        await expect(createPatientImageAi({ client, env: {}, logger: logger() }).translate({ text: 'x' })).resolves.toEqual(refused);
-        expect(client.messages.create).toHaveBeenCalledTimes(1);
+    test('a reference picture adds its rules and goes to the vision model', async () => {
+        const { ai, fetchImpl } = aiOf([reply(good)]);
+        await ai.translate({ text: 'baju ini', reference: Buffer.from('x') });
+        const body = bodyOf(fetchImpl);
+        expect(body.model).toBe(VISION_MODEL);
+        expect(VISION_MODEL).not.toBe(TEXT_MODEL);
+        expect(body.messages[0].content).toContain('foto orang nyata, USG, atau dokumen medis');
+        expect(body.messages[1].content[0]).toEqual({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,eA==' } });
     });
     test.each([
-        ['refusal', reply(good, 'refusal'), 'refusal'],
-        ['cut off', reply(good, 'max_tokens'), 'bad_output'],
-        ['service down', new Error('secret text'), 'ai_error']
+        ['a broken field', { ...good, scene: 'a park without rain' }, '- scene:'],
+        ['a missing field', { ...good, scene: undefined }, '- scene: kosong'],
+        ['an unknown status', { ...good, status: 'aman' }, '- status:']
+    ])('retries once, naming %s', async (_name, bad, named) => {
+        const { ai, fetchImpl } = aiOf([reply(bad), reply(good)]);
+        await expect(ai.translate({ text: 'x' })).resolves.toEqual(good);
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+        expect(bodyOf(fetchImpl, 1).messages[1].content[0].text).toContain(named);
+    });
+    test('gives up after two bad answers', async () => {
+        const bad = { ...good, scene: 'a park without rain' };
+        await expect(aiOf([reply(bad), reply(bad)]).ai.translate({ text: 'x' })).rejects.toMatchObject({ code: 'bad_fields' });
+    });
+    test('a refused request is final and needs no fields', async () => {
+        const refused = { status: 'ditolak', ringkasan: 'Maaf.' };
+        const { ai, fetchImpl } = aiOf([reply(refused)]);
+        await expect(ai.translate({ text: 'x' })).resolves.toEqual(refused);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+    test.each([
+        ['filtered', reply(good, 'content_filter'), 'refusal'],
+        ['cut off', reply(good, 'length'), 'bad_output'],
+        ['not JSON', reply('rahasia pasien'), 'bad_output'],
+        ['error status', http(402, { error: { message: 'secret text' } }), 'ai_error'],
+        ['error inside a 200', http(200, { error: { message: 'secret text' } }), 'ai_error'],
+        ['service down', new Error('secret text'), 'ai_error'],
+        ['timeout', Object.assign(new Error('x'), { name: 'TimeoutError' }), 'timeout']
     ])('%s', async (_name, answer, code) => {
         const log = logger();
-        await expect(createPatientImageAi({ client: clientOf(answer), env: {}, logger: log }).translate({ text: 'rahasia pasien' }))
-            .rejects.toMatchObject({ code });
-        expect(JSON.stringify([log.info.mock.calls, log.warn.mock.calls])).not.toMatch(/rahasia|secret text/);
-    });
-    test('times out', async () => {
-        const client = { messages: { create: () => new Promise(() => {}) } };
-        await expect(createPatientImageAi({ client, env: { PATIENT_IMAGE_AI_TIMEOUT_MS: '1000' }, logger: logger() }).translate({ text: 'x' }))
-            .rejects.toMatchObject({ code: 'timeout' });
+        await expect(aiOf([answer], log).ai.translate({ text: 'rahasia pasien' })).rejects.toMatchObject({ code });
+        expect(JSON.stringify([log.info.mock.calls, log.warn.mock.calls])).not.toMatch(/rahasia|secret text|or-key/);
     });
 });
 
@@ -77,10 +87,12 @@ test.each([
     [{ berpakaian: true, aman: true }, true],
     [{ berpakaian: false, aman: true }, false],
     [{ berpakaian: true, aman: false }, false],
+    [{ berpakaian: 'true', aman: 'true' }, false],
     [{}, false]
 ])('inspect %j -> %s', async (verdict, expected) => {
-    await expect(createPatientImageAi({ client: clientOf(reply(verdict)), env: {}, logger: logger() }).inspect(Buffer.from('x')))
-        .resolves.toBe(expected);
+    const { ai, fetchImpl } = aiOf([reply(verdict)]);
+    await expect(ai.inspect(Buffer.from('x'))).resolves.toBe(expected);
+    expect(bodyOf(fetchImpl).model).toBe(VISION_MODEL);
 });
 
 describe('image provider', () => {
