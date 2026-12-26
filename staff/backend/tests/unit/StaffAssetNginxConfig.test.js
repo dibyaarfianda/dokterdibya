@@ -108,6 +108,15 @@ describe('Staff Nginx release routing', () => {
         }
     });
 
+    test('never lets clients store an error response for a versioned Staff asset', () => {
+        const { mapConfig, locationConfig } = renderStaffAssetNginx(roots);
+        const block = mapConfig.match(/map \$status \$staff_asset_response_cache_control \{([\s\S]*?)\n\}/);
+        expect(block?.[1]).toContain('default $staff_asset_cache_control;');
+        expect(block?.[1]).toContain('~^[45] "no-store";');
+        expect(locationConfig.match(/add_header Cache-Control \$staff_asset_response_cache_control always;/g)).toHaveLength(2);
+        expect(locationConfig).not.toContain('$staff_asset_cache_control');
+    });
+
     test('protects every immutable release referenced by a hardcoded legacy bridge target', () => {
         const rendered = renderStaffAssetNginx(roots);
         const targets = [...`${rendered.mapConfig}\n${rendered.locationConfig}`.matchAll(/\/staff\/public\/scripts\/[^"\s;?]+[?]v=(v[1-9][0-9]*)/g)];

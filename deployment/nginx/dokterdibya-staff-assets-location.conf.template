@@ -29,12 +29,12 @@ location ^~ /staff/public/ {
             return 307 $uri?v=$staff_module_redirect_version;
         }
         root $staff_asset_root;
-        add_header Cache-Control $staff_asset_cache_control always;
+        add_header Cache-Control $staff_asset_response_cache_control always;
         try_files $uri =404;
     }
 
     root $staff_asset_root;
-    add_header Cache-Control $staff_asset_cache_control always;
+    add_header Cache-Control $staff_asset_response_cache_control always;
     try_files $uri =404;
 }
 
