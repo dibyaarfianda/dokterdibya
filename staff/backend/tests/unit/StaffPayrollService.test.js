@@ -174,4 +174,17 @@ describe('StaffPayrollService', () => {
         });
         expect(() => calculatePayroll(1, 0, { allowance_amount: -5 })).toThrow(/tunjangan/);
     });
+
+    test('pays a manager allowance without attendance, and nothing else', () => {
+        const manager = { allowance_amount: 100000, allowance_always: true };
+        expect(calculatePayroll(0, 0, manager)).toMatchObject({
+            attendance_count: 0,
+            base_amount: 0,
+            additional_amount: 0,
+            allowance_amount: 100000,
+            total_amount: 100000
+        });
+        expect(calculatePayroll(2, 0, manager)).toMatchObject({ allowance_amount: 100000, total_amount: 350000 });
+        expect(() => calculatePayroll(0, 5000, manager)).toThrow(/bonus_penyesuaian/);
+    });
 });

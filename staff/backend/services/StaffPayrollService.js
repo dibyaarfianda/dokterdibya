@@ -53,7 +53,8 @@ function normalizeAllowanceAmount(value) {
 
 /**
  * total = hadir pertama + hadir tambahan x tarif + tunjangan + penyesuaian.
- * Tunjangan tugas (mis. stok obat, HR) hanya dibayar jika hadir >= 1.
+ * Tunjangan tugas (mis. stok obat, HR) hanya dibayar jika hadir >= 1, kecuali
+ * allowance_always (manager): tetap dibayar walaupun tidak ada jaga.
  */
 function calculatePayroll(attendanceCount, adjustmentAmount = 0, options = {}) {
     const count = toInteger(attendanceCount, 'jumlah_hadir');
@@ -69,14 +70,15 @@ function calculatePayroll(attendanceCount, adjustmentAmount = 0, options = {}) {
         if (adjustment !== 0) {
             throw new Error('bonus_penyesuaian harus 0 jika jumlah_hadir 0');
         }
+        const paidAllowance = options && options.allowance_always ? allowance : 0;
         return {
             attendance_count: 0,
             base_amount: 0,
             additional_count: 0,
             additional_amount: 0,
-            allowance_amount: 0,
+            allowance_amount: paidAllowance,
             adjustment_amount: adjustment,
-            total_amount: adjustment
+            total_amount: paidAllowance + adjustment
         };
     }
 

@@ -432,7 +432,7 @@
                     '</td>';
             }).join('');
             var allowanceAmount = Number(item.allowance_amount) || 0;
-            return '<tr data-staff-id="' + escapeHtml(item.staff_id) + '" data-allowance="' + allowanceAmount + '">' +
+            return '<tr data-staff-id="' + escapeHtml(item.staff_id) + '" data-allowance="' + allowanceAmount + '" data-allowance-always="' + (item.allowance_always ? '1' : '0') + '">' +
                 '<td><div class="font-weight-bold">' + escapeHtml(item.staff_name) + '</div><div class="text-muted small">' + escapeHtml(item.staff_id) + '</div>' + liabilityNote(item.staff_id) + '</td>' +
                 '<td>' + escapeHtml(item.role_display || item.role_name || '-') + '</td>' +
                 dateCells +
@@ -473,8 +473,10 @@
         var additionalRate = batch.additional_rate != null ? Number(batch.additional_rate) : 100000;
         var base = attendance > 0 ? baseRate : 0;
         var additional = attendance > 0 ? Math.max(0, attendance - 1) * additionalRate : 0;
-        var allowance = attendance > 0 ? (Number(row.getAttribute('data-allowance')) || 0) : 0;
-        var total = attendance > 0 ? base + additional + allowance + adjustment : 0;
+        // A manager allowance is paid even without attendance (same rule as calculatePayroll).
+        var allowanceDue = attendance > 0 || row.getAttribute('data-allowance-always') === '1';
+        var allowance = allowanceDue ? (Number(row.getAttribute('data-allowance')) || 0) : 0;
+        var total = attendance > 0 ? base + additional + allowance + adjustment : allowance;
         if (attendance === 0 && adjustmentInput && Number(adjustmentInput.value || 0) !== 0) {
             adjustmentInput.value = 0;
         }
@@ -690,6 +692,7 @@
             '<div class="col-md-3 col-6"><input type="text" maxlength="100" class="form-control form-control-sm staff-payroll-allowance-label" placeholder="Tugas (mis. Stok Obat)" value="' + escapeHtml(a.label || '') + '"' + dis + '></div>' +
             '<div class="col-md-3 col-4"><input type="number" min="0" step="1000" class="form-control form-control-sm text-right staff-payroll-allowance-amount" value="' + (a.amount != null ? Number(a.amount) : 100000) + '"' + dis + '></div>' +
             '<div class="col-md-2 col-2 text-right">' + (readonly ? '' : '<button type="button" class="btn btn-sm btn-outline-danger staff-payroll-allowance-remove" title="Hapus"><i class="fas fa-times"></i></button>') + '</div>' +
+            '<div class="col-12"><label class="small text-muted mb-0"><input type="checkbox" class="staff-payroll-allowance-always mr-1"' + (a.pay_without_attendance ? ' checked' : '') + dis + '>Manager: tetap dibayar tanpa jaga</label></div>' +
             '</div>';
     }
 
@@ -712,7 +715,7 @@
             '<input type="number" min="0" step="1000" id="staff-payroll-rate-additional" class="form-control form-control-sm text-right" value="' + (Number(rates.additional_rate) || 0) + '"' + dis + '></div>' +
             '<div class="col-md-6 mb-2 d-flex align-items-end"><div class="small text-muted">Tarif berlaku untuk draft gaji yang dibuat berikutnya. Tunjangan juga diterapkan ke draft yang masih terbuka saat Simpan Draft. Batch final tidak berubah.</div></div>' +
             '</div>' +
-            '<label class="small text-muted mb-1">Tunjangan tugas per siklus (dibayar jika hadir minimal 1x)</label>' +
+            '<label class="small text-muted mb-1">Tunjangan tugas per siklus (dibayar jika hadir minimal 1x, manager tetap dibayar tanpa jaga)</label>' +
             '<div id="staff-payroll-allowance-list">' +
             ((settings.allowances || []).map(function (a) { return allowanceRowHtml(a, readonly); }).join('') ||
                 '<div class="text-muted small mb-2 staff-payroll-allowance-empty">Belum ada tunjangan.</div>') +
@@ -726,7 +729,7 @@
         var formula = document.getElementById('staff-payroll-formula');
         if (formula) {
             formula.textContent = 'Rumus: hadir pertama ' + formatRp(rates.base_amount) + ', hadir berikutnya ' +
-                formatRp(rates.additional_rate) + ' per hadir, + tunjangan tugas (jika hadir) + penyesuaian opsional. ' +
+                formatRp(rates.additional_rate) + ' per hadir, + tunjangan tugas (jika hadir; manager selalu) + penyesuaian opsional. ' +
                 'Draft memakai tarif saat draft dibuat.';
         }
 
@@ -754,7 +757,8 @@
                 return {
                     staff_id: row.querySelector('.staff-payroll-allowance-staff').value,
                     label: row.querySelector('.staff-payroll-allowance-label').value,
-                    amount: Number(row.querySelector('.staff-payroll-allowance-amount').value || 0)
+                    amount: Number(row.querySelector('.staff-payroll-allowance-amount').value || 0),
+                    pay_without_attendance: row.querySelector('.staff-payroll-allowance-always').checked
                 };
             })
         };
@@ -774,12 +778,15 @@
             var a = byStaff[String(item.staff_id)] || null;
             var amount = a ? Number(a.amount) : 0;
             var label = a ? a.label : null;
-            if ((Number(item.allowance_amount) || 0) !== amount || (item.allowance_label || null) !== label) changed = true;
+            var always = Boolean(a && a.pay_without_attendance);
+            if ((Number(item.allowance_amount) || 0) !== amount || (item.allowance_label || null) !== label || Boolean(item.allowance_always) !== always) changed = true;
+            item.allowance_always = always;
             item.allowance_amount = amount;
             item.allowance_label = label;
             var row = document.querySelector('#staff-payroll-tbody tr[data-staff-id="' + String(item.staff_id).replace(/"/g, '') + '"]');
             if (!row) return;
             row.setAttribute('data-allowance', String(amount));
+            row.setAttribute('data-allowance-always', always ? '1' : '0');
             var cell = row.querySelector('.payroll-allowance');
             if (cell) {
                 var labelEl = cell.parentElement.querySelector('.text-muted.small');

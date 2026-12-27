@@ -152,11 +152,11 @@ describe('staff payroll cycle follows booking practice days', () => {
         const batchInsert = inserts.find(i => i.type === 'batch');
         expect(batchInsert.params).toEqual(expect.arrayContaining([160000, 110000]));
         const items = inserts.filter(i => i.type === 'item').map(i => i.params);
-        // [batch, staff, name, role, display, dates, count, base, addCount, addAmount, allowLabel, allowAmount, adj, total]
+        // [batch, staff, name, role, display, dates, count, base, addCount, addAmount, allowLabel, allowAmount, allowAlways, adj, total]
         const urfi = items.find(p => p[1] === 'S1');
-        expect(urfi.slice(6)).toEqual([2, 160000, 1, 110000, 'Stok Obat', 100000, 0, 370000]);
+        expect(urfi.slice(6)).toEqual([2, 160000, 1, 110000, 'Stok Obat', 100000, 0, 0, 370000]);
         const other = items.find(p => p[1] === 'S2');
-        expect(other.slice(6)).toEqual([1, 160000, 0, 0, null, 0, 0, 160000]);
+        expect(other.slice(6)).toEqual([1, 160000, 0, 0, null, 0, 0, 0, 160000]);
         expect(res.body.data.base_rate).toBe(160000);
     });
 
@@ -203,8 +203,59 @@ describe('staff payroll cycle follows booking practice days', () => {
             .send({ items: [{ staff_id: 'S1', attendance_dates: dates, adjustment_amount: 25000 }] })
             .expect(200);
 
-        // [dates, count, base, addCount, addAmount, allowLabel, allowAmount, adj, total, notes, batch, staff]
-        expect(updates[0].slice(1, 9)).toEqual([2, 150000, 1, 100000, 'Penjadwalan Pasien', 100000, 25000, 375000]);
+        // [dates, count, base, addCount, addAmount, allowLabel, allowAmount, allowAlways, adj, total, notes, batch, staff]
+        expect(updates[0].slice(1, 10)).toEqual([2, 150000, 1, 100000, 'Penjadwalan Pasien', 100000, 0, 25000, 375000]);
+    });
+
+    test('a manager without attendance still gets the allowance on save', async () => {
+        const updates = [];
+        const { connection } = draftConnection({
+            allowances: [{ staff_id: 'S1', label: 'Manager', amount: 100000, is_active: 1, pay_without_attendance: 1 }],
+            updates
+        });
+        db.getConnection.mockResolvedValue(connection);
+
+        const res = await request(app)
+            .put('/api/staff-payroll/batches/8')
+            .send({ items: [{ staff_id: 'S1', attendance_dates: [], adjustment_amount: 0 }] })
+            .expect(200);
+
+        expect(updates[0].slice(1, 10)).toEqual([0, 0, 0, 0, 'Manager', 100000, 1, 0, 100000]);
+        expect(res.body.data.items[0]).toMatchObject({ allowance_always: true, allowance_paid: 100000 });
+    });
+
+    test('a finalized manager row keeps its paid allowance without attendance', async () => {
+        db.query.mockImplementation(async sql => {
+            if (sql.includes('FROM staff_payroll_batches')) {
+                return [[{ id: 6, practice_dates_json: '["2026-10-04"]', status: 'finalized' }]];
+            }
+            if (sql.includes('FROM staff_payroll_items')) {
+                return [[{ staff_id: 'S1', attendance_dates_json: '[]', attendance_count: 0, allowance_label: 'Manager', allowance_amount: 100000, allowance_always: 1, total_amount: 100000 }]];
+            }
+            return [[]];
+        });
+        const res = await request(app).get('/api/staff-payroll/batches/6').expect(200);
+        expect(res.body.data.items[0].allowance_paid).toBe(100000);
+    });
+
+    test('settings save the flag, and an older page that omits it keeps the stored one', async () => {
+        const saves = [];
+        db.getConnection.mockResolvedValue({
+            beginTransaction: jest.fn(), commit: jest.fn(), rollback: jest.fn(), release: jest.fn(),
+            query: jest.fn(async (sql, params) => {
+                if (sql.includes('INSERT INTO staff_payroll_allowances')) saves.push({ sql, params });
+                return [[]];
+            })
+        });
+        await request(app).put('/api/staff-payroll/settings').send({
+            allowances: [
+                { staff_id: 'S1', label: 'Manager', amount: 100000, pay_without_attendance: true },
+                { staff_id: 'S2', label: 'Stok Obat', amount: 100000, pay_without_attendance: false },
+                { staff_id: 'S3', label: 'Lama', amount: 100000 }
+            ]
+        }).expect(200);
+        expect(saves.map(s => s.params[4])).toEqual([1, 0, null]);
+        expect(saves[0].sql).toContain('pay_without_attendance = COALESCE(?, pay_without_attendance)');
     });
 
     test('removing an allowance clears it from the open draft on save', async () => {
@@ -217,7 +268,7 @@ describe('staff payroll cycle follows booking practice days', () => {
             .send({ items: [{ staff_id: 'S1', attendance_dates: dates, adjustment_amount: 0 }] })
             .expect(200);
 
-        expect(updates[0].slice(5, 9)).toEqual([null, 0, 0, 250000]);
+        expect(updates[0].slice(5, 10)).toEqual([null, 0, 0, 0, 250000]);
     });
 
     test('loading a draft shows current allowances and flags that it needs saving', async () => {

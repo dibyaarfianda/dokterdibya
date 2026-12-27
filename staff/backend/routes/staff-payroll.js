@@ -167,7 +167,7 @@ async function loadPayrollSettings(queryable = db) {
 
 async function loadAllowances(queryable = db, { activeOnly = false } = {}) {
     const [rows] = await queryable.query(
-        `SELECT a.staff_id, a.label, a.amount, a.is_active, u.name AS staff_name
+        `SELECT a.staff_id, a.label, a.amount, a.is_active, a.pay_without_attendance, u.name AS staff_name
          FROM staff_payroll_allowances a
          LEFT JOIN users u ON u.new_id = a.staff_id
          ${activeOnly ? 'WHERE a.is_active = 1 AND a.amount > 0' : ''}
@@ -178,7 +178,8 @@ async function loadAllowances(queryable = db, { activeOnly = false } = {}) {
         staff_name: row.staff_name || '',
         label: row.label,
         amount: Number(row.amount) || 0,
-        is_active: Number(row.is_active) === 1
+        is_active: Number(row.is_active) === 1,
+        pay_without_attendance: Number(row.pay_without_attendance) === 1
     }));
 }
 
@@ -199,7 +200,9 @@ function normalizeAllowanceInput(values) {
             staff_id: staffId,
             label,
             amount: normalizeAllowanceAmount(value.amount),
-            is_active: value.is_active === undefined ? true : Boolean(value.is_active)
+            is_active: value.is_active === undefined ? true : Boolean(value.is_active),
+            // null = not sent (page loaded before this field existed): keep the stored value.
+            pay_without_attendance: value.pay_without_attendance === undefined ? null : Boolean(value.pay_without_attendance)
         };
     });
 }
@@ -257,7 +260,7 @@ async function loadBatch(batchId, queryable = db) {
         `SELECT id, batch_id, staff_id, staff_name, role_name, role_display,
                 attendance_dates_json, attendance_count, base_amount,
                 additional_count, additional_amount, allowance_label, allowance_amount,
-                adjustment_amount, total_amount, notes, created_at, updated_at
+                allowance_always, adjustment_amount, total_amount, notes, created_at, updated_at
          FROM staff_payroll_items
          WHERE batch_id = ?
          ORDER BY staff_name ASC`,
@@ -277,15 +280,18 @@ async function loadBatch(batchId, queryable = db) {
         const current = currentAllowances.get(String(item.staff_id)) || null;
         const label = current ? current.label : null;
         const amount = current ? current.amount : 0;
-        if ((Number(item.allowance_amount) || 0) !== amount || (item.allowance_label || null) !== label) {
+        const always = Boolean(current && current.pay_without_attendance);
+        if ((Number(item.allowance_amount) || 0) !== amount || (item.allowance_label || null) !== label
+            || (Number(item.allowance_always) === 1) !== always) {
             batch.allowances_changed = true;
         }
-        return { ...item, allowance_label: label, allowance_amount: amount };
+        return { ...item, allowance_label: label, allowance_amount: amount, allowance_always: always ? 1 : 0 };
     }).map(item => ({
         ...item,
         allowance_amount: Number(item.allowance_amount) || 0,
-        // Tunjangan hanya dibayar jika hadir >= 1; allowance_amount = nominal snapshot.
-        allowance_paid: Number(item.attendance_count) > 0 ? (Number(item.allowance_amount) || 0) : 0,
+        allowance_always: Number(item.allowance_always) === 1,
+        // Tunjangan dibayar jika hadir >= 1 atau allowance_always (manager); allowance_amount = nominal snapshot.
+        allowance_paid: Number(item.attendance_count) > 0 || Number(item.allowance_always) === 1 ? (Number(item.allowance_amount) || 0) : 0,
         attendance_dates: parseJsonArray(item.attendance_dates_json),
         attendance_dates_json: undefined
     }));
@@ -486,9 +492,11 @@ router.post('/batches', verifyToken, requireDoctorRoleOrAccountPermission('staff
             const attendanceDates = Array.from(attendanceMap.get(String(staff.staff_id)) || []).sort();
             const allowance = allowanceByStaff.get(String(staff.staff_id));
             const allowanceAmount = allowance ? allowance.amount : 0;
+            const allowanceAlways = Boolean(allowance && allowance.pay_without_attendance);
             const payroll = calculatePayroll(attendanceDates.length, 0, {
                 ...rates,
-                allowance_amount: allowanceAmount
+                allowance_amount: allowanceAmount,
+                allowance_always: allowanceAlways
             });
             return {
                 staff_id: staff.staff_id,
@@ -498,8 +506,9 @@ router.post('/batches', verifyToken, requireDoctorRoleOrAccountPermission('staff
                 attendance_dates: attendanceDates,
                 ...payroll,
                 allowance_label: allowance ? allowance.label : null,
-                // Simpan nominal snapshot; dibayar hanya jika hadir >= 1 (lihat calculatePayroll).
-                allowance_amount: allowanceAmount
+                // Simpan nominal snapshot; kapan dibayar: lihat calculatePayroll.
+                allowance_amount: allowanceAmount,
+                allowance_always: allowanceAlways ? 1 : 0
             };
         });
 
@@ -509,8 +518,8 @@ router.post('/batches', verifyToken, requireDoctorRoleOrAccountPermission('staff
                  (batch_id, staff_id, staff_name, role_name, role_display,
                   attendance_dates_json, attendance_count, base_amount,
                   additional_count, additional_amount, allowance_label, allowance_amount,
-                  adjustment_amount, total_amount, notes)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+                  allowance_always, adjustment_amount, total_amount, notes)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
                 [
                     batchId,
                     item.staff_id,
@@ -524,6 +533,7 @@ router.post('/batches', verifyToken, requireDoctorRoleOrAccountPermission('staff
                     item.additional_amount,
                     item.allowance_label,
                     item.allowance_amount,
+                    item.allowance_always,
                     item.adjustment_amount,
                     item.total_amount
                 ]
@@ -593,10 +603,12 @@ router.put('/batches/:id', verifyToken, requireDoctorRoleOrAccountPermission('st
                 : Number(existing.adjustment_amount || 0);
             const allowance = allowanceByStaff.get(staffId) || null;
             const allowanceAmount = allowance ? allowance.amount : 0;
+            const allowanceAlways = Boolean(allowance && allowance.pay_without_attendance);
             const payroll = calculatePayroll(attendanceDates.length, adjustment, {
                 base_amount: batch.base_rate,
                 additional_rate: batch.additional_rate,
-                allowance_amount: allowanceAmount
+                allowance_amount: allowanceAmount,
+                allowance_always: allowanceAlways
             });
             const notes = update.notes !== undefined ? String(update.notes || '').trim() || null : existing.notes || null;
 
@@ -604,7 +616,8 @@ router.put('/batches/:id', verifyToken, requireDoctorRoleOrAccountPermission('st
                 `UPDATE staff_payroll_items
                  SET attendance_dates_json = ?, attendance_count = ?, base_amount = ?,
                      additional_count = ?, additional_amount = ?,
-                     allowance_label = ?, allowance_amount = ?, adjustment_amount = ?,
+                     allowance_label = ?, allowance_amount = ?, allowance_always = ?,
+                     adjustment_amount = ?,
                      total_amount = ?, notes = ?
                  WHERE batch_id = ? AND staff_id = ?`,
                 [
@@ -615,6 +628,7 @@ router.put('/batches/:id', verifyToken, requireDoctorRoleOrAccountPermission('st
                     payroll.additional_amount,
                     allowance ? allowance.label : null,
                     allowanceAmount,
+                    allowanceAlways ? 1 : 0,
                     payroll.adjustment_amount,
                     payroll.total_amount,
                     notes,
@@ -1011,12 +1025,18 @@ router.put('/settings', verifyToken, requireDoctorRoleOrAccountPermission('staff
             await connection.query('DELETE FROM staff_payroll_allowances');
         }
         for (const allowance of allowances) {
+            const payFlag = allowance.pay_without_attendance === null ? null : Number(allowance.pay_without_attendance);
             await connection.query(
-                `INSERT INTO staff_payroll_allowances (staff_id, label, amount, is_active, updated_by)
-                 VALUES (?, ?, ?, ?, ?)
+                `INSERT INTO staff_payroll_allowances (staff_id, label, amount, is_active, pay_without_attendance, updated_by)
+                 VALUES (?, ?, ?, ?, COALESCE(?, 0), ?)
                  ON DUPLICATE KEY UPDATE label = VALUES(label), amount = VALUES(amount),
-                     is_active = VALUES(is_active), updated_by = VALUES(updated_by)`,
-                [allowance.staff_id, allowance.label, allowance.amount, allowance.is_active ? 1 : 0, actorId]
+                     is_active = VALUES(is_active),
+                     pay_without_attendance = COALESCE(?, pay_without_attendance),
+                     updated_by = VALUES(updated_by)`,
+                [
+                    allowance.staff_id, allowance.label, allowance.amount, allowance.is_active ? 1 : 0,
+                    payFlag, actorId, payFlag
+                ]
             );
         }
 

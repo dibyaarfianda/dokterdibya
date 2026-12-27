@@ -25,6 +25,6 @@ describe('Gajian in the PWA: the name column stays while the table scrolls sidew
     test('the name is still the first column of the table', () => {
         const table = fragment.slice(fragment.indexOf('id="staff-payroll-table"'));
         expect(table.slice(table.indexOf('<th'), table.indexOf('</th>'))).toMatch(/Nama$/);
-        expect(script).toMatch(/<tr data-staff-id="[\s\S]{0,160}'<td><div class="font-weight-bold">' \+ escapeHtml\(item\.staff_name\)/);
+        expect(script).toMatch(/<tr data-staff-id="[\s\S]{0,260}'<td><div class="font-weight-bold">' \+ escapeHtml\(item\.staff_name\)/);
     });
 });
