@@ -1158,6 +1158,32 @@ body.mobile-app-mode .table .wrap-column {
     max-width: 120px;
 }
 
+/* Gajian: the name stays at the left edge while the attendance table scrolls sideways.
+   The cells need solid colours (the row stripes are transparent), or the ticks show through. */
+body.mobile-app-mode #staff-payroll-table thead tr:first-child th:first-child,
+body.mobile-app-mode #staff-payroll-table tbody tr[data-staff-id] > td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    min-width: 96px;
+    max-width: 120px;
+    white-space: normal !important;
+    background-color: #ffffff;
+    box-shadow: 1px 0 0 #dee2e6;
+}
+
+body.mobile-app-mode #staff-payroll-table thead tr:first-child th:first-child {
+    background-color: #f8f9fa;
+}
+
+body.mobile-app-mode #staff-payroll-table tbody tr[data-staff-id]:nth-of-type(odd) > td:first-child {
+    background-color: #f2f2f2;
+}
+
+body.mobile-app-mode #staff-payroll-table tbody tr[data-staff-id]:hover > td:first-child {
+    background-color: #ececec;
+}
+
 /* Body scroll - allow table horizontal scroll */
 body.mobile-app-mode {
     overflow-x: hidden !important;
