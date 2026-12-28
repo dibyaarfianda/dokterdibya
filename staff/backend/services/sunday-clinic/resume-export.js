@@ -264,6 +264,16 @@ async function postResumeMedisSendWhatsapp(req, res, next) {
         const r2Storage = require('../r2Storage');
         const pdfUrl = await r2Storage.getSignedDownloadUrl(pdfResult.r2Key, 86400);
 
+        // Attachment of the resume: the POP-Q report, when this visit has one
+        const [popqReports] = await db.query(
+            `SELECT file_path FROM patient_documents
+             WHERE mr_id = ? AND patient_id = ? AND document_type = 'popq_report' AND status = 'published' LIMIT 1`,
+            [mrId, record.patient_id]
+        );
+        const popqLine = popqReports.length
+            ? `\nLampiran laporan POP-Q:\n${await r2Storage.getSignedDownloadUrl(popqReports[0].file_path, 86400)}\n`
+            : '';
+
         // Generate WhatsApp message
         const whatsappService = require('../whatsappService');
         const message = `Halo ${record.full_name || 'Pasien'},
@@ -275,7 +285,7 @@ Tanggal: ${DibyaDateTime.date(new Date())}
 
 Resume medis Anda dapat diunduh melalui link berikut (berlaku 24 jam):
 ${pdfUrl}
-
+${popqLine}
 Terima kasih telah mempercayakan kesehatan Anda kepada kami.
 
 Salam,

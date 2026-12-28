@@ -6,6 +6,7 @@ const { screeningTab } = require('../services/ScreeningTab');
 const HEALTH = require('../constants/healthEvents');
 const { hydrate: hydrateHealthEvent } = require('../services/PatientHealthEvents');
 const express = require('express');
+const { popqResumeText } = require('../services/popq/popqResumeText');
 const router = express.Router();
 const db = require('../db');
 const { validateOperationalSchemaScope } = require('../services/OperationalSchemaValidator');
@@ -40,6 +41,7 @@ function versionResponse(res, result, status = 200) {
         message: result.action === 'reset' ? 'Section reset successfully' : 'Medical record saved successfully',
         version: result.version,
         ...(result.sync ? { sync: result.sync } : {}),
+        ...(result.popqReport && result.popqReport !== 'none' ? { popqReport: result.popqReport } : {}),
         ...(result.data ? { data: result.data } : { deletedCount: result.deletedCount })
     });
 }
@@ -1038,10 +1040,12 @@ function generateMedicalResume(identitas, records, billingItems = { obat: [], ti
 
     // IV. PEMERIKSAAN GINEKOLOGI
     const gynExam = answer(records.pemeriksaan_ginekologi?.content);
-    if (gynExam) {
+    const popq = popqResumeText(records.pemeriksaan_ginekologi?.popq);
+    if (gynExam || popq) {
         resume += 'IV. PEMERIKSAAN GINEKOLOGI\n';
         resume += '──────────────────────────────\n';
-        resume += `${gynExam}\n\n`;
+        if (gynExam) resume += `${gynExam}\n\n`;
+        if (popq) resume += `${popq}\n\n`;
     }
 
     // V. PEMERIKSAAN ULTRASONOGRAFI (USG)

@@ -10,7 +10,7 @@ const RECORD_TYPES = new Set(['identitas', 'anamnesa', 'physical_exam', 'pemerik
     'pemeriksaan_ginekologi', 'usg', 'lab', 'penunjang', 'diagnosis', 'planning', 'resume_medis']);
 const RESET_DOCUMENT_TYPES = {
     usg: ['usg_photo', 'usg_2d', 'usg_4d', 'patient_usg'],
-    resume_medis: ['resume_medis']
+    resume_medis: ['resume_medis', 'popq_report']
 };
 const owns = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const clone = value => JSON.parse(JSON.stringify(value));

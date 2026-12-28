@@ -8,6 +8,7 @@ const { mutatePenunjangDocuments } = require('./PatientDocumentSyncService');
 const { updateQueueStatus } = require('./sunday-clinic/queue');
 const { MEDIFY_SOAP_SYNC_SECTIONS, sundayClinicMedifySyncQueue } = require('./sunday-clinic/shared');
 const { normalizePhoto } = require('./UsgClinicalPhotoService');
+const { popqReportService } = require('./popq/PopqReportService');
 
 function validFiles(files, documentType) {
     return Array.isArray(files) ? files.map(file =>
@@ -142,7 +143,8 @@ async function notifyDocument(change, row) {
             : row.record_type === 'penunjang'
                 ? { title: 'Hasil Lab Baru', message: `${count} hasil lab baru telah tersedia. Klik untuk melihat.`,
                     link: '/hasil-lab.html', icon: 'fa fa-flask', icon_color: 'text-info' }
-                : { title: 'Resume Medis Baru', message: 'Resume medis Anda telah tersedia. Klik untuk melihat.',
+                : { title: 'Resume Medis Baru', message: change.popqReport ? 'Resume medis dan laporan POP-Q Anda telah tersedia. Klik untuk melihat.'
+                    : 'Resume medis Anda telah tersedia. Klik untuk melihat.',
                     link: '/dokumen-medis.html', icon: 'fa fa-file-medical', icon_color: 'text-success' };
         await bestEffort('document-notification', () => createPatientNotification({
             patient_id: row.patient_id, type: 'document', ...notification
@@ -177,6 +179,8 @@ async function afterSundayClinicSave(result, { user = {}, skipMedifySync = false
         }));
     }
     if (section === 'resume_medis') {
+        // The POP-Q report belongs to the resume. The status goes back to the form: a failure must be seen.
+        result.popqReport = await popqReportService.sync(row.mr_id);
         await bestEffort('hospital-appointment', async () => {
             const [appointments] = await db.query(
                 `SELECT id, hospital_location, appointment_date FROM appointments
@@ -190,7 +194,9 @@ async function afterSundayClinicSave(result, { user = {}, skipMedifySync = false
             }
         });
     }
-    if (result.documentChange) await notifyDocument(result.documentChange, row);
+    if (result.documentChange) {
+        await notifyDocument({ ...result.documentChange, popqReport: result.popqReport === 'published' }, row);
+    }
 }
 
 module.exports = { mutateSundayClinicDocuments, afterSundayClinicSave };

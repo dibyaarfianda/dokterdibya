@@ -1,0 +1,1 @@
+Fira Sans 400/500/600 (Latin subset), Copyright The Mozilla Foundation and Telefonica S.A., SIL Open Font License 1.1 (https://openfontlicense.org). TTF because pdfkit/fontkit cannot subset the WOFF2 files.

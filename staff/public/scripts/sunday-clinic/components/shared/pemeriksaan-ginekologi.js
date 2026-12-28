@@ -6,6 +6,7 @@
 
 import stateManager from '../../utils/state-manager.js';
 import apiClient from '../../utils/api-client.js';
+import popqCard from './popq-card.js';
 
 export default {
     /**
@@ -15,6 +16,8 @@ export default {
         const gynExam = state.recordData?.pemeriksaan_ginekologi || {};
         const savedContent = gynExam.content || '';
         const isSaved = !!gynExam.saved_at;
+        const record = state.recordData?.record || state.recordData || {};
+        const isPrivate = (record.visit_location || record.visitLocation || 'klinik_private') === 'klinik_private';
 
         // Get metadata context for display
         let metaHtml = '';
@@ -88,6 +91,7 @@ Contoh:
                         </div>
                     </div>
                 </div>
+                ${isPrivate ? popqCard.render(gynExam.popq) : ''}
 
                 <div class="mt-3 text-muted small" id="gyn-exam-status">
                     ${isSaved ? `<i class="fas fa-check text-success"></i> Terakhir disimpan: ${DibyaDateTime.dateTime(new Date(gynExam.saved_at))}` : '<i class="fas fa-info-circle"></i> Belum disimpan'}
@@ -105,6 +109,7 @@ Contoh:
         if (saveBtn) {
             saveBtn.addEventListener('click', () => this.save());
         }
+        popqCard.afterRender();
     },
 
     /**
@@ -134,6 +139,7 @@ Contoh:
         try {
             const response = await apiClient.saveSection(mrId, 'pemeriksaan_ginekologi', {
                 content: content,
+                popq: popqCard.collect(state.recordData?.pemeriksaan_ginekologi?.popq),
                 saved_at: new Date().toISOString()
             });
 

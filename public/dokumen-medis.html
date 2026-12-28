@@ -677,6 +677,7 @@
         window.viewDocument = viewDocument;
         window.closePreview = closePreview;
         window.downloadFile = downloadFile;
+        window.openPopqReport = openPopqReport;
 
         // Initialize
         document.addEventListener('DOMContentLoaded', async function() {
@@ -707,6 +708,12 @@
                     allDocuments = data.documents.filter(doc =>
                         doc.document_type === 'resume_medis'
                     );
+                    // The POP-Q report is an attachment of the resume of the same visit
+                    allDocuments.forEach(doc => {
+                        doc.popq_report = data.documents.find(item =>
+                            item.document_type === 'popq_report' && item.mr_id && item.mr_id === doc.mr_id && item.file_url
+                        );
+                    });
 
                     // Sort by date descending
                     allDocuments.sort((a, b) => new Date(b.published_at || b.created_at) - new Date(a.published_at || a.created_at));
@@ -797,6 +804,11 @@
                                     ${doc.file_url ? `
                                         <button class="doc-btn download-btn" onclick="downloadFile(${index})">
                                             <i class="fa-solid fa-download"></i> Unduh
+                                        </button>
+                                    ` : ''}
+                                    ${doc.popq_report ? `
+                                        <button class="doc-btn download-btn" onclick="openPopqReport(${index})">
+                                            <i class="fa-regular fa-file-pdf"></i> Lampiran POP-Q
                                         </button>
                                     ` : ''}
                                 </div>
@@ -934,6 +946,15 @@
             window.open(doc.file_url, '_blank');
         }
 
+        // Open the attached POP-Q report (PDF). The tab opens first: browsers block it after a request.
+        function openPopqReport(index) {
+            const report = filteredDocuments[index]?.popq_report;
+            if (!report) return;
+            window.open(report.file_url, '_blank');
+            apiRequest(`/api/patient-documents/${report.id}/view`, { method: 'POST' })
+                .catch(e => console.error('Error marking viewed:', e));
+        }
+
         // Keyboard
         document.addEventListener('keydown', function(e) {
             if (!document.getElementById('preview-modal').classList.contains('active')) return;
@@ -942,7 +963,7 @@
     </script>
 <script src="/js/patient-tracker.js?v=20260209"></script>
 <script src="/js/push-subscribe.js?v=20260209"></script>
-    <script src="/scripts/patient-tool-shell.js?v=20261225gambar1"></script>
+    <script src="/scripts/patient-tool-shell.js?v=20261229popq1"></script>
     <script src="/scripts/patient-tool-retrofit.js?v=20260924realtime2"></script>
 </body>
 </html>

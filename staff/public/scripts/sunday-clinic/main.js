@@ -2551,7 +2551,7 @@ class SundayClinicApp {
             }
 
             // Auto-save immediately after successful generation.
-            await this.saveResumeMedis({
+            const saved = await this.saveResumeMedis({
                 resumeText: generatedResume,
                 silent: true,
                 skipLoading: true
@@ -2621,6 +2621,8 @@ class SundayClinicApp {
             } else {
                 this.showSuccess('Resume medis berhasil dibuat dan disimpan otomatis.');
             }
+
+            this.showPopqReportStatus(saved?.popqReport);
 
             // Update live queue status to selesai_periksa (fire-and-forget)
             this.updateQueueStatusSafe('selesai_periksa').catch(() => {});
@@ -2703,7 +2705,7 @@ class SundayClinicApp {
             // Refresh metadata in background to keep save flow snappy.
             this.scheduleMetadataRefresh();
 
-            return { success: true };
+            return { success: true, popqReport: result?.popqReport };
 
         } catch (error) {
             console.error('[SundayClinic] Save resume failed:', error);
@@ -2717,6 +2719,17 @@ class SundayClinicApp {
             }
             this._savingResume = false;
         }
+    }
+
+    /** The POP-Q report is made together with the resume; the doctor must see when it was not. */
+    showPopqReportStatus(status) {
+        const messages = {
+            published: ['success', 'Laporan POP-Q terlampir di portal pasien.'],
+            incomplete: ['warning', 'Laporan POP-Q belum dibuat karena ukurannya belum lengkap.'],
+            not_open: ['info', 'Laporan POP-Q belum dikirim. Pengiriman masih dibatasi untuk pasien uji coba.'],
+            failed: ['error', 'Laporan POP-Q gagal dibuat. Buat ulang resume medis untuk mencoba lagi.']
+        };
+        if (messages[status]) window.showToast?.(...messages[status]);
     }
 
     /**
