@@ -10,6 +10,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { read, note } = require('../../../public/scripts/popq/popq-exam.js');
 
+const { visitTimeOf } = require('../sunday-clinic/visitTime');
+
 const DOCUMENT_TYPE = 'popq_report';
 const GYN_CATEGORIES = ['gyn_repro', 'gyn_special'];
 const DATE_PATHS = new Set(['/record_datetime', '/record_date', '/record_time']);
@@ -84,9 +86,10 @@ function createPopqReportService(deps = {}) {
 
     async function publish(visit, mrId, exam, values, anamnesa) {
         const staffId = await examinerId(mrId, exam.version);
+        const visited = await visitTimeOf(lazy.db, mrId);
         const signature = await signatureOf(staffId);
         const pdf = await buildPdf({ values, signature, meta: {
-            patientName: visit.full_name, mrId, birthDate: visit.birth_date, visitDate: visit.visit_date,
+            patientName: visit.full_name, mrId, birthDate: visit.birth_date, visitDate: (visited && visited.date) || visit.visit_date,
             examiner: SIGNERS.get(staffId) || exam.doctor_name || '', parity: parity(anamnesa), note: note(exam.data.popq)
         } });
         const fileName = `Laporan-POP-Q-${mrId}.pdf`;

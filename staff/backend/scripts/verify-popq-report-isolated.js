@@ -10,7 +10,7 @@ const mysql = require('mysql2/promise');
 
 const qaName = 'popq_qa_' + Date.now();
 const socketPath = '/run/mysqld/mysqld.sock';
-const TABLES = ['patients', 'sunday_clinic_records', 'medical_records', 'medical_record_revisions', 'patient_documents', 'patient_notifications', 'appointments'];
+const TABLES = ['patients', 'sunday_clinic_records', 'medical_records', 'medical_record_revisions', 'patient_documents', 'patient_notifications', 'appointments', 'sunday_appointments'];
 const DOCTOR = { id: 'UDZAQUCQWZ', name: 'dr. QA', role_id: 1 };
 
 const signatures = fs.mkdtempSync(path.join(os.tmpdir(), 'popq-qa-'));
@@ -70,6 +70,9 @@ async function main() {
         check('stored file is the uploaded PDF', doc && doc.file_path === uploads[0].key && uploads[0].body.subarray(0, 5).toString() === '%PDF-' && doc.file_size === uploads[0].body.length);
         check('one notification that names the report', notes.length === 1 && /POP-Q/.test(notes[0].message), notes);
         const [[resume]] = await pool.query("SELECT source_data, file_url FROM patient_documents WHERE mr_id = 'QAP1' AND document_type = 'resume_medis'");
+        const titleOf = async mrId => (await pool.query("SELECT title FROM patient_documents WHERE mr_id = ? AND document_type = 'resume_medis'", [mrId]))[0][0].title;
+        const [[visitRow]] = await pool.query("SELECT created_at FROM sunday_clinic_records WHERE mr_id = 'QAP1'");
+        check('the title shows the visit, not the moment of saving', (await titleOf('QAP1')) === 'Resume Medis - Pasien QA - 29/12/2026', { title: await titleOf('QAP1'), visitRow });
         check('the resume document itself is unchanged', resume && !resume.file_url && JSON.parse(resume.source_data).content === 'Resume QA', resume);
         if (process.argv[2]) fs.writeFileSync(process.argv[2], uploads[0].body);
 
@@ -98,6 +101,14 @@ async function main() {
 
         await save('QAP2', 'pemeriksaan_ginekologi', { content: '', popq, saved_at: '1' });
         result = await save('QAP2', 'resume_medis', { resume: 'Resume QA', saved_at: '1' });
+        check('the title keeps the time of the visit', (await titleOf('QAP2')) === 'Resume Medis - Pasien QA Dua - 29/12/2026 10.00', await titleOf('QAP2'));
+        await save('QAP2', 'usg', { record_datetime: '2026-12-29T10:12' });
+        await save('QAP2', 'resume_medis', { resume: 'Resume QA later', saved_at: '2' });
+        check('the time of the examination wins', (await titleOf('QAP2')) === 'Resume Medis - Pasien QA Dua - 29/12/2026 10.12', await titleOf('QAP2'));
+        await pool.query("UPDATE sunday_clinic_records SET created_at = '2026-12-20 10:00:00', finalized_at = '2026-12-29 11:00:00' WHERE mr_id = 'QAP2'");
+        await pool.query("INSERT INTO sunday_appointments (id, patient_id, patient_name, patient_phone, appointment_date, chief_complaint) VALUES (2, 'QAPOPQ2', 'QA', '0', '2026-12-29', 'QA')");
+        await save('QAP2', 'resume_medis', { resume: 'Resume QA later still', saved_at: '3' });
+        check('opened before the appointment: the day of the appointment', (await titleOf('QAP2')) === 'Resume Medis - Pasien QA Dua - 29/12/2026 10.12', await titleOf('QAP2'));
         check('outside the pilot: saved, nothing sent', result.popqReport === 'not_open' && (await docs('QAP2')).length === 0, result.popqReport);
     } finally {
         if (pool) await pool.end();

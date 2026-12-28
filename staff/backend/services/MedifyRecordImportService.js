@@ -1,8 +1,8 @@
 'use strict';
-const DibyaDateTime = require('../../../public/scripts/date-time-format.js');
 
 const records = require('./MedicalRecordService');
 const { createPatientNotification } = require('../routes/patient-notifications');
+const { resumeTitleOf } = require('./sunday-clinic/visitTime');
 const logger = require('../utils/logger');
 
 const SOURCES = new Set(['rsia_melinda', 'rsud_gambiran']);
@@ -109,8 +109,6 @@ class MedifyRecordImportService {
     async publishResume({ patientId, mrId, resume, patientName, actor }) {
         if (!patientId || !mrId || !resume) throw new Error('Complete resume scope required');
         const now = new Date();
-        const dateStr = DibyaDateTime.date(now, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Jakarta' });
-        const title = `Resume Medis - ${patientName} - ${dateStr}`;
         const sourceData = JSON.stringify({ content: resume, generatedAt: now.toISOString() });
         await this.records.saveInternalSections({
             patientId, mrId, actor: actor || { id: 'medify-sync', name: 'Medify Sync' },
@@ -120,6 +118,7 @@ class MedifyRecordImportService {
                     `SELECT id FROM patient_documents WHERE patient_id = ? AND mr_id = ? AND document_type = 'resume_medis'
                      ORDER BY id FOR UPDATE`, [row.patient_id, row.mr_id]);
                 if (documents.length > 1) throw new Error('Ambiguous resume publication');
+                const title = await resumeTitleOf(connection, row.mr_id, patientName);
                 if (documents.length) {
                     await connection.query(
                         `UPDATE patient_documents SET title = ?, file_url = ?, file_name = ?, source_data = ?, file_type = 'text/plain',

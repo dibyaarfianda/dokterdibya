@@ -8,6 +8,7 @@ const { mutatePenunjangDocuments } = require('./PatientDocumentSyncService');
 const { updateQueueStatus } = require('./sunday-clinic/queue');
 const { MEDIFY_SOAP_SYNC_SECTIONS, sundayClinicMedifySyncQueue } = require('./sunday-clinic/shared');
 const { normalizePhoto } = require('./UsgClinicalPhotoService');
+const { resumeTitleOf } = require('./sunday-clinic/visitTime');
 const { popqReportService } = require('./popq/PopqReportService');
 
 function validFiles(files, documentType) {
@@ -54,8 +55,7 @@ async function mutateResumeDocument(connection, row) {
          WHERE patient_id = ? AND mr_id = ? AND document_type = 'resume_medis' AND status = 'published'
          ORDER BY id FOR UPDATE`, [row.patient_id, row.mr_id]);
     const today = new Date();
-    const date = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
-    const title = `Resume Medis - ${patient[0]?.full_name || 'Pasien'} - ${date}`;
+    const title = await resumeTitleOf(connection, row.mr_id, patient[0]?.full_name);
     const sourceData = JSON.stringify({ content, generatedAt: today.toISOString() });
     if (existing.length) {
         await connection.query(

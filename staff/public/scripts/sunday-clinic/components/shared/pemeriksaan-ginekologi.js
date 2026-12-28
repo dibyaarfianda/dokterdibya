@@ -17,17 +17,22 @@ const local = value => {
 };
 
 /**
- * Examination time shown in the form. A saved time always wins. Without one, a visit written up on a later
- * day gets the time of that visit, never the time of writing.
+ * Examination time shown in the form. A saved time always wins. Without one: now on the day of the visit, and for
+ * a visit written up on a later day the time of that visit, never the time of writing. The day of the visit is the
+ * appointment, because some visits are opened days before.
  */
-export function examDateTime(recordData, now = new Date()) {
+export function examDateTime(recordData, appointment = null, now = new Date()) {
     const data = recordData || {};
     const exam = data.pemeriksaan_ginekologi || {};
     if (DATE_TIME.test(exam.record_datetime || '')) return exam.record_datetime;
-    const visit = ['anamnesa', 'physical_exam', 'usg'].map(section => data[section]?.record_datetime)
-        .find(value => DATE_TIME.test(value || '')) || local(data.created_at || data.createdAt);
     const written = local(exam.saved_at) || local(now);
-    return visit && visit.slice(0, 10) !== written.slice(0, 10) ? visit : written;
+    const opened = local(data.created_at || data.createdAt);
+    const booked = appointment?.appointmentDate || appointment?.appointment_date || '';
+    const visitDay = (/^\d{4}-\d{2}-\d{2}$/.test(booked) ? booked : local(booked).slice(0, 10)) || opened.slice(0, 10);
+    if (!visitDay || visitDay >= written.slice(0, 10)) return written;
+    return ['physical_exam', 'anamnesa', 'usg'].map(section => data[section]?.record_datetime)
+        .find(value => DATE_TIME.test(value || '') && value.startsWith(visitDay))
+        || (opened.startsWith(visitDay) ? opened : written);
 }
 
 export default {
@@ -67,7 +72,7 @@ export default {
                         <i class="fas fa-clock mr-1"></i>Tanggal & Jam Pemeriksaan <span class="text-danger">*</span>
                     </label>
                     <input type="datetime-local" class="form-control" id="gyn-exam-datetime"
-                           value="${this.escapeHtml(examDateTime(state.recordData))}" autocomplete="off" required>
+                           value="${this.escapeHtml(examDateTime(state.recordData, state.appointmentData))}" autocomplete="off" required>
                 </div>
 
                 <div class="sc-grid two">

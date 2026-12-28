@@ -41,6 +41,8 @@ function medicalRecordDatabase() {
             if (!tx) throw new Error('Patient lock outside transaction');
             return [clone(state.patients.filter(row => String(row.id) === String(p[0])))];
         }
+        // Plain reads of services/sunday-clinic/visitTime.js: this fixture has no visit time.
+        if (sql.includes('LEFT JOIN sunday_appointments')) return [[]];
         if (sql.includes('FROM sunday_clinic_records')) {
             if (!tx || !sql.endsWith('FOR UPDATE')) throw new Error('Visit lock missing');
             tx.visitLocked = true;

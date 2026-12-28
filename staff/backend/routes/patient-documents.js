@@ -18,6 +18,7 @@ const path = require('path');
 const fs = require('fs').promises;
 const crypto = require('crypto');
 const db = require('../db');
+const { resumeTitleOf } = require('../services/sunday-clinic/visitTime');
 const logger = require('../utils/logger');
 const {
     verifyPatientToken,
@@ -422,6 +423,12 @@ router.post('/publish-from-mr', verifyStaffToken, async (req, res) => {
         const publishedAt = getGMT7Timestamp();
         const publishedBy = req.user?.id || null;
         const createdDocuments = [];
+        // The page proposes the date of today; the title of a resume shows the visit.
+        if (mrId && documents.some(doc => doc.type === 'resume_medis')) {
+            const [[patient]] = await db.query('SELECT full_name FROM patients WHERE id = ?', [patientId]);
+            const title = await resumeTitleOf(db, mrId, patient?.full_name);
+            documents.filter(doc => doc.type === 'resume_medis').forEach(doc => { doc.title = title; });
+        }
 
         for (const doc of documents) {
             // For resume_medis, we store the text content as source_data
@@ -1384,7 +1391,7 @@ router.post('/generate-resume-pdf', verifyStaffToken, async (req, res) => {
 
         // For now, we'll store the resume as text content
         // PDF generation can be added later using pdfkit or similar
-        const title = `Resume Medis - ${patientData?.fullName || 'Pasien'} - ${DibyaDateTime.date(new Date())}`;
+        const title = await resumeTitleOf(db, mrId, patientData?.fullName);
 
         const [insertResult] = await db.query(`
             INSERT INTO patient_documents (
