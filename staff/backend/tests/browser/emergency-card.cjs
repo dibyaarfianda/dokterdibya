@@ -112,7 +112,7 @@ app.use(express.static(path.join(root, 'public')));
         assert.deepEqual(await page.$$eval('#emergency-card .no', (els) => els.map((e) => e.textContent)),
             ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
         assert.equal(await page.$$eval('#emergency-card .visit', (els) => els.length), 3);
-        assert.match(await page.textContent('#emergency-card .now'), /Kondisi saat ini.*Dipilih AI/);
+        assert.match(await page.textContent('#emergency-card .now'), /Kondisi saat ini[\s\S]*Dipilih AI/);
         assert.equal(await page.$eval('#emergency-card .now-text', (e) => getComputedStyle(e).fontSize), '18px');
         assert.ok(await overflow(page) <= 0, 'patient card overflows horizontally');
         const paper = await page.$eval('#emergency-card .doc', (e) => getComputedStyle(e).backgroundColor);
