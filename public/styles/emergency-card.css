@@ -71,7 +71,7 @@
 /* What the AI wrote about the condition, and one row per visit. No .no numbers: those point at the card's lines. */
 :is(body.patient-tool-shell, body.ec-public) #emergency-card .now { border-left: 3px solid var(--ec-accent); padding: 2px 0 2px 12px; margin: 16px 0 0; }
 :is(body.patient-tool-shell, body.ec-public) #emergency-card .now-title { font-size: 11.5px; font-weight: 600; color: var(--ec-accent); margin: 0 0 4px; }
-:is(body.patient-tool-shell, body.ec-public) #emergency-card .now-text { font-family: var(--ec-value); font-weight: 500; font-size: 18px; line-height: 1.3; color: var(--ec-ink); overflow-wrap: anywhere; }
+:is(body.patient-tool-shell, body.ec-public) #emergency-card .now-text { white-space: pre-line; font-family: var(--ec-value); font-weight: 500; font-size: 18px; line-height: 1.3; color: var(--ec-ink); overflow-wrap: anywhere; }
 :is(body.patient-tool-shell, body.ec-public) #emergency-card .now .src, :is(body.patient-tool-shell, body.ec-public) #emergency-card .timeline .src { font-size: 10.5px; color: var(--ec-label); margin-top: 4px; }
 :is(body.patient-tool-shell, body.ec-public) #emergency-card .timeline-title { font-size: 11.5px; font-weight: 600; color: var(--ec-accent); }
 :is(body.patient-tool-shell, body.ec-public) #emergency-card .visit { border-top: 1px solid var(--ec-rule); padding: 9px 0 10px; }

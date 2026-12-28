@@ -62,7 +62,7 @@ function fieldHtml(line, number) {
 function conditionWords(condition) {
     return {
         title: condition.old ? 'Kondisi pada kunjungan terakhir' : 'Kondisi saat ini',
-        source: `Dirangkum AI dari rekam medis, sampai kunjungan ${formatDay(condition.until)}. Pastikan kembali ke pasien.`
+        source: `Dipilih AI dari rekam medis dengan kata-kata aslinya, sampai kunjungan ${formatDay(condition.until)}. Pastikan kembali ke pasien.`
     };
 }
 
@@ -73,7 +73,7 @@ function visitMeta(visit) {
 function timelineSource(timeline) {
     const range = timeline.first_date === timeline.last_date
         ? formatDay(timeline.last_date) : `${formatDay(timeline.first_date)} sampai ${formatDay(timeline.last_date)}`;
-    return `${timeline.visits.length} kunjungan di Klinik Privat, ${range}.${timeline.ai ? ' Keterangan dirangkum AI, diagnosis sesuai catatan dokter.' : ''}`;
+    return `${timeline.visits.length} kunjungan di Klinik Privat, ${range}. Ringkasan, bukan seluruh catatan.${timeline.ai ? ' Isi yang tampil dipilih AI, kata-katanya sesuai rekam medis.' : ''}`;
 }
 
 function conditionHtml(timeline) {
@@ -180,7 +180,7 @@ export function cardTextLines(card) {
         const words = conditionWords(timeline.condition);
         out.push({ kind: 'rule', text: '' });
         push('state', words.title);
-        push('text', timeline.condition.text);
+        String(timeline.condition.text).split('\n').forEach((line) => push('text', line));
         out.push({ kind: 'source', text: `${timeline.condition.old ? 'Data lama. ' : ''}${words.source}`, old: timeline.condition.old });
     }
     const fields = Array.isArray(card.fields) ? card.fields : [];

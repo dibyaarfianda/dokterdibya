@@ -8,10 +8,10 @@ const { sweep, runEmergencyTimelineSweep } = require('../../services/EmergencyTi
 const ON = { EMERGENCY_CARD_LIVE: 'true', EMERGENCY_TIMELINE_LIVE: 'true', EMERGENCY_TIMELINE_AI_LIVE: 'true', ANTHROPIC_API_KEY: 'k' };
 const TODAY = '2026-12-18';
 const facts = (over = {}) => ({
-    pregnancies: [], ongoing: null, names: ['Siti Aminah'],
+    pregnancies: [], identity: { names: ['Siti Aminah'] },
     visits: [{ date: '2026-12-01', mr_category: 'gyn_special', pregnancy_id: null, anamnesa: { keluhan_utama: 'Nyeri haid' }, planning: { terapi: 'Asam mefenamat' }, ...over }]
 });
-const answer = { visits: [{ id: 'K1', ringkasan: 'Nyeri haid, mendapat asam mefenamat.' }], kondisi: 'Keluhan nyeri haid, mendapat asam mefenamat.' };
+const answer = { kunjungan: ['K1.2'], kondisi: ['K1.1', 'K1.2'] };
 const quiet = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
 /** One table, with the conditions the SQL must carry. */
@@ -76,8 +76,8 @@ describe('summary', () => {
         expect(await service.refresh('P1', facts())).toBe('taken');
         expect(ai.summarize).toHaveBeenCalledTimes(1);
         const view = await service.view('P1', facts(), TODAY);
-        expect(view.condition.text).toBe(answer.kondisi);
-        expect(view.visits[0].text).toBe(answer.visits[0].ringkasan);
+        expect(view.condition.text).toBe('Kunjungan terakhir 1 Des 2026. Keluhan: Nyeri haid. Terapi: Asam mefenamat.');
+        expect(view.visits[0].text).toBe('Terapi: Asam mefenamat');
     });
 
     test('an edited record never shows the old summary', async () => {
@@ -94,8 +94,8 @@ describe('summary', () => {
         expect((await service.view('P1', facts(), TODAY)).visits).toHaveLength(1);
     });
 
-    test('a refused part is asked once more; what stays wrong is not stored', async () => {
-        const bad = { visits: answer.visits, kondisi: 'Kondisi stabil.' };
+    test('a missing choice is asked once more; text the AI writes instead is not stored', async () => {
+        const bad = { kunjungan: answer.kunjungan, kondisi: ['Kondisi stabil.'] };
         const { service, ai, db } = setup({ summarize: async () => bad });
         expect(await service.refresh('P1', facts())).toBe('ready');
         expect(ai.summarize).toHaveBeenCalledTimes(2);
@@ -122,7 +122,7 @@ describe('summary', () => {
 
     test('nothing from the record or the AI is logged', async () => {
         quiet.info.mockClear(); quiet.warn.mockClear();
-        await setup({ summarize: async () => ({ visits: [], kondisi: 'Kondisi stabil RAHASIA' }) }).service.refresh('P1', facts());
+        await setup({ summarize: async () => ({ kunjungan: [], kondisi: ['Kondisi stabil RAHASIA'] }) }).service.refresh('P1', facts());
         expect(JSON.stringify([...quiet.info.mock.calls, ...quiet.warn.mock.calls])).not.toMatch(/RAHASIA|stabil|haid|mefenamat/i);
     });
 });
@@ -165,9 +165,10 @@ describe('on the card', () => {
             sql.push(text);
             if (/b\.mr_id IN/.test(text)) { if (failPrescriptions) throw new Error('down'); return [[{ mr_id: 'D1', item_name: 'Letrozole', item_data: '{"caraPakai":"1x1"}' }]]; }
             if (/FROM surgery_schedules|FROM sunday_clinic_billing_items|FROM pregnancies/.test(text)) return [[]];
-            if (/FROM patient_intake_submissions/.test(text)) return [[{ payload: JSON.stringify({ husband_name: 'Budi' }), received_on: '2026-01-01' }]];
+            if (/FROM patient_intake_submissions/.test(text)) return [[{ payload: JSON.stringify({ patient_husband_name: 'Budi', patient_address: 'Blok C Pare' }), received_on: '2026-01-01' }]];
+            if (/SELECT phone, whatsapp/.test(text)) return [[{ phone: '081234567890', whatsapp: null, email: null }]];
             if (/FROM patients/.test(text)) return [[{ id: 'P1', full_name: 'Siti Aminah', birth_date: '1996-03-14', allergy: null }]];
-            if (/FROM sunday_clinic_records/.test(text)) return [[{ mr_id: 'D1', pregnancy_id: null, mr_category: 'gyn_repro', visit_date: '2026-12-01' }]];
+            if (/FROM sunday_clinic_records/.test(text)) return [[{ mr_id: 'D1', pregnancy_id: null, mr_category: 'gyn_repro', visit_date: '2026-11-30', opened: '2026-11-30T09:00:00', appointment_date: '2026-12-01', saved_on: '2026-12-01' }]];
             if (/FROM medical_records/.test(text)) return [[{ mr_id: 'D1', record_type: 'anamnesa', version: 1, id: 1, record_data: JSON.stringify({ anamnesa: { keluhan_utama: 'Diantar Budi, promil' } }) }]];
             if (/emergency_card_timelines/.test(text)) return [[]];
             throw new Error('unexpected sql: ' + text);
@@ -180,7 +181,7 @@ describe('on the card', () => {
         const db = cardDb();
         const card = await createEmergencyCard({ db, env: { EMERGENCY_CARD_LIVE: 'true' }, now }).getCard('P1');
         expect(card).not.toHaveProperty('timeline');
-        expect(db.sql.join('\n')).not.toMatch(/emergency_card_timelines|b\.mr_id IN/);
+        expect(db.sql.join('\n')).not.toMatch(/emergency_card_timelines|b\.mr_id IN|sunday_appointments/);
     });
 
     test('gate on: rows with the prescribed medicines', async () => {

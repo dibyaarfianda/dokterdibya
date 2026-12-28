@@ -23,7 +23,7 @@ if (!safeName()) {
     process.exit(1);
 }
 const socket = '/run/mysqld/mysqld.sock';
-const TABLES = ['patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'surgery_schedules', 'surgery_operation_types',
+const TABLES = ['patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'surgery_schedules', 'surgery_operation_types', 'sunday_appointments',
     'sunday_clinic_billings', 'sunday_clinic_billing_items', 'patient_intake_submissions'];
 
 process.env.NODE_ENV = 'test';
@@ -179,7 +179,8 @@ async function main() {
         const { createEmergencyTimeline } = require('../services/EmergencyTimeline');
         const openEnv = { EMERGENCY_CARD_LIVE: 'true', EMERGENCY_TIMELINE_LIVE: 'true', EMERGENCY_TIMELINE_AI_LIVE: 'true' };
         const asked = [];
-        let answer = { visits: [{ id: 'K1', ringkasan: 'Riwayat penyakit asma.' }], kondisi: 'Riwayat penyakit asma.' };
+        const CHOICE = { kunjungan: ['K1.1'], kondisi: ['K1.1'] };
+        let answer = CHOICE;
         let aiClock = new Date();
         const ai = { isEnabled: () => true, model: () => 'qa', summarize: async (input) => { asked.push(input); if (!answer) throw new Error('qa down'); return answer; } };
         const quiet = { info() {}, warn() {}, error() {} };
@@ -200,7 +201,7 @@ async function main() {
         check('6f changed facts and a failing AI: failed, old text gone, the card still shown',
             (await timed.refreshTimeline(PREGNANT)) === 'failed' && (await timed.getCard(PREGNANT)).timeline.ai === false);
         check('6g no retry within 30 minutes', (await timed.refreshTimeline(PREGNANT)) === 'taken');
-        answer = { visits: [{ id: 'K1', ringkasan: 'Riwayat penyakit asma.' }], kondisi: 'Riwayat penyakit asma.' };
+        answer = CHOICE;
         aiClock = new Date(aiClock.getTime() + 31 * 60000);
         const both = await Promise.all([timed.refreshTimeline(PREGNANT), timed.refreshTimeline(PREGNANT)]);
         check('6h after 30 minutes one of two workers makes it', both.sort().join() === 'ready,taken', both.join());

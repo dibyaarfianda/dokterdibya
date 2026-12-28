@@ -148,7 +148,7 @@ describe('emergency card view', () => {
             expect(html.indexOf('Kondisi saat ini')).toBeGreaterThan(html.indexOf('Riwayat operasi'));
             expect(html.indexOf('Kronologi kunjungan')).toBeGreaterThan(html.indexOf('Tensi terakhir'));
             expect(html).toContain('Terapi &lt;b&gt;Metildopa&lt;/b&gt;.');
-            expect(html).toContain('Dirangkum AI dari rekam medis, sampai kunjungan 12 Des 2026.');
+            expect(html).toContain('Dipilih AI dari rekam medis dengan kata-kata aslinya, sampai kunjungan 12 Des 2026.');
             expect(html).toContain('2 kunjungan di Klinik Privat, 3 Jul 2026 sampai 12 Des 2026.');
             expect(html).toContain('Tidak ada catatan yang dapat ditampilkan.');
             expect([...html.matchAll(/<span class="no">(\d+)<\/span>/g)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4, 5, 6]);
@@ -171,7 +171,7 @@ describe('emergency card view', () => {
         test('the picture carries it too, with the AI label', () => {
             const text = view.cardTextLines(sampleCard({ timeline })).map((l) => l.text).join('\n');
             expect(text).toContain('Kondisi saat ini');
-            expect(text).toContain('Dirangkum AI dari rekam medis');
+            expect(text).toContain('Dipilih AI dari rekam medis');
             expect(text).toContain('3 Jul 2026, 8 minggu, 110/70 mmHg');
             expect(text).not.toMatch(/null|undefined/);
         });

@@ -7,7 +7,7 @@
  *   node scripts/build-emergency-timelines.js --send --review 20       20 patients + a side-by-side report for the doctor
  *   node scripts/build-emergency-timelines.js --send --all             every patient whose summary is missing or outdated
  *
- * --send passes record text (without name, birth date, patient number, phone, address) to Anthropic: the privacy
+ * --send passes record text (identity taken out) to Anthropic: the privacy
  * policy that says so must be live first. Summaries are stored; patients see them only when EMERGENCY_TIMELINE_LIVE
  * is on. The report holds medical data: --out must be outside the web folders and git, it is written with mode 600.
  */
@@ -20,7 +20,7 @@ const { createEmergencyCard } = require('../services/EmergencyCard');
 const { createEmergencyTimeline } = require('../services/EmergencyTimeline');
 const { sweep } = require('../services/EmergencyTimelineSweep');
 
-const REPORT_DIR = '/root/backups/kronologi-kartu-darurat';
+const REPORT_DIR = '/var/lib/dokterdibya/kronologi-kartu-darurat';
 
 function parseArgs(argv) {
     const args = { send: argv.includes('--send'), all: argv.includes('--all'), review: 0, out: null };
@@ -52,7 +52,7 @@ function reportHtml(items) {
     const sections = items.map(({ input, timeline }, index) => {
         const visits = (timeline ? timeline.visits : []).map((v) =>
             `<p><b>${esc([v.date, v.ga, v.bp].filter(Boolean).join(', '))}</b><br>${esc(v.diagnosis)}<br>${esc(v.text)}</p>`).join('');
-        const condition = timeline && timeline.condition ? esc(timeline.condition.text) : '<i>Tidak ada: ditolak pemeriksaan otomatis atau AI gagal.</i>';
+        const condition = timeline && timeline.condition ? esc(timeline.condition.text) : '<i>Tidak ada: AI gagal atau tidak memilih apa pun.</i>';
         return `<section><h2>Pasien ${index + 1}</h2><div class="two"><div><h3>Catatan yang dikirim ke AI</h3><pre>${esc(input)}</pre></div>`
             + `<div><h3>Yang tampil di kartu</h3><p class="now">${condition}</p>${visits}</div></div></section>`;
     }).join('\n');
@@ -95,7 +95,9 @@ async function main(argv) {
             return timeline.view(patientId, facts, today);
         }
     } });
-    const patientIds = args.review ? pickForReview(rows, args.review) : rows.map((row) => row.patient_id);
+    const refused = String(process.env.EMERGENCY_TIMELINE_AI_OPT_OUT || '').split(',').map((id) => id.trim());
+    const willing = rows.filter((row) => !refused.includes(String(row.patient_id)));
+    const patientIds = args.review ? pickForReview(willing, args.review) : willing.map((row) => row.patient_id);
     let done = 0;
     const totals = await sweep({ db, cards, patientIds, onDone: () => { done += 1; if (done % 25 === 0) console.log(`${done}/${patientIds.length}`); } });
     console.log(JSON.stringify(totals));

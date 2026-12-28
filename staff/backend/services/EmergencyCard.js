@@ -13,9 +13,10 @@ const { hphtOf } = require('./PregnancyTrackerDetailsRules');
 const { schedulePatientLinkSql } = require('./SurgeryScheduleLink');
 const { isCaesareanOperation } = require('../constants/caesareanOperation');
 const { createEmergencyTimeline } = require('./EmergencyTimeline');
+const { pickVisitTime } = require('./sunday-clinic/visitTime');
 
 const RECORD_TYPES = ['anamnesa', 'usg', 'physical_exam', 'diagnosis', 'planning'];
-const TIMELINE_RECORD_TYPES = [...RECORD_TYPES, 'pemeriksaan_ginekologi'];
+const TIMELINE_RECORD_TYPES = [...RECORD_TYPES, 'pemeriksaan_ginekologi', 'pemeriksaan_obstetri'];
 const SYSTEM_AUTHOR = /^sistem\b/i;
 
 function pad(n) {
@@ -163,7 +164,7 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
         }
     }
 
-    /** Medicines prescribed through billing, for every visit at once. -> Map mr_id -> text */
+    /** Medicines prescribed through billing, for every visit at once. -> Map mr_id -> list */
     async function loadPrescriptions(patientId, visits) {
         const [rows] = await db.query(
             `SELECT b.mr_id, bi.item_name, bi.item_data
@@ -177,24 +178,39 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
         (rows || []).filter((row) => hasText(row.item_name)).forEach((row) => {
             byVisit.set(row.mr_id, [...(byVisit.get(row.mr_id) || []), prescriptionText(row)]);
         });
-        return new Map([...byVisit].map(([mrId, items]) => [mrId, items.join(', ')]));
+        return byVisit;
     }
 
-    /** The husband's name is only read so that it can be taken out of the text the AI gets. */
-    async function loadHusbandNames(patientId) {
-        const [rows] = await db.query('SELECT payload FROM patient_intake_submissions WHERE patient_id = ?', [patientId]);
-        return (rows || []).map((row) => (parseJson(row.payload, {}) || {}).husband_name).filter(hasText);
+    /** Only read so that it can be taken out of the text the AI gets. -> { names, values } */
+    async function loadIdentity(patient) {
+        const [[contacts], [forms]] = await Promise.all([
+            db.query('SELECT phone, whatsapp, email FROM patients WHERE id = ?', [patient.id]),
+            db.query('SELECT full_name, phone, nik, payload FROM patient_intake_submissions WHERE patient_id = ?', [patient.id])
+        ]);
+        const names = [patient.full_name];
+        const values = [];
+        (contacts || []).forEach((row) => values.push(row.phone, row.whatsapp, row.email));
+        (forms || []).forEach((row) => {
+            const form = parseJson(row.payload, {}) || {};
+            names.push(row.full_name, form.full_name, form.husband_name, form.patient_husband_name);
+            values.push(row.phone, row.nik, form.phone, form.nik, form.address, form.patient_address, form.emergency_contact);
+        });
+        const born = localYmd(patient.birth_date);
+        if (born) {
+            const [y, m, d] = born.split('-');
+            values.push(born, `${d}/${m}/${y}`, `${d}-${m}-${y}`, `${d}.${m}.${y}`, `${Number(d)}/${Number(m)}/${y}`, `${Number(d)}-${Number(m)}-${y}`);
+        }
+        return { names: names.filter(hasText), values: values.filter(hasText) };
     }
 
-    async function loadTimelineFacts(patient, visits, record, pregnancies, ongoing) {
+    async function loadTimelineFacts(patient, visits, record, pregnancies) {
         const data = (visit, type) => { const found = record(visit, type); return found ? found.data : null; };
-        const [prescriptions, husbands] = visits.length
-            ? await Promise.all([loadPrescriptions(patient.id, visits), loadHusbandNames(patient.id)])
-            : [new Map(), []];
+        const [prescriptions, identity] = visits.length
+            ? await Promise.all([loadPrescriptions(patient.id, visits), loadIdentity(patient)])
+            : [new Map(), {}];
         return {
             pregnancies,
-            ongoing,
-            names: [patient.full_name, ...husbands],
+            identity,
             visits: visits.map((v) => {
                 const anamnesa = data(v, 'anamnesa');
                 return {
@@ -207,7 +223,7 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
                     diagnosis: data(v, 'diagnosis'),
                     planning: data(v, 'planning'),
                     gyn: data(v, 'pemeriksaan_ginekologi'),
-                    medicines: prescriptions.get(v.mr_id) || null
+                    medicines: prescriptions.get(v.mr_id) || []
                 };
             })
         };
@@ -258,15 +274,19 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
         }));
         const ongoing = pregnancies.find((p) => p.status === 'ongoing') || null;
 
+        // With the chronology: what services/sunday-clinic/visitTime.js needs, because created_at is not always the visit day.
+        const timing = `, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS opened, DATE_FORMAT(COALESCE(finalized_at, NOW()), '%Y-%m-%d') AS saved_on,
+                    (SELECT DATE_FORMAT(a.appointment_date, '%Y-%m-%d') FROM sunday_appointments a WHERE a.id = appointment_id) AS appointment_date`;
         const [visitRows] = await db.query(
-            `SELECT mr_id, pregnancy_id, mr_category, DATE_FORMAT(created_at, '%Y-%m-%d') AS visit_date
+            `SELECT mr_id, pregnancy_id, mr_category, DATE_FORMAT(created_at, '%Y-%m-%d') AS visit_date${withTimeline ? timing : ''}
                FROM sunday_clinic_records
               WHERE patient_id = ? AND status IN ('finalized','amended')
                 AND COALESCE(visit_location, 'klinik_private') = 'klinik_private'
               ORDER BY created_at DESC, id DESC`,
             [patientId]
         );
-        const visits = (visitRows || []).slice().sort((a, b) => (a.visit_date < b.visit_date ? 1 : a.visit_date > b.visit_date ? -1 : 0));
+        const newestFirst = (a, b) => (a.visit_date < b.visit_date ? 1 : a.visit_date > b.visit_date ? -1 : 0);
+        const visits = (visitRows || []).slice().sort(newestFirst);
 
         const latest = new Map();
         if (visits.length) {
@@ -282,6 +302,13 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
                     const key = `${row.mr_id}|${row.record_type}`;
                     if (!latest.has(key)) latest.set(key, { data: parseJson(row.record_data, {}), doctor_name: row.doctor_name || null });
                 });
+        }
+        if (withTimeline) {
+            visits.filter((v) => v.opened).forEach((v) => {
+                const times = Object.fromEntries(TIMELINE_RECORD_TYPES.map((type) => [type, ((latest.get(`${v.mr_id}|${type}`) || {}).data || {}).record_datetime]));
+                v.visit_date = pickVisitTime({ created: v.opened, appointmentDate: v.appointment_date, location: 'klinik_private', times, savedOn: v.saved_on }).date;
+            });
+            visits.sort(newestFirst);
         }
         const record = (visitRow, type) => (visitRow ? latest.get(`${visitRow.mr_id}|${type}`) || null : null);
         /** Newest visit (of `list`) whose record of `type` passes `test` -> { data, date } | null. */
@@ -354,7 +381,7 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
             intake
         }, today);
         if (!withTimeline) return { card, facts: null };
-        const facts = await safely(() => loadTimelineFacts(patient, visits, record, pregnancies, ongoing));
+        const facts = await safely(() => loadTimelineFacts(patient, visits, record, pregnancies));
         const timelineView = facts && withView ? await safely(() => timelines.view(patientId, facts, today)) : null;
         return { card: timelineView ? { ...card, timeline: timelineView } : card, facts };
     }

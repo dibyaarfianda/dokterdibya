@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Kartu Darurat, chronology: decides who sees it, keeps the checked AI summary, and makes a new one when
+ * Kartu Darurat, chronology: decides who sees it, keeps the AI's choice of record parts, and makes a new one when
  * the facts changed. A stored summary is used only while the hash of the facts is the same, so an edited
  * record or an ended pregnancy never shows an old text.
  *
@@ -37,12 +37,11 @@ function createEmergencyTimeline({ db, env = process.env, now = () => new Date()
         return !pilot.length || pilot.includes(String(patientId));
     }
 
-    /** facts: { visits, pregnancies, ongoing, names } -> { rows, context, input, hash } */
+    /** facts: { visits, pregnancies, identity } -> { rows, input, hash } */
     function prepare(facts) {
         const rows = rules.buildVisits(facts);
-        const context = rules.buildContext({ ...facts, rows });
-        const input = rules.aiInput(rows, context, facts.names);
-        return { rows, context, input, hash: rules.factsHash(input, aiService.model()) };
+        const input = rules.aiInput(rows, facts.identity);
+        return { rows, input, hash: rules.factsHash(input, aiService.model()) };
     }
 
     async function stored(patientId, hash) {
@@ -72,9 +71,9 @@ function createEmergencyTimeline({ db, env = process.env, now = () => new Date()
             [state, summary ? JSON.stringify(summary) : null, rejected, aiService.model(), patientId, hash]);
     }
 
-    /** Asks at most twice: the second answer only fills the parts the first one got wrong. */
+    /** Asks at most twice: the second answer only fills what the first one left out. */
     async function write(prepared) {
-        const { rows, context, input } = prepared;
+        const { rows, input } = prepared;
         const summary = { visits: {}, condition: null };
         let rejected = [];
         for (let turn = 0; turn < 2; turn += 1) {
@@ -85,8 +84,8 @@ function createEmergencyTimeline({ db, env = process.env, now = () => new Date()
                 if (turn === 0) throw error;
                 break;
             }
-            const checked = rules.checkOutput(output, rows, context);
-            Object.entries(checked.visits).forEach(([id, text]) => { if (!summary.visits[id]) summary.visits[id] = text; });
+            const checked = rules.checkOutput(output, rows);
+            Object.entries(checked.visits).forEach(([id, chosen]) => { if (!summary.visits[id]) summary.visits[id] = chosen; });
             if (!summary.condition) summary.condition = checked.condition;
             rejected = checked.rejected.filter((r) => (r.part === 'kondisi' ? !summary.condition : !summary.visits[r.part]));
             if (!rejected.length) break;
@@ -99,12 +98,12 @@ function createEmergencyTimeline({ db, env = process.env, now = () => new Date()
         try {
             if (!isOpenFor(patientId) || !aiAllowedFor(patientId)) return 'off';
             const prepared = prepare(facts);
-            if (!prepared.rows.length) return 'empty';
+            if (!prepared.rows.some((row) => row.parts.length)) return 'empty';
             if (!(await claim(patientId, prepared.hash))) return 'taken';
             try {
                 const { summary, rejected } = await write(prepared);
                 await finish(patientId, prepared.hash, 'ready', summary, rejected.length);
-                if (rejected.length) log().info('[EmergencyTimeline] parts refused', { visits: prepared.rows.length, reasons: rejected.map((r) => r.reason) });
+                if (rejected.length) log().info('[EmergencyTimeline] choice incomplete', { visits: prepared.rows.length, reasons: rejected.map((r) => r.reason) });
                 return 'ready';
             } catch (error) {
                 await finish(patientId, prepared.hash, 'failed', null, 0);
