@@ -4,9 +4,9 @@
  * Kartu Darurat, chronology: one row per Klinik Privat visit and a short paragraph "Kondisi saat ini".
  * Pure (no database, no clock, no network).
  *
- * Nothing the AI writes is ever printed. The record is cut into parts (a line or a sentence, whole, so a negation
- * or a condition stays with its words), the AI only answers with the numbers of the parts that matter, and
- * the card prints those parts in the doctor's own words under labels and dates set here.
+ * Nothing the AI writes is ever printed. Each filled field of a visit is one numbered part, the AI only answers with
+ * the numbers of the parts that matter, and the card prints those fields whole, in the doctor's own words, under
+ * labels and dates set here. A field is never cut: a heading, a negation or a condition may govern all of it.
  */
 
 const crypto = require('crypto');
@@ -16,9 +16,9 @@ const { usgEntry } = require('./PatientGynCardsRules');
 const { FETAL_PRESENTATION, PLACENTA } = require('../constants/usgLabels');
 
 /** Raise it when the prompt, the cutting or the choice rules change: every stored choice is then made again. */
-const PROMPT_VERSION = 2;
+const PROMPT_VERSION = 3;
 const MAX_GA_DAYS = 45 * 7;
-const MAX_PART = 300;
+const MAX_PART = 600;
 const MAX_VISIT_TEXT = 260;
 const MAX_CONDITION_TEXT = 650;
 const TRIMESTER_OBJECT = { first: 'trimester_1', second: 'trimester_2', screening: 'screening', third: 'trimester_3' };
@@ -27,64 +27,38 @@ const NONE = /^(tidak|tdk)( ada)?\.?$/i;
 const FACTS = [['complaint', 'Keluhan'], ['course', 'Riwayat kehamilan ini'], ['history', 'Riwayat penyakit'],
     ['usg', 'USG'], ['exam', 'Pemeriksaan ginekologi'], ['action', 'Tindakan'], ['therapy', 'Terapi'], ['plan', 'Rencana']];
 
-// ---- Cutting the record into parts -------------------------------------------------------------
+// ---- Fields of the record ----------------------------------------------------------------------
 
-/** Words that change the meaning of what stands before or after them. */
-const QUALIFIER = /\b(tidak|tdk|tak|tanpa|belum|blm|bukan|disangkal|menyangkal|negatif|neg|non|stop|hentikan|dihentikan|hindari|jangan|bila|jika|kalau|kalo|apabila|kecuali|suspek|susp|curiga|dd|riwayat|dulu|alergi)\b|\(-\)/i;
-/** A line that belongs to its neighbour: a heading, an open list, a condition, or a qualifier standing alone. */
-const OPEN_END = /(:|,|\b(dan|atau|dengan|bila|jika|kalau|apabila|tidak|tdk|tanpa|belum|hindari|jangan|stop|suspek|riwayat))$/i;
-const OPEN_START = /^(dan|atau|bila|jika|kalau|kalo|apabila|kecuali|,)(?![\p{L}])/iu;
-const ALONE = /^\W*(tidak ada|tidak|tdk ada|tdk|tidak tampak|disangkal|menyangkal|negatif|belum ada|belum|non reaktif|stop|\(-\))\W*$/i;
+/** Printed whether the AI chose them or not. */
+const ALARM = /perdarahan|pendarahan|keluar (darah|air|cairan)|kejang|ketuban (pecah|merembes)|\bkpd\b|previa|eklam|\bpeb\b|solusio|hellp|gerak(an)? janin (kurang|berkurang|menurun|tidak)|tidak bergerak|sesak|pingsan|syok|pandangan kabur|nyeri (ulu hati|perut hebat)|ektopik|\brujuk/i;
 
 function lineList(value) {
+    if (Array.isArray(value)) return value.flatMap((item) => lineList(item && typeof item === 'object' ? (item.item_name || item.name) : item));
     if (typeof value !== 'string' && typeof value !== 'number') return [];
     return String(value).split(/\r?\n/).map((part) => part.replace(/\s+/g, ' ').trim()).filter((part) => part && !/^[-\s.]*$/.test(part));
 }
 
+/** The whole field on one line, or null when nothing is filled in. */
 function clean(value) {
-    return lineList(value).join('; ') || null;
-}
-
-/** A very long part is cut between two items (a dose keeps its unit) and marked. When the lost end could turn its meaning, it is not printed at all. */
-function fit(part) {
-    if (part.length <= MAX_PART) return part;
-    const room = part.slice(0, MAX_PART);
-    const head = room.slice(0, Math.max(0, room.lastIndexOf('; '), room.lastIndexOf(', '), room.lastIndexOf('. ')));
-    return head.length < 60 || QUALIFIER.test(part.slice(head.length)) ? '(catatan panjang, lihat resume medis)' : `${head}… (terpotong)`;
-}
-
-/** -> whole lines or sentences. Never cut at a comma: a negation or a condition may reach over it. */
-function parts(value) {
     const lines = lineList(value);
-    if (!lines.length) return [];
-    // One line that leans on another one: the whole text stays together.
-    if (lines.length > 1 && lines.some((line) => OPEN_END.test(line) || OPEN_START.test(line) || ALONE.test(line))) return [fit(lines.join('; '))];
-    return lines.flatMap((line) => {
-        const sentences = line.split(/(?<=[\p{L}\d/)%]{4})\.\s+(?=\p{Lu})/u);
-        return sentences.some((x) => ALONE.test(x) || OPEN_START.test(x)) ? [line] : sentences;
-    }).map((part) => fit(part.replace(/\.$/, '')));
+    return lines.map((line, i) => (i === lines.length - 1 ? line : `${line}${/[:;,]$/.test(line) ? ' ' : '; '}`)).join('') || null;
 }
 
-function whole(value) {
-    const text = clean(value);
-    return text ? [fit(text)] : [];
+/** Never cut: the lost end could take back what stands before it. */
+function fit(text) {
+    if (!text) return null;
+    return text.length > MAX_PART ? '(catatan panjang, lihat resume medis)' : text.replace(/\.$/, '');
 }
 
-// Advice about intercourse has no use in an emergency room and does not belong on a page others read.
-// A complaint ("perdarahan setelah berhubungan") is a symptom and stays.
+// Advice about intercourse does not belong on a page others read, but only a plain piece of it can go. Where the field
+// holds a restriction, a condition or a danger sign, the rest may lean on it and everything stays.
 const INTIMATE = /suami\s*-?\s*istri|hubungan (intim|badan|seksual)|berhubungan|ejakul|\bcoitus\b|senggama/i;
-const RESTRICTION = /\b(hindari|jangan|tidak|tdk|stop|hentikan|tanpa|belum|kurangi|boleh)\b/i;
-function withoutIntimate(list) {
-    return list.map((part) => {
-        if (!INTIMATE.test(part)) return part;
-        const kept = [];
-        for (const piece of part.split(/\s*[;,]\s*/)) {
-            if (!INTIMATE.test(piece)) kept.push(piece);
-            // "Hindari berhubungan, angkat berat": what follows leans on the word that goes away.
-            else if (RESTRICTION.test(piece)) break;
-        }
-        return kept.join(', ');
-    }).filter(Boolean);
+const LEANS = /\b(hindari|jangan|tidak|tdk|stop|hentikan|tanpa|belum|kurangi|boleh|bila|jika|kalau|kalo|apabila|kecuali|setelah|sebelum|saat|puasa)\b|:/i;
+function withoutIntimate(value) {
+    const lines = lineList(value);
+    const text = clean(value);
+    if (!text || !INTIMATE.test(text) || LEANS.test(text) || ALARM.test(text)) return text;
+    return clean(lines.map((line) => line.split(/\s*[;,]\s*/).filter((piece) => !INTIMATE.test(piece)).join(', ')));
 }
 
 function gaText(days) {
@@ -93,9 +67,9 @@ function gaText(days) {
     return `${Math.floor(days / 7)} minggu${rest ? ` ${rest} hari` : ''}`;
 }
 
-/** What the USG of a visit says, in the words of the form. -> list */
-function usgParts(data, date) {
-    if (!data || typeof data !== 'object') return [];
+/** What the USG of a visit says, in the words of the form; with its own date when it was made on another day. */
+function usgText(data, date) {
+    if (!data || typeof data !== 'object') return null;
     const tab = data[TRIMESTER_OBJECT[data.current_trimester]];
     const filled = (key) => Boolean(clean(tab[key]));
     if (tab && typeof tab === 'object' && (pickUsg(data, date) || ['presentation', 'placenta', 'placenta_previa', 'efw'].some(filled))) {
@@ -113,18 +87,27 @@ function usgParts(data, date) {
         if (FLUID[tab.amniotic_fluid]) found.push(`air ketuban ${FLUID[tab.amniotic_fluid]}`);
         const weight = clean(tab.efw);
         if (weight) found.push(`taksiran berat janin ${/[a-z]/i.test(weight) ? weight : `${weight} gram`}`);
-        return found.map(fit);
+        const made = /^\d{4}-\d{2}-\d{2}/.test(clean(tab.date) || '') ? clean(tab.date).slice(0, 10) : date;
+        if (found.length && made !== date) found.push(`dibuat ${dateLabel(made)}`);
+        return found.join('; ') || null;
     }
     const entry = usgEntry({ usg: data });
-    if (!entry) return [];
+    if (!entry) return null;
     const lines = entry.lines.map((line) => {
-        const none = /^tidak\b/i.test(line.value);
+        const none = /^tidak($| ada\b)/i.test(line.value.trim());
         return none ? `tidak ada ${line.label.toLowerCase()}` : `${line.label} ${line.value}`;
     });
-    return [entry.kesan && `kesan ${clean(entry.kesan)}`, ...lines].filter(Boolean).map(fit);
+    return [entry.kesan && `kesan ${clean(entry.kesan)}`, ...lines].filter(Boolean).join('; ') || null;
 }
 
 const sameId = (a, b) => a !== null && a !== undefined && b !== null && b !== undefined && Number(a) === Number(b);
+
+/** Could this pregnancy have ended before `date`? Without a day, the year decides; without a year, yes. */
+function mayHaveEndedBefore(p, date) {
+    if (p.status === 'ongoing') return false;
+    if (p.ended_on) return p.ended_on < date;
+    return !p.year || Number(p.year) <= Number(date.slice(0, 4));
+}
 
 /** -> gestational age at a visit, from the pregnancy it belongs to, else from the anamnesa of an obstetric visit. */
 function visitGa(visit, pregnancies) {
@@ -136,23 +119,29 @@ function visitGa(visit, pregnancies) {
     }
     const reference = source ? hphtOf(source) : null;
     if (!reference) return null;
-    // Not linked, but a pregnancy ended between that HPHT and this visit: she was no longer pregnant.
-    if (!own && pregnancies.some((p) => p.ended_on && p.ended_on >= reference && p.ended_on < visit.date)) return null;
+    // Not linked: a pregnancy that may have ended between that HPHT and this visit means she may not be pregnant any more.
+    const sameAsOngoing = pregnancies.some((p) => p.status === 'ongoing' && hphtOf(p) && Math.abs(daysBetween(hphtOf(p), reference)) <= 21);
+    if (!own && !sameAsOngoing && pregnancies.some((p) => mayHaveEndedBefore(p, visit.date) && !mayHaveEndedBefore(p, reference))) return null;
+    if (!own && !sameAsOngoing && pregnancies.some((p) => p.status !== 'ongoing' && !p.ended_on && (!p.year || Number(p.year) >= Number(reference.slice(0, 4))))) return null;
     return gaText(daysBetween(reference, visit.date));
 }
 
-function typedList(value) {
-    if (!Array.isArray(value)) return parts(value);
-    return value.map((item) => clean(item && typeof item === 'object' ? (item.item_name || item.name) : item)).filter(Boolean).map(fit);
+/** Two visits with the same episode belong to one pregnancy, or to one time without. */
+function episodeOf(visit, pregnancies) {
+    if (visit.pregnancy_id !== null && visit.pregnancy_id !== undefined) return `p${visit.pregnancy_id}`;
+    return `n${visit.mr_category === 'obstetri' ? 'o' : 'g'}${pregnancies.filter((p) => mayHaveEndedBefore(p, visit.date)).length}`;
 }
 
-function firstFilled(...lists) {
-    return lists.find((list) => list.length) || [];
+function isPregnancyOver(visit, pregnancies) {
+    const own = pregnancies.find((p) => sameId(p.id, visit.pregnancy_id));
+    if (own) return own.status !== 'ongoing';
+    return visit.mr_category === 'obstetri' && !pregnancies.some((p) => p.status === 'ongoing') && pregnancies.some((p) => (p.ended_on ? p.ended_on >= visit.date : Number(p.year) >= Number(visit.date.slice(0, 4))));
 }
 
 /**
  * visits: newest first, [{ date, mr_category, pregnancy_id, anamnesa, exam, usg, diagnosis, planning, gyn, medicines }]
- * (record data objects or null; medicines is a list of texts). -> rows oldest first; row.parts = [{ id, key, text }].
+ * (record data objects or null; medicines is a list of texts). -> rows oldest first; row.parts = [{ id, key, text, alarm }],
+ * at most one per field.
  */
 function buildVisits({ visits = [], pregnancies = [] } = {}) {
     // Reversed first: the sort is stable, so of two visits on one day the later one stays last.
@@ -163,37 +152,38 @@ function buildVisits({ visits = [], pregnancies = [] } = {}) {
         const diagnosis = visit.diagnosis || {};
         const main = clean(diagnosis.diagnosis_utama) || clean(diagnosis.diagnosis);
         const second = clean(diagnosis.diagnosis_sekunder);
+        const history = clean(anamnesa.detail_riwayat_penyakit) || clean(anamnesa.riwayat_penyakit_dahulu);
         const facts = {
-            complaint: parts(anamnesa.keluhan_utama),
-            course: whole(anamnesa.riwayat_kehamilan_saat_ini),
-            history: firstFilled(whole(anamnesa.detail_riwayat_penyakit), whole(anamnesa.riwayat_penyakit_dahulu)).filter((text) => !NONE.test(text)),
-            usg: usgParts(visit.usg, visit.date),
-            exam: visit.gyn ? whole(visit.gyn.content) : [],
-            action: withoutIntimate(parts(planning.tindakan)),
-            therapy: [...(visit.medicines || []).map(clean).filter(Boolean).map(fit),
-                ...withoutIntimate(firstFilled(typedList(planning.terapi), typedList(planning.obat)))],
-            plan: firstFilled(withoutIntimate(parts(planning.rencana)), withoutIntimate(parts(planning.instruksi)))
+            complaint: clean(anamnesa.keluhan_utama),
+            course: clean(anamnesa.riwayat_kehamilan_saat_ini),
+            history: history && !NONE.test(history) ? history : null,
+            usg: usgText(visit.usg, visit.date),
+            exam: visit.gyn ? clean(visit.gyn.content) : null,
+            action: withoutIntimate(planning.tindakan),
+            // All medicines are one part: half a list reads as the whole.
+            therapy: clean([...(visit.medicines || []), withoutIntimate(planning.terapi) || withoutIntimate(planning.obat)]),
+            plan: withoutIntimate(planning.rencana) || withoutIntimate(planning.instruksi)
         };
         const id = `K${index + 1}`;
         return {
             id,
             date: visit.date,
-            pregnancyId: visit.pregnancy_id === undefined ? null : visit.pregnancy_id,
-            pregnancyOver: pregnancies.some((p) => sameId(p.id, visit.pregnancy_id) && p.status !== 'ongoing'),
+            episode: episodeOf(visit, pregnancies),
+            pregnancyOver: isPregnancyOver(visit, pregnancies),
             ga: visitGa(visit, pregnancies),
             bp: parseBp(clean(exam.tekanan_darah) || clean(exam.tensi)),
             diagnosis: [main, second].filter(Boolean).join('; ') || null,
-            parts: FACTS.flatMap(([key]) => facts[key].map((text) => ({ key, text }))).map((part, i) => ({ id: `${id}.${i + 1}`, ...part }))
+            parts: FACTS.map(([key]) => ({ key, text: fit(facts[key]), alarm: ALARM.test(facts[key] || '') })).filter((part) => part.text).map((part, i) => ({ id: `${id}.${i + 1}`, ...part }))
         };
     });
 }
 
-/** A rise or fall of the blood pressure is worked out here, never by the AI. Within one pregnancy (or none) and 9 months. */
+/** A rise or fall of the blood pressure is worked out here, never by the AI. Within the episode of the newest visit and 9 months. */
 function pressureTrend(rows) {
-    const last = rows.filter((row) => row.bp).pop();
-    if (!last) return null;
-    const first = rows.find((row) => row.bp && daysBetween(row.date, last.date) <= 280
-        && (sameId(row.pregnancyId, last.pregnancyId) || (!row.pregnancyId && !last.pregnancyId)));
+    const newest = rows[rows.length - 1];
+    const measured = rows.filter((row) => row.bp && row.episode === newest.episode);
+    const last = measured[measured.length - 1];
+    const first = last && measured.find((row) => daysBetween(row.date, last.date) <= 280);
     if (!first || first === last) return null;
     const [s1, d1] = first.bp.split('/').map(Number);
     const [s2, d2] = last.bp.split('/').map(Number);
@@ -214,8 +204,11 @@ function scrub(text, { names = [], values = [] } = {}) {
     let out = String(text === null || text === undefined ? '' : text);
     values.map((value) => String(value || '').trim()).filter((value) => value.length >= 5).sort((a, b) => b.length - a.length)
         .forEach((value) => { out = out.replace(new RegExp(escapeRegex(value), 'gi'), GONE); });
-    out = out.replace(/\S+@\S+/g, GONE)
-        .replace(/\b(P\d{6,}|DRD\w*\d+)\b/gi, GONE)
+    out = out.replace(/\S*@\S+/g, GONE)
+        .replace(/\b(P\s?\d{6,}|DRD[\s-]*\w*\d+)\b/gi, GONE)
+        .replace(/\b(alamat|domisili|tinggal di|rumah di|rumahnya di|asal)\b\s*:?\s*[^;,()\n]+/gi, GONE)
+        .replace(/\b(telp|tlp|telepon|telpon|hp|wa|whatsapp)\b\.?\s*:?\s*\+?\d[\d\s.-]{4,}/gi, `${GONE} `)
+        .replace(/\b(lahir|tgl lahir|ttl)\b\s*:?\s*\d{1,2}[\s/.-]+(\d{1,2}|\p{L}{3,9})[\s/.-]+\d{2,4}/giu, GONE)
         .replace(/\b(?:jl|jln|dusun|dsn|perum|perumahan|kelurahan|kecamatan)\b\.?\s*[^;,()\n]+/gi, GONE)
         .replace(/\b(?:[Dd]s|[Dd]esa|[Gg]g|[Gg]ang|[Kk]ec|[Kk]el)\b\.?\s+\p{Lu}[^;,()\n]*/gu, GONE)
         .replace(/\bjalan\s+\p{Lu}[^;,()\n]*/gu, GONE)
@@ -226,12 +219,12 @@ function scrub(text, { names = [], values = [] } = {}) {
         .replace(/\b\d{1,2}[\s-]+\p{L}{3,9}[\s-]+(?:19\d\d|200\d|201\d)\b/gu, GONE)
         // A title or a relative with a name behind it.
         .replace(/\b(Ny|ny|NY|Tn|tn|TN|Nn|nn|NN|Sdr|sdr|Sdri|sdri|Bpk|bpk|Pak|pak|Bu|bu|An|By)\b\.?\s+(?:\p{Lu}[\p{L}.']*\s?)+/gu, '$1 [nama] ')
-        .replace(/\b(suami|istri|adik|kakak|anak|ibu|ayah|bapak)(\s+)\p{Lu}\p{Ll}[\p{L}']*(?:\s\p{Lu}\p{Ll}[\p{L}']*)*/gu, '$1 [nama]');
+        .replace(/\b([Ss]uami|[Ii]stri|[Aa]dik|[Kk]akak|[Aa]nak|[Ii]bu|[Aa]yah|[Bb]apak|[Mm]ertua|[Tt]ante|[Bb]ude|[Pp]akde|a\.\s?n\.?|[Aa]tas nama|[Bb]ernama)\s+(?:bernama\s+|namanya\s+|an\.?\s+)?\p{Lu}\p{Ll}[\p{L}']*(?:\s\p{Lu}\p{Ll}[\p{L}']*)*/gu, '$1 [nama]');
     const words = [...new Set(names.flatMap((name) => String(name || '').split(/[^\p{L}']+/u)).filter((part) => part.length >= 2))].sort((a, b) => b.length - a.length);
     for (const part of words) {
         // Two letters: only written as a name ("Al"), or it would eat ordinary short words.
-        const pattern = part.length === 2 ? part[0].toUpperCase() + part[1].toLowerCase() : part;
-        out = out.replace(new RegExp(`(?<![\\p{L}])${escapeRegex(pattern)}(?![\\p{L}])`, part.length === 2 ? 'gu' : 'giu'), '[nama]');
+        const pattern = part.length === 2 ? `(?:${part[0].toUpperCase()}${part[1].toLowerCase()}|${part.toUpperCase()})` : escapeRegex(part);
+        out = out.replace(new RegExp(`(?<![\\p{L}])${pattern}(?![\\p{L}])`, part.length === 2 ? 'gu' : 'giu'), '[nama]');
     }
     return out.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
@@ -252,18 +245,16 @@ function factsHash(input, model) {
 
 // ---- What the AI answered ----------------------------------------------------------------------
 
-/** Printed whether the AI chose them or not. */
-const ALARM = /perdarahan|pendarahan|kejang|ketuban (pecah|merembes)|previa|eklam|solusio|hellp|gerak(an)? janin (kurang|berkurang|menurun|tidak)|sesak|pingsan|syok|pandangan kabur|nyeri (ulu hati|perut hebat)|ektopik|\brujuk/i;
-
 /**
- * output: { kunjungan: [part ids], kondisi: [part ids] } -> { visits: { K1: [ids] }, condition: [ids] | null, rejected: [{ part, reason }] }
+ * output: { kunjungan: [{ id, pilih: [part ids] }], kondisi: [part ids] } -> { visits: { K1: [ids] }, condition: [ids] | null, rejected: [{ part, reason }] }
  * Only ids that exist are kept, so whatever the AI answers, the card can only print the record.
  */
 function checkOutput(output, rows) {
     const known = new Map(rows.flatMap((row) => row.parts.map((part) => [part.id, row.id])));
-    const ids = (value) => [...new Set((Array.isArray(value) ? value : []).filter((id) => typeof id === 'string' && known.has(id)))];
+    const list = (value) => (Array.isArray(value) ? value : []);
+    const ids = (value) => [...new Set(list(value).filter((id) => typeof id === 'string').map((id) => id.trim().replace(/^\[|\]$/g, '')).filter((id) => known.has(id)))];
     const result = { visits: {}, condition: null, rejected: [] };
-    const chosen = ids(output && output.kunjungan);
+    const chosen = ids(list(output && output.kunjungan).flatMap((visit) => list(visit && visit.pilih)));
     rows.filter((row) => row.parts.length).forEach((row) => {
         const own = chosen.filter((id) => known.get(id) === row.id);
         if (own.length) result.visits[row.id] = own;
@@ -277,32 +268,29 @@ function checkOutput(output, rows) {
 
 // ---- What the card prints ----------------------------------------------------------------------
 
-/** The chosen parts of a visit, its danger signs, and all its medicines once one is chosen: half a list reads as the whole. */
+/** The chosen fields of a visit and every field with a danger sign. */
 function chosenParts(row, ids) {
-    const therapy = row.parts.some((part) => part.key === 'therapy' && ids.includes(part.id));
-    return row.parts.filter((part) => ids.includes(part.id) || ALARM.test(part.text) || (therapy && part.key === 'therapy'));
+    return row.parts.filter((part) => ids.includes(part.id) || part.alarm);
 }
 
-/** Parts of one visit under their labels: "Keluhan: a; b. Terapi: c". Whole parts only; danger signs and medicines come before the room is used up. */
+/** Parts of one visit under their labels: "Keluhan: a; b. Terapi: c". Whole fields only; danger signs and medicines come before the room is used up. */
 function printParts(list, room) {
     const kept = new Set();
     let used = 0;
-    const always = (part) => part.key === 'therapy' || ALARM.test(part.text);
+    const always = (part) => part.key === 'therapy' || part.alarm;
     [...list.filter(always), ...list.filter((part) => !always(part))].forEach((part) => {
         if (kept.size && used + part.text.length > room && !always(part)) return;
         kept.add(part);
         used += part.text.length + 2;
     });
-    return FACTS.map(([key, label]) => {
-        const texts = list.filter((part) => part.key === key && kept.has(part)).map((part) => part.text);
-        return texts.length ? `${label}: ${texts.join('; ')}` : null;
-    }).filter(Boolean).join('. ');
+    const label = Object.fromEntries(FACTS);
+    return list.filter((part) => kept.has(part)).map((part) => `${label[part.key]}: ${part.text}`).join('. ');
 }
 
 /** ids: the AI's choice, or null for the system's own (everything that fits). */
 function visitText(row, ids) {
     const list = ids ? chosenParts(row, ids)
-        : row.parts.filter((part) => !['course', 'history', 'exam'].includes(part.key) || ALARM.test(part.text));
+        : row.parts.filter((part) => !['course', 'history', 'exam'].includes(part.key) || part.alarm);
     return printParts(list, MAX_VISIT_TEXT) || null;
 }
 
@@ -346,4 +334,4 @@ function timelineView(rows, summary, today) {
     };
 }
 
-module.exports = { PROMPT_VERSION, parts, buildVisits, pressureTrend, scrub, aiInput, factsHash, checkOutput, timelineView };
+module.exports = { PROMPT_VERSION, buildVisits, pressureTrend, scrub, aiInput, factsHash, checkOutput, timelineView };

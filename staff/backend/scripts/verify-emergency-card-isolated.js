@@ -179,7 +179,7 @@ async function main() {
         const { createEmergencyTimeline } = require('../services/EmergencyTimeline');
         const openEnv = { EMERGENCY_CARD_LIVE: 'true', EMERGENCY_TIMELINE_LIVE: 'true', EMERGENCY_TIMELINE_AI_LIVE: 'true' };
         const asked = [];
-        const CHOICE = { kunjungan: ['K1.1'], kondisi: ['K1.1'] };
+        const CHOICE = { kunjungan: [{ id: 'K1', pilih: ['K1.1'] }], kondisi: ['K1.1'] };
         let answer = CHOICE;
         let aiClock = new Date();
         const ai = { isEnabled: () => true, model: () => 'qa', summarize: async (input) => { asked.push(input); if (!answer) throw new Error('qa down'); return answer; } };

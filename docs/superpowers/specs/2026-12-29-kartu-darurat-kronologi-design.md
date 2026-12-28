@@ -6,7 +6,8 @@ Date: 2026-12-29. Status: approved by the user on 2026-12-29 ("Setuju"); the AI'
 
 A review showed that checking AI sentences word by word lets false statements through ("Tidak ada keluhan" for a
 patient with bleeding, doses swapped between two drugs, a dropped "suspek"). So the AI no longer writes anything that
-is printed. The record is cut into whole lines or sentences with numbers, Haiku answers with the numbers that matter,
+is printed. Each filled field of a visit gets a number and is printed whole or not at all (cutting it
+into lines separated a heading like "menyangkal keluhan berikut" from its list), Haiku answers with the numbers that matter,
 and the card prints those parts in the doctor's words under fixed labels and dates. Where the text below says that
 Haiku writes a sentence or a paragraph, read: Haiku chooses the parts. Danger signs are printed whether chosen or not,
 medicines of a visit are printed all or not at all, and nothing about earlier pregnancies is sent.

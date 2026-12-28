@@ -11,7 +11,7 @@ const facts = (over = {}) => ({
     pregnancies: [], identity: { names: ['Siti Aminah'] },
     visits: [{ date: '2026-12-01', mr_category: 'gyn_special', pregnancy_id: null, anamnesa: { keluhan_utama: 'Nyeri haid' }, planning: { terapi: 'Asam mefenamat' }, ...over }]
 });
-const answer = { kunjungan: ['K1.2'], kondisi: ['K1.1', 'K1.2'] };
+const answer = { kunjungan: [{ id: 'K1', pilih: ['K1.2'] }], kondisi: ['K1.1', 'K1.2'] };
 const quiet = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
 /** One table, with the conditions the SQL must carry. */

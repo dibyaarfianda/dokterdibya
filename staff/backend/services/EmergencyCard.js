@@ -276,7 +276,7 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
 
         // With the chronology: what services/sunday-clinic/visitTime.js needs, because created_at is not always the visit day.
         const timing = `, DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%s') AS opened, DATE_FORMAT(COALESCE(finalized_at, NOW()), '%Y-%m-%d') AS saved_on,
-                    (SELECT DATE_FORMAT(a.appointment_date, '%Y-%m-%d') FROM sunday_appointments a WHERE a.id = appointment_id) AS appointment_date`;
+                    (SELECT DATE_FORMAT(a.appointment_date, '%Y-%m-%d') FROM sunday_appointments a WHERE a.id = sunday_clinic_records.appointment_id) AS appointment_date`;
         const [visitRows] = await db.query(
             `SELECT mr_id, pregnancy_id, mr_category, DATE_FORMAT(created_at, '%Y-%m-%d') AS visit_date${withTimeline ? timing : ''}
                FROM sunday_clinic_records
