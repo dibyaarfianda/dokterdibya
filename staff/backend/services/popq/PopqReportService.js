@@ -8,7 +8,7 @@
 const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
-const { read } = require('../../../public/scripts/popq/popq-exam.js');
+const { read, note } = require('../../../public/scripts/popq/popq-exam.js');
 
 const DOCUMENT_TYPE = 'popq_report';
 const GYN_CATEGORIES = ['gyn_repro', 'gyn_special'];
@@ -74,7 +74,7 @@ function createPopqReportService(deps = {}) {
         const signature = await signatureOf(staffId);
         const pdf = await buildPdf({ values, signature, meta: {
             patientName: visit.full_name, mrId, birthDate: visit.birth_date, visitDate: visit.visit_date,
-            examiner: SIGNERS.get(staffId) || exam.doctor_name || '', parity: parity(anamnesa)
+            examiner: SIGNERS.get(staffId) || exam.doctor_name || '', parity: parity(anamnesa), note: note(exam.data.popq)
         } });
         const fileName = `Laporan-POP-Q-${mrId}.pdf`;
         const key = `patient-documents/${visit.patient_id}/popq/${mrId}-${crypto.randomUUID()}.pdf`;
@@ -96,7 +96,7 @@ function createPopqReportService(deps = {}) {
                       source_data, source, status, published_at, created_at)
                      VALUES (?, ?, ?, ?, 'Lampiran resume medis', ?, ?, ?, 'application/pdf', ?, ?, 'clinic', 'published', NOW(), NOW())`,
                     [visit.patient_id, mrId, DOCUMENT_TYPE, 'Laporan Pemeriksaan POP-Q', key, `/api/patient-documents/file/${key}`,
-                        fileName, pdf.length, JSON.stringify({ values, signed: Boolean(signature), examVersion: exam.version })]);
+                        fileName, pdf.length, JSON.stringify({ values, note: note(exam.data.popq), signed: Boolean(signature), examVersion: exam.version })]);
             }
             await connection.commit();
             return resume.length ? 'published' : 'none';

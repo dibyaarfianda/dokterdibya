@@ -21,6 +21,12 @@
     return missing.length ? { state: 'incomplete', missing, v: null } : { state: 'ready', missing, v };
   }
 
+  /** Free note of the doctor, printed on the report and in the resume. */
+  function note(popq) {
+    const text = popq && typeof popq.note === 'string' ? popq.note : '';
+    return text.replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  }
+
   function position(n) {
     return n === 0 ? 'tepat di himen' : `${POPQ.fmtLen(Math.abs(n))} cm di ${n < 0 ? 'atas' : 'bawah'} himen`;
   }
@@ -31,5 +37,5 @@
     const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' dan ' + parts[parts.length - 1] : parts[0];
     return `Prolaps organ panggul stadium ${r.stage}. Tepi terdepan: ${list}, ${position(r.leadingValue)} (${POPQ.fmt(r.leadingValue)} cm).`;
   }
-  return { read, position, summary };
+  return { read, note, position, summary };
 });

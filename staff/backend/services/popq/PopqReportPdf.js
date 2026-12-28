@@ -75,7 +75,7 @@ function ageAt(birth, at) {
 }
 
 /**
- * values: complete POP-Q values. meta: { patientName, mrId, birthDate, visitDate, examiner, parity }.
+ * values: complete POP-Q values. meta: { patientName, mrId, birthDate, visitDate, examiner, parity, note }.
  * signature: PNG buffer or null (then a blank line to sign by hand). Resolves to the PDF buffer.
  */
 function buildPopqReportPdf({ values: v, meta, signature = null }) {
@@ -209,12 +209,24 @@ function buildPopqReportPdf({ values: v, meta, signature = null }) {
     });
     const sw = mm(58), sx = R - sw, lineY = doc.page.height - mm(27), fy = doc.page.height - mm(15);
 
+    // Note, left of the signature. A long one gets smaller letters; it is never cut off.
+    if (meta.note) {
+        const top = y + mm(3), noteW = W - sw - mm(12), room = fy - mm(2) - top - 15;
+        const height = (text, size) => doc.font('regular').fontSize(size).heightOfString(text, { width: noteW, lineGap: 1 });
+        const lines = meta.note.split('\n').map(clean), sizes = [9, 8.5, 8, 7.5, 7, 6.5, 6, 5.5];
+        const text = height(lines.join('\n'), 7) <= room ? lines.join('\n') : lines.join(' / ');
+        const size = sizes.find(s => height(text, s) <= room);
+        if (!size) throw new Error('POP-Q note does not fit on the report');
+        heading('Catatan', L, top);
+        doc.font('regular').fontSize(size).fillColor(INK).text(text, L, top + 15, { width: noteW, lineGap: 1 });
+    }
+
     // Signature, fixed to the bottom so the page always ends the same way
     if (y > lineY - mm(22)) throw new Error('POP-Q report does not fit on one page');
-    put('Dokter pemeriksa,', sx, lineY - mm(22), { lineBreak: false });
-    if (signature) doc.image(signature, sx, lineY - mm(17.5), { fit: [mm(34), mm(16.5)], valign: 'bottom' });
+    put('Dokter pemeriksa,', sx, lineY - mm(22), { width: sw, align: 'center' });
+    if (signature) doc.image(signature, sx, lineY - mm(17.5), { fit: [sw, mm(16.5)], align: 'center', valign: 'bottom' });
     rule(lineY, 0.6, INK, sx, R);
-    oneLine(meta.examiner || '–', sx, lineY + 4, sw, { font: 'medium' });
+    oneLine(meta.examiner || '–', sx, lineY + 4, sw, { font: 'medium', align: 'center' });
 
     rule(fy);
     put('Dibuat oleh dr. Dibya Arfianda, SpOG, M.Ked.Klin. · Powered by Claude Anthropic', L, fy + 4, { size: 7.3, color: MUTED, lineBreak: false });

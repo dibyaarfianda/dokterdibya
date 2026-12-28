@@ -40,6 +40,10 @@ describe('resume', () => {
         expect(text).toContain('- Aa +1, Ba +2, C -5\n- gh 4, pb 2,5, tvl 10\n- Ap -1, Bp -1, D -7\n- Uterus: ada\n');
         expect(text).toContain('Prolaps organ panggul stadium 3. Tepi terdepan: dinding anterior, 2 cm di bawah himen (+2 cm).');
     });
+    test('prints the note of the doctor', () => {
+        const text = generateMedicalResume({}, { pemeriksaan_ginekologi: { popq: { ...popq(), note: ' Nyeri  \r\n\r\n saat mengejan ' } } });
+        expect(text).toContain('(+2 cm).\nCatatan: Nyeri\nsaat mengejan\n');
+    });
     test('keeps every minus sign in the PDF text', () => {
         const text = generateMedicalResume({}, { pemeriksaan_ginekologi: { popq: popq() } });
         expect(text).not.toMatch(/[\u2212\u2060]/);
@@ -60,6 +64,13 @@ describe('PDF', () => {
             expect(pdf.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(1);
         }
     }, 30000);
+    test('a full note of 500 characters or many lines still fits on the page', async () => {
+        const meta = { patientName: 'A', mrId: 'DRD1', visitDate: '2026-12-29', examiner: 'dr. X' };
+        for (const note of ['W'.repeat(30).concat(' ').repeat(16).slice(0, 500), 'baris\n'.repeat(83).trim()]) {
+            const pdf = await buildPopqReportPdf({ values: PRESETS[0].values, meta: { ...meta, note } });
+            expect(pdf.toString('latin1').match(/\/Type \/Page\b/g)).toHaveLength(1);
+        }
+    });
     test('dates never move with the time zone', () => {
         expect(longDate('2026-03-01')).toBe('1 Maret 2026');
         expect(longDate(null)).toBe('');
@@ -94,9 +105,10 @@ describe('publishing', () => {
     }
 
     test('publishes a signed report when the doctor saved the examination', async () => {
-        const t = setup();
+        const t = setup({ exam: { ...popq(), note: 'Kontrol 3 bulan ' } });
         expect(await t.service.sync('DRD1')).toBe('published');
         const input = t.buildPdf.mock.calls[0][0];
+        expect(input.meta.note).toBe('Kontrol 3 bulan');
         expect(input.signature.toString()).toBe('signature');
         expect(input.meta).toMatchObject({ examiner: 'dr. Dibya Arfianda, SpOG, M.Ked.Klin.', parity: 'G2 P2', visitDate: '2026-12-29', birthDate: '1983-03-16' });
         expect(t.ran(/^DELETE FROM patient_documents/)).toHaveLength(1);

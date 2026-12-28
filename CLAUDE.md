@@ -2303,10 +2303,10 @@ Spec: `docs/superpowers/specs/2026-12-24-batch-cost-correction-design.md`. Plan:
 
 ### 98. POP-Q di Pemeriksaan Ginekologi + Laporan PDF (29 December 2026)
 
-- **Form:** checkbox "POP-Q" in `components/shared/popq-card.js`, only for Klinik Privat visits of `gyn_repro` / `gyn_special`. Saved in `pemeriksaan_ginekologi` as `popq: { enabled, uterus, values }`. Nothing is prefilled; unticking saves `enabled: false`. An incomplete form shows no stage and makes no report.
+- **Form:** checkbox "POP-Q" in `components/shared/popq-card.js`, only for Klinik Privat visits of `gyn_repro` / `gyn_special`. Saved in `pemeriksaan_ginekologi` as `popq: { enabled, uterus, values, note }` (note = "Catatan POP-Q", max 500, printed on the report and in the resume). Nothing is prefilled; unticking saves `enabled: false`. An incomplete form shows no stage and makes no report.
 - **Shared code** `staff/public/scripts/popq/` (stage, drawing, reading the form) is used by the form, the resume text and the PDF. `popq-logic.js` and `anatomy.js` are copies of the public tool in `/var/www/pop-q.dokterdibya.com`: change both.
 - **Report:** saving the resume medis (`afterSundayClinicSave`) calls `services/popq/PopqReportService.js`: one PDF (pdfkit) per visit, `patient_documents.document_type = 'popq_report'` (migration `20261229_popq_report_document.sql`). POP-Q off/incomplete, or a resume reset, removes it. The save response carries `popqReport` (`published`, `incomplete`, `not_open`, `failed`). Changed numbers reach the patient only after the resume is generated again.
 - **Patient:** button "Lampiran POP-Q" on the resume card in `dokumen-medis.html`; the staff WhatsApp resume message adds the link.
 - **Signature:** `/var/lib/dokterdibya/signatures/<staff id>.png` (`DOCTOR_SIGNATURE_DIR`), never in git or a served folder. Used only when that person saved the examination version being reported (`medical_record_revisions.actor_id`); otherwise the line stays blank.
 - **Gate:** `POPQ_REPORT_LIVE=true`; pilot `POPQ_REPORT_PATIENTS` (comma-separated ids, empty = everyone). Env + `pm2 reload ... --update-env`, no deploy. The form and the resume text are not gated.
-- **Verifier:** `node scripts/verify-popq-report-isolated.js [out.pdf]` (scratch database only). Test: `PopqReport.test.js`. **Versions:** staff `v614`, patient `20261229popq1`.
+- **Verifier:** `node scripts/verify-popq-report-isolated.js [out.pdf]` (scratch database only). Test: `PopqReport.test.js`. **Versions:** staff `v614`, `v615` (note, centred signature), patient `20261229popq1`.

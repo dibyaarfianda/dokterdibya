@@ -23,6 +23,8 @@ const STYLE = `
 @media(max-width:767px){.popq-body{grid-template-columns:1fr}}
 ${window.AnatomyStyle.css('.popq-figure')}`;
 
+const escapeHtml = text => String(text || '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
 const options = (key, value) => {
     const show = LENGTHS.includes(key) ? fmtLen : fmt;
     let html = '<option value="">Pilih</option>';
@@ -54,6 +56,11 @@ export default {
                                     <select class="form-control form-control-sm" id="popq-${key}" data-popq="${key}">${options(key, values[key])}</select>
                                 </label>`).join('')}
                         </div>
+                        <div class="form-group">
+                            <label for="popq-note">Catatan POP-Q</label>
+                            <textarea class="form-control" id="popq-note" rows="3" maxlength="500">${escapeHtml(saved.note)}</textarea>
+                            <small class="text-muted">Ikut tercetak di laporan pasien.</small>
+                        </div>
                         <div id="popq-result" aria-live="polite"></div>
                     </div>
                     <div class="popq-figure" id="popq-figure"></div>
@@ -84,7 +91,7 @@ export default {
             const raw = byId(`popq-${key}`).value;
             values[key] = raw === '' || (key === 'D' && uterus?.value === 'false') ? null : Number(raw);
         });
-        return { enabled, uterus: uterus ? uterus.value === 'true' : null, values };
+        return { enabled, uterus: uterus ? uterus.value === 'true' : null, values, note: byId('popq-note').value.trim() };
     },
 
     draw() {
@@ -104,7 +111,7 @@ export default {
             <p class="mb-1">${window.PopqExam.summary(v, r)}</p>
             <p class="text-muted small mb-2">${STAGE_TEXT[r.stage]}</p>
             ${notes.length ? `<div class="alert alert-warning mb-2"><strong>Periksa kembali angkanya.</strong> ${notes.join(' ')}</div>` : ''}
-            <p class="small mb-0">Laporan POP-Q dibuat saat resume medis dibuat. Bila angka diubah sesudahnya, buat ulang resume medis.</p>`;
+            <p class="small mb-0">Laporan POP-Q dibuat saat resume medis dibuat. Bila angka atau catatan diubah sesudahnya, buat ulang resume medis.</p>`;
         figure.innerHTML = window.Anatomy.render(v, { points: true, measures: r.stage < 2, viewBox: '0 42 720 678', label: `Gambaran pemeriksaan, stadium ${r.stage}` });
     }
 };
