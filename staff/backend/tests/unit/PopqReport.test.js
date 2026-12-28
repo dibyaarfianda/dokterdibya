@@ -84,14 +84,14 @@ describe('publishing', () => {
     fs.writeFileSync(path.join(dir, `${DOCTOR}.png`), 'signature');
     afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-    function setup({ visit = {}, exam = popq(), actor = DOCTOR, env = {}, resume = [{ id: 9 }], uploadError } = {}) {
+    function setup({ visit = {}, exam = popq(), actor = DOCTOR, revisions, env = {}, resume = [{ id: 9 }], uploadError } = {}) {
         const calls = [];
         const query = jest.fn(async (sql, params) => {
             calls.push([sql.replace(/\s+/g, ' ').trim(), params]);
             if (/FROM sunday_clinic_records r JOIN/.test(sql)) return [[{ id: 5, patient_id: 'P1', mr_category: 'gyn_special', visit_location: 'klinik_private', visit_date: '2026-12-29', full_name: 'A', birth_date: '1983-03-16', ...visit }]];
             if (/record_type IN/.test(sql)) return [exam ? [{ record_type: 'pemeriksaan_ginekologi', record_data: JSON.stringify({ popq: exam }), doctor_name: 'Bidan B', version: 3 },
                 { record_type: 'anamnesa', record_data: { gravida: '2', para: '2', abortus: '-' } }] : []];
-            if (/medical_record_revisions/.test(sql)) return [[{ actor_id: actor }]];
+            if (/medical_record_revisions/.test(sql)) return [revisions || [{ actor_id: actor, changed_paths: '[""]' }]];
             if (/record_type = 'resume_medis'/.test(sql)) return [resume];
             return [{ affectedRows: 1 }];
         });
@@ -121,6 +121,21 @@ describe('publishing', () => {
             expect(await t.service.sync('DRD1')).toBe('published');
             expect(t.buildPdf.mock.calls[0][0]).toMatchObject({ signature: null, meta: { examiner: 'Bidan B' } });
         }
+    });
+    test('a corrected examination date keeps the signature, any other change by someone else removes it', async () => {
+        const doctor = { actor_id: DOCTOR, changed_paths: '["/content","/saved_at"]' };
+        const signed = async revisions => {
+            const t = setup({ revisions });
+            expect(await t.service.sync('DRD1')).toBe('published');
+            return Boolean(t.buildPdf.mock.calls[0][0].signature);
+        };
+        const other = paths => ({ actor_id: 'BIDAN00001', changed_paths: JSON.stringify(paths) });
+        expect(await signed([other(['/record_datetime', '/record_date', '/record_time']), doctor])).toBe(true);
+        for (const paths of [['/popq'], ['/popq/values/Aa'], ['/popq/note', '/record_date'], ['/content'], ['/saved_at'], [''], []]) {
+            expect(await signed([other(paths), doctor])).toBe(false);
+        }
+        expect(await signed([{ ...doctor, changed_paths: ['/record_date'] }, other([''])])).toBe(false);
+        expect(await signed([])).toBe(false);
     });
     test('a missing signature image leaves the line blank', async () => {
         const t = setup({ env: { DOCTOR_SIGNATURE_DIR: '/nonexistent' } });

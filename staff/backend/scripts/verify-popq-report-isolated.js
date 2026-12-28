@@ -15,6 +15,8 @@ const DOCTOR = { id: 'UDZAQUCQWZ', name: 'dr. QA', role_id: 1 };
 
 const signatures = fs.mkdtempSync(path.join(os.tmpdir(), 'popq-qa-'));
 Object.assign(process.env, { NODE_ENV: 'test', POPQ_REPORT_LIVE: 'true', POPQ_REPORT_PATIENTS: 'QAPOPQ1' });
+// A 1x1 image stands in for the signature; with an output path the real one is used.
+fs.writeFileSync(path.join(signatures, 'UDZAQUCQWZ.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
 if (!process.argv[2]) process.env.DOCTOR_SIGNATURE_DIR = signatures;
 
 let failed = 0;
@@ -70,6 +72,11 @@ async function main() {
         const [[resume]] = await pool.query("SELECT source_data, file_url FROM patient_documents WHERE mr_id = 'QAP1' AND document_type = 'resume_medis'");
         check('the resume document itself is unchanged', resume && !resume.file_url && JSON.parse(resume.source_data).content === 'Resume QA', resume);
         if (process.argv[2]) fs.writeFileSync(process.argv[2], uploads[0].body);
+
+        await save('QAP1', 'pemeriksaan_ginekologi', { record_datetime: '2026-12-29T00:30', record_date: '2026-12-29', record_time: '00:30' }, { id: 'claude-assistant', name: 'dr. QA' });
+        await save('QAP1', 'resume_medis', { resume: 'Resume QA 1b', saved_at: '1b' });
+        const dated = JSON.parse((await docs('QAP1'))[0].source_data);
+        check('only the examination date corrected by someone else: still signed', dated.signed === true && dated.examVersion === 2, dated);
 
         await save('QAP1', 'pemeriksaan_ginekologi', { popq: { ...popq, values: { ...values, Ba: 3 } }, saved_at: '2' }, { id: 'BIDANQA001', name: 'Bidan QA', role_id: 22 });
         await save('QAP1', 'resume_medis', { resume: 'Resume QA 2', saved_at: '2' });

@@ -12,6 +12,7 @@ const { read, note } = require('../../../public/scripts/popq/popq-exam.js');
 
 const DOCUMENT_TYPE = 'popq_report';
 const GYN_CATEGORIES = ['gyn_repro', 'gyn_special'];
+const DATE_PATHS = new Set(['/record_datetime', '/record_date', '/record_time']);
 /* Only the person who saved the examination can sign it. The image is <staff id>.png in the signature
  * folder, which is outside the repository and outside every folder nginx serves. */
 const SIGNERS = new Map([['UDZAQUCQWZ', 'dr. Dibya Arfianda, SpOG, M.Ked.Klin.']]);
@@ -66,11 +67,21 @@ function createPopqReportService(deps = {}) {
         return result.affectedRows > 0;
     }
 
-    async function publish(visit, mrId, exam, values, anamnesa) {
+    /* Who saved the examination. A revision that only corrected its date or time is not an examination:
+     * it neither signs the report nor takes the signature away. The form always writes saved_at too. */
+    async function examinerId(mrId, version) {
         const [revisions] = await lazy.db.query(
-            `SELECT actor_id FROM medical_record_revisions WHERE mr_id = ? AND record_type = 'pemeriksaan_ginekologi'
-             AND to_version = ? ORDER BY id DESC LIMIT 1`, [mrId, exam.version]);
-        const staffId = String((revisions[0] && revisions[0].actor_id) || '');
+            `SELECT actor_id, changed_paths FROM medical_record_revisions WHERE mr_id = ? AND record_type = 'pemeriksaan_ginekologi'
+             AND to_version <= ? ORDER BY to_version DESC, id DESC`, [mrId, version]);
+        const saved = revisions.find(({ changed_paths: raw }) => {
+            const paths = typeof raw === 'string' ? JSON.parse(raw) : raw;
+            return !Array.isArray(paths) || !paths.length || paths.some(item => !DATE_PATHS.has(item));
+        });
+        return String((saved && saved.actor_id) || '');
+    }
+
+    async function publish(visit, mrId, exam, values, anamnesa) {
+        const staffId = await examinerId(mrId, exam.version);
         const signature = await signatureOf(staffId);
         const pdf = await buildPdf({ values, signature, meta: {
             patientName: visit.full_name, mrId, birthDate: visit.birth_date, visitDate: visit.visit_date,
