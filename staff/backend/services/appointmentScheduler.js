@@ -692,6 +692,20 @@ function startPreAnamnesaReminderJob() {
     logger.info('[Scheduler] Pre-anamnesa reminder job started (runs daily at 18:05 WIB; PRE_ANAMNESA_LIVE gated)');
 }
 
+/**
+ * Kartu Darurat: summaries of visits edited after the resume (off unless the chronology and its AI are open).
+ */
+function startEmergencyTimelineSweep() {
+    cron.schedule('40 3 * * *', async () => {
+        try {
+            const { runEmergencyTimelineSweep } = require('./EmergencyTimelineSweep');
+            await runEmergencyTimelineSweep();
+        } catch (error) {
+            logger.error('[Scheduler] Emergency card chronology error:', error);
+        }
+    }, { timezone: 'Asia/Jakarta' });
+}
+
 function startHealthReminderJob() {
     cron.schedule('30 7 * * *', async () => {
         try {
@@ -839,6 +853,7 @@ function initSchedulers() {
     startNoShowJob();
     startPreAnamnesaReminderJob();
     startHealthReminderJob();
+    startEmergencyTimelineSweep();
     startPregnancyReportPushJob();
     startWhatsAppReminderScheduler();
     startWhatsAppBroadcastJob();

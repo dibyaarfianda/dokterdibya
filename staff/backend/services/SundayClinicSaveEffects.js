@@ -181,6 +181,10 @@ async function afterSundayClinicSave(result, { user = {}, skipMedifySync = false
     if (section === 'resume_medis') {
         // The POP-Q report belongs to the resume. The status goes back to the form: a failure must be seen.
         result.popqReport = await popqReportService.sync(row.mr_id);
+        if (result.visitLocation === 'klinik_private') {
+            // Not awaited: the doctor never waits for the AI summary of the emergency card.
+            bestEffort('emergency-card-timeline', () => require('./EmergencyCard').getEmergencyCard().refreshTimeline(row.patient_id));
+        }
         await bestEffort('hospital-appointment', async () => {
             const [appointments] = await db.query(
                 `SELECT id, hospital_location, appointment_date FROM appointments

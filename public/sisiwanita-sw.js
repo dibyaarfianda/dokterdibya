@@ -1,1 +1,1 @@
-importScripts('/sw.js?v=20261229popq1');
+importScripts('/sw.js?v=20261229kronologi1');

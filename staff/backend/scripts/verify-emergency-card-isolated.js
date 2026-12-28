@@ -1,7 +1,7 @@
 // Kartu Darurat - explicit opt-in check on real MariaDB (run on the VPS as root):
 //   node scripts/verify-emergency-card-isolated.js
 // Copies table STRUCTURES only (CREATE TABLE ... LIKE dibyaklinik.*) into a unique emergency_card_qa_*
-// database, runs migration 20261218_emergency_card_links.sql twice inside it, writes synthetic patients
+// database, runs both emergency card migrations twice inside it, writes synthetic patients
 // there, calls the real card and link services, then drops that database (also on failure).
 // Never reads or writes data in dibyaklinik.
 // NOT RUN at build time (no MySQL there). The insert column lists for billing items and intake
@@ -60,7 +60,8 @@ async function main() {
         const [[current]] = await pool.query('SELECT DATABASE() AS name');
         if (current.name !== qaName) throw new Error('not the scratch database');
 
-        const migration = fs.readFileSync(path.join(root, 'migrations', '20261218_emergency_card_links.sql'), 'utf8');
+        const migration = ['20261218_emergency_card_links.sql', '20261229_emergency_card_timelines.sql']
+            .map((file) => fs.readFileSync(path.join(root, 'migrations', file), 'utf8')).join('\n');
         const migrate = await mysql.createConnection({ user: 'root', socketPath: socket, database: qaName, multipleStatements: true });
         try {
             await migrate.query(migration);
@@ -173,6 +174,42 @@ async function main() {
         check('4c gate off: not available', createEmergencyCard({ db: pool, env: {} }).availability(PREGNANT).available === false);
         const pilot = createEmergencyCard({ db: pool, env: { EMERGENCY_CARD_LIVE: 'true', EMERGENCY_CARD_PATIENTS: PREGNANT } });
         check('4d pilot list: only listed patients', pilot.availability(PREGNANT).available === true && pilot.availability(GYN).available === false);
+
+        // Chronology: real table, invented AI answers (nothing leaves this machine) ----------------
+        const { createEmergencyTimeline } = require('../services/EmergencyTimeline');
+        const openEnv = { EMERGENCY_CARD_LIVE: 'true', EMERGENCY_TIMELINE_LIVE: 'true', EMERGENCY_TIMELINE_AI_LIVE: 'true' };
+        const asked = [];
+        let answer = { visits: [{ id: 'K1', ringkasan: 'Riwayat penyakit asma.' }], kondisi: 'Riwayat penyakit asma.' };
+        let aiClock = new Date();
+        const ai = { isEnabled: () => true, model: () => 'qa', summarize: async (input) => { asked.push(input); if (!answer) throw new Error('qa down'); return answer; } };
+        const quiet = { info() {}, warn() {}, error() {} };
+        const withTimeline = (env) => createEmergencyCard({ db: pool, env, reviewAccounts: { isActiveReviewPatient: async () => false },
+            timeline: createEmergencyTimeline({ db: pool, env, ai, logger: quiet, now: () => aiClock }) });
+        const timed = withTimeline(openEnv);
+        check('6a gate off: no chronology, nothing asked', pregnantCard.timeline === undefined && asked.length === 0);
+        check('6b first run makes and stores a summary', (await timed.refreshTimeline(PREGNANT)) === 'ready');
+        const shown = (await timed.getCard(PREGNANT)).timeline;
+        check('6c the card shows it, private finalized visit only', shown && shown.visits.length === 1 && shown.visits[0].date === daysAgo(6)
+            && /asma/i.test(String(shown.visits[0].text)), all(shown));
+        check('6d the AI got no name, number, hospital or draft text', asked.length > 0 && !/QA Hamil|QAEC1|QADRD|DATA RUMAH SAKIT|DATA DRAFT|1996/.test(asked.join(' ')));
+        const askedBefore = asked.length;
+        check('6e same facts: no second call', (await timed.refreshTimeline(PREGNANT)) === 'taken' && asked.length === askedBefore);
+        await pool.query("UPDATE medical_records SET record_data = ? WHERE mr_id = 'QADRD1' AND record_type = 'physical_exam'",
+            [JSON.stringify({ tekanan_darah: '150/95', berat_badan: '64' })]);
+        answer = null;
+        check('6f changed facts and a failing AI: failed, old text gone, the card still shown',
+            (await timed.refreshTimeline(PREGNANT)) === 'failed' && (await timed.getCard(PREGNANT)).timeline.ai === false);
+        check('6g no retry within 30 minutes', (await timed.refreshTimeline(PREGNANT)) === 'taken');
+        answer = { visits: [{ id: 'K1', ringkasan: 'Riwayat penyakit asma.' }], kondisi: 'Riwayat penyakit asma.' };
+        aiClock = new Date(aiClock.getTime() + 31 * 60000);
+        const both = await Promise.all([timed.refreshTimeline(PREGNANT), timed.refreshTimeline(PREGNANT)]);
+        check('6h after 30 minutes one of two workers makes it', both.sort().join() === 'ready,taken', both.join());
+        const refused = withTimeline({ ...openEnv, EMERGENCY_TIMELINE_AI_OPT_OUT: PREGNANT });
+        check('6i a patient who refuses the AI: nothing sent, no AI text shown', (await refused.refreshTimeline(PREGNANT)) === 'off'
+            && (await refused.getCard(PREGNANT)).timeline.ai === false);
+        const gynTimeline = (await timed.getCard(GYN)).timeline;
+        check('6j medicines from billing are in the chronology facts', gynTimeline && gynTimeline.visits.length === 1 && /Letrozole/.test(JSON.stringify(gynTimeline)), all(gynTimeline));
+        await new Promise((resolve) => setTimeout(resolve, 500));
 
         // Links ---------------------------------------------------------------------------------
         let clock = new Date();

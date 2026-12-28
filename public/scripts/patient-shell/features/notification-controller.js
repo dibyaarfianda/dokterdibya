@@ -75,7 +75,7 @@ export function createPatientNotificationController(options = {}) {
 
     const BILL_LINK_PREFIX = '/riwayat-kunjungan.html?tagihan=';
     const ANNOUNCEMENT_LINK = '/info-terbaru.html';
-    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261229popq1';
+    const CLINIC_BILL_MODAL_URL = '/scripts/clinic-bill-modal.js?v=20261229kronologi1';
     let billModalLoading = null;
 
     function isBillLink(link) {

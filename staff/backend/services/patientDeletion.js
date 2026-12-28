@@ -183,6 +183,13 @@ async function deletePatientWithRelationsOnConnection(connection, patientId) {
             'ai_summary_logs'
         );
 
+        await deleteOptionalChild(connection,
+            'DELETE FROM emergency_card_timelines WHERE patient_id = ?',
+            [patientId],
+            deletedData,
+            'emergency_card_timelines'
+        );
+
         // RESTRICT chains must be removed child-first before the patients row.
         await deleteOptionalChild(connection,
             'DELETE FROM question_replies WHERE question_id IN (SELECT id FROM patient_questions WHERE patient_id = ?)',

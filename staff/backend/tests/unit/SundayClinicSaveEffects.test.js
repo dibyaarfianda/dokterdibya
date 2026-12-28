@@ -10,6 +10,8 @@ jest.mock('../../services/sunday-clinic/shared', () => ({
 jest.mock('../../services/appointmentScheduler', () => ({ autoCompleteOnPayment: jest.fn() }));
 jest.mock('../../routes/patient-notifications', () => ({ createPatientNotification: jest.fn() }));
 jest.mock('../../realtime-sync', () => ({ broadcast: jest.fn(), broadcastToRoom: jest.fn() }));
+const mockRefreshTimeline = jest.fn();
+jest.mock('../../services/EmergencyCard', () => ({ getEmergencyCard: () => ({ refreshTimeline: mockRefreshTimeline }) }));
 jest.mock('../../services/PatientDocumentSyncService', () => ({ mutatePenunjangDocuments: jest.fn() }));
 
 const db = require('../../db');
@@ -303,4 +305,18 @@ test('global save for another visit fetches but does not replace the UI; same-se
         expect(app.render).toHaveBeenCalledTimes(1);
         expect(context.window.showToast).not.toHaveBeenCalled();
     } finally { jest.useRealTimers(); }
+});
+
+test('saving the Klinik Privat resume renews the emergency card chronology without waiting for it', async () => {
+    mockRefreshTimeline.mockReturnValue(new Promise(() => {}));
+    await afterSundayClinicSave(result('resume_medis', { resume: 'Synthetic resume' }));
+    expect(mockRefreshTimeline).toHaveBeenCalledWith('fixture-a');
+
+    mockRefreshTimeline.mockClear().mockRejectedValue(new Error('synthetic failure'));
+    await expect(afterSundayClinicSave(result('resume_medis', { resume: 'Synthetic resume' }))).resolves.not.toThrow();
+
+    mockRefreshTimeline.mockClear();
+    await afterSundayClinicSave(result('resume_medis', { resume: 'Synthetic resume' }, { visitLocation: 'rsia_melinda' }));
+    await afterSundayClinicSave(result('diagnosis', {}));
+    expect(mockRefreshTimeline).not.toHaveBeenCalled();
 });

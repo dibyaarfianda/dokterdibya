@@ -58,6 +58,43 @@ function fieldHtml(line, number) {
         + `<div class="val${line.empty ? ' empty' : ''}">${esc(line.value)}</div>${src}</div></div>`;
 }
 
+/** Heading and source of the AI paragraph. A last visit long ago is not "saat ini". */
+function conditionWords(condition) {
+    return {
+        title: condition.old ? 'Kondisi pada kunjungan terakhir' : 'Kondisi saat ini',
+        source: `Dirangkum AI dari rekam medis, sampai kunjungan ${formatDay(condition.until)}. Pastikan kembali ke pasien.`
+    };
+}
+
+function visitMeta(visit) {
+    return [visit.ga, visit.bp ? `${visit.bp} mmHg` : ''].filter(Boolean);
+}
+
+function timelineSource(timeline) {
+    const range = timeline.first_date === timeline.last_date
+        ? formatDay(timeline.last_date) : `${formatDay(timeline.first_date)} sampai ${formatDay(timeline.last_date)}`;
+    return `${timeline.visits.length} kunjungan di Klinik Privat, ${range}.${timeline.ai ? ' Keterangan dirangkum AI, diagnosis sesuai catatan dokter.' : ''}`;
+}
+
+function conditionHtml(timeline) {
+    if (!timeline || !timeline.condition) return '';
+    const words = conditionWords(timeline.condition);
+    return `<div class="now"><div class="now-title">${esc(words.title)}</div><div class="now-text">${esc(timeline.condition.text)}</div>`
+        + `<div class="src">${timeline.condition.old ? '<span class="old">Data lama.</span> ' : ''}${esc(words.source)}</div></div>`;
+}
+
+function timelineHtml(timeline) {
+    if (!timeline || !Array.isArray(timeline.visits) || !timeline.visits.length) return '';
+    const rows = timeline.visits.map((visit) => {
+        const meta = visitMeta(visit).map((part) => `<span>${esc(part)}</span>`).join('');
+        return `<div class="visit"><div class="visit-top"><b>${esc(formatDay(visit.date))}</b>${meta}</div>`
+            + (visit.diagnosis ? `<div class="visit-dx">${esc(visit.diagnosis)}</div>` : '')
+            + (visit.text ? `<div class="visit-text">${esc(visit.text)}</div>` : '')
+            + (visit.diagnosis || visit.text ? '' : '<div class="visit-text">Tidak ada catatan yang dapat ditampilkan.</div>') + '</div>';
+    }).join('');
+    return `<hr class="rule"><div class="timeline"><div class="timeline-title">Kronologi kunjungan</div><div class="src">${esc(timelineSource(timeline))}</div>${rows}</div>`;
+}
+
 /** The card as HTML. `publicView` is the page opened with the patient's code. */
 export function renderCard(card, { publicView = false } = {}) {
     const patient = card.patient || {};
@@ -100,7 +137,7 @@ export function renderCard(card, { publicView = false } = {}) {
         + (meta ? `<div class="who-meta">${meta}</div>` : '')
         + '<hr class="rule">'
         + `<div class="state">${esc(headline.state)}</div>${big}${pairHtml}`
-        + first + grid + foot;
+        + first + conditionHtml(card.timeline) + grid + timelineHtml(card.timeline) + foot;
 }
 
 /**
@@ -138,10 +175,29 @@ export function cardTextLines(card) {
         push('warn-title', 'Baca dulu');
         warnings.forEach((l) => lineOut(l, true));
     }
+    const timeline = card.timeline && Array.isArray(card.timeline.visits) ? card.timeline : null;
+    if (timeline && timeline.condition) {
+        const words = conditionWords(timeline.condition);
+        out.push({ kind: 'rule', text: '' });
+        push('state', words.title);
+        push('text', timeline.condition.text);
+        out.push({ kind: 'source', text: `${timeline.condition.old ? 'Data lama. ' : ''}${words.source}`, old: timeline.condition.old });
+    }
     const fields = Array.isArray(card.fields) ? card.fields : [];
     if (fields.length) {
         out.push({ kind: 'rule', text: '' });
         fields.forEach((l) => lineOut(l, false));
+    }
+    if (timeline && timeline.visits.length) {
+        out.push({ kind: 'rule', text: '' });
+        push('state', 'Kronologi kunjungan');
+        push('source', timelineSource(timeline));
+        timeline.visits.forEach((visit) => {
+            push('visit', [formatDay(visit.date), ...visitMeta(visit)].join(', '));
+            push('text', visit.diagnosis);
+            push('visit-text', visit.text);
+            out.push({ kind: 'gap', text: '' });
+        });
     }
     const footDate = card.footer ? formatDay(card.footer.visit_date) : '';
     if (footDate) {
@@ -164,7 +220,10 @@ const PNG_STYLE = {
     'warn-title': { font: '600 30px Inter', color: '#8a2f2f', height: 52 },
     label: { font: '500 27px Inter', color: '#6e6e6e', height: 40 },
     value: { font: '500 48px "Barlow Semi Condensed"', color: '#111111', height: 58 },
-    source: { font: '400 25px Inter', color: '#9a9a9a', height: 50 },
+    source: { font: '400 25px Inter', color: '#9a9a9a', height: 34, after: 16 },
+    text: { font: '500 38px "Barlow Semi Condensed"', color: '#111111', height: 48, after: 6 },
+    visit: { font: '600 28px Inter', color: '#111111', height: 44 },
+    'visit-text': { font: '400 28px Inter', color: '#3f3f3f', height: 40 },
     foot: { font: '400 27px Inter', color: '#6e6e6e', height: 40 }
 };
 
@@ -211,6 +270,7 @@ export async function cardToPng(card, { now = new Date(), doc = document } = {})
             height += 44;
             return;
         }
+        if (line.kind === 'gap') { height += 18; return; }
         const style = PNG_STYLE[line.kind];
         const color = line.old ? '#8a2f2f' : (line.empty ? '#6e6e6e' : (line.warn ? '#8a2f2f' : style.color));
         measure.font = style.font;
@@ -218,6 +278,7 @@ export async function cardToPng(card, { now = new Date(), doc = document } = {})
             rows.push({ text, font: style.font, color, y: height });
             height += style.height;
         });
+        height += style.after || 0;
     });
     height += 56;
 

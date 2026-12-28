@@ -12,8 +12,10 @@ const { buildCard } = require('./EmergencyCardRules');
 const { hphtOf } = require('./PregnancyTrackerDetailsRules');
 const { schedulePatientLinkSql } = require('./SurgeryScheduleLink');
 const { isCaesareanOperation } = require('../constants/caesareanOperation');
+const { createEmergencyTimeline } = require('./EmergencyTimeline');
 
 const RECORD_TYPES = ['anamnesa', 'usg', 'physical_exam', 'diagnosis', 'planning'];
+const TIMELINE_RECORD_TYPES = [...RECORD_TYPES, 'pemeriksaan_ginekologi'];
 const SYSTEM_AUTHOR = /^sistem\b/i;
 
 function pad(n) {
@@ -54,11 +56,25 @@ function hasText(value) {
     return (typeof value === 'string' || typeof value === 'number') && String(value).trim() !== '';
 }
 
+/** The anamnesa form may nest its fields under `anamnesa`. */
+function flat(data) {
+    return { ...data, ...(data.anamnesa && typeof data.anamnesa === 'object' ? data.anamnesa : {}) };
+}
+
+/** One prescribed medicine: name and cara pakai. */
+function prescriptionText(row) {
+    const data = parseJson(row.item_data, {}) || {};
+    const sig = hasText(data.caraPakai) ? data.caraPakai : (hasText(data.latinSig) ? data.latinSig : null);
+    return sig ? `${String(row.item_name).trim()} (${String(sig).trim()})` : String(row.item_name).trim();
+}
+
 const CAESAREAN_METHOD = 'SC (Caesar)';
 const CARRIED_ANAMNESA_FIELDS = ['alergi_obat', 'golongan_darah', 'blood_type', 'rhesus', 'rhesus_factor',
     'detail_riwayat_penyakit', 'riwayat_penyakit_dahulu'];
 
-function createEmergencyCard({ db, env = process.env, now = () => new Date(), reviewAccounts } = {}) {
+function createEmergencyCard({ db, env = process.env, now = () => new Date(), reviewAccounts, timeline } = {}) {
+    const timelines = timeline || createEmergencyTimeline({ db, env, now });
+
     function pilotList() {
         return String(env.EMERGENCY_CARD_PATIENTS || '').split(',').map((id) => id.trim()).filter(Boolean);
     }
@@ -119,11 +135,7 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
               ORDER BY bi.id`,
             [visitRow.mr_id, patientId]
         );
-        const parts = (rows || []).filter((row) => hasText(row.item_name)).map((row) => {
-            const data = parseJson(row.item_data, {}) || {};
-            const sig = hasText(data.caraPakai) ? data.caraPakai : (hasText(data.latinSig) ? data.latinSig : null);
-            return sig ? `${String(row.item_name).trim()} (${String(sig).trim()})` : String(row.item_name).trim();
-        });
+        const parts = (rows || []).filter((row) => hasText(row.item_name)).map(prescriptionText);
         let typed = planning ? (planning.data.terapi || planning.data.obat) : null;
         if (Array.isArray(typed)) {
             typed = typed.map((item) => (item && typeof item === 'object' ? (item.item_name || item.name || '') : item))
@@ -151,15 +163,89 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
         }
     }
 
+    /** Medicines prescribed through billing, for every visit at once. -> Map mr_id -> text */
+    async function loadPrescriptions(patientId, visits) {
+        const [rows] = await db.query(
+            `SELECT b.mr_id, bi.item_name, bi.item_data
+               FROM sunday_clinic_billing_items bi
+               JOIN sunday_clinic_billings b ON bi.billing_id = b.id
+              WHERE b.mr_id IN (?) AND b.patient_id = ? AND bi.item_type = 'obat'
+              ORDER BY bi.id`,
+            [visits.map((v) => v.mr_id), patientId]
+        );
+        const byVisit = new Map();
+        (rows || []).filter((row) => hasText(row.item_name)).forEach((row) => {
+            byVisit.set(row.mr_id, [...(byVisit.get(row.mr_id) || []), prescriptionText(row)]);
+        });
+        return new Map([...byVisit].map(([mrId, items]) => [mrId, items.join(', ')]));
+    }
+
+    /** The husband's name is only read so that it can be taken out of the text the AI gets. */
+    async function loadHusbandNames(patientId) {
+        const [rows] = await db.query('SELECT payload FROM patient_intake_submissions WHERE patient_id = ?', [patientId]);
+        return (rows || []).map((row) => (parseJson(row.payload, {}) || {}).husband_name).filter(hasText);
+    }
+
+    async function loadTimelineFacts(patient, visits, record, pregnancies, ongoing) {
+        const data = (visit, type) => { const found = record(visit, type); return found ? found.data : null; };
+        const [prescriptions, husbands] = visits.length
+            ? await Promise.all([loadPrescriptions(patient.id, visits), loadHusbandNames(patient.id)])
+            : [new Map(), []];
+        return {
+            pregnancies,
+            ongoing,
+            names: [patient.full_name, ...husbands],
+            visits: visits.map((v) => {
+                const anamnesa = data(v, 'anamnesa');
+                return {
+                    date: v.visit_date,
+                    mr_category: v.mr_category,
+                    pregnancy_id: v.pregnancy_id,
+                    anamnesa: anamnesa ? flat(anamnesa) : null,
+                    exam: data(v, 'physical_exam'),
+                    usg: data(v, 'usg'),
+                    diagnosis: data(v, 'diagnosis'),
+                    planning: data(v, 'planning'),
+                    gyn: data(v, 'pemeriksaan_ginekologi'),
+                    medicines: prescriptions.get(v.mr_id) || null
+                };
+            })
+        };
+    }
+
+    /** The chronology is an addition: whatever goes wrong with it, the card itself is still shown. */
+    async function safely(task) {
+        try {
+            return await task();
+        } catch (error) {
+            require('../utils/logger').error('[EmergencyCard] chronology left out', { message: error.message });
+            return null;
+        }
+    }
+
     /** -> Card, or null when the patient does not exist. */
     async function getCard(patientId) {
+        const loaded = await load(patientId, true);
+        return loaded ? loaded.card : null;
+    }
+
+    /** Makes the summary of the patient's visits if it is missing or outdated. For the save hook, the nightly run and the script. */
+    async function refreshTimeline(patientId) {
+        if (!availability(patientId).available || !timelines.isOpenFor(patientId)) return 'off';
+        const loaded = await load(patientId, false);
+        return loaded && loaded.facts ? timelines.refresh(patientId, loaded.facts) : 'empty';
+    }
+
+    /** -> { card, facts } | null. `facts` (and card.timeline) only while the chronology is open for the patient. */
+    async function load(patientId, withView) {
+        const withTimeline = timelines.isOpenFor(patientId);
         const today = localYmd(now());
         const [patientRows] = await db.query('SELECT id, full_name, birth_date, allergy FROM patients WHERE id = ? LIMIT 1', [patientId]);
         const patient = patientRows && patientRows[0];
         if (!patient) return null;
 
         const [pregnancyRows] = await db.query(
-            `SELECT id, status, outcome, hpht, hpl, ended_on, delivery_method, delivery_indication, babies, sequence
+            `SELECT id, status, outcome, hpht, hpl, year, ended_on, delivery_method, delivery_indication, babies, sequence
                FROM pregnancies WHERE patient_id = ? ORDER BY sequence DESC, id DESC`,
             [patientId]
         );
@@ -188,7 +274,7 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
                 `SELECT mr_id, record_type, record_data, doctor_name, version, id FROM medical_records
                   WHERE mr_id IN (?) AND patient_id = ? AND record_type IN (?)
                   ORDER BY version DESC, id DESC`,
-                [visits.map((v) => v.mr_id), patientId, RECORD_TYPES]
+                [visits.map((v) => v.mr_id), patientId, withTimeline ? TIMELINE_RECORD_TYPES : RECORD_TYPES]
             );
             (recordRows || []).slice()
                 .sort((a, b) => (Number(b.version) || 0) - (Number(a.version) || 0) || (Number(b.id) || 0) - (Number(a.id) || 0))
@@ -216,8 +302,6 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
             }
         }
 
-        // The anamnesa form may nest its fields under `anamnesa`.
-        const flat = (data) => ({ ...data, ...(data.anamnesa && typeof data.anamnesa === 'object' ? data.anamnesa : {}) });
         const anamnesaFound = newest(visits, 'anamnesa', (data) => Object.keys(flat(data)).length > 0);
         let anamnesa = anamnesaFound ? { data: flat(anamnesaFound.data), date: anamnesaFound.date, fieldDates: {} } : null;
         // A field left blank (or '-') at the newest visit is taken from the newest earlier visit that has it:
@@ -255,7 +339,7 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
         const operations = await loadOperations(patientId, today, pregnancies);
         const intake = await loadIntake(patientId);
 
-        return buildCard({
+        const card = buildCard({
             patient: { id: patient.id, full_name: patient.full_name, birth_date: localYmd(patient.birth_date) },
             ongoing,
             pregnancies,
@@ -269,9 +353,13 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
             operations,
             intake
         }, today);
+        if (!withTimeline) return { card, facts: null };
+        const facts = await safely(() => loadTimelineFacts(patient, visits, record, pregnancies, ongoing));
+        const timelineView = facts && withView ? await safely(() => timelines.view(patientId, facts, today)) : null;
+        return { card: timelineView ? { ...card, timeline: timelineView } : card, facts };
     }
 
-    return { availability, canShare, getCard };
+    return { availability, canShare, getCard, refreshTimeline };
 }
 
 let shared;

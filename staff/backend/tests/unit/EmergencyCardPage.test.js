@@ -133,6 +133,50 @@ describe('emergency card view', () => {
         expect(text).not.toMatch(/null|undefined/);
     });
 
+    describe('chronology', () => {
+        const timeline = {
+            condition: { text: 'Hipertensi gestasional. Terapi <b>Metildopa</b>.', until: '2026-12-12', old: false },
+            first_date: '2026-07-03', last_date: '2026-12-12', ai: true,
+            visits: [
+                { date: '2026-07-03', ga: '8 minggu', bp: '110/70', diagnosis: 'G2P1A0 8 minggu', text: 'Keluhan mual.' },
+                { date: '2026-12-12', ga: null, bp: null, diagnosis: null, text: null }
+            ]
+        };
+
+        test('stands after "Baca dulu", is escaped, says that the AI wrote it, and is not numbered', () => {
+            const html = view.renderCard(sampleCard({ timeline }), {});
+            expect(html.indexOf('Kondisi saat ini')).toBeGreaterThan(html.indexOf('Riwayat operasi'));
+            expect(html.indexOf('Kronologi kunjungan')).toBeGreaterThan(html.indexOf('Tensi terakhir'));
+            expect(html).toContain('Terapi &lt;b&gt;Metildopa&lt;/b&gt;.');
+            expect(html).toContain('Dirangkum AI dari rekam medis, sampai kunjungan 12 Des 2026.');
+            expect(html).toContain('2 kunjungan di Klinik Privat, 3 Jul 2026 sampai 12 Des 2026.');
+            expect(html).toContain('Tidak ada catatan yang dapat ditampilkan.');
+            expect([...html.matchAll(/<span class="no">(\d+)<\/span>/g)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4, 5, 6]);
+            expect(html).not.toMatch(/null|undefined|<p[ >]/);
+        });
+
+        test('an old last visit is not called "saat ini"', () => {
+            const html = view.renderCard(sampleCard({ timeline: { ...timeline, condition: { ...timeline.condition, old: true } } }), {});
+            expect(html).toContain('Kondisi pada kunjungan terakhir');
+            expect(html).not.toContain('Kondisi saat ini');
+        });
+
+        test('without the AI nothing claims to be written by it, and a card without a chronology has none', () => {
+            const html = view.renderCard(sampleCard({ timeline: { ...timeline, condition: null, ai: false } }), {});
+            expect(html).toContain('Kronologi kunjungan');
+            expect(html).not.toMatch(/\bAI\b/);
+            expect(view.renderCard(sampleCard(), {})).not.toMatch(/Kronologi|Kondisi/);
+        });
+
+        test('the picture carries it too, with the AI label', () => {
+            const text = view.cardTextLines(sampleCard({ timeline })).map((l) => l.text).join('\n');
+            expect(text).toContain('Kondisi saat ini');
+            expect(text).toContain('Dirangkum AI dari rekam medis');
+            expect(text).toContain('3 Jul 2026, 8 minggu, 110/70 mmHg');
+            expect(text).not.toMatch(/null|undefined/);
+        });
+    });
+
     test('formats days and moments in WIB, whatever the device zone', () => {
         expect(view.formatDay('1996-03-14')).toBe('14 Mar 1996');
         expect(view.formatDay('')).toBe('');

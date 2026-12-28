@@ -35,7 +35,19 @@ const pregnant = {
         line('medicines', 'Obat dari kunjungan terakhir', 'Tablet tambah darah, kalsium', { source: 'Terapi 12 Des 2026', wide: true }),
         line('history', 'Riwayat penyakit', 'Asma, terkontrol', { source: 'Anamnesa 3 Jul 2026', wide: true })
     ],
-    footer: { visit_date: '2026-12-12', doctor: 'dr. Dibya' }
+    footer: { visit_date: '2026-12-12', doctor: 'dr. Dibya' },
+    timeline: {
+        condition: {
+            text: 'Diagnosis terakhir Hipertensi gestasional, keluhan pusing dan bengkak kaki. Tensi naik dari 110/70 pada 3 Jul 2026 menjadi 145/95 pada 12 Des 2026. Terapi Metildopa 250 mg (3x1). Rencana rujuk bila tensi lebih dari 160/110.',
+            until: '2026-12-12', old: false
+        },
+        first_date: '2026-07-03', last_date: '2026-12-12', ai: true,
+        visits: [
+            { date: '2026-07-03', ga: '8 minggu', bp: '110/70', diagnosis: 'G2P1A0 8 minggu T/H', text: 'Keluhan mual, muntah 2x sehari; terapi Ondansetron 4 mg dan asam folat.' },
+            { date: '2026-11-14', ga: '27 minggu 1 hari', bp: '140/90', diagnosis: 'G2P1A0 27 1/7 minggu T/H; Hipertensi gestasional', text: 'Pusing kadang-kadang, tidak ada pandangan kabur; rencana cek protein urine.' },
+            { date: '2026-12-12', ga: '31 minggu 1 hari', bp: '145/95', diagnosis: 'G2P1A0 31 1/7 minggu T/H; Hipertensi gestasional', text: 'Pusing dan bengkak kaki, tidak ada nyeri ulu hati; terapi Metildopa 250 mg (3x1).' }
+        ]
+    }
 };
 const promil = {
     patient: { id: 'P2026001', name: 'Ny. Contoh Kedua', birth_date: '1994-09-02', age_years: 32 },
@@ -99,6 +111,9 @@ app.use(express.static(path.join(root, 'public')));
         assert.equal(await page.textContent('#emergency-card .big'), '31 minggu 4 hari');
         assert.deepEqual(await page.$$eval('#emergency-card .no', (els) => els.map((e) => e.textContent)),
             ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']);
+        assert.equal(await page.$$eval('#emergency-card .visit', (els) => els.length), 3);
+        assert.match(await page.textContent('#emergency-card .now'), /Kondisi saat ini.*Dirangkum AI/);
+        assert.equal(await page.$eval('#emergency-card .now-text', (e) => getComputedStyle(e).fontSize), '18px');
         assert.ok(await overflow(page) <= 0, 'patient card overflows horizontally');
         const paper = await page.$eval('#emergency-card .doc', (e) => getComputedStyle(e).backgroundColor);
         assert.equal(paper, 'rgb(255, 255, 255)');
