@@ -122,7 +122,7 @@ describe('publishing', () => {
             expect(t.buildPdf.mock.calls[0][0]).toMatchObject({ signature: null, meta: { examiner: 'Bidan B' } });
         }
     });
-    test('a corrected examination date keeps the signature, any other change by someone else removes it', async () => {
+    test('someone else may correct the date or the text; a changed POP-Q loses the signature', async () => {
         const doctor = { actor_id: DOCTOR, changed_paths: '["/content","/saved_at"]' };
         const signed = async revisions => {
             const t = setup({ revisions });
@@ -130,10 +130,14 @@ describe('publishing', () => {
             return Boolean(t.buildPdf.mock.calls[0][0].signature);
         };
         const other = paths => ({ actor_id: 'BIDAN00001', changed_paths: JSON.stringify(paths) });
-        expect(await signed([other(['/record_datetime', '/record_date', '/record_time']), doctor])).toBe(true);
-        for (const paths of [['/popq'], ['/popq/values/Aa'], ['/popq/note', '/record_date'], ['/content'], ['/saved_at'], [''], []]) {
+        for (const paths of [['/record_datetime', '/record_date', '/record_time'], ['/content'], ['/content', '/saved_at']]) {
+            expect(await signed([other(paths), doctor])).toBe(true);
+        }
+        for (const paths of [['/popq'], ['/popq/values/Aa'], ['/popq/note', '/record_date'], ['/content', '/popq/values/C'], [''], []]) {
             expect(await signed([other(paths), doctor])).toBe(false);
         }
+        expect(await signed([other(['/content']), other(['/popq/values/Aa']), doctor])).toBe(false);
+        expect(await signed([doctor, other([''])])).toBe(true);
         expect(await signed([{ ...doctor, changed_paths: ['/record_date'] }, other([''])])).toBe(false);
         expect(await signed([])).toBe(false);
     });

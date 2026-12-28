@@ -8,6 +8,28 @@ import stateManager from '../../utils/state-manager.js';
 import apiClient from '../../utils/api-client.js';
 import popqCard from './popq-card.js';
 
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+const local = value => {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return '';
+    const two = number => String(number).padStart(2, '0');
+    return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}T${two(date.getHours())}:${two(date.getMinutes())}`;
+};
+
+/**
+ * Examination time shown in the form. A saved time always wins. Without one, a visit written up on a later
+ * day gets the time of that visit, never the time of writing.
+ */
+export function examDateTime(recordData, now = new Date()) {
+    const data = recordData || {};
+    const exam = data.pemeriksaan_ginekologi || {};
+    if (DATE_TIME.test(exam.record_datetime || '')) return exam.record_datetime;
+    const visit = ['anamnesa', 'physical_exam', 'usg'].map(section => data[section]?.record_datetime)
+        .find(value => DATE_TIME.test(value || '')) || local(data.created_at || data.createdAt);
+    const written = local(exam.saved_at) || local(now);
+    return visit && visit.slice(0, 10) !== written.slice(0, 10) ? visit : written;
+}
+
 export default {
     /**
      * Render the Pemeriksaan Ginekologi form
@@ -40,6 +62,13 @@ export default {
                     </button>
                 </div>
                 ${metaHtml}
+                <div class="form-group mb-3 sc-form-limit-md">
+                    <label class="font-weight-bold text-primary" for="gyn-exam-datetime">
+                        <i class="fas fa-clock mr-1"></i>Tanggal & Jam Pemeriksaan <span class="text-danger">*</span>
+                    </label>
+                    <input type="datetime-local" class="form-control" id="gyn-exam-datetime"
+                           value="${this.escapeHtml(examDateTime(state.recordData))}" autocomplete="off" required>
+                </div>
 
                 <div class="sc-grid two">
                     <div class="sc-card">
@@ -130,6 +159,12 @@ Contoh:
             return { success: false };
         }
 
+        const recordDatetime = document.getElementById('gyn-exam-datetime')?.value || '';
+        if (!recordDatetime) {
+            window.showToast('error', 'Tanggal & Jam Pemeriksaan harus diisi');
+            return { success: false };
+        }
+
         const saveBtn = document.getElementById('gyn-exam-save');
         if (saveBtn) {
             saveBtn.disabled = true;
@@ -138,6 +173,9 @@ Contoh:
 
         try {
             const response = await apiClient.saveSection(mrId, 'pemeriksaan_ginekologi', {
+                record_datetime: recordDatetime,
+                record_date: recordDatetime.slice(0, 10),
+                record_time: recordDatetime.slice(11, 16),
                 content: content,
                 popq: popqCard.collect(state.recordData?.pemeriksaan_ginekologi?.popq),
                 saved_at: new Date().toISOString()

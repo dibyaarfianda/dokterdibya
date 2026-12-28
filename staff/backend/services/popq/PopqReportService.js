@@ -67,15 +67,17 @@ function createPopqReportService(deps = {}) {
         return result.affectedRows > 0;
     }
 
-    /* Who saved the examination. A revision that only corrected its date or time is not an examination:
-     * it neither signs the report nor takes the signature away. The form always writes saved_at too. */
+    /* Who stands behind the POP-Q: a doctor who saved the examination, until someone else changes the POP-Q
+     * itself. Another person's edit of only the date or the free text is not on the report and changes nothing. */
     async function examinerId(mrId, version) {
         const [revisions] = await lazy.db.query(
             `SELECT actor_id, changed_paths FROM medical_record_revisions WHERE mr_id = ? AND record_type = 'pemeriksaan_ginekologi'
              AND to_version <= ? ORDER BY to_version DESC, id DESC`, [mrId, version]);
-        const saved = revisions.find(({ changed_paths: raw }) => {
+        const saved = revisions.find(({ actor_id: actor, changed_paths: raw }) => {
             const paths = typeof raw === 'string' ? JSON.parse(raw) : raw;
-            return !Array.isArray(paths) || !paths.length || paths.some(item => !DATE_PATHS.has(item));
+            if (!Array.isArray(paths) || !paths.length) return true;
+            if (paths.some(item => item === '' || item === '/popq' || item.startsWith('/popq/'))) return true;
+            return SIGNERS.has(String(actor)) && paths.some(item => !DATE_PATHS.has(item));
         });
         return String((saved && saved.actor_id) || '');
     }
