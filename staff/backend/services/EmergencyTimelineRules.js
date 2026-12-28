@@ -16,7 +16,7 @@ const { usgEntry } = require('./PatientGynCardsRules');
 const { FETAL_PRESENTATION, PLACENTA } = require('../constants/usgLabels');
 
 /** Raise it when the prompt, the cutting or the choice rules change: every stored choice is then made again. */
-const PROMPT_VERSION = 3;
+const PROMPT_VERSION = 4;
 const MAX_GA_DAYS = 45 * 7;
 const MAX_PART = 600;
 const MAX_VISIT_TEXT = 260;
@@ -50,15 +50,16 @@ function fit(text) {
     return text.length > MAX_PART ? '(catatan panjang, lihat resume medis)' : text.replace(/\.$/, '');
 }
 
-// Advice about intercourse does not belong on a page others read, but only a plain piece of it can go. Where the field
-// holds a restriction, a condition or a danger sign, the rest may lean on it and everything stays.
+// Advice about intercourse does not belong on a page others read. Only a whole line of it can go, and that is said:
+// nothing is edited inside a line. Where the field holds a condition or a danger sign, everything stays.
 const INTIMATE = /suami\s*-?\s*istri|hubungan (intim|badan|seksual)|berhubungan|ejakul|\bcoitus\b|senggama/i;
 const LEANS = /\b(hindari|jangan|tidak|tdk|stop|hentikan|tanpa|belum|kurangi|boleh|bila|jika|kalau|kalo|apabila|kecuali|setelah|sebelum|saat|puasa)\b|:/i;
 function withoutIntimate(value) {
     const lines = lineList(value);
     const text = clean(value);
     if (!text || !INTIMATE.test(text) || LEANS.test(text) || ALARM.test(text)) return text;
-    return clean(lines.map((line) => line.split(/\s*[;,]\s*/).filter((piece) => !INTIMATE.test(piece)).join(', ')));
+    const rest = clean(lines.filter((line) => !INTIMATE.test(line)));
+    return rest && `${rest} (sebagian anjuran tidak dicetak)`;
 }
 
 function gaText(days) {

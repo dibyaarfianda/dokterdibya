@@ -212,6 +212,26 @@ async function main() {
         check('6j medicines from billing are in the chronology facts', gynTimeline && gynTimeline.visits.length === 1 && /Letrozole/.test(JSON.stringify(gynTimeline)), all(gynTimeline));
         await new Promise((resolve) => setTimeout(resolve, 500));
 
+        // The script that fills old patients and writes the doctor's review report.
+        const { build, parseArgs } = require('./build-emergency-timelines');
+        const folder = fs.mkdtempSync(path.join(require('os').tmpdir(), 'emergency-review-'));
+        try {
+            const out = path.join(folder, 'tinjauan.html');
+            const lines = [];
+            const print = (line) => lines.push(line);
+            const before = asked.length;
+            await build({ db: pool, args: parseArgs([]), baseEnv: {}, ai, print });
+            check('7a script without --send: counts only', asked.length === before && lines[0] === 'Patients: 2, visits: 2', lines.join(' | '));
+            await pool.query('DELETE FROM emergency_card_timelines');
+            await build({ db: pool, args: parseArgs(['--send', '--review', '5', '--out', out]), baseEnv: { EMERGENCY_TIMELINE_AI_OPT_OUT: GYN }, ai, print });
+            const html = fs.readFileSync(out, 'utf8');
+            check('7b review report: record beside card, no names or numbers, the patient who refused is not in it',
+                /Asma/.test(html) && /Kunjungan terakhir/.test(html) && !/QA Hamil|QAEC|QADRD|Pasien 2/.test(html), html.slice(-600));
+            check('7c report and key are readable by the owner only', [out, `${out}.kunci.txt`].every((file) => (fs.statSync(file).mode & 0o777) === 0o600));
+        } finally {
+            fs.rmSync(folder, { recursive: true, force: true });
+        }
+
         // Links ---------------------------------------------------------------------------------
         let clock = new Date();
         const links = createEmergencyCardLinks({ db: pool, now: () => clock });

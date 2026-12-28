@@ -70,23 +70,22 @@ function reportPath(out) {
     return target;
 }
 
-async function main(argv) {
-    const args = parseArgs(argv);
+/** `ai` and `print` are replaced by scripts/verify-emergency-card-isolated.js. */
+async function build({ db, args, baseEnv = process.env, ai, print = console.log }) {
     const target = args.review ? reportPath(args.out) : null;
-    const db = require('../db');
     const [rows] = await db.query(
         `SELECT patient_id, COUNT(*) AS visits FROM sunday_clinic_records
           WHERE status IN ('finalized','amended') AND COALESCE(visit_location, 'klinik_private') = 'klinik_private'
           GROUP BY patient_id ORDER BY MAX(created_at) DESC`);
-    console.log(`Patients: ${rows.length}, visits: ${rows.reduce((sum, row) => sum + Number(row.visits), 0)}`);
+    print(`Patients: ${rows.length}, visits: ${rows.reduce((sum, row) => sum + Number(row.visits), 0)}`);
     if (!args.send) {
-        console.log('Counts only. Nothing was sent or stored.');
+        print('Counts only. Nothing was sent or stored.');
         return;
     }
     // The gates are opened inside this process only, so summaries can exist before anyone sees them.
-    const env = { ...process.env, EMERGENCY_CARD_LIVE: 'true', EMERGENCY_CARD_PATIENTS: '', EMERGENCY_TIMELINE_LIVE: 'true',
+    const env = { ...baseEnv, EMERGENCY_CARD_LIVE: 'true', EMERGENCY_CARD_PATIENTS: '', EMERGENCY_TIMELINE_LIVE: 'true',
         EMERGENCY_TIMELINE_PATIENTS: '', EMERGENCY_TIMELINE_AI_LIVE: 'true' };
-    const timeline = createEmergencyTimeline({ db, env });
+    const timeline = createEmergencyTimeline({ db, env, ai });
     const inputs = new Map();
     const cards = createEmergencyCard({ db, env, timeline: {
         ...timeline,
@@ -95,12 +94,12 @@ async function main(argv) {
             return timeline.view(patientId, facts, today);
         }
     } });
-    const refused = String(process.env.EMERGENCY_TIMELINE_AI_OPT_OUT || '').split(',').map((id) => id.trim());
+    const refused = String(baseEnv.EMERGENCY_TIMELINE_AI_OPT_OUT || '').split(',').map((id) => id.trim());
     const willing = rows.filter((row) => !refused.includes(String(row.patient_id)));
     const patientIds = args.review ? pickForReview(willing, args.review) : willing.map((row) => row.patient_id);
     let done = 0;
-    const totals = await sweep({ db, cards, patientIds, onDone: () => { done += 1; if (done % 25 === 0) console.log(`${done}/${patientIds.length}`); } });
-    console.log(JSON.stringify(totals));
+    const totals = await sweep({ db, cards, patientIds, onDone: () => { done += 1; if (done % 25 === 0) print(`${done}/${patientIds.length}`); } });
+    print(JSON.stringify(totals));
     if (!target) return;
     const items = [];
     for (const id of patientIds) {
@@ -110,11 +109,11 @@ async function main(argv) {
     fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
     fs.writeFileSync(target, reportHtml(items), { mode: 0o600, flag: 'wx' });
     fs.writeFileSync(`${target}.kunci.txt`, items.map((item, i) => `Pasien ${i + 1}: ${item.id}`).join('\n') + '\n', { mode: 0o600, flag: 'wx' });
-    console.log(`Report: ${target}`);
+    print(`Report: ${target}`);
 }
 
 if (require.main === module) {
-    main(process.argv.slice(2)).then(() => process.exit(0), (error) => { console.error('FAIL ' + error.message); process.exit(1); });
+    Promise.resolve().then(() => build({ args: parseArgs(process.argv.slice(2)), db: require('../db') })).then(() => process.exit(0), (error) => { console.error('FAIL ' + error.message); process.exit(1); });
 }
 
-module.exports = { parseArgs, pickForReview, reportHtml, reportPath };
+module.exports = { build, parseArgs, pickForReview, reportHtml, reportPath };

@@ -105,7 +105,11 @@ describe('a field is printed whole or not at all', () => {
 
     test('advice about intercourse goes only when nothing leans on it', () => {
         const plan = (rencana) => texts(visit({ planning: { rencana } }), 'plan');
-        expect(plan('HB suami istri tiap 2 hari\nCek Hb')).toEqual(['Cek Hb']);
+        const mark = ' (sebagian anjuran tidak dicetak)';
+        expect(plan('HB suami istri tiap 2 hari\nCek Hb')).toEqual([`Cek Hb${mark}`]);
+        expect(plan('Tunda hubungan suami istri, angkat berat')).toEqual([]);
+        expect(plan('Batasi hubungan suami istri, angkat berat\nUSG 2,5 minggu lagi')).toEqual([`USG 2,5 minggu lagi${mark}`]);
+        expect(texts(visit({ planning: { terapi: 'HB suami istri tiap 2 hari\nLetrozole 2,5 mg 1x1' } }), 'therapy')).toEqual([`Letrozole 2,5 mg 1x1${mark}`]);
         for (const text of ['Bila perdarahan setelah berhubungan, segera ke IGD', 'Bila kontraksi setelah berhubungan, rujuk RS', 'Hindari berhubungan, angkat berat',
             'Jangan berhubungan dulu, segera ke IGD bila perdarahan, SC 20 Des 2026']) expect(plan(text)).toEqual([text]);
     });
