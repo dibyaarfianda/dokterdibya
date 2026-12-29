@@ -5,7 +5,7 @@
 
 // CRITICAL: Increment this on every deploy to force cache refresh
 // Use timestamp format to force all old caches to be abandoned
-const CACHE_VERSION = '20261229kronologi1';
+const CACHE_VERSION = '20261229offline1';
 const CACHE_NAME = `sisiwanita-patient-portal-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
@@ -13,6 +13,8 @@ const OFFLINE_URL = '/offline.html';
 const PRECACHE_FILES = [
   '/scripts/date-time-format.js',
   '/scripts/date-time-inputs.js',
+  '/scripts/queue-live-signal.js',
+  '/styles/pregnancy-tracker-view.css',
   '/',
   '/patient-menu.html',
   '/app-closed.html',
