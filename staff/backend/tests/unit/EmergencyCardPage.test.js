@@ -143,16 +143,22 @@ describe('emergency card view', () => {
             ]
         };
 
-        test('stands after "Baca dulu", is escaped, says that the AI wrote it, and is not numbered', () => {
+        test('stands after "Baca dulu", is escaped, says that it was chosen automatically, and is not numbered', () => {
             const html = view.renderCard(sampleCard({ timeline }), {});
             expect(html.indexOf('Kondisi saat ini')).toBeGreaterThan(html.indexOf('Riwayat operasi'));
             expect(html.indexOf('Kronologi kunjungan')).toBeGreaterThan(html.indexOf('Tensi terakhir'));
             expect(html).toContain('Terapi &lt;b&gt;Metildopa&lt;/b&gt;.');
-            expect(html).toContain('Dipilih AI dari rekam medis dengan kata-kata aslinya, sampai kunjungan 12 Des 2026.');
+            expect(html).toContain('Dipilih otomatis dari rekam medis dengan kata-kata aslinya, sampai kunjungan 12 Des 2026.');
             expect(html).toContain('2 kunjungan di Klinik Privat, 3 Jul 2026 sampai 12 Des 2026.');
             expect(html).toContain('Tidak ada catatan yang dapat ditampilkan.');
             expect([...html.matchAll(/<span class="no">(\d+)<\/span>/g)].map((m) => Number(m[1]))).toEqual([1, 2, 3, 4, 5, 6]);
             expect(html).not.toMatch(/null|undefined|<p[ >]/);
+            expect(html).not.toMatch(/\bAI\b/);
+        });
+
+        test('every line of the condition is a block of its own, and escaped', () => {
+            const html = view.renderCard(sampleCard({ timeline: { ...timeline, condition: { ...timeline.condition, text: 'Satu.\nDua <i>.' } } }), {});
+            expect(html).toContain('<div class="now-line">Satu.</div><div class="now-line">Dua &lt;i&gt;.</div>');
         });
 
         test('an old last visit is not called "saat ini"', () => {
@@ -161,17 +167,18 @@ describe('emergency card view', () => {
             expect(html).not.toContain('Kondisi saat ini');
         });
 
-        test('without the AI nothing claims to be written by it, and a card without a chronology has none', () => {
+        test('without a choice nothing claims to be chosen, and a card without a chronology has none', () => {
             const html = view.renderCard(sampleCard({ timeline: { ...timeline, condition: null, ai: false } }), {});
             expect(html).toContain('Kronologi kunjungan');
-            expect(html).not.toMatch(/\bAI\b/);
+            expect(html).not.toMatch(/\bAI\b|otomatis/);
             expect(view.renderCard(sampleCard(), {})).not.toMatch(/Kronologi|Kondisi/);
         });
 
-        test('the picture carries it too, with the AI label', () => {
+        test('the picture carries it too, with its source', () => {
             const text = view.cardTextLines(sampleCard({ timeline })).map((l) => l.text).join('\n');
             expect(text).toContain('Kondisi saat ini');
-            expect(text).toContain('Dipilih AI dari rekam medis');
+            expect(text).toContain('Dipilih otomatis dari rekam medis');
+            expect(text).not.toMatch(/\bAI\b/);
             expect(text).toContain('3 Jul 2026, 8 minggu, 110/70 mmHg');
             expect(text).not.toMatch(/null|undefined/);
         });

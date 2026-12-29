@@ -58,11 +58,11 @@ function fieldHtml(line, number) {
         + `<div class="val${line.empty ? ' empty' : ''}">${esc(line.value)}</div>${src}</div></div>`;
 }
 
-/** Heading and source of the AI paragraph. A last visit long ago is not "saat ini". */
+/** Heading and source of the paragraph. "Otomatis", not "AI": wish of dr. Dibya; the privacy policy names the AI. A last visit long ago is not "saat ini". */
 function conditionWords(condition) {
     return {
         title: condition.old ? 'Kondisi pada kunjungan terakhir' : 'Kondisi saat ini',
-        source: `Dipilih AI dari rekam medis dengan kata-kata aslinya, sampai kunjungan ${formatDay(condition.until)}. Pastikan kembali ke pasien.`
+        source: `Dipilih otomatis dari rekam medis dengan kata-kata aslinya, sampai kunjungan ${formatDay(condition.until)}. Pastikan kembali ke pasien.`
     };
 }
 
@@ -73,13 +73,14 @@ function visitMeta(visit) {
 function timelineSource(timeline) {
     const range = timeline.first_date === timeline.last_date
         ? formatDay(timeline.last_date) : `${formatDay(timeline.first_date)} sampai ${formatDay(timeline.last_date)}`;
-    return `${timeline.visits.length} kunjungan di Klinik Privat, ${range}. Ringkasan, bukan seluruh catatan.${timeline.ai ? ' Isi yang tampil dipilih AI, kata-katanya sesuai rekam medis.' : ''}`;
+    return `${timeline.visits.length} kunjungan di Klinik Privat, ${range}. Ringkasan, bukan seluruh catatan.${timeline.ai ? ' Isi yang tampil dipilih otomatis, kata-katanya sesuai rekam medis.' : ''}`;
 }
 
 function conditionHtml(timeline) {
     if (!timeline || !timeline.condition) return '';
     const words = conditionWords(timeline.condition);
-    return `<div class="now"><div class="now-title">${esc(words.title)}</div><div class="now-text">${esc(timeline.condition.text)}</div>`
+    const lines = String(timeline.condition.text).split('\n').map((line) => `<div class="now-line">${esc(line)}</div>`).join('');
+    return `<div class="now"><div class="now-title">${esc(words.title)}</div><div class="now-text">${lines}</div>`
         + `<div class="src">${timeline.condition.old ? '<span class="old">Data lama.</span> ' : ''}${esc(words.source)}</div></div>`;
 }
 
@@ -180,7 +181,7 @@ export function cardTextLines(card) {
         const words = conditionWords(timeline.condition);
         out.push({ kind: 'rule', text: '' });
         push('state', words.title);
-        String(timeline.condition.text).split('\n').forEach((line) => push('text', line));
+        String(timeline.condition.text).split('\n').forEach((line) => push('condition', line));
         out.push({ kind: 'source', text: `${timeline.condition.old ? 'Data lama. ' : ''}${words.source}`, old: timeline.condition.old });
     }
     const fields = Array.isArray(card.fields) ? card.fields : [];
@@ -222,6 +223,7 @@ const PNG_STYLE = {
     value: { font: '500 48px "Barlow Semi Condensed"', color: '#111111', height: 58 },
     source: { font: '400 25px Inter', color: '#9a9a9a', height: 34, after: 16 },
     text: { font: '500 38px "Barlow Semi Condensed"', color: '#111111', height: 48, after: 6 },
+    condition: { font: '500 38px "Barlow Semi Condensed"', color: '#111111', height: 48, after: 24 },
     visit: { font: '600 28px Inter', color: '#111111', height: 44 },
     'visit-text': { font: '400 28px Inter', color: '#3f3f3f', height: 40 },
     foot: { font: '400 27px Inter', color: '#6e6e6e', height: 40 }

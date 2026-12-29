@@ -1,1 +1,1 @@
-importScripts('/sw.js?v=20261229offline1');
+importScripts('/sw.js?v=20261229kartu1');
