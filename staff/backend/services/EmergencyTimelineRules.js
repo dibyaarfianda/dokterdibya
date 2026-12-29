@@ -16,7 +16,7 @@ const { usgEntry } = require('./PatientGynCardsRules');
 const { FETAL_PRESENTATION, PLACENTA } = require('../constants/usgLabels');
 
 /** Raise it when the prompt, the cutting or the choice rules change: every stored choice is then made again. */
-const PROMPT_VERSION = 4;
+const PROMPT_VERSION = 5;
 const MAX_GA_DAYS = 45 * 7;
 const MAX_PART = 600;
 const MAX_VISIT_TEXT = 260;
@@ -51,15 +51,20 @@ function fit(text) {
 }
 
 // Advice about intercourse does not belong on a page others read. Only a whole line of it can go, and that is said:
-// nothing is edited inside a line. Where the field holds a condition or a danger sign, everything stays.
-const INTIMATE = /suami\s*-?\s*istri|hubungan (intim|badan|seksual)|berhubungan|ejakul|\bcoitus\b|senggama/i;
-const LEANS = /\b(hindari|jangan|tidak|tdk|stop|hentikan|tanpa|belum|kurangi|boleh|bila|jika|kalau|kalo|apabila|kecuali|setelah|sebelum|saat|puasa)\b|:/i;
+// nothing is edited inside a line. A line that holds a condition or a danger sign stays, and so does one that the line
+// before or after it hangs on. "HB" is also haemoglobin and "suami istri 1x1" a dose: neither is enough by itself.
+const INTIMATE = /\bhub(ungan)?\b\.?\s*(intim|badan|seks|suami)|\bhb\s+(suami|ejakul|rutin|terjadwal)|\b(rutin|dicoba)\s+hb\b|berhubungan|ejakul|\bcoitus\b|senggama/i;
+const HAEMOGLOBIN = /\b(cek|periksa|pemeriksaan|hasil|lab|kontrol)\s+hb\b/i;
+const LEANS = /\b(hindari|jangan|tidak|tdk|stop|hentikan|tanpa|belum|kurangi|boleh|bila|jika|kalau|kalo|apabila|kecuali|setelah|sebelum|saat|puasa)\b|:$/i;
+const HANGS_ON_NEXT = /(\b(hindari|jangan|tidak|tdk|stop|tanpa|bila|jika|kalau|apabila|setelah|sebelum|saat|dan|atau|dengan)|,)$/i;
+const HANGS_ON_PREVIOUS = /^[-\s]*(hanya|kecuali|asal|asalkan|selama|sampai|tapi|tetapi|namun|jangan|dan|atau|dengan|setelah|bila tidak|jika tidak|kalau tidak)\b/i;
 function withoutIntimate(value) {
     const lines = lineList(value);
-    const text = clean(value);
-    if (!text || !INTIMATE.test(text) || LEANS.test(text) || ALARM.test(text)) return text;
-    const rest = clean(lines.filter((line) => !INTIMATE.test(line)));
-    return rest && `${rest} (sebagian anjuran tidak dicetak)`;
+    const goes = (line, i) => INTIMATE.test(line) && !HAEMOGLOBIN.test(line) && !LEANS.test(line) && !ALARM.test(line)
+        && !(i > 0 && HANGS_ON_NEXT.test(lines[i - 1])) && !(i < lines.length - 1 && HANGS_ON_PREVIOUS.test(lines[i + 1]));
+    const rest = lines.filter((line, i) => !goes(line, i));
+    if (rest.length === lines.length) return clean(value);
+    return rest.length ? `${clean(rest)} (sebagian anjuran tidak dicetak)` : null;
 }
 
 function gaText(days) {
@@ -110,8 +115,8 @@ function mayHaveEndedBefore(p, date) {
     return !p.year || Number(p.year) <= Number(date.slice(0, 4));
 }
 
-/** -> gestational age at a visit, from the pregnancy it belongs to, else from the anamnesa of an obstetric visit. */
-function visitGa(visit, pregnancies) {
+/** -> first day (HPHT) of the pregnancy a visit falls in, from the pregnancy it is linked to, else from the anamnesa of an obstetric visit. */
+function visitStart(visit, pregnancies) {
     const own = pregnancies.find((p) => sameId(p.id, visit.pregnancy_id));
     if (own && own.status !== 'ongoing' && !(own.ended_on && visit.date <= own.ended_on)) return null;
     let source = own ? { hpht: own.hpht, hpl: own.hpl } : null;
@@ -124,7 +129,7 @@ function visitGa(visit, pregnancies) {
     const sameAsOngoing = pregnancies.some((p) => p.status === 'ongoing' && hphtOf(p) && Math.abs(daysBetween(hphtOf(p), reference)) <= 21);
     if (!own && !sameAsOngoing && pregnancies.some((p) => mayHaveEndedBefore(p, visit.date) && !mayHaveEndedBefore(p, reference))) return null;
     if (!own && !sameAsOngoing && pregnancies.some((p) => p.status !== 'ongoing' && !p.ended_on && (!p.year || Number(p.year) >= Number(reference.slice(0, 4))))) return null;
-    return gaText(daysBetween(reference, visit.date));
+    return gaText(daysBetween(reference, visit.date)) ? reference : null;
 }
 
 /** Two visits with the same episode belong to one pregnancy, or to one time without. */
@@ -139,6 +144,26 @@ function isPregnancyOver(visit, pregnancies) {
     return visit.mr_category === 'obstetri' && !pregnancies.some((p) => p.status === 'ongoing') && pregnancies.some((p) => (p.ended_on ? p.ended_on >= visit.date : Number(p.year) >= Number(visit.date.slice(0, 4))));
 }
 
+// Signs stay: "albumin (+)" is no copy of "albumin (-)".
+const sameText = (a, b) => [a, b].map((text) => String(text || '').toLowerCase().replace(/[\s.,;:]+/g, '')).reduce((x, y) => Boolean(x) && x === y);
+
+/**
+ * The form copies the course of the pregnancy and the medical history to the next visit. A copy would put an old event
+ * at a new date, so the course stays only where it was first written. The history still holds: also at the last visit.
+ */
+function withoutCopies(rows) {
+    return rows.map((row, index) => {
+        const before = rows.slice(0, index);
+        const written = (key, text, list) => list.some((other) => other.parts.some((part) => part.key === key && sameText(part.text, text)));
+        const parts = row.parts.filter((part) => {
+            if (part.key === 'course') return !written('complaint', part.text, [row]) && !written('course', part.text, before.filter((other) => other.episode === row.episode));
+            if (part.key === 'history') return index === rows.length - 1 || !written('history', part.text, before);
+            return true;
+        });
+        return { ...row, parts: parts.map((part, i) => ({ ...part, id: `${row.id}.${i + 1}` })) };
+    });
+}
+
 /**
  * visits: newest first, [{ date, mr_category, pregnancy_id, anamnesa, exam, usg, diagnosis, planning, gyn, medicines }]
  * (record data objects or null; medicines is a list of texts). -> rows oldest first; row.parts = [{ id, key, text, alarm }],
@@ -146,7 +171,7 @@ function isPregnancyOver(visit, pregnancies) {
  */
 function buildVisits({ visits = [], pregnancies = [] } = {}) {
     // Reversed first: the sort is stable, so of two visits on one day the later one stays last.
-    return visits.slice().reverse().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map((visit, index) => {
+    return withoutCopies(visits.slice().reverse().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).map((visit, index) => {
         const anamnesa = visit.anamnesa || {};
         const planning = visit.planning || {};
         const exam = visit.exam || {};
@@ -166,36 +191,65 @@ function buildVisits({ visits = [], pregnancies = [] } = {}) {
             plan: withoutIntimate(planning.rencana) || withoutIntimate(planning.instruksi)
         };
         const id = `K${index + 1}`;
+        const start = visitStart(visit, pregnancies);
         return {
             id,
             date: visit.date,
             episode: episodeOf(visit, pregnancies),
             pregnancyOver: isPregnancyOver(visit, pregnancies),
-            ga: visitGa(visit, pregnancies),
+            start,
+            ga: start && gaText(daysBetween(start, visit.date)),
             bp: parseBp(clean(exam.tekanan_darah) || clean(exam.tensi)),
             diagnosis: [main, second].filter(Boolean).join('; ') || null,
-            parts: FACTS.map(([key]) => ({ key, text: fit(facts[key]), alarm: ALARM.test(facts[key] || '') })).filter((part) => part.text).map((part, i) => ({ id: `${id}.${i + 1}`, ...part }))
+            parts: FACTS.map(([key]) => ({ key, text: fit(facts[key]), alarm: ALARM.test(facts[key] || '') })).filter((part) => part.text)
         };
-    });
+    }));
 }
 
-/** A rise or fall of the blood pressure is worked out here, never by the AI. Within the episode of the newest visit and 9 months. */
+const RECENT_DAYS = 280;
+const pressure = (row) => row.bp.split('/').map(Number);
+const onDate = (row) => `${row.bp} pada ${dateLabel(row.date)}`;
+
+/** Measured visits of the last 9 months before the last measurement, that one included. */
+function recentPressures(rows) {
+    const measured = rows.filter((row) => row.bp);
+    const last = measured[measured.length - 1];
+    return measured.filter((row) => daysBetween(row.date, last.date) <= RECENT_DAYS);
+}
+
+/** A rise is worked out here, never by the AI: within the pregnancy (or time without) of the newest visit, and only to 130/85 or more. */
 function pressureTrend(rows) {
     const newest = rows[rows.length - 1];
-    const measured = rows.filter((row) => row.bp && row.episode === newest.episode);
+    const measured = recentPressures(rows).filter((row) => row.episode === newest.episode && !(newest.start && row.date < newest.start));
+    const first = measured[0];
     const last = measured[measured.length - 1];
-    const first = last && measured.find((row) => daysBetween(row.date, last.date) <= 280);
     if (!first || first === last) return null;
-    const [s1, d1] = first.bp.split('/').map(Number);
-    const [s2, d2] = last.bp.split('/').map(Number);
-    const word = s2 - s1 >= 20 || d2 - d1 >= 15 ? 'naik' : s1 - s2 >= 20 || d1 - d2 >= 15 ? 'turun' : null;
-    return word ? `Tensi ${word} dari ${first.bp} pada ${dateLabel(first.date)} menjadi ${last.bp} pada ${dateLabel(last.date)}` : null;
+    const [s1, d1] = pressure(first);
+    const [s2, d2] = pressure(last);
+    if (s2 < 130 && d2 < 85) return null;
+    return s2 - s1 >= 20 || d2 - d1 >= 15 ? `Tensi naik dari ${onDate(first)} menjadi ${onDate(last)}` : null;
+}
+
+/** The highest pressure before the last measurement, from 140/90 on. Two visits when one has the highest systolic and another the highest diastolic. */
+function highestBefore(rows) {
+    const high = recentPressures(rows).slice(0, -1).filter((row) => pressure(row)[0] >= 140 || pressure(row)[1] >= 90);
+    if (!high.length) return null;
+    const top = (main, other) => high.reduce((best, row) => {
+        const difference = pressure(row)[main] - pressure(best)[main] || pressure(row)[other] - pressure(best)[other];
+        return difference >= 0 ? row : best;
+    });
+    const systolic = top(0, 1);
+    const diastolic = top(1, 0);
+    return pressure(systolic)[1] === pressure(diastolic)[1] ? `Tensi tertinggi sebelumnya ${onDate(systolic)}`
+        : `Tensi tertinggi sebelumnya ${onDate(systolic)} (sistolik) dan ${onDate(diastolic)} (diastolik)`;
 }
 
 // ---- What the AI receives ----------------------------------------------------------------------
 
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const GONE = '[dihapus]';
+/** "Tidak ada" typed as an address or as a husband's name would take these words out of every sentence. */
+const PLACEHOLDER = /^(tidak|tdk|belum|blm)(\s+(ada|tahu|tau|diketahui|diisi|punya|menikah|nikah|bisa|jelas))*[\s.]*$|^[^\p{L}\p{N}]*$/iu;
 
 /**
  * Takes identity out of free text. Too much may go (the card prints the original), too little may not.
@@ -203,7 +257,7 @@ const GONE = '[dihapus]';
  */
 function scrub(text, { names = [], values = [] } = {}) {
     let out = String(text === null || text === undefined ? '' : text);
-    values.map((value) => String(value || '').trim()).filter((value) => value.length >= 5).sort((a, b) => b.length - a.length)
+    values.map((value) => String(value || '').trim()).filter((value) => value.length >= 5 && !PLACEHOLDER.test(value)).sort((a, b) => b.length - a.length)
         .forEach((value) => { out = out.replace(new RegExp(escapeRegex(value), 'gi'), GONE); });
     out = out.replace(/\S*@\S+/g, GONE)
         .replace(/\b(P\s?\d{6,}|DRD[\s-]*\w*\d+)\b/gi, GONE)
@@ -221,7 +275,7 @@ function scrub(text, { names = [], values = [] } = {}) {
         // A title or a relative with a name behind it.
         .replace(/\b(Ny|ny|NY|Tn|tn|TN|Nn|nn|NN|Sdr|sdr|Sdri|sdri|Bpk|bpk|Pak|pak|Bu|bu|An|By)\b\.?\s+(?:\p{Lu}[\p{L}.']*\s?)+/gu, '$1 [nama] ')
         .replace(/\b([Ss]uami|[Ii]stri|[Aa]dik|[Kk]akak|[Aa]nak|[Ii]bu|[Aa]yah|[Bb]apak|[Mm]ertua|[Tt]ante|[Bb]ude|[Pp]akde|a\.\s?n\.?|[Aa]tas nama|[Bb]ernama)\s+(?:bernama\s+|namanya\s+|an\.?\s+)?\p{Lu}\p{Ll}[\p{L}']*(?:\s\p{Lu}\p{Ll}[\p{L}']*)*/gu, '$1 [nama]');
-    const words = [...new Set(names.flatMap((name) => String(name || '').split(/[^\p{L}']+/u)).filter((part) => part.length >= 2))].sort((a, b) => b.length - a.length);
+    const words = [...new Set(names.map((name) => String(name || '').trim()).filter((name) => !PLACEHOLDER.test(name)).flatMap((name) => name.split(/[^\p{L}']+/u)).filter((part) => part.length >= 2))].sort((a, b) => b.length - a.length);
     for (const part of words) {
         // Two letters: only written as a name ("Al"), or it would eat ordinary short words.
         const pattern = part.length === 2 ? `(?:${part[0].toUpperCase()}${part[1].toLowerCase()}|${part.toUpperCase()})` : escapeRegex(part);
@@ -295,21 +349,34 @@ function visitText(row, ids) {
     return printParts(list, MAX_VISIT_TEXT) || null;
 }
 
-/** One line per visit, each with its date. The diagnosis of the last visit and the pressure trend are always there. */
+const OVER = ' (kehamilan yang sudah berakhir)';
+
+/** Which pregnancy an earlier visit belongs to, seen from the last one. The start date comes first: a visit can be linked to the wrong pregnancy. */
+function pregnancyLabel(row, last) {
+    if (last.start && row.date < last.start) return ` (sebelum kehamilan ${last.pregnancyOver ? 'itu' : 'sekarang'})`;
+    return row.pregnancyOver && row.episode !== last.episode ? OVER : '';
+}
+
+/** One line per visit, each with its date. The pressure and the diagnosis of the last visit and the highest pressure are always there. */
 function conditionText(rows, ids) {
     const last = rows[rows.length - 1];
-    const lastParts = chosenParts(last, ids);
-    const opening = `Kunjungan terakhir ${dateLabel(last.date)}${last.pregnancyOver ? ' (kehamilan yang sudah berakhir)' : ''}`;
-    const sentences = [[last.diagnosis && `Diagnosis: ${last.diagnosis}`, printParts(lastParts, 400)].filter(Boolean).join('. ')].filter(Boolean).map((text) => `${opening}. ${text}`);
+    const facts = [last.diagnosis && `Diagnosis: ${last.diagnosis}`, printParts(chosenParts(last, ids), 400)].filter(Boolean);
+    const opening = `Kunjungan terakhir ${dateLabel(last.date)}${last.pregnancyOver ? OVER : ''}${last.bp ? `, tensi ${last.bp}` : ''}`;
+    const sentences = facts.length || last.bp ? [[opening, ...facts].join('. ')] : [];
+    const measured = recentPressures(rows).pop();
+    if (measured && !last.bp && daysBetween(measured.date, last.date) <= RECENT_DAYS) sentences.push(`Tensi terakhir ${onDate(measured)}`);
     const trend = pressureTrend(rows);
+    const highest = highestBefore(rows);
     if (trend) sentences.push(trend);
+    // Not twice: the rise may start at that very visit.
+    if (highest && !(trend && trend.includes(` ${highest.replace('Tensi tertinggi sebelumnya ', '')} `))) sentences.push(highest);
     let used = sentences.join('. ').length;
     const earlier = [];
     rows.slice(0, -1).reverse().forEach((row) => {
         const text = row.parts.some((part) => ids.includes(part.id)) ? printParts(chosenParts(row, ids), 200) : '';
         if (!text || used + text.length > MAX_CONDITION_TEXT) return;
         used += text.length;
-        earlier.unshift(`${dateLabel(row.date)}${row.pregnancyOver && !last.pregnancyOver ? ' (kehamilan sebelumnya)' : ''}, ${text}`);
+        earlier.unshift(`${dateLabel(row.date)}${pregnancyLabel(row, last)}, ${text}`);
     });
     return sentences.length ? [...sentences, ...earlier].map((line) => `${line}.`).join('\n') : null;
 }
@@ -335,4 +402,4 @@ function timelineView(rows, summary, today) {
     };
 }
 
-module.exports = { PROMPT_VERSION, buildVisits, pressureTrend, scrub, aiInput, factsHash, checkOutput, timelineView };
+module.exports = { PROMPT_VERSION, buildVisits, pressureTrend, highestBefore, scrub, aiInput, factsHash, checkOutput, timelineView };

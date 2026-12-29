@@ -23,6 +23,7 @@ const SYSTEM_PROMPT = [
     'kondisi: pilih 2 sampai 6 isian yang bersama-sama menjelaskan keadaan pasien sekarang.',
     'Ambil terutama dari kunjungan terakhir: masalah yang sedang berjalan, obat, dan rencana. Dari kunjungan sebelumnya ambil hanya yang masih berarti sekarang, contoh penyakit penyerta, awal terapi, atau temuan yang perlu diwaspadai.',
     '',
+    'Riwayat yang disalin dari kunjungan ke kunjungan hanya ditampilkan di kunjungan pertama kali ditulis (riwayat penyakit juga di kunjungan terakhir). Pilih dari sana bila masih berarti sekarang.',
     'Lewati isian yang hanya berisi hal rutin (vitamin, makanan, senam, kontrol biasa) bila ada yang lebih penting.'
 ].join('\n');
 

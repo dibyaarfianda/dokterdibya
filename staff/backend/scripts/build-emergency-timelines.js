@@ -5,6 +5,7 @@
  *
  *   node scripts/build-emergency-timelines.js                          counts only, nothing is sent or stored
  *   node scripts/build-emergency-timelines.js --send --review 20       20 patients + a side-by-side report for the doctor
+ *   node scripts/build-emergency-timelines.js --send --again <file.kunci.txt>   the same patients as an earlier report, in the same order
  *   node scripts/build-emergency-timelines.js --send --all             every patient whose summary is missing or outdated
  *
  * --send passes record text (identity taken out) to Anthropic: the privacy
@@ -23,15 +24,27 @@ const { sweep } = require('../services/EmergencyTimelineSweep');
 const REPORT_DIR = '/var/lib/dokterdibya/kronologi-kartu-darurat';
 
 function parseArgs(argv) {
-    const args = { send: argv.includes('--send'), all: argv.includes('--all'), review: 0, out: null };
+    const args = { send: argv.includes('--send'), all: argv.includes('--all'), review: 0, again: null, out: null };
     const after = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] : null);
     if (argv.includes('--review')) {
         args.review = Number(after('--review'));
         if (!Number.isInteger(args.review) || args.review < 1 || args.review > 100) throw new Error('--review needs a number from 1 to 100');
     }
+    if (argv.includes('--again')) {
+        args.again = after('--again');
+        if (!args.again || args.again.startsWith('--')) throw new Error('--again needs the .kunci.txt file of an earlier report');
+    }
     args.out = after('--out');
-    if (args.send && args.all === Boolean(args.review)) throw new Error('--send needs either --review N or --all');
+    if (args.send && [args.all, args.review, args.again].filter(Boolean).length !== 1) throw new Error('--send needs exactly one of --review N, --again FILE and --all');
     return args;
+}
+
+/** The patients of an earlier report. A line that is not understood stops everything: nobody else may be sent. */
+function idsFromKey(file) {
+    const lines = fs.readFileSync(file, 'utf8').split('\n').filter((line) => line.trim());
+    const ids = lines.map((line) => (/^Pasien \d+: (\S+)$/.exec(line.trim()) || [])[1]);
+    if (!ids.length || ids.some((id) => !id)) throw new Error('--again: not a key file of a report');
+    return ids;
 }
 
 /** Half with the longest history (hardest to summarize), half the most recent patients. */
@@ -72,7 +85,7 @@ function reportPath(out) {
 
 /** `ai` and `print` are replaced by scripts/verify-emergency-card-isolated.js. */
 async function build({ db, args, baseEnv = process.env, ai, print = console.log }) {
-    const target = args.review ? reportPath(args.out) : null;
+    const target = args.review || args.again ? reportPath(args.out) : null;
     const [rows] = await db.query(
         `SELECT patient_id, COUNT(*) AS visits FROM sunday_clinic_records
           WHERE status IN ('finalized','amended') AND COALESCE(visit_location, 'klinik_private') = 'klinik_private'
@@ -96,7 +109,9 @@ async function build({ db, args, baseEnv = process.env, ai, print = console.log 
     } });
     const refused = String(baseEnv.EMERGENCY_TIMELINE_AI_OPT_OUT || '').split(',').map((id) => id.trim());
     const willing = rows.filter((row) => !refused.includes(String(row.patient_id)));
-    const patientIds = args.review ? pickForReview(willing, args.review) : willing.map((row) => row.patient_id);
+    const everyone = willing.map((row) => row.patient_id);
+    const patientIds = args.again ? idsFromKey(args.again).filter((id) => everyone.map(String).includes(id))
+        : args.review ? pickForReview(willing, args.review) : everyone;
     let done = 0;
     const totals = await sweep({ db, cards, patientIds, onDone: () => { done += 1; if (done % 25 === 0) print(`${done}/${patientIds.length}`); } });
     print(JSON.stringify(totals));
@@ -116,4 +131,4 @@ if (require.main === module) {
     Promise.resolve().then(() => build({ args: parseArgs(process.argv.slice(2)), db: require('../db') })).then(() => process.exit(0), (error) => { console.error('FAIL ' + error.message); process.exit(1); });
 }
 
-module.exports = { build, parseArgs, pickForReview, reportHtml, reportPath };
+module.exports = { build, parseArgs, idsFromKey, pickForReview, reportHtml, reportPath };

@@ -12,6 +12,15 @@ and the card prints those parts in the doctor's words under fixed labels and dat
 Haiku writes a sentence or a paragraph, read: Haiku chooses the parts. Danger signs are printed whether chosen or not,
 medicines of a visit are printed all or not at all, and nothing about earlier pregnancies is sent.
 
+## Change after the first 20 real patients (2026-12-29)
+
+- "Kondisi saat ini" always has the last pressure, and the highest earlier one from 140/90 on. A fall is no longer mentioned.
+- An earlier visit is labelled "(kehamilan yang sudah berakhir)" or "(sebelum kehamilan sekarang)", never "kehamilan sebelumnya".
+- Advice about intercourse is judged per line, in the short forms the staff types.
+- A history copied from visit to visit is shown once, where it was first written (medical history also at the last visit).
+- "Tidak ada" in the patient form is not treated as identity.
+- Sensitive diagnoses stay on the card (dr. Dibya: "Tetap dicetak").
+
 ## Why
 
 The card shows only the newest value of each line. A midwife or doctor on duty cannot see how the patient got

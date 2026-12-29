@@ -1,6 +1,9 @@
 'use strict';
 
-const { parseArgs, pickForReview, reportHtml, reportPath } = require('../../scripts/build-emergency-timelines');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { parseArgs, idsFromKey, pickForReview, reportHtml, reportPath } = require('../../scripts/build-emergency-timelines');
 
 test('sends nothing unless told to, and then needs exactly one target', () => {
     expect(parseArgs([]).send).toBe(false);
@@ -9,6 +12,20 @@ test('sends nothing unless told to, and then needs exactly one target', () => {
     expect(() => parseArgs(['--send'])).toThrow();
     expect(() => parseArgs(['--send', '--all', '--review', '5'])).toThrow();
     expect(() => parseArgs(['--send', '--review', 'x'])).toThrow();
+    expect(parseArgs(['--send', '--again', '/x/a.kunci.txt'])).toMatchObject({ send: true, again: '/x/a.kunci.txt', review: 0, all: false });
+    expect(() => parseArgs(['--send', '--again'])).toThrow();
+    expect(() => parseArgs(['--send', '--again', '/x/a', '--all'])).toThrow();
+    expect(() => parseArgs(['--send', '--again', '/x/a', '--review', '5'])).toThrow();
+});
+
+test('a second review takes exactly the patients of the first, in the same order', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kunci-')), 'a.kunci.txt');
+    fs.writeFileSync(file, 'Pasien 1: P20\nPasien 2: P7\n');
+    expect(idsFromKey(file)).toEqual(['P20', 'P7']);
+    fs.writeFileSync(file, 'Pasien 1: P20\nsesuatu\n');
+    expect(() => idsFromKey(file)).toThrow();
+    fs.writeFileSync(file, '');
+    expect(() => idsFromKey(file)).toThrow();
 });
 
 test('the review takes the longest histories and the newest patients, nobody twice', () => {

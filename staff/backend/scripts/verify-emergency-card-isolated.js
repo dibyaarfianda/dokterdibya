@@ -228,6 +228,12 @@ async function main() {
             check('7b review report: record beside card, no names or numbers, the patient who refused is not in it',
                 /Asma/.test(html) && /Kunjungan terakhir/.test(html) && !/QA Hamil|QAEC|QADRD|Pasien 2/.test(html), html.slice(-600));
             check('7c report and key are readable by the owner only', [out, `${out}.kunci.txt`].every((file) => (fs.statSync(file).mode & 0o777) === 0o600));
+            const second = path.join(folder, 'kedua.html');
+            fs.writeFileSync(path.join(folder, 'dua.txt'), `Pasien 1: ${PREGNANT}\nPasien 2: ${GYN}\n`);
+            await pool.query('DELETE FROM emergency_card_timelines');
+            await build({ db: pool, args: parseArgs(['--send', '--again', path.join(folder, 'dua.txt'), '--out', second]), baseEnv: { EMERGENCY_TIMELINE_AI_OPT_OUT: GYN }, ai, print });
+            check('7d a second review takes the patients of the key file, never one who refused',
+                fs.readFileSync(`${second}.kunci.txt`, 'utf8') === `Pasien 1: ${PREGNANT}\n`);
         } finally {
             fs.rmSync(folder, { recursive: true, force: true });
         }
