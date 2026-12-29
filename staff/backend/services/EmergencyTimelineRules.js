@@ -19,8 +19,9 @@ const { FETAL_PRESENTATION, PLACENTA } = require('../constants/usgLabels');
 const PROMPT_VERSION = 5;
 const MAX_GA_DAYS = 45 * 7;
 const MAX_PART = 600;
+const TOO_LONG = '(catatan panjang, lihat resume medis)';
 const MAX_VISIT_TEXT = 260;
-const MAX_CONDITION_TEXT = 650;
+const MAX_CONDITION_TEXT = 750;
 const TRIMESTER_OBJECT = { first: 'trimester_1', second: 'trimester_2', screening: 'screening', third: 'trimester_3' };
 const FLUID = { adequate: 'cukup', low: 'kurang' };
 const NONE = /^(tidak|tdk)( ada)?\.?$/i;
@@ -47,7 +48,7 @@ function clean(value) {
 /** Never cut: the lost end could take back what stands before it. */
 function fit(text) {
     if (!text) return null;
-    return text.length > MAX_PART ? '(catatan panjang, lihat resume medis)' : text.replace(/\.$/, '');
+    return text.length > MAX_PART ? TOO_LONG : text.replace(/\.$/, '');
 }
 
 // Advice about intercourse does not belong on a page others read. Only a whole line of it can go, and that is said:
@@ -144,24 +145,31 @@ function isPregnancyOver(visit, pregnancies) {
     return visit.mr_category === 'obstetri' && !pregnancies.some((p) => p.status === 'ongoing') && pregnancies.some((p) => (p.ended_on ? p.ended_on >= visit.date : Number(p.year) >= Number(visit.date.slice(0, 4))));
 }
 
-// Signs stay: "albumin (+)" is no copy of "albumin (-)".
-const sameText = (a, b) => [a, b].map((text) => String(text || '').toLowerCase().replace(/[\s.,;:]+/g, '')).reduce((x, y) => Boolean(x) && x === y);
+// Signs stay: "albumin (+)" is no copy of "albumin (-)". Two fields too long to print are not known to be the same.
+const plain = (text) => String(text || '').toLowerCase().replace(/[\s.,;:]+/g, '');
+const sameText = (a, b) => a !== TOO_LONG && Boolean(plain(a)) && plain(a) === plain(b);
 
 /**
  * The form copies the course of the pregnancy and the medical history to the next visit. A copy would put an old event
  * at a new date, so the course stays only where it was first written. The history still holds: also at the last visit.
+ * row.standing: the first-written part behind a copy with a danger sign, so that the last visit still points to it.
  */
 function withoutCopies(rows) {
-    return rows.map((row, index) => {
-        const before = rows.slice(0, index);
-        const written = (key, text, list) => list.some((other) => other.parts.some((part) => part.key === key && sameText(part.text, text)));
+    const done = [];
+    rows.forEach((row, index) => {
+        const standing = [];
+        const original = (key, text, list) => list.flatMap((other) => other.parts).find((part) => part.key === key && sameText(part.text, text));
         const parts = row.parts.filter((part) => {
-            if (part.key === 'course') return !written('complaint', part.text, [row]) && !written('course', part.text, before.filter((other) => other.episode === row.episode));
-            if (part.key === 'history') return index === rows.length - 1 || !written('history', part.text, before);
-            return true;
+            if (part.key === 'history') return index === rows.length - 1 || !original('history', part.text, done);
+            if (part.key !== 'course') return true;
+            if (original('complaint', part.text, [row])) return false;
+            const first = original('course', part.text, done.filter((other) => other.episode === row.episode));
+            if (first && part.alarm) standing.push(first.id);
+            return !first;
         });
-        return { ...row, parts: parts.map((part, i) => ({ ...part, id: `${row.id}.${i + 1}` })) };
+        done.push({ ...row, standing, parts: parts.map((part, i) => ({ ...part, id: `${row.id}.${i + 1}` })) });
     });
+    return done;
 }
 
 /**
@@ -363,6 +371,10 @@ function conditionText(rows, ids) {
     const facts = [last.diagnosis && `Diagnosis: ${last.diagnosis}`, printParts(chosenParts(last, ids), 400)].filter(Boolean);
     const opening = `Kunjungan terakhir ${dateLabel(last.date)}${last.pregnancyOver ? OVER : ''}${last.bp ? `, tensi ${last.bp}` : ''}`;
     const sentences = facts.length || last.bp ? [[opening, ...facts].join('. ')] : [];
+    // Counted before the pressure lines: they may not push an earlier visit out.
+    let used = sentences.join('').length;
+    const standing = last.standing || [];
+    const chosen = [...ids, ...standing];
     const measured = recentPressures(rows).pop();
     if (measured && !last.bp && daysBetween(measured.date, last.date) <= RECENT_DAYS) sentences.push(`Tensi terakhir ${onDate(measured)}`);
     const trend = pressureTrend(rows);
@@ -370,11 +382,10 @@ function conditionText(rows, ids) {
     if (trend) sentences.push(trend);
     // Not twice: the rise may start at that very visit.
     if (highest && !(trend && trend.includes(` ${highest.replace('Tensi tertinggi sebelumnya ', '')} `))) sentences.push(highest);
-    let used = sentences.join('. ').length;
     const earlier = [];
     rows.slice(0, -1).reverse().forEach((row) => {
-        const text = row.parts.some((part) => ids.includes(part.id)) ? printParts(chosenParts(row, ids), 200) : '';
-        if (!text || used + text.length > MAX_CONDITION_TEXT) return;
+        const text = row.parts.some((part) => chosen.includes(part.id)) ? printParts(chosenParts(row, chosen), 200) : '';
+        if (!text || (used + text.length > MAX_CONDITION_TEXT && !row.parts.some((part) => standing.includes(part.id)))) return;
         used += text.length;
         earlier.unshift(`${dateLabel(row.date)}${pregnancyLabel(row, last)}, ${text}`);
     });

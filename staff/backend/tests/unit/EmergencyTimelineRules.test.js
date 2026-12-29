@@ -278,6 +278,38 @@ describe('what the card prints', () => {
         expect(delivered + again + same).not.toContain('kehamilan sebelumnya');
     });
 
+    describe('an earlier event that still matters', () => {
+        const make = (date, over) => ({ date, mr_category: 'obstetri', pregnancy_id: 5, ...over });
+        const list = [{ id: 5, status: 'ongoing', hpht: '2026-03-06' }];
+        const filler = (word, length) => `${word} `.repeat(Math.ceil(length / (word.length + 1))).trim().slice(0, length);
+
+        test('is not pushed out by the pressure lines', () => {
+            const story = `MRS dengan ISK ${filler('demam', 215)}`;
+            const all = rules.buildVisits({ pregnancies: list, visits: [
+                make('2026-12-06', { exam: { tekanan_darah: '174/125' }, diagnosis: { diagnosis_utama: 'PEB' }, anamnesa: { keluhan_utama: filler('pusing', 110) }, planning: { terapi: filler('obat', 125), rencana: filler('batasi', 95) } }),
+                make('2026-11-15', { exam: { tekanan_darah: '148/108' } }), make('2026-09-06', { exam: { tekanan_darah: '160/100' } }),
+                make('2026-06-21', { anamnesa: { riwayat_kehamilan_saat_ini: story } })] });
+            const text = rules.timelineView(all, { visits: {}, condition: ['K4.1', 'K4.2', 'K4.3', 'K1.1'] }, '2026-12-28').condition.text;
+            expect(text).toContain('160/100 pada 6 Sep 2026 (sistolik) dan 148/108 pada 15 Nov 2026 (diastolik)');
+            expect(text).toContain(`21 Jun 2026, Riwayat kehamilan ini: ${story}`);
+        });
+
+        test('a danger sign copied to the last visit is printed at its first date, chosen or not, whatever the room', () => {
+            const danger = 'Plasenta previa totalis, perdarahan 2x';
+            const visits = [make('2026-12-06', { anamnesa: { keluhan_utama: filler('pusing', 590), riwayat_kehamilan_saat_ini: danger }, planning: { terapi: filler('obat', 590) } }),
+                make('2026-11-06', { anamnesa: { riwayat_kehamilan_saat_ini: danger } }), make('2026-10-06', { anamnesa: { riwayat_kehamilan_saat_ini: danger } })];
+            const all = rules.buildVisits({ pregnancies: list, visits });
+            const text = rules.timelineView(all, { visits: {}, condition: ['K3.1'] }, '2026-12-28').condition.text;
+            expect(text.split(danger)).toHaveLength(2);
+            expect(text).toContain(`6 Okt 2026, Riwayat kehamilan ini: ${danger}`);
+        });
+
+        test('two fields too long to print are not copies of each other', () => {
+            const all = rules.buildVisits({ pregnancies: list, visits: [make('2026-12-06', { anamnesa: { riwayat_kehamilan_saat_ini: filler('baru', 700) } }), make('2026-11-06', { anamnesa: { riwayat_kehamilan_saat_ini: filler('lama', 700) } })] });
+            expect(texts(all[1], 'course')).toEqual(['(catatan panjang, lihat resume medis)']);
+        });
+    });
+
     test('the last pressure is always in the paragraph, with its own date when the last visit has none', () => {
         const make = (date, bp) => ({ date, mr_category: 'gyn_repro', anamnesa: { keluhan_utama: 'Nyeri' }, exam: { tekanan_darah: bp } });
         const text = (visits) => rules.timelineView(rules.buildVisits({ visits }), { visits: {}, condition: ['K1.1'] }, '2026-12-28').condition.text;
