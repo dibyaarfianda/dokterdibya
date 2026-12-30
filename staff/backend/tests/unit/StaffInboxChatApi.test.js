@@ -5,7 +5,7 @@ jest.mock('../../db', () => ({ query: jest.fn() }));
 jest.mock('../../services/OperationalSchemaValidator', () => ({ validateOperationalSchemaScope: jest.fn() }));
 jest.mock('../../middleware/auth', () => {
     const verify = (req, res, next) => {
-        req.user = { id: req.get('x-user') || 'S01', user_type: 'staff' };
+        req.user = { id: req.get('x-user') || 'S01', user_type: req.get('x-type') || 'staff' };
         next();
     };
     return { JWT_SECRET: 'staff-inbox-chat-test', verifyToken: verify, verifyStaffToken: verify };
@@ -208,11 +208,32 @@ describe('safe resend', () => {
         expect(calls('INSERT INTO community_chat_messages')).toHaveLength(0);
     });
 
-    test('message validation comes before the replay answer', async () => {
+    // The default db answers no quoted row: the quote was deleted, or never existed.
+    test('a replay is answered even when its quoted message is gone', async () => {
         replayRows = [[{ ...stored }]];
-        const result = await send({ message: '  ', client_message_id: UUID });
+        const result = await send({ message: 'Halo', reply_to_message_id: 40, client_message_id: UUID });
+        await settle();
+        expect(result.status).toBe(200);
+        expect(result.body).toMatchObject({ success: true, duplicate: true, message: { id: 50, message: 'Halo' } });
+        expect(calls('INSERT INTO community_chat_messages')).toHaveLength(0);
+        expectNoSideEffects();
+    });
+
+    test('a sender without access gets 403 for a replay and no message is looked up', async () => {
+        replayRows = [[{ ...stored }]];
+        const result = await request(app).post(`/rooms/${room.slug}/messages`)
+            .set('x-user', 'P9').set('x-type', 'patient').send({ message: 'Halo', client_message_id: UUID });
+        expect(result.status).toBe(403);
+        expect(calls('community_chat_messages')).toHaveLength(0);
+        expectNoSideEffects();
+    });
+
+    test('a first send with an invalid quote is still refused', async () => {
+        const result = await send({ message: 'Halo', reply_to_message_id: 40, client_message_id: UUID });
         expect(result.status).toBe(400);
-        expect(calls('m.client_message_id = ?')).toHaveLength(0);
+        expect(result.body.message).toBe('Pesan quote sudah dihapus atau berasal dari room lain.');
+        expect(calls('INSERT INTO community_chat_messages')).toHaveLength(0);
+        expectNoSideEffects();
     });
 
     test('the stored id never leaves through the shared message shape', () => {

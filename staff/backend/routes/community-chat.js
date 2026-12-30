@@ -869,6 +869,20 @@ router.post('/rooms/:slug/messages', verifyToken, async (req, res) => {
             return res.status(403).json({ success: false, message: 'Anda tidak memiliki akses ke room ini' });
         }
 
+        const clientMessageId = req.body.client_message_id;
+        if (clientMessageId !== undefined
+            && !(typeof clientMessageId === 'string' && CLIENT_MESSAGE_ID.test(clientMessageId))) {
+            return res.status(400).json({ success: false, message: 'ID pesan tidak valid' });
+        }
+        // A resend of a stored message is answered before it is validated again (its quote or
+        // mention may be gone by now) and before anything is written or anyone is notified.
+        const findStored = () => loadStoredMessage(
+            'm.room_id = ? AND m.sender_type = ? AND m.sender_id = ? AND m.client_message_id = ?',
+            [room.id, isPatientUser(req.user) ? 'patient' : 'staff', String(req.user.id), clientMessageId]
+        );
+        const replay = clientMessageId && await findStored();
+        if (replay) return res.json({ success: true, message: replay, duplicate: true });
+
         const rawMessage = normalizeText(req.body.message);
         if (!rawMessage) {
             return res.status(400).json({ success: false, message: 'Pesan tidak boleh kosong' });
@@ -881,20 +895,8 @@ router.post('/rooms/:slug/messages', verifyToken, async (req, res) => {
         }
         const messageText = converted.message;
         metadata.mentions = converted.mentions;
-        const clientMessageId = req.body.client_message_id;
-        if (clientMessageId !== undefined
-            && !(typeof clientMessageId === 'string' && CLIENT_MESSAGE_ID.test(clientMessageId))) {
-            return res.status(400).json({ success: false, message: 'ID pesan tidak valid' });
-        }
         const identity = await resolveUserIdentity(req.user);
         const senderName = identity.defaultName;
-        // A resend of a stored message is answered before anything is written or anyone is notified.
-        const findStored = () => loadStoredMessage(
-            'm.room_id = ? AND m.sender_type = ? AND m.sender_id = ? AND m.client_message_id = ?',
-            [room.id, identity.userType, identity.userId, clientMessageId]
-        );
-        const replay = clientMessageId && await findStored();
-        if (replay) return res.json({ success: true, message: replay, duplicate: true });
         await touchRoomMember(room, req.user, identity);
 
         let result;
