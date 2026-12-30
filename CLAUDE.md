@@ -1852,10 +1852,10 @@ Spec: `docs/superpowers/specs/2026-12-12-patient-pre-anamnesa-design.md`. Plan: 
 ### 64. Queue Reminder Is the Only Visit Reminder (12 December 2026)
 
 - **User decision:** the clinic has no WhatsApp number. The old WhatsApp booking reminders (H-1 and 2-hour: service, cron script, endpoints, root cron line) were deleted. Do not bring them back.
-- **"Antrian Anda Sudah Dekat"** (`processQueueReminderNotifications` in `services/sunday-clinic/queue.js`) goes to every patient with a portal booking today, default 2 patients ahead. A patient without a `patient_queue_reminder_settings` row gets the defaults; only an explicit off excludes her. Once per day + session + slot.
+- **"Antrian Anda Sudah Dekat"** (`processQueueReminderNotifications` in `services/sunday-clinic/queue.js`) goes to every patient with a portal booking today, default 3 patients ahead (`DEFAULT_THRESHOLD_AHEAD` in `routes/patient-notifications.js`; was 2 until 30 Dec 2026, when every saved 2 became 3 by `20261230_queue_reminder_default_3.sql`, backup table `backup_queue_reminder_20261230`; user decision). A patient without a `patient_queue_reminder_settings` row gets the defaults; only an explicit off excludes her. Once per day + session + slot.
 - **Gates:** only while the live queue is open (`is_queue_visible`) and from 60 minutes before the patient's own session starts. It runs on queue status changes. Walk-ins get none.
 - **Known limit:** an absent patient who stays `menunggu` still counts as ahead (same as `antrian.html`).
-- **Booking copy:** "Mohon datang berdasarkan antrian online: datanglah saat tersisa 2 antrian sebelum giliran Anda."
+- **Booking copy:** "Mohon datang berdasarkan antrian online: datanglah saat tersisa 3 antrian sebelum giliran Anda."
 
 ### 65. Estimasi Biaya: Terbitkan ke Portal (12 December 2026)
 
@@ -1936,7 +1936,7 @@ Spec: `docs/superpowers/specs/2026-12-13-birth-signals-design.md`. Plan: `docs/s
 - **Queue notes:** "Tunggu dengan nyaman, tidak perlu datang terlalu awal" above the list in `antrian.html`, one line in the Beranda panel. Never promise "no waiting".
 - **Desktop (staff `v573`):** from 992 px the frame fills the whole work area below the navbar; smaller screens keep the phone size. CSS in `staff-shell.css`, where the 80% page zoom needs `125vh` instead of `100vh`.
 - Test: `StaffQueuePortalPreview.test.js`. **Versions:** staff `v567`.
-- **Beranda queue panel (patient `20261213antre2`):** logic in `patient-queue-view.js` (`homeProgress`, `renderHomeQueueHtml`), not in the shell (byte budget). Four boxes from the patient being examined, her own box ("Anda") always included, and the line "N pasien lagi sebelum Anda · perkiraan dipanggil HH.MM". N counts every unfinished patient of the day before her, earlier sessions included; since 13 Dec 2026 the "Antrian Anda Sudah Dekat" reminder (`queue.js`) and `antrian.html` (`countAhead`) use the same count. An absent patient left on `menunggu` in an earlier session therefore also delays the reminder of later sessions. The "Datang saat tersisa 2 antrian" line hides once she is present.
+- **Beranda queue panel (patient `20261213antre2`):** logic in `patient-queue-view.js` (`homeProgress`, `renderHomeQueueHtml`), not in the shell (byte budget). Four boxes from the patient being examined, her own box ("Anda") always included, and the line "N pasien lagi sebelum Anda · perkiraan dipanggil HH.MM". N counts every unfinished patient of the day before her, earlier sessions included; since 13 Dec 2026 the "Antrian Anda Sudah Dekat" reminder (`queue.js`) and `antrian.html` (`countAhead`) use the same count. An absent patient left on `menunggu` in an earlier session therefore also delays the reminder of later sessions. The "Datang saat tersisa 3 antrian" line hides once she is present.
 
 ### 73. Twins in the USG Form, Resume and Diagnosis (13 December 2026)
 

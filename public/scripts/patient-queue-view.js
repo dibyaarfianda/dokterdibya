@@ -100,7 +100,7 @@ function sortQueue(data) {
 
 // Beranda panel: where the viewer stands. "Ahead" = every unfinished patient of the day before
 // her, earlier sessions included; a walk-in uses the server's patients_ahead.
-// waiting = she has not arrived yet (the "Datang saat tersisa 2 antrian" line applies).
+// waiting = she has not arrived yet (the "Datang saat tersisa 3 antrian" line applies).
 function homeProgress(data, myBooking) {
     const items = sortQueue(data);
     const index = items.findIndex(item => isMyBooking(item, myBooking));

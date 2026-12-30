@@ -1059,10 +1059,10 @@
                 <span class="reminder-status-pill is-local" id="reminder-save-state"><i class="fa-solid fa-mobile-screen-button" aria-hidden="true"></i><span>Tersimpan di perangkat ini</span></span>
             </div>
             <div class="reminder-note reminder-departure-note">
-                <strong>Berangkatlah berdasarkan antrian, bukan jam slot,</strong> karena jam pemeriksaan bisa berubah-ubah. Untuk kenyamanan Anda, datanglah saat tinggal 2 antrian pasien sebelum Anda.
+                <strong>Berangkatlah berdasarkan antrian, bukan jam slot,</strong> karena jam pemeriksaan bisa berubah-ubah. Untuk kenyamanan Anda, datanglah saat tinggal 3 antrian pasien sebelum Anda.
             </div>
             <div class="reminder-note">
-                Anda bisa atur sendiri kapan reminder muncul, misalnya saat tinggal 2 antrian di depan. Popup dan nada custom tetap berlaku di perangkat ini, sementara push background bisa disinkronkan ke akun pasien yang sedang login.
+                Anda bisa atur sendiri kapan reminder muncul, misalnya saat tinggal 3 antrian di depan. Popup dan nada custom tetap berlaku di perangkat ini, sementara push background bisa disinkronkan ke akun pasien yang sedang login.
             </div>
             <label class="reminder-toggle">
                 <input type="checkbox" id="reminder-enabled">
@@ -1131,7 +1131,7 @@
 
         <div class="queue-comfort-note">
             <strong>Tunggu dengan nyaman, tidak perlu datang terlalu awal</strong>
-            <p>Pantau antrian dari rumah dan datanglah saat tersisa 2 antrian sebelum giliran Anda. Ruang tunggu jadi lebih lega dan nyaman untuk semua.</p>
+            <p>Pantau antrian dari rumah dan datanglah saat tersisa 3 antrian sebelum giliran Anda. Ruang tunggu jadi lebih lega dan nyaman untuk semua.</p>
         </div>
 
         <div id="queue-container" class="patient-queue-view">
@@ -1209,7 +1209,7 @@
             return {
                 enabled: true,
                 source: 'auto',
-                threshold: 2,
+                threshold: 3,
                 targetSession: '',
                 targetSlot: '',
                 popupEnabled: true,
@@ -1316,7 +1316,7 @@
 
             els.enabled.checked = !!_reminderSettings.enabled;
             els.source.value = _reminderSettings.source || 'auto';
-            els.threshold.value = String(_reminderSettings.threshold || 2);
+            els.threshold.value = String(_reminderSettings.threshold || 3);
             els.slot.value = _reminderSettings.targetSlot || '';
             els.popupEnabled.checked = _reminderSettings.popupEnabled !== false;
             els.browserEnabled.checked = !!_reminderSettings.browserEnabled;
@@ -1694,7 +1694,7 @@
             const els = getReminderFormElements();
             _reminderSettings.enabled = !!els.enabled.checked;
             _reminderSettings.source = els.source.value;
-            _reminderSettings.threshold = Number(els.threshold.value) || 2;
+            _reminderSettings.threshold = Number(els.threshold.value) || 3;
             _reminderSettings.targetSession = els.session.value;
             _reminderSettings.targetSlot = els.slot.value;
             _reminderSettings.popupEnabled = !!els.popupEnabled.checked;
@@ -1988,7 +1988,7 @@
         }
     </script>
 
-    <script src="/scripts/patient-tool-shell.js?v=20261229kartu1"></script>
+    <script src="/scripts/patient-tool-shell.js?v=20261230antrian3"></script>
     <script src="/scripts/patient-tool-retrofit.js?v=20260924realtime2"></script>
     <script src="/js/patient-tracker.js?v=20260601sisi1"></script>
 </body>

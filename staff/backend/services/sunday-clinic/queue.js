@@ -203,7 +203,8 @@ async function processQueueReminderNotifications() {
                 && !isQueueClosedStatus(item.queue_status)
             )).length;
 
-            if (aheadCount > Number(settings.threshold_ahead || 2)) {
+            // 3 = DEFAULT_THRESHOLD_AHEAD in routes/patient-notifications.js (settings arrive normalized from there).
+            if (aheadCount > Number(settings.threshold_ahead || 3)) {
                 continue;
             }
 

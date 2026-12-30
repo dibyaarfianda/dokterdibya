@@ -12,10 +12,13 @@ const { mergeInfoFeed } = require('../services/PatientInfoFeed');
 
 let queueReminderSchemaReady = false;
 
+// The reminder comes when this many patients are left before her (user decision 30 Dec 2026, was 2).
+const DEFAULT_THRESHOLD_AHEAD = 3;
+
 function getDefaultQueueReminderSettings() {
     return {
         enabled: true,
-        threshold_ahead: 2,
+        threshold_ahead: DEFAULT_THRESHOLD_AHEAD,
         background_push_enabled: true,
         last_notified_signature: null,
         last_notified_at: null
@@ -57,7 +60,7 @@ async function getQueueReminderSettings(patientId) {
 
     return {
         enabled: Boolean(row.enabled),
-        threshold_ahead: Number(row.threshold_ahead) || 2,
+        threshold_ahead: Number(row.threshold_ahead) || DEFAULT_THRESHOLD_AHEAD,
         background_push_enabled: Boolean(row.background_push_enabled),
         last_notified_signature: row.last_notified_signature || null,
         last_notified_at: row.last_notified_at || null
@@ -68,7 +71,7 @@ async function saveQueueReminderSettings(patientId, settings) {
     await ensureQueueReminderSchema();
 
     const enabled = settings.enabled ? 1 : 0;
-    const thresholdAhead = Math.min(10, Math.max(1, Number(settings.threshold_ahead) || 2));
+    const thresholdAhead = Math.min(10, Math.max(1, Number(settings.threshold_ahead) || DEFAULT_THRESHOLD_AHEAD));
     const backgroundPushEnabled = settings.background_push_enabled ? 1 : 0;
 
     await db.query(
@@ -88,7 +91,7 @@ async function saveQueueReminderSettings(patientId, settings) {
 
 /**
  * Reminder settings for the given patients. A patient without a saved row gets
- * the defaults (on, 2 patients ahead); only an explicit "off" excludes her.
+ * the defaults (on, 3 patients ahead); only an explicit "off" excludes her.
  */
 async function listActiveQueueReminderSettings(patientIds) {
     await ensureQueueReminderSchema();
@@ -121,7 +124,7 @@ async function listActiveQueueReminderSettings(patientIds) {
     return active.concat(withoutRow).map((row) => ({
         patient_id: row.patient_id,
         enabled: Boolean(row.enabled),
-        threshold_ahead: Number(row.threshold_ahead) || 2,
+        threshold_ahead: Number(row.threshold_ahead) || DEFAULT_THRESHOLD_AHEAD,
         background_push_enabled: Boolean(row.background_push_enabled),
         last_notified_signature: row.last_notified_signature || null,
         last_notified_at: row.last_notified_at || null
