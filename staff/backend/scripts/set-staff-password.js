@@ -2,13 +2,14 @@
 'use strict';
 
 // A new password for one staff account, typed by a person at the terminal (never an argument, never printed).
-// On the server: ganti-password-staf <id akun>
+// On the server: ganti-password-staf <id akun> [sementara]
+// sementara: the panel asks for another password right after the first login.
 // Same rules as "Profil" in the panel; signs the Inbox Pasien phones of the account out too.
 const path = require('path');
 
 const MIN_LENGTH = 6;
 
-async function setStaffPassword({ db, bcrypt, devices, askHidden, print }, staffId) {
+async function setStaffPassword({ db, bcrypt, devices, askHidden, print }, staffId, temporary = false) {
     const [[user]] = await db.query(
         "SELECT new_id, name FROM users WHERE new_id = ? AND user_type = 'staff' AND is_active = 1", [staffId]);
     if (!user) {
@@ -26,13 +27,15 @@ async function setStaffPassword({ db, bcrypt, devices, askHidden, print }, staff
         return false;
     }
     const [result] = await db.query(
-        'UPDATE users SET password_hash = ?, must_change_password = 0 WHERE new_id = ?', [await bcrypt.hash(password, 10), user.new_id]);
+        'UPDATE users SET password_hash = ?, must_change_password = ? WHERE new_id = ?',
+        [await bcrypt.hash(password, 10), temporary ? 1 : 0, user.new_id]);
     if (result.affectedRows !== 1) {
         print('Password gagal disimpan.');
         return false;
     }
     await devices.revokeAllAfterPasswordChange(user.new_id);
     print('Password sudah diganti. HP yang memakai Inbox Pasien perlu masuk lagi.');
+    if (temporary) print('Ini password sementara: panel meminta password baru saat login pertama.');
     return true;
 }
 
@@ -64,9 +67,9 @@ function askHidden(question) {
 }
 
 async function main() {
-    const [staffId] = process.argv.slice(2);
-    if (!staffId || !process.stdin.isTTY) {
-        console.log('Pakai: ssh -t dokterdibya ganti-password-staf <id akun>');
+    const [staffId, mode] = process.argv.slice(2);
+    if (!staffId || (mode && mode !== 'sementara') || !process.stdin.isTTY) {
+        console.log('Pakai: ssh -t dokterdibya ganti-password-staf <id akun> [sementara]');
         return false;
     }
     process.chdir(path.resolve(__dirname, '..'));
@@ -77,7 +80,7 @@ async function main() {
         devices: require('../services/StaffInboxDevices').staffInboxDevices,
         askHidden,
         print: console.log
-    }, staffId);
+    }, staffId, mode === 'sementara');
 }
 
 if (require.main === module) {
