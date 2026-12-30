@@ -1214,6 +1214,14 @@ router.put('/portal-settings', verifyToken, async (req, res) => {
     }
 });
 
+function ageFromBirthDate(birthDate) {
+    const [year, month, day] = String(birthDate).slice(0, 10).split('-').map(Number);
+    if (!year || !month || !day) return null;
+    const today = new Date();
+    const hadBirthday = today.getMonth() + 1 > month || (today.getMonth() + 1 === month && today.getDate() >= day);
+    return today.getFullYear() - year - (hadBirthday ? 0 : 1);
+}
+
 // Update user profile
 router.put('/profile', verifyToken, async (req, res) => {
     try {
@@ -1268,12 +1276,14 @@ router.put('/profile', verifyToken, async (req, res) => {
             }
         }
         
-        // Update patient data
+        // A field that is not sent keeps its stored value: the Profil page sends no birth date,
+        // and writing null here erased it on every save.
+        const updatedAge = age || (birth_date ? ageFromBirthDate(birth_date) : null);
         await db.query(
             `UPDATE patients
-             SET full_name = ?, email = ?, phone = ?, birth_date = ?, age = ?, photo_url = ?, updated_at = NOW()
+             SET full_name = ?, email = ?, phone = ?, birth_date = COALESCE(?, birth_date), age = COALESCE(?, age), photo_url = ?, updated_at = NOW()
              WHERE id = ?`,
-            [updatedFullName, updatedEmail, updatedPhone, birth_date || null, age || null, updatedProfilePicture, req.user.id]
+            [updatedFullName, updatedEmail, updatedPhone, birth_date || null, updatedAge, updatedProfilePicture, req.user.id]
         );
         
         // Fetch updated profile
@@ -1283,6 +1293,7 @@ router.put('/profile', verifyToken, async (req, res) => {
         );
         
         res.json({ 
+            success: true,
             message: 'Profil berhasil diperbarui',
             user: updatedPatient[0]
         });
