@@ -44,6 +44,10 @@ describe('app files', () => {
         expect(block).toContain('add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;');
     });
 
+    test('www leads to the main address, so a phone never holds two apps', () => {
+        expect(conf).toContain('if ($host != dokterdibya.com) { return 301 https://dokterdibya.com$request_uri; }');
+    });
+
     // A file that nginx still remembers from before a deploy would be kept under the new version.
     test('an update is never served half old', () => {
         expect(conf.slice(conf.indexOf('location ^~ /inbox-pasien/ {'))).toMatch(/^    open_file_cache off;$/m);
