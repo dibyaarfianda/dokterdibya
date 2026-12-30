@@ -1,0 +1,76 @@
+/* Inbox Pasien app: storage and small screen helpers shared by app.js, room.js and settings.js. */
+(function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+
+    // ---- What stays on the phone: only unsent text (core.js), the email, the owner and the notification wish ----
+    const storage = (() => { try { return window.localStorage; } catch { return undefined; } })();
+    const memory = new Map(); // when storage is blocked or full
+    const keep = {
+        get(key) {
+            if (memory.has(key)) return memory.get(key);
+            try { return storage.getItem(key); } catch { return null; }
+        },
+        set(key, value) {
+            try { storage.setItem(key, value); memory.delete(key); } catch { memory.set(key, value); }
+        },
+        remove(key) {
+            memory.delete(key);
+            try { storage.removeItem(key); } catch { /* nothing kept */ }
+        }
+    };
+
+    // ---- Small helpers ----
+    function make(tag, className = '', text = '', ...children) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text) node.textContent = text;
+        node.append(...children.filter(Boolean));
+        return node;
+    }
+
+    function makeButton(className, text, onClick) {
+        const button = make('button', className, text);
+        button.type = 'button';
+        button.addEventListener('click', onClick);
+        return button;
+    }
+
+    let toastTimer;
+    function toast(text) {
+        $('toast').textContent = text;
+        $('toast').hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { $('toast').hidden = true; }, 5000);
+    }
+
+    let answerAsk = null;
+    function ask(question, yes) {
+        closeAsk(false);
+        $('ask-text').textContent = question;
+        $('ask-yes').textContent = yes;
+        $('ask').hidden = false;
+        $('views').inert = true;
+        $('ask-no').focus();
+        return new Promise(resolve => { answerAsk = resolve; });
+    }
+
+    function closeAsk(answer) {
+        if (!answerAsk) return;
+        const resolve = answerAsk;
+        answerAsk = null;
+        $('ask').hidden = true;
+        $('views').inert = false;
+        resolve(answer);
+    }
+
+    // The strip under the header tells that what is on the screen may be old.
+    function connection(error) {
+        for (const strip of document.querySelectorAll('.strip')) {
+            strip.hidden = !error;
+            strip.textContent = error ? error.message : '';
+        }
+    }
+
+    window.InboxUi = { $, storage, keep, make, makeButton, toast, ask, closeAsk, asking: () => Boolean(answerAsk), connection };
+})();

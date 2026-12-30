@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="theme-color" content="#ffffff">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Inbox Pasien">
+    <title>Inbox Pasien</title>
+    <link rel="manifest" href="manifest.json?v=20261230inbox1">
+    <link rel="icon" type="image/png" href="icon-192.png?v=20261230inbox1">
+    <link rel="apple-touch-icon" href="icon-180.png?v=20261230inbox1">
+    <link rel="stylesheet" href="app.css?v=20261230inbox1">
+    <script defer src="core.js?v=20261230inbox1"></script>
+    <script defer src="api.js?v=20261230inbox1"></script>
+    <script defer src="ui.js?v=20261230inbox1"></script>
+    <script defer src="room.js?v=20261230inbox1"></script>
+    <script defer src="settings.js?v=20261230inbox1"></script>
+    <script defer src="app.js?v=20261230inbox1"></script>
+</head>
+<body>
+<div id="app">
+    <main id="views">
+        <section id="view-wait" class="view center">
+            <p id="wait-text" role="status">Memuat…</p>
+            <button id="wait-retry" class="primary" type="button" hidden>Coba lagi</button>
+        </section>
+
+        <section id="view-login" class="view scroll" hidden>
+            <form id="login" method="post" action="/inbox-pasien/">
+                <h1>Inbox Pasien</h1>
+                <p class="note">Masuk dengan akun staf Klinik Privat.</p>
+                <label for="email">Email</label>
+                <input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+                <label for="password">Password</label>
+                <div class="with-button">
+                    <input id="password" name="password" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required>
+                    <button id="password-show" type="button">Lihat</button>
+                </div>
+                <label class="check"><input id="remember" type="checkbox" checked> Ingat password di HP ini</label>
+                <p id="login-error" class="error" role="alert" hidden></p>
+                <button id="login-button" class="primary wide" type="submit">Masuk</button>
+            </form>
+        </section>
+
+        <section id="view-list" class="view" hidden>
+            <header class="bar">
+                <h1>Inbox Pasien</h1>
+                <button id="open-settings" class="icon" type="button" aria-label="Pengaturan">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+                </button>
+            </header>
+            <p class="strip" role="status" hidden></p>
+            <div id="notice" class="notice" hidden>
+                <span id="notice-text"></span>
+                <button id="notice-action" class="small" type="button"></button>
+                <button id="notice-close" class="icon" type="button" aria-label="Tutup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+            </div>
+            <div class="search"><input id="search" type="search" placeholder="Cari nama, ID, atau no. HP" aria-label="Cari pasien" autocomplete="off"></div>
+            <div id="filters" class="filters">
+                <button type="button" data-filter="all" aria-pressed="true">Semua</button>
+                <button type="button" data-filter="wait" aria-pressed="false">Menunggu balasan</button>
+                <button type="button" data-filter="unread" aria-pressed="false">Belum dibaca</button>
+            </div>
+            <div id="list" class="scroll"></div>
+        </section>
+
+        <section id="view-room" class="view" hidden>
+            <header class="bar">
+                <button class="icon back" type="button" aria-label="Kembali ke daftar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                <div class="who-head">
+                    <h1 id="room-name"></h1>
+                    <p class="note"><span id="room-id"></span><a id="room-phone"></a></p>
+                </div>
+            </header>
+            <p class="strip" role="status" hidden></p>
+            <div class="stage">
+                <div id="messages" class="scroll"></div>
+                <button id="new-below" class="small" type="button" hidden>Pesan baru</button>
+            </div>
+            <form id="composer" class="composer">
+                <textarea id="reply" rows="1" maxlength="2000" placeholder="Balas pasien…" aria-label="Balasan"></textarea>
+                <button id="send" class="icon send" type="submit" aria-label="Kirim" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+            </form>
+            <p id="read-only" class="read-only" hidden>Akun Anda hanya bisa membaca.</p>
+        </section>
+
+        <section id="view-settings" class="view" hidden>
+            <header class="bar">
+                <button class="icon back" type="button" aria-label="Kembali ke daftar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+                <h1>Pengaturan</h1>
+            </header>
+            <div class="scroll settings">
+                <h2>Notifikasi</h2>
+                <p id="push-text" role="status"></p>
+                <ol id="iphone-steps" hidden>
+                    <li>Buka halaman ini di Safari, lalu ketuk tombol Bagikan.</li>
+                    <li>Pilih “Tambahkan ke Layar Utama”.</li>
+                    <li>Buka Inbox Pasien dari ikonnya, masuk, lalu nyalakan notifikasi.</li>
+                </ol>
+                <div class="row">
+                    <button id="push-toggle" type="button"></button>
+                    <button id="push-test" type="button">Kirim notifikasi uji</button>
+                </div>
+                <h2>Perangkat Anda</h2>
+                <div id="devices"></div>
+                <h2>Akun</h2>
+                <p id="account"></p>
+                <div class="row"><button id="logout" type="button">Keluar</button></div>
+            </div>
+        </section>
+    </main>
+
+    <div id="ask" class="ask" role="alertdialog" aria-labelledby="ask-text" hidden>
+        <p id="ask-text"></p>
+        <div class="row">
+            <button id="ask-no" type="button">Batal</button>
+            <button id="ask-yes" class="primary" type="button"></button>
+        </div>
+    </div>
+    <p id="toast" class="toast" role="status" hidden></p>
+</div>
+</body>
+</html>

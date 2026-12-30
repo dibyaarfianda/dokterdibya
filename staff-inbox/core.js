@@ -11,7 +11,7 @@
 
     function waitLabel(fromMs, nowMs) {
         const ago = nowMs - fromMs;
-        if (!Number.isFinite(ago)) return '';
+        if (fromMs === null || !Number.isFinite(ago)) return '';
         if (ago < MINUTE) return 'baru saja';
         if (ago < HOUR) return `${Math.floor(ago / MINUTE)} menit`;
         if (ago < DAY) return `${Math.floor(ago / HOUR)} jam`;
@@ -56,6 +56,16 @@
         return [...byId.keys()].sort((a, b) => a - b).map(id => byId.get(id));
     }
 
+    // newest = the last `limit` messages as the server has them now. A message deleted meanwhile disappears;
+    // older loaded ones stay, unless messages between them and `newest` were never loaded (gap).
+    function replaceNewest(current, newest, limit) {
+        if (newest.length < limit) return { messages: newest, gap: false };
+        const from = Number(newest[0].id);
+        const older = current.filter(message => Number(message.id) < from);
+        const gap = older.length > 0 && older.length === current.length;
+        return { messages: gap ? newest : [...older, ...newest], gap };
+    }
+
     // The server accepts only a lowercase UUID; randomUUID is missing outside secure contexts.
     function uuid() {
         const crypto = globalThis.crypto;
@@ -73,38 +83,50 @@
     }
 
     function createOutbox(storage) {
-        const stored = attempt(() => JSON.parse(storage.getItem(OUTBOX_KEY)));
-        let items = Array.isArray(stored) ? stored.filter(item => item && item.id && item.slug) : [];
-        const save = () => attempt(() => storage.setItem(OUTBOX_KEY, JSON.stringify(items)));
+        let items = [];
+        let inMemoryOnly = false; // the last write failed: storage is behind
 
-        function setState(id, state) {
-            const item = items.find(entry => entry.id === id);
-            if (!item) return;
-            item.state = state;
-            save();
+        // Another window of the app may have changed the list, so it is read again before each use.
+        function load() {
+            if (inMemoryOnly) return;
+            const stored = attempt(() => JSON.parse(storage.getItem(OUTBOX_KEY) || '[]'));
+            if (stored !== undefined) items = Array.isArray(stored) ? stored.filter(item => item && item.id && item.slug) : [];
         }
 
+        function change(edit) {
+            load();
+            items = edit(items);
+            inMemoryOnly = !attempt(() => { storage.setItem(OUTBOX_KEY, JSON.stringify(items)); return true; });
+        }
+
+        const setState = (id, state, reason) => change(list => list.map(item => {
+            if (item.id !== id) return item;
+            const { reason: _old, ...rest } = item;
+            return { ...rest, state, ...(reason ? { reason } : {}) };
+        }));
+
         // Still 'sending' means the app closed before the answer came.
-        const interrupted = items.filter(item => item.state === 'sending');
-        interrupted.forEach(item => { item.state = 'failed'; });
-        if (interrupted.length) save();
+        load();
+        if (items.some(item => item.state === 'sending')) {
+            change(list => list.map(item => (item.state === 'sending' ? { ...item, state: 'failed' } : item)));
+        }
 
         return {
             add(slug, text) {
                 const item = { id: uuid(), slug, text, state: 'sending' };
-                items.push(item);
-                save();
+                change(list => [...list, item]);
                 return { ...item };
             },
-            fail: id => setState(id, 'failed'),
+            fail: (id, reason) => setState(id, 'failed', reason),
             retry: id => setState(id, 'sending'),
-            done(id) {
-                items = items.filter(item => item.id !== id);
-                save();
+            done: id => change(list => list.filter(item => item.id !== id)),
+            forRoom(slug) {
+                load();
+                return items.filter(item => item.slug === slug).map(item => ({ ...item }));
             },
-            forRoom: slug => items.filter(item => item.slug === slug).map(item => ({ ...item })),
             clear() {
                 items = [];
+                inMemoryOnly = false;
                 attempt(() => storage.removeItem(OUTBOX_KEY));
             }
         };
@@ -154,7 +176,7 @@
     }
 
     return Object.freeze({
-        waitLabel, clock, listTime, dayLabel, mergeMessages,
+        waitLabel, clock, listTime, dayLabel, mergeMessages, replaceNewest,
         createOutbox, createDrafts, newStaffReply, stripQuote
     });
 });

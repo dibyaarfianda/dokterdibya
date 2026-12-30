@@ -33,6 +33,7 @@ describe('waitLabel', () => {
         expect(core.waitLabel(NaN, now)).toBe('');
         expect(core.waitLabel(undefined, now)).toBe('');
         expect(core.waitLabel(now, 'x')).toBe('');
+        expect(core.waitLabel(null, now)).toBe('');
     });
 });
 
@@ -92,6 +93,26 @@ describe('mergeMessages', () => {
     });
 });
 
+describe('replaceNewest', () => {
+    const list = (...ids) => ids.map(id => ({ id }));
+    const ids = result => result.messages.map(m => m.id);
+
+    test('a message deleted meanwhile disappears, older loaded ones stay', () => {
+        const result = core.replaceNewest(list(1, 2, 3, 4, 5), list(3, 5, 6), 3);
+        expect(ids(result)).toEqual([1, 2, 3, 5, 6]);
+        expect(result.gap).toBe(false);
+    });
+    test('fewer than the limit is the whole conversation', () => {
+        expect(ids(core.replaceNewest(list(1, 2, 3), list(2), 3))).toEqual([2]);
+        expect(ids(core.replaceNewest(list(1, 2, 3), [], 3))).toEqual([]);
+    });
+    test('older ones are dropped when messages in between are missing', () => {
+        const result = core.replaceNewest(list(1, 2, 3), list(7, 8, 9), 3);
+        expect(ids(result)).toEqual([7, 8, 9]);
+        expect(result.gap).toBe(true);
+    });
+});
+
 describe('createOutbox', () => {
     test('add, fail, retry keeps the id, done removes; each change is stored', () => {
         const storage = fakeStorage();
@@ -142,6 +163,41 @@ describe('createOutbox', () => {
         expect(outbox.forRoom('a')[0].state).toBe('failed');
         outbox.clear();
         expect(outbox.forRoom('a')).toEqual([]);
+    });
+
+    test('two open windows do not erase each other\'s messages', () => {
+        const storage = fakeStorage();
+        const first = core.createOutbox(storage);
+        const second = core.createOutbox(storage);
+        const a = first.add('room', 'dari jendela 1');
+        const b = second.add('room', 'dari jendela 2');
+        expect(JSON.parse(storage.getItem('inbox:outbox')).map(i => i.id)).toEqual([a.id, b.id]);
+        first.fail(a.id);
+        second.done(b.id);
+        expect(first.forRoom('room')).toEqual([{ ...a, state: 'failed' }]);
+        second.clear();
+        expect(first.forRoom('room')).toEqual([]);
+    });
+
+    test('a message is kept in memory when only writing fails', () => {
+        const storage = fakeStorage({ 'inbox:outbox': '[]' });
+        storage.setItem = () => { throw new Error('QuotaExceededError'); };
+        const outbox = core.createOutbox(storage);
+        const item = outbox.add('a', 'halo');
+        outbox.fail(item.id);
+        expect(outbox.forRoom('a')).toEqual([{ ...item, state: 'failed' }]);
+    });
+
+    test('a refusal keeps its reason until the message is sent again', () => {
+        const storage = fakeStorage();
+        const outbox = core.createOutbox(storage);
+        const item = outbox.add('a', 'halo');
+        outbox.fail(item.id, 'Pesan maksimal 2000 karakter.');
+        expect(core.createOutbox(storage).forRoom('a')[0]).toEqual({ ...item, state: 'failed', reason: 'Pesan maksimal 2000 karakter.' });
+        outbox.retry(item.id);
+        expect(outbox.forRoom('a')).toEqual([item]);
+        outbox.fail(item.id);
+        expect(outbox.forRoom('a')[0].reason).toBeUndefined();
     });
 
     test('clear empties memory and storage', () => {

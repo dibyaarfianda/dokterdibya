@@ -1,0 +1,941 @@
+// Inbox Pasien app on a phone: the real files with the real response headers, an invented API and invented people.
+// CHROME_PATH=<chrome binary> node tests/browser/staff-inbox.cjs [screenshot dir] [part of a case name]
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const express = require('express');
+const { chromium } = require('playwright');
+
+const root = path.resolve(__dirname, '../../../../staff-inbox');
+const conf = fs.readFileSync(path.join(root, '../deployment/nginx/staff-inbox-location.conf'), 'utf8');
+const HEADERS = [...conf.matchAll(/add_header (\S+) "([^"]*)" always;/g)].map(match => [match[1], match[2]]);
+assert.ok(HEADERS.some(([name]) => name === 'Content-Security-Policy'), 'no policy in the nginx file');
+const [, , SHOTS, ONLY] = process.argv;
+const launch = { headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) };
+
+const NOW = Date.parse('2026-12-30T05:00:00Z'); // 12:00 WIB
+const ago = minutes => new Date(NOW - minutes * 60000).toISOString();
+const DAY = 24 * 60;
+const STAFF = {
+    A: { id: 'S1', name: 'Sari Contoh', email: 'sari@contoh.test' },
+    B: { id: 'S2', name: 'Bima Contoh', email: 'bima@contoh.test' }
+};
+const PASSWORD = 'rahasia-9371';
+
+function createWorld() {
+    let nextId = 100;
+    const message = (who, text, minutes, extra = {}) => ({
+        id: ++nextId, room_id: 1, sender_id: who.id, sender_type: who.id.startsWith('S') ? 'staff' : 'patient',
+        sender_name: who.name, sender_nickname: who.name, message: text, mentions: [], reply: null, created_at: ago(minutes), ...extra
+    });
+    const erna = { id: 'P1', name: 'Erna Contoh', phone: '6281200000001' };
+    const tuti = { id: 'P2', name: 'Tuti Contoh', phone: null };
+    const rooms = {
+        'chat-erna': { patient: erna, messages: [message(STAFF.B, 'Selamat siang, ada yang bisa dibantu?', 28 * DAY + 90), message(erna, 'Dokter, kapan saya kontrol lagi?', 28 * DAY)] },
+        'chat-tuti': { patient: tuti, messages: [message(tuti, 'Terima kasih', 40 * DAY), message(STAFF.B, 'Sama-sama, Ibu.', 39 * DAY)] }
+    };
+    return {
+        rooms, message, live: true, down: false, canWrite: true, pushReady: true, sent: true,
+        sessions: new Map(), tokens: new Map(), log: [], subscription: null, bodies: [], stored: new Map(), before: null
+    };
+}
+
+function createServer(world) {
+    const app = express();
+    const problem = (res, status, code, message) => res.status(status).json({ success: false, code, message });
+    app.use((req, res, next) => {
+        world.log.push(`${req.method} ${req.originalUrl}`);
+        if (world.down) return req.socket.destroy();
+        return next();
+    });
+    app.use(express.json());
+
+    const inbox = express.Router();
+    inbox.use((req, res, next) => {
+        if (!world.live) return problem(res, 404, 'NOT_FOUND', 'Tidak ditemukan.');
+        req.cookie = /staff_inbox_device=(\w+)/.exec(req.headers.cookie || '')?.[1];
+        req.device = world.sessions.get(req.cookie);
+        if (!req.headers.authorization && req.get('X-Staff-Inbox') !== '1') return problem(res, 400, 'APP_HEADER_REQUIRED', 'x');
+        return next();
+    });
+    const session = device => {
+        const token = `t${world.tokens.size + 1}`;
+        world.tokens.set(token, device.staff);
+        return { token, expires_in: 900, user: { id: device.staff.id, name: device.staff.name }, can_write: world.canWrite, device: { id: device.id, push_enabled: Boolean(device.endpoint) } };
+    };
+    const needDevice = (req, res, next) => (req.device ? next() : problem(res, 401, 'DEVICE_SESSION_ENDED', 'Sesi di HP ini sudah berakhir. Silakan masuk lagi.'));
+    inbox.post('/devices', (req, res) => {
+        world.login = req.body;
+        if (world.tooMany) return res.status(429).json({ success: false, message: 'Terlalu banyak percobaan login.' });
+        const staff = Object.values(STAFF).find(item => item.email === req.body.email);
+        if (!staff || req.body.password !== PASSWORD) return problem(res, 401, 'INVALID_CREDENTIALS', 'Email atau password salah.');
+        world.sessions.delete(req.cookie);
+        const id = world.log.length;
+        const device = { id, staff, label: req.body.label, endpoint: null };
+        world.sessions.set(`c${id}`, device);
+        res.setHeader('Set-Cookie', `staff_inbox_device=c${id}; HttpOnly; SameSite=Strict; Path=/api/staff-inbox${req.body.remember ? '; Max-Age=2592000' : ''}`);
+        return res.json({ success: true, data: session(device) });
+    });
+    inbox.post('/session', needDevice, (req, res) => (world.noAccess
+        ? problem(res, 403, 'NO_INBOX_ACCESS', 'Akun Anda belum punya akses Inbox Pasien.') : res.json({ success: true, data: session(req.device) })));
+    inbox.delete('/session', (req, res) => { world.sessions.delete(req.cookie); res.json({ success: true, data: null }); });
+    inbox.get('/push/key', needDevice, (_req, res) => (world.pushReady ? res.json({ success: true, data: { public_key: 'BAAA' } }) : problem(res, 503, 'PUSH_NOT_READY', 'Notifikasi belum tersedia di server.')));
+    inbox.put('/push', needDevice, (req, res) => { req.device.endpoint = req.body.subscription.endpoint; res.json({ success: true, data: { push_enabled: true } }); });
+    inbox.delete('/push', needDevice, (req, res) => { req.device.endpoint = null; res.json({ success: true, data: { push_enabled: false } }); });
+    inbox.post('/push/test', needDevice, (req, res) => { if (!world.sent) req.device.endpoint = null; res.json({ success: true, data: { sent: world.sent } }); });
+
+    const signedIn = (req, res, next) => {
+        req.staff = world.tokens.get(String(req.headers.authorization || '').replace('Bearer ', ''));
+        return req.staff ? next() : res.status(401).json({ success: false, message: 'Token has expired' });
+    };
+    inbox.get('/devices', signedIn, (req, res) => res.json({
+        success: true, data: [...world.sessions.values()].filter(device => device.staff === req.staff).map(device => ({
+            id: device.id, label: device.label, created_at: ago(DAY), last_used_at: ago(75), push_enabled: Boolean(device.endpoint), ...(device === req.device ? { current: true } : {})
+        }))
+    }));
+    inbox.delete('/devices/:id', signedIn, (req, res) => {
+        for (const [cookie, device] of world.sessions) if (String(device.id) === req.params.id) world.sessions.delete(cookie);
+        res.json({ success: true, data: null });
+    });
+    app.use('/api/staff-inbox', inbox);
+
+    const chat = express.Router();
+    chat.use(signedIn);
+    chat.get('/inbox', (req, res) => {
+        const conversations = Object.entries(world.rooms).filter(([, room]) => !room.archived && !room.community
+            && (!req.query.q || room.patient.name.toLowerCase().includes(String(req.query.q).toLowerCase()))).map(([slug, room]) => {
+            const last = room.messages.at(-1);
+            return {
+                slug, patient_id: room.patient.id, patient_name: room.patient.name, patient_phone: room.patient.phone,
+                last_message: last ? last.message.replace(/^\[\[q:[^\]]+\]\]\s*/, '').slice(0, 120) : '', last_sender_type: last?.sender_type || null,
+                last_sender_name: last?.sender_type === 'staff' ? last.sender_name : null, last_message_at: last?.created_at || ago(DAY),
+                unread_count: room.messages.filter(item => item.sender_type === 'patient' && item.id > (room.read?.[req.staff.id] || 0)).length,
+                awaiting_reply: last?.sender_type === 'patient'
+            };
+        }).sort((a, b) => Date.parse(b.last_message_at) - Date.parse(a.last_message_at));
+        res.json({ success: true, conversations, unread_total: 0, awaiting_reply: 0 });
+    });
+    const room = (req, res, next) => {
+        req.room = world.rooms[req.params.slug];
+        return req.room && !req.room.archived ? next() : res.status(404).json({ success: false, message: 'Room tidak ditemukan' });
+    };
+    chat.get('/rooms/:slug/messages', room, async (req, res) => {
+        if (req.query.after && world.failCheck) return res.status(500).json({ success: false, message: 'Gagal memuat pesan' });
+        for (const marker of [req.query.before, req.query.after]) if (marker !== undefined && !/^[1-9]\d*$/.test(marker)) return res.status(400).json({ success: false, message: 'Penanda pesan tidak valid' });
+        const limit = Number(req.query.limit);
+        let messages = req.room.messages;
+        if (req.query.before) messages = messages.filter(item => item.id < Number(req.query.before)).slice(-limit);
+        else if (req.query.after) messages = messages.filter(item => item.id > Number(req.query.after)).slice(0, limit);
+        else messages = messages.slice(-limit);
+        if (!req.query.after && !req.query.before && world.slowPage) await world.slowPage;
+        return res.json({ success: true, room: { slug: req.params.slug, name: req.room.patient.name, is_direct: !req.room.community, direct_patient_id: req.room.patient.id }, messages });
+    });
+    chat.post('/rooms/:slug/messages', room, async (req, res) => {
+        world.bodies.push({ ...req.body, slug: req.params.slug, by: req.staff.id });
+        if (world.refuse) return res.status(world.refuse.status).json({ success: false, message: world.refuse.message });
+        if (world.hold) await world.hold;
+        const known = world.stored.get(req.body.client_message_id);
+        const saved = known || world.message(req.staff, req.body.message, 0);
+        if (!known) { world.stored.set(req.body.client_message_id, saved); req.room.messages.push(saved); }
+        if (world.dropAnswer) return req.socket.destroy(); // Chrome itself may repeat such a request once, with the same id
+        return res.json({ success: true, message: saved, ...(known ? { duplicate: true } : {}) });
+    });
+    chat.post('/rooms/:slug/read', room, (req, res) => {
+        if (!req.room.messages.some(item => String(item.id) === String(req.body.message_id))) return res.status(400).json({ success: false, message: 'Pesan tidak ada di room ini' });
+        (req.room.read ??= {})[req.staff.id] = req.body.message_id;
+        return res.json({ success: true });
+    });
+    app.use('/api/community-chat', chat);
+
+    app.use('/inbox-pasien', (_req, res, next) => { for (const [name, value] of HEADERS) res.setHeader(name, value); next(); }, express.static(root, { etag: false, lastModified: false, cacheControl: false }));
+    return new Promise(resolve => { const server = app.listen(0, '127.0.0.1', () => resolve(server)); });
+}
+
+// Runs in the page before the app: a push service without a network, and a screen that can be switched off.
+function preparePhone({ noStorage }) {
+    let away = false;
+    Object.defineProperty(document, 'hidden', { get: () => away });
+    Object.defineProperty(document, 'visibilityState', { get: () => (away ? 'hidden' : 'visible') });
+    window.__screen = on => { away = !on; document.dispatchEvent(new Event('visibilitychange')); };
+    window.__tapNotification = slug => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'open', slug } }));
+    if (noStorage) Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
+    if (window.PasswordCredential) CredentialsContainer.prototype.store = async credential => { window.__saved = [credential.id, credential.password.length]; };
+    if (!window.PushManager) return;
+    const subscription = endpoint => ({ endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'x', auth: 'y' } }), unsubscribe: async () => { await window.__phone('unsubscribe'); return true; } });
+    PushManager.prototype.getSubscription = async () => { const endpoint = await window.__phone('get'); return endpoint ? subscription(endpoint) : null; };
+    PushManager.prototype.subscribe = async () => subscription(await window.__phone('subscribe'));
+    Object.defineProperty(Notification, 'permission', { configurable: true, get: () => window.__permission || 'default' });
+    Notification.requestPermission = async () => { window.__permission = await window.__phone('ask'); return window.__permission; };
+}
+
+async function openPhone(browser, { world = createWorld(), signedInAs, permission = 'default', noStorage = false, iphone = false, profile = null } = {}) {
+    const server = await createServer(world);
+    const base = `http://127.0.0.1:${server.address().port}/inbox-pasien/`;
+    const phone = { endpoint: null, count: 0, permission, answer: 'granted' };
+    const settings = {
+        viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce', timezoneId: 'America/New_York',
+        ...(iphone ? { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1' } : {})
+    };
+    // A private window keeps no notifications: that case brings a folder for a normal profile.
+    const context = profile
+        ? await chromium.launchPersistentContext(profile, { ...launch, ...settings, args: ['--disable-features=NativeNotifications,SystemNotifications'] })
+        : await browser.newContext(settings);
+    context.setDefaultTimeout(8000);
+    await context.exposeFunction('__phone', action => {
+        if (action === 'subscribe') { phone.count += 1; phone.endpoint = `https://push.test/${phone.count}`; }
+        if (action === 'unsubscribe') phone.endpoint = null;
+        if (action === 'ask') { phone.permission = phone.answer; return phone.permission; }
+        return phone.endpoint;
+    });
+    await context.clock.install({ time: NOW });
+    await context.addInitScript(preparePhone, { noStorage });
+    if (iphone) await context.addInitScript(() => { delete window.PushManager; });
+    if (signedInAs) {
+        world.sessions.set('c0', { id: 1, staff: signedInAs, label: 'Android', endpoint: null });
+        await context.addCookies([{ name: 'staff_inbox_device', value: 'c0', domain: '127.0.0.1', path: '/api/staff-inbox', httpOnly: true, sameSite: 'Strict' }]);
+        if (!noStorage) await context.addInitScript(id => { if (!localStorage.getItem('inbox:owner') && !sessionStorage.getItem('seeded')) { localStorage.setItem('inbox:owner', id); sessionStorage.setItem('seeded', '1'); } }, signedInAs.id);
+    }
+    const errors = [];
+    const newPage = async (query = '') => {
+        const page = await context.newPage();
+        await page.addInitScript(value => { window.__permission = value; }, phone.permission);
+        page.on('pageerror', error => errors.push(String(error)));
+        page.on('dialog', dialog => { errors.push(`browser dialog: ${dialog.message()}`); dialog.dismiss().catch(() => {}); });
+        page.on('console', line => { if (/Content Security Policy|Refused to/i.test(line.text())) errors.push(line.text()); });
+        await page.goto(base + query);
+        return page;
+    };
+    return {
+        world, context, phone, base, newPage,
+        finish: async () => { await context.close(); server.close(); assert.deepEqual(errors, []); }
+    };
+}
+
+const see = (page, text) => page.getByText(text, { exact: false }).first().waitFor();
+const bubbles = page => page.locator('#messages .bubble').allTextContents();
+const until = async (check, what) => {
+    const end = Date.now() + 8000;
+    while (!await check()) {
+        if (Date.now() > end) throw new Error(`timeout: ${what || check}`);
+        await new Promise(resolve => setTimeout(resolve, 25));
+    }
+};
+const login = async (page, staff, { remember = true, password = PASSWORD } = {}) => {
+    await page.getByLabel('Email').fill(staff.email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByLabel('Ingat password di HP ini').setChecked(remember);
+    await page.getByRole('button', { name: 'Masuk' }).click();
+};
+const openRoom = async (page, name = 'Erna Contoh') => {
+    await page.locator('.conv', { hasText: name }).click();
+    await page.locator('#messages .bubble').first().waitFor();
+};
+const box = page => page.locator('#reply');
+const send = async (page, text) => { await box(page).fill(text); await page.getByRole('button', { name: 'Kirim', exact: true }).click(); };
+const noSideScroll = async (page, where) => {
+    const wide = await page.evaluate(() => [document.scrollingElement, ...document.querySelectorAll('*')].filter(node => node.scrollWidth > node.clientWidth + 1
+        && !['hidden', 'clip'].includes(getComputedStyle(node).overflowX) && getComputedStyle(node).display !== 'inline' && node.getClientRects().length).map(node => `${node.tagName}#${node.id}.${node.className}`));
+    assert.deepEqual(wide, [], where);
+};
+const shoot = async (page, name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
+const stored = page => page.evaluate(async () => {
+    const kept = [];
+    for (const name of await caches.keys()) {
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) kept.push(request.url, await (await cache.match(request)).text());
+    }
+    return { local: { ...localStorage }, session: { ...sessionStorage }, databases: (await indexedDB.databases()).map(item => item.name), kept: kept.join('\n') };
+});
+
+const cases = {
+    'login, remembered: the email stays, the password is nowhere in the app': async browser => {
+        const p = await openPhone(browser);
+        const page = await p.newPage();
+        await page.getByRole('button', { name: 'Masuk' }).waitFor();
+        assert.equal(await page.getByLabel('Ingat password di HP ini').isChecked(), true);
+        assert.deepEqual(await page.evaluate(() => ['#email', '#password'].map(id => document.querySelector(id).autocomplete)), ['username', 'current-password']);
+        await noSideScroll(page, 'login');
+        await shoot(page, '01-login');
+        await login(page, STAFF.A);
+        await page.locator('.conv').first().waitFor();
+        assert.equal(p.world.login.remember, true);
+        assert.ok(p.world.login.label);
+        const kept = await stored(page);
+        assert.equal(kept.local['inbox:email'], STAFF.A.email);
+        assert.ok(!JSON.stringify(kept).includes(PASSWORD));
+        assert.ok(!JSON.stringify(kept).includes('kapan saya kontrol'), 'patient text on the phone');
+        assert.deepEqual(kept.databases, []);
+        assert.deepEqual(await page.evaluate(() => window.__saved), [STAFF.A.email, PASSWORD.length]);
+        assert.equal(await page.evaluate(() => document.querySelector('#password').value), '');
+        p.world.sessions.clear();
+        await page.reload();
+        await page.getByRole('button', { name: 'Masuk' }).waitFor();
+        assert.equal(await page.getByLabel('Email').inputValue(), STAFF.A.email);
+        await p.finish();
+    },
+    'login, not remembered: no email kept, no offer to save': async browser => {
+        const p = await openPhone(browser);
+        const page = await p.newPage();
+        await login(page, STAFF.A, { remember: false });
+        await page.locator('.conv').first().waitFor();
+        assert.equal(p.world.login.remember, false);
+        const kept = await stored(page);
+        assert.equal(kept.local['inbox:email'], undefined);
+        assert.ok(!JSON.stringify(kept).includes(PASSWORD));
+        assert.equal(await page.evaluate(() => window.__saved), undefined);
+        await p.finish();
+    },
+    'login refused: wrong password, too many attempts, no connection': async browser => {
+        const p = await openPhone(browser);
+        const page = await p.newPage();
+        await login(page, STAFF.A, { password: 'salah' });
+        await see(page, 'Email atau password salah.');
+        assert.equal(await page.getByLabel('Email').inputValue(), STAFF.A.email);
+        await page.getByRole('button', { name: 'Lihat' }).click();
+        assert.equal(await page.locator('#password').getAttribute('type'), 'text');
+        await page.getByRole('button', { name: 'Sembunyikan' }).click();
+        assert.equal(await page.locator('#password').getAttribute('type'), 'password');
+        p.world.tooMany = true;
+        await login(page, STAFF.A);
+        await see(page, 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.');
+        p.world.down = true;
+        await page.getByRole('button', { name: 'Masuk' }).click();
+        await see(page, 'Tidak ada koneksi.');
+        await p.finish();
+    },
+    'list: waiting time, order, filters, search': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await page.locator('.conv').first().waitFor();
+        const rows = await page.locator('.conv').allInnerTexts();
+        assert.match(rows[0], /Erna Contoh[\s\S]*Menunggu balasan[\s\S]*28 hari/);
+        assert.match(rows[1], /Tuti Contoh/);
+        assert.match(rows[1], /Bima Contoh: Sama-sama/);
+        assert.doesNotMatch(rows[1], /Menunggu balasan/);
+        await noSideScroll(page, 'list');
+        await shoot(page, '02-list');
+        await page.getByRole('button', { name: 'Menunggu balasan', exact: true }).click();
+        assert.equal(await page.locator('.conv').count(), 1);
+        await page.getByRole('button', { name: 'Semua', exact: true }).click();
+        await page.getByPlaceholder('Cari nama, ID, atau no. HP').fill('tuti');
+        await until(async () => await page.locator('.conv').count() === 1, 'search');
+        assert.ok(p.world.log.some(line => line.endsWith('/inbox?q=tuti')));
+        await page.getByPlaceholder('Cari nama, ID, atau no. HP').fill('zzz');
+        await see(page, 'Tidak ada percakapan yang cocok.');
+        await p.finish();
+    },
+    'read and reply; back goes to the list': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        assert.equal(await page.locator('#room-phone').getAttribute('href'), 'tel:+6281200000001');
+        await until(() => p.world.rooms['chat-erna'].read?.S1, 'marked as read');
+        await send(page, 'Ibu bisa kontrol hari Senin.');
+        await until(async () => (await bubbles(page)).length === 3, 'bubble');
+        await until(async () => !(await page.locator('#messages').innerText()).includes('Mengirim'), 'sent');
+        assert.match(p.world.bodies[0].client_message_id, /^[0-9a-f-]{36}$/);
+        assert.equal(p.world.bodies[0].message, 'Ibu bisa kontrol hari Senin.');
+        assert.equal(await box(page).inputValue(), '');
+        const text = await page.locator('#messages').innerText();
+        assert.match(text, /02-12-2026/);
+        assert.match(text, /Bima Contoh/);
+        assert.match(text, /12:00/);
+        await noSideScroll(page, 'conversation');
+        await shoot(page, '03-conversation');
+        await page.goBack();
+        await page.locator('.conv').first().waitFor();
+        assert.ok(page.url().endsWith('/inbox-pasien/'));
+        await see(page, 'Sari Contoh: Ibu bisa kontrol');
+        await p.finish();
+    },
+    'the server stored it but the answer was lost: one tap, one message': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        let page = await p.newPage();
+        await openRoom(page);
+        p.world.dropAnswer = true;
+        await send(page, 'Silakan datang pukul 16.00.');
+        await see(page, 'Gagal. Ketuk untuk kirim ulang.');
+        await shoot(page, '05-failed');
+        await page.close();
+        p.world.dropAnswer = false;
+        page = await p.newPage();
+        await see(page, 'Gagal terkirim');
+        const before = p.world.bodies.length;
+        await openRoom(page);
+        await see(page, 'Gagal. Ketuk untuk kirim ulang.');
+        assert.equal(p.world.bodies.length, before, 'sent without a tap');
+        await page.getByRole('button', { name: 'Gagal. Ketuk untuk kirim ulang.' }).click();
+        await until(async () => !(await page.locator('#messages').innerText()).includes('Gagal'), 'resent');
+        assert.equal((await bubbles(page)).filter(text => text === 'Silakan datang pukul 16.00.').length, 1);
+        assert.equal(p.world.rooms['chat-erna'].messages.length, 3);
+        assert.ok(p.world.bodies.length > before);
+        assert.equal(new Set(p.world.bodies.map(body => body.client_message_id)).size, 1);
+        await p.finish();
+    },
+    'refused for good: the reason, back to the box, or removed': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        p.world.refuse = { status: 400, message: 'Pesan maksimal 2000 karakter.' };
+        await send(page, 'terlalu panjang');
+        await see(page, 'Pesan maksimal 2000 karakter.');
+        await page.getByRole('button', { name: 'Ubah' }).click();
+        assert.equal(await box(page).inputValue(), 'terlalu panjang');
+        assert.equal((await bubbles(page)).length, 2);
+        await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+        await page.getByRole('button', { name: 'Hapus' }).click();
+        await until(async () => (await bubbles(page)).length === 2, 'removed');
+        assert.equal(await page.evaluate(() => localStorage.getItem('inbox:outbox')), '[]');
+        await p.finish();
+    },
+    'the session ends while typing: same person, same text': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        await box(page).fill('Balasan yang belum selesai');
+        p.world.sessions.clear();
+        p.world.tokens.clear();
+        await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+        await see(page, 'Sesi di HP ini sudah berakhir.');
+        assert.equal(await box(page).isVisible(), false);
+        await login(page, STAFF.A);
+        await box(page).waitFor();
+        assert.equal(await box(page).inputValue(), 'Balasan yang belum selesai');
+        assert.equal(p.world.bodies.length, 0);
+        await p.finish();
+    },
+    'shared phone: nothing of the first person is shown, sent or rings': async browser => {
+        const p = await openPhone(browser, { permission: 'granted' });
+        const page = await p.newPage();
+        await login(page, STAFF.A);
+        await page.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await until(() => [...p.world.sessions.values()].some(device => device.endpoint), 'A registered');
+        const ofA = p.phone.endpoint;
+        await openRoom(page, 'Tuti Contoh');
+        p.world.dropAnswer = true;
+        await send(page, 'Pesan gagal milik Sari');
+        await see(page, 'Gagal. Ketuk untuk kirim ulang.');
+        p.world.dropAnswer = false;
+        p.world.rooms['chat-tuti'].messages.pop();
+        await page.goBack();
+        await openRoom(page);
+        // A send of A is still on its way when the session ends.
+        let release;
+        p.world.hold = new Promise(resolve => { release = resolve; });
+        await send(page, 'Masih di jalan milik Sari');
+        await until(() => p.world.bodies.some(body => body.message === 'Masih di jalan milik Sari'), 'on its way');
+        await box(page).fill('Ketikan rahasia Sari');
+        p.world.sessions.clear();
+        p.world.tokens.clear();
+        await page.clock.runFor(10000);
+        await page.getByRole('button', { name: 'Masuk' }).waitFor();
+        await until(() => p.phone.endpoint === null, 'A no longer rings');
+        const sentByA = p.world.bodies.length;
+        await login(page, STAFF.B);
+        await page.locator('.conv').first().waitFor();
+        release();
+        await until(() => [...p.world.sessions.values()][0]?.endpoint, 'B registered');
+        assert.equal(p.world.sessions.size, 1);
+        assert.equal([...p.world.sessions.values()][0].staff.id, 'S2');
+        assert.equal([...p.world.sessions.values()][0].endpoint, p.phone.endpoint);
+        assert.notEqual(p.phone.endpoint, ofA);
+        assert.doesNotMatch(await page.locator('#list').innerText(), /Gagal terkirim/);
+        for (const name of ['Erna Contoh', 'Tuti Contoh']) {
+            await openRoom(page, name);
+            assert.equal(await box(page).inputValue(), '');
+            assert.ok(!(await page.locator('#messages').innerText()).includes('Gagal'));
+            await page.goBack();
+        }
+        const kept = JSON.stringify((await stored(page)).local);
+        assert.ok(!/Sari|sari@/.test(kept), kept);
+        assert.equal(p.world.bodies.length, sentByA, 'something was sent for B');
+        assert.ok(p.world.bodies.every(body => body.by === 'S1'));
+        await p.finish();
+    },
+    'shared phone: another person signed in from a second window': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        await box(page).fill('Ketikan rahasia Sari');
+        p.world.sessions.get('c0').staff = STAFF.B;
+        p.world.tokens.clear();
+        await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+        await page.locator('.conv').first().waitFor();
+        await openRoom(page);
+        assert.equal(await box(page).inputValue(), '');
+        assert.equal(p.world.bodies.length, 0);
+        assert.equal(await page.evaluate(() => localStorage.getItem('inbox:owner')), 'S2');
+        await p.finish();
+    },
+    'names and messages with code or very long words are plain text': async browser => {
+        const world = createWorld();
+        const evil = '<img src=x onerror="window.__hacked=1">';
+        world.rooms['chat-x'] = { patient: { id: 'P3', name: evil, phone: '0812<b>' }, messages: [] };
+        world.rooms['chat-x'].messages.push(world.message({ id: 'P3', name: evil }, `${'panjang'.repeat(43)} <script>window.__hacked=1</script>`, 3, { reply: { id: 1, sender: evil, text: 'k'.repeat(180) } }));
+        world.rooms['chat-y'] = { patient: { id: 'P4', name: 'N'.repeat(300), phone: null }, messages: [world.message({ id: 'P4', name: 'N' }, '[[q:eyJhIjoxfQ==]]\nJawaban lama', 2)] };
+        const p = await openPhone(browser, { world, signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await page.locator('.conv').first().waitFor();
+        assert.equal(await page.getByText(evil).first().innerText(), evil);
+        await noSideScroll(page, 'list');
+        await shoot(page, '09-hostile-list');
+        await openRoom(page, evil);
+        assert.equal(await page.locator('#room-name').innerText(), evil);
+        assert.match((await bubbles(page))[0], /<script>window/);
+        await noSideScroll(page, 'conversation');
+        await shoot(page, '10-hostile-conversation');
+        await page.goBack();
+        await openRoom(page, 'NNNN');
+        assert.deepEqual(await bubbles(page), ['Jawaban lama']);
+        await noSideScroll(page, 'long name');
+        assert.equal(await page.evaluate(() => window.__hacked), undefined);
+        await p.finish();
+    },
+    'a colleague answered first: shown, then asked': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        const room = p.world.rooms['chat-erna'];
+        room.messages.push(p.world.message(STAFF.B, 'Sudah saya jawab, Ibu.', 0));
+        await send(page, 'Jawaban saya');
+        await see(page, 'Bima Contoh baru saja membalas. Tetap kirim?');
+        const last = page.locator('#messages .bubble', { hasText: 'Sudah saya jawab' });
+        const [message, question] = [await last.boundingBox(), await page.getByRole('alertdialog').boundingBox()];
+        assert.ok(message.y + message.height <= question.y, 'the question hides the message');
+        await shoot(page, '06-colleague');
+        await page.getByRole('button', { name: 'Batal' }).click();
+        assert.equal(await box(page).inputValue(), 'Jawaban saya');
+        assert.equal(p.world.bodies.length, 0);
+        await page.getByRole('button', { name: 'Kirim', exact: true }).click(); // seen now: no second question
+        await until(() => p.world.bodies.length === 1, 'sent');
+        room.messages.push(p.world.message(STAFF.B, 'Tambahan dari saya.', 0));
+        await send(page, 'Kedua');
+        await see(page, 'Tetap kirim?');
+        await page.goBack(); // the phone's back button is "no"
+        await page.locator('.conv').first().waitFor();
+        assert.equal(p.world.bodies.length, 1);
+        await openRoom(page);
+        assert.equal(await box(page).inputValue(), 'Kedua');
+        p.world.failCheck = true;
+        await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+        await until(() => p.world.bodies.length === 2, 'a failed check does not block');
+        await p.finish();
+    },
+    'a message between two refreshes is not lost behind the own reply': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        p.world.failCheck = true; // the check does not see it either
+        p.world.rooms['chat-erna'].messages.push(p.world.message({ id: 'P1', name: 'Erna Contoh' }, 'Satu lagi, Dok', 0));
+        await send(page, 'Baik, Ibu');
+        await until(async () => (await bubbles(page)).includes('Baik, Ibu') && p.world.stored.size === 1, 'sent');
+        p.world.failCheck = false;
+        await page.clock.runFor(10000);
+        await until(async () => (await bubbles(page)).length === 4, 'the patient message');
+        assert.deepEqual((await bubbles(page)).slice(-2), ['Satu lagi, Dok', 'Baik, Ibu']);
+        await p.finish();
+    },
+    'a slow answer does not take back what came in meanwhile': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        await until(() => p.world.rooms['chat-erna'].read?.S1, 'marked as read');
+        let release;
+        p.world.slowPage = new Promise(resolve => { release = resolve; });
+        const asked = p.world.log.length;
+        await page.evaluate(() => window.__screen(true));
+        await until(() => p.world.log.slice(asked).some(line => line.endsWith('messages?limit=30')), 'asked');
+        await send(page, 'Dikirim sementara itu');
+        await until(() => p.world.stored.size === 1, 'sent');
+        await page.clock.runFor(10000);
+        await until(() => p.world.log.at(-1).includes('/read'), 'seen by the refresh');
+        release();
+        await new Promise(resolve => setTimeout(resolve, 200));
+        assert.equal((await bubbles(page)).length, 3);
+        await p.finish();
+    },
+    'two quick taps on back stay in the app': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        await page.evaluate(() => { const [button] = document.querySelectorAll('#view-room .back'); button.click(); button.click(); });
+        await page.locator('.conv').first().waitFor();
+        await new Promise(resolve => setTimeout(resolve, 200));
+        assert.ok(page.url().endsWith('/inbox-pasien/'), page.url());
+        await openRoom(page);
+        await page.locator('#view-room .back').click();
+        await page.locator('.conv').first().waitFor();
+        await p.finish();
+    },
+    'opened from a notification: the conversation, back is the list; not available any more': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        let page = await p.newPage('?p=chat-erna');
+        await page.locator('#messages .bubble').first().waitFor();
+        await until(async () => await page.locator('#room-name').innerText() === 'Erna Contoh', 'name');
+        await page.goBack();
+        await page.locator('.conv').first().waitFor();
+        await page.close();
+        p.world.rooms['chat-erna'].archived = true;
+        p.world.rooms.lobby = { community: true, patient: { id: null, name: 'Lobby' }, messages: [p.world.message(STAFF.B, 'Obrolan umum', 5)] };
+        for (const slug of ['chat-erna', 'lobby', '%2e%2e%2fx']) {
+            page = await p.newPage(`?p=${slug}`);
+            await see(page, 'Percakapan tidak tersedia.');
+            await page.locator('.conv', { hasText: 'Tuti Contoh' }).waitFor();
+            assert.equal(await page.getByText('Obrolan umum').count(), 0);
+            await page.close();
+        }
+        await p.finish();
+    },
+    'a notification is tapped while another reply is being typed': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page, 'Tuti Contoh');
+        await box(page).fill('Setengah jadi untuk Tuti');
+        await page.evaluate(() => window.__tapNotification('chat-erna'));
+        await until(async () => await page.locator('#room-name').innerText() === 'Erna Contoh', 'the other conversation');
+        assert.equal(await box(page).inputValue(), '');
+        await page.goBack();
+        await openRoom(page, 'Tuti Contoh');
+        assert.equal(await box(page).inputValue(), 'Setengah jadi untuk Tuti');
+        await p.finish();
+    },
+    'without a connection the app opens and says so, never the login': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        let page = await p.newPage();
+        await page.locator('.conv').first().waitFor();
+        await page.evaluate(() => navigator.serviceWorker.ready);
+        await until(() => page.evaluate(async () => Boolean(navigator.serviceWorker.controller)), 'worker');
+        await openRoom(page);
+        p.world.down = true;
+        await send(page, 'Dikirim tanpa sinyal');
+        await see(page, 'Gagal. Ketuk untuk kirim ulang.');
+        await page.close();
+        page = await p.newPage();
+        await see(page, 'Tidak ada koneksi.');
+        assert.equal(await page.getByRole('button', { name: 'Masuk' }).isVisible(), false);
+        await shoot(page, '08-offline');
+        p.world.down = false;
+        await page.getByRole('button', { name: 'Coba lagi' }).click();
+        await page.locator('.conv').first().waitFor();
+        p.world.down = true;
+        await page.locator('.conv', { hasText: 'Erna' }).click();
+        await see(page, 'Tidak ada koneksi.');
+        await box(page).fill('ditulis dulu');
+        assert.equal(await page.getByRole('button', { name: 'Kirim', exact: true }).isDisabled(), true);
+        p.world.down = false;
+        await page.locator('#messages').getByRole('button', { name: 'Coba lagi' }).click();
+        await page.locator('#messages .bubble').first().waitFor();
+        assert.equal(await box(page).inputValue(), 'ditulis dulu');
+        await p.finish();
+    },
+    'the app is switched off, or the account lost its access': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        p.world.live = false;
+        const page = await p.newPage();
+        await see(page, 'Aplikasi ini belum dibuka.');
+        p.world.live = true;
+        p.world.noAccess = true;
+        await page.reload();
+        await see(page, 'Akun Anda belum punya akses Inbox Pasien.');
+        await page.getByRole('button', { name: 'Masuk' }).waitFor();
+        await p.finish();
+    },
+    'read-only account': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        p.world.canWrite = false;
+        const page = await p.newPage();
+        await openRoom(page);
+        await see(page, 'Akun Anda hanya bisa membaca.');
+        assert.equal(await box(page).isVisible(), false);
+        await until(() => p.world.rooms['chat-erna'].read?.S1, 'marked as read');
+        await p.finish();
+    },
+    'screen off: no request; back: deleted messages are gone': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        await until(() => p.world.rooms['chat-erna'].read?.S1, 'marked as read');
+        const newest = p.world.rooms['chat-erna'].messages.at(-1).id;
+        await page.clock.runFor(10000);
+        await until(() => p.world.log.some(line => line.includes(`after=${newest}`)), 'asks only for newer messages');
+        await page.evaluate(() => window.__screen(false));
+        const before = p.world.log.length;
+        await page.clock.runFor(35000);
+        await new Promise(resolve => setTimeout(resolve, 150));
+        assert.deepEqual(p.world.log.slice(before), []);
+        p.world.rooms['chat-erna'].messages.shift();
+        await page.evaluate(() => window.__screen(true));
+        await until(async () => (await bubbles(page)).length === 1, 'the deleted message');
+        assert.ok(p.world.log.slice(before).some(line => line.endsWith('/inbox')));
+        await page.goBack();
+        await page.locator('.conv').first().waitFor();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        const onList = p.world.log.length;
+        await page.clock.runFor(31000);
+        await until(() => p.world.log.length > onList, 'the list refreshes');
+        assert.ok(p.world.log.slice(onList).every(line => line.endsWith('/inbox')), String(p.world.log.slice(onList)));
+        await p.finish();
+    },
+    'long conversation: older messages keep the place, new ones do not pull the reader down': async browser => {
+        const world = createWorld();
+        const erna = { id: 'P1', name: 'Erna Contoh' };
+        world.rooms['chat-erna'].messages = Array.from({ length: 75 }, (_, i) => world.message(i % 3 ? erna : STAFF.B, `Pesan nomor ${i + 1}`, 5000 - i));
+        const p = await openPhone(browser, { world, signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        const atBottom = () => page.evaluate(() => { const m = document.querySelector('#messages'); return m.scrollHeight - m.scrollTop - m.clientHeight < 4; });
+        assert.equal((await bubbles(page)).length, 30);
+        assert.equal(await atBottom(), true);
+        await page.evaluate(() => { document.querySelector('#messages').scrollTop = 0; });
+        const place = () => page.locator('#messages .bubble', { hasText: /^Pesan nomor 46$/ }).evaluate(node => node.getBoundingClientRect().top);
+        const top = await place();
+        await page.getByRole('button', { name: 'Pesan sebelumnya' }).click();
+        await until(async () => (await bubbles(page)).length === 60, 'older');
+        assert.ok(Math.abs(await place() - top) < 60, `moved from ${top} to ${await place()}`);
+        world.rooms['chat-erna'].messages.push(world.message(erna, 'Yang terbaru', 0));
+        await page.clock.runFor(10000);
+        await page.getByRole('button', { name: 'Pesan baru' }).waitFor();
+        await shoot(page, '07-new-message-button');
+        assert.equal(await atBottom(), false);
+        await page.getByRole('button', { name: 'Pesan baru' }).click();
+        await until(atBottom, 'at the bottom');
+        assert.equal(await page.getByRole('button', { name: 'Pesan baru' }).isVisible(), false);
+        world.rooms['chat-erna'].messages.push(world.message(erna, 'Dan satu lagi', 0));
+        await page.clock.runFor(10000);
+        await until(async () => (await bubbles(page)).at(-1) === 'Dan satu lagi' && await atBottom(), 'follows at the bottom');
+        await page.evaluate(() => { document.querySelector('#messages').scrollTop = 0; });
+        await page.getByRole('button', { name: 'Pesan sebelumnya' }).click();
+        await until(async () => (await bubbles(page)).length === 77, 'all');
+        assert.equal(await page.getByRole('button', { name: 'Pesan sebelumnya' }).count(), 0);
+        await p.finish();
+    },
+    'an expired token is exchanged once for all requests': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        await until(() => p.world.rooms['chat-erna'].read?.S1, 'marked as read');
+        p.world.tokens.clear();
+        const before = p.world.log.length;
+        await page.evaluate(() => { window.__screen(false); window.__screen(true); });
+        await until(() => p.world.log.slice(before).filter(line => line.endsWith('/inbox')).length === 2, 'repeated');
+        await page.clock.runFor(10000);
+        assert.equal(p.world.log.slice(before).filter(line => line === 'POST /api/staff-inbox/session').length, 1);
+        await p.finish();
+    },
+    'notifications: on, test, renewed at start, off': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        let page = await p.newPage();
+        await page.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        const device = p.world.sessions.get('c0');
+        await until(() => device.endpoint && device.endpoint === p.phone.endpoint, 'registered');
+        await until(async () => !await page.locator('#notice').isVisible(), 'the line goes away');
+        await page.getByRole('button', { name: 'Pengaturan' }).click();
+        await see(page, 'Notifikasi menyala di HP ini.');
+        await page.getByRole('button', { name: 'Kirim notifikasi uji' }).click();
+        await see(page, 'Notifikasi uji dikirim.');
+        await noSideScroll(page, 'settings');
+        await shoot(page, '04-settings');
+        // The push service ended the subscription: a new one is made.
+        const old = p.phone.endpoint;
+        p.world.sent = false;
+        await page.getByRole('button', { name: 'Kirim notifikasi uji' }).click();
+        await until(() => device.endpoint && device.endpoint !== old, 'renewed');
+        // The same, noticed only when the token is renewed: phones keep the app open for days.
+        const second = device.endpoint;
+        device.endpoint = null;
+        p.world.tokens.clear();
+        await page.evaluate(() => { window.__screen(false); window.__screen(true); });
+        await until(() => device.endpoint && device.endpoint !== second, 'renewed while open');
+        await page.close();
+        p.phone.endpoint = null; // the panel removed the worker
+        page = await p.newPage();
+        await until(() => p.phone.endpoint && device.endpoint === p.phone.endpoint, 'again at start');
+        await page.getByRole('button', { name: 'Pengaturan' }).click();
+        await page.getByRole('button', { name: 'Matikan notifikasi' }).click();
+        await see(page, 'Notifikasi mati.');
+        assert.equal(device.endpoint, null);
+        assert.equal(p.phone.endpoint, null);
+        await page.reload();
+        await page.getByText('Notifikasi mati.').waitFor();
+        assert.equal(p.phone.endpoint, null);
+        await p.finish();
+    },
+    'notifications: closed line, refused permission, no server key, iPhone in Safari': async browser => {
+        let p = await openPhone(browser, { signedInAs: STAFF.A });
+        let page = await p.newPage();
+        await page.locator('#notice').getByRole('button', { name: 'Tutup' }).click();
+        await page.reload();
+        await page.locator('.conv').first().waitFor();
+        assert.equal(await page.locator('#notice').isVisible(), false);
+        await p.finish();
+
+        p = await openPhone(browser, { signedInAs: STAFF.A });
+        p.phone.answer = 'denied';
+        page = await p.newPage();
+        await page.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await see(page, 'Notifikasi mati di HP ini.');
+        assert.equal(p.phone.endpoint, null);
+        await p.finish();
+
+        p = await openPhone(browser, { signedInAs: STAFF.A });
+        p.world.pushReady = false;
+        page = await p.newPage();
+        await page.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await see(page, 'Notifikasi belum aktif di HP ini.');
+        p.world.pushReady = true;
+        await page.locator('#notice').getByRole('button', { name: 'Coba lagi' }).click();
+        await until(() => p.world.sessions.get('c0').endpoint, 'registered after a retry');
+        await p.finish();
+
+        p = await openPhone(browser, { signedInAs: STAFF.A, iphone: true });
+        page = await p.newPage();
+        await page.locator('#notice').getByRole('button', { name: 'Cara memasang' }).click();
+        await see(page, 'Tambahkan ke Layar Utama');
+        await noSideScroll(page, 'iPhone steps');
+        await shoot(page, '11-settings-iphone');
+        await p.finish();
+    },
+    'settings: remove another phone, sign out': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A, permission: 'granted' });
+        p.world.sessions.set('c77', { id: 77, staff: STAFF.A, label: 'HP lama', endpoint: null });
+        const page = await p.newPage();
+        await page.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await until(() => p.phone.endpoint, 'registered');
+        await openRoom(page);
+        await box(page).fill('Ketikan lama');
+        await page.goBack();
+        await page.getByRole('button', { name: 'Pengaturan' }).click();
+        await see(page, 'Terakhir dipakai: Hari ini 10:45');
+        await page.locator('.device', { hasText: 'HP lama' }).getByRole('button', { name: 'Keluarkan' }).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: 'Keluarkan' }).click();
+        await until(async () => await page.locator('.device').count() === 1, 'removed');
+        assert.equal(p.world.sessions.has('c77'), false);
+        p.world.down = true;
+        const leave = async () => {
+            await page.getByRole('button', { name: 'Keluar', exact: true }).click();
+            await page.getByRole('alertdialog').getByRole('button', { name: 'Keluar', exact: true }).click();
+        };
+        await leave();
+        await see(page, 'Tidak ada koneksi. Anda belum keluar.');
+        assert.equal(await page.evaluate(() => localStorage.getItem('inbox:draft:chat-erna')), 'Ketikan lama');
+        p.world.down = false;
+        await leave();
+        await page.getByRole('button', { name: 'Masuk' }).waitFor();
+        await until(() => p.phone.endpoint === null, 'unsubscribed');
+        assert.equal(p.world.sessions.size, 0);
+        const { local } = await stored(page);
+        assert.deepEqual(Object.keys(local).filter(key => /draft|outbox|owner/.test(key)), []);
+        await p.finish();
+    },
+    'blocked storage: the app still works': async browser => {
+        const p = await openPhone(browser, { noStorage: true });
+        const page = await p.newPage();
+        await login(page, STAFF.A);
+        await openRoom(page);
+        await box(page).fill('Ketikan');
+        await page.goBack();
+        await openRoom(page);
+        assert.equal(await box(page).inputValue(), 'Ketikan');
+        await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+        await until(() => p.world.bodies.length === 1, 'sent');
+        await p.finish();
+    },
+    'a new version waits for the typed reply': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await until(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)), 'worker');
+        await page.reload(); // now the page was opened by a worker: a change means a new version
+        await openRoom(page);
+        await box(page).fill('Belum selesai');
+        await page.evaluate(() => { window.__same = true; navigator.serviceWorker.dispatchEvent(new Event('controllerchange')); });
+        await new Promise(resolve => setTimeout(resolve, 200));
+        assert.equal(await page.evaluate(() => window.__same), true);
+        await box(page).fill('');
+        await until(() => page.evaluate(() => window.__same !== true).catch(() => false), 'reloaded');
+        await page.locator('#messages .bubble').first().waitFor(); // the same conversation
+        await page.goBack();
+        await page.locator('.conv').first().waitFor();
+        await p.finish();
+    },
+    'keyboard: the reply box stays above it': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        await page.evaluate(() => {
+            Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => 460 });
+            window.visualViewport.dispatchEvent(new Event('resize'));
+        });
+        await until(async () => { const at = await box(page).boundingBox(); return at.y + at.height <= 460; }, 'above the keyboard');
+        await shoot(page, '12-keyboard');
+        await p.finish();
+    },
+    'real push: the worker shows it and the open conversation refreshes': async browser => {
+        const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-pasien-'));
+        const p = await openPhone(browser, { signedInAs: STAFF.A, profile });
+        await p.context.grantPermissions(['notifications'], { origin: new URL(p.base).origin });
+        const page = await p.newPage();
+        await openRoom(page);
+        const client = await p.context.newCDPSession(page);
+        const versions = new Promise(resolve => client.on('ServiceWorker.workerRegistrationUpdated', event => { if (event.registrations[0]) resolve(event.registrations[0].registrationId); }));
+        await client.send('ServiceWorker.enable');
+        const registrationId = await versions;
+        await until(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)), 'worker');
+        const push = data => client.send('ServiceWorker.deliverPushMessage', { origin: new URL(p.base).origin, registrationId, data });
+        const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(item => [item.title, item.body, item.tag]));
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await until(async () => (await shown()).length === 1, 'shown');
+        assert.deepEqual(await shown(), [['Tuti Contoh', 'Pesan baru di Inbox Pasien', 'chat-tuti']]);
+        p.world.rooms['chat-erna'].messages.push(p.world.message({ id: 'P1', name: 'Erna Contoh' }, 'Datang lewat push', 0));
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await until(async () => (await bubbles(page)).includes('Datang lewat push'), 'refreshed without waiting');
+        await until(async () => (await shown()).map(item => item[2]).join() === 'chat-tuti', 'the open conversation needs no notification');
+        // The refresh was faster than the push: nothing new to load, still no notification for what is on the screen.
+        await page.evaluate(() => navigator.serviceWorker.addEventListener('message', () => { window.__told = true; }));
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await until(() => page.evaluate(() => window.__told), 'shown again');
+        await until(async () => (await shown()).map(item => item[2]).join() === 'chat-tuti', 'closed again');
+        await page.goBack();
+        await openRoom(page, 'Tuti Contoh');
+        await until(async () => (await shown()).length === 0, 'closed when read');
+        await p.finish();
+        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+    'memory with 200 messages': async browser => {
+        const world = createWorld();
+        world.rooms['chat-erna'].messages = Array.from({ length: 200 }, (_, i) => world.message(i % 2 ? { id: 'P1', name: 'Erna Contoh' } : STAFF.B, `Pesan ${i + 1}: ${'isi pesan yang wajar panjangnya '.repeat(3)}`, 9000 - i));
+        const p = await openPhone(browser, { world, signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const client = await p.context.newCDPSession(page);
+        const heap = async () => { await client.send('HeapProfiler.collectGarbage'); return ((await client.send('Runtime.getHeapUsage')).usedSize / 1048576).toFixed(2); };
+        await page.locator('.conv').first().waitFor();
+        const list = await heap();
+        await openRoom(page);
+        for (let count = 60; count <= 200 + 20; count += 30) {
+            await page.getByRole('button', { name: 'Pesan sebelumnya' }).click();
+            await until(async () => (await bubbles(page)).length === Math.min(count, 200), `${count} messages`);
+        }
+        const full = await heap();
+        await page.goBack();
+        await page.locator('.conv').first().waitFor();
+        assert.equal(await page.locator('#messages .bubble').count(), 0, 'messages stay in memory');
+        console.log(`     JS heap after collection: list ${list} MB, 200 messages ${full} MB, back in the list ${await heap()} MB`);
+        await p.finish();
+    }
+};
+
+(async () => {
+    if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+    const browser = await chromium.launch(launch);
+    const waiting = Object.entries(cases).filter(([name]) => !ONLY || name.includes(ONLY));
+    let failed = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => {
+        for (let next = waiting.shift(); next; next = waiting.shift()) {
+            try { await next[1](browser); console.log('ok  ', next[0]); } catch (error) { failed += 1; console.log('FAIL', next[0], '\n    ', error.message.split('\n').slice(0, 6).join('\n     '), (error.stack.match(/staff-inbox\.cjs:\d+/g) || []).join(' ')); }
+        }
+    }));
+    await browser.close();
+    if (failed) { console.log(`${failed} failed`); process.exit(1); }
+    console.log('OK');
+    process.exit(0);
+})().catch(error => { console.error(error); process.exit(1); });
