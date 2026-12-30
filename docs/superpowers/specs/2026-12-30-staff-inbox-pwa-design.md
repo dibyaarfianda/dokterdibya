@@ -1,6 +1,6 @@
 # Aplikasi Inbox Pasien (PWA staf)
 
-Tanggal: 30 Desember 2026. Status: menunggu persetujuan.
+Tanggal: 30 Desember 2026. Status: disetujui dengan tambahan "Ingat password" (permintaan pemilik, 30 Desember 2026).
 
 Tanda **[usulan]** = pilihan perancang yang belum dinyatakan pemilik. Yang tanpa tanda berasal dari permintaan pemilik atau dari kode yang ada.
 
@@ -51,6 +51,11 @@ Alamat: `https://dokterdibya.com/inbox-pasien/`. Nama dan ikon: "Inbox Pasien" *
 
 ### 5.1 Masuk
 - Email dan password staf yang sama, selalu diketik (atau diisi pengelola password HP) saat memasang di HP baru. Login panel yang masih tersimpan **tidak** diterima sebagai pengganti: kalau diterima, HP yang sudah dikeluarkan bisa masuk lagi dengan satu ketukan.
+- **"Ingat password di HP ini"** (permintaan pemilik: "supaya tidak berkali-kali mencoba"), tercentang sejak awal:
+  - Password disimpan oleh pengelola password HP, bukan oleh aplikasi. Formulir memakai `autocomplete="username"` dan `current-password`; di Chrome Android aplikasi juga meminta penyimpanan lewat `PasswordCredential` jika tersedia. Di iPhone, Safari/iCloud yang menawarkan. Staf tetap menekan "Simpan" pada tawaran HP.
+  - Email terakhir diingat dan terisi sendiri. Password tidak pernah ditulis ke `localStorage`, IndexedDB, cache, atau log.
+  - Jika dicentang, sesi 30 hari seperti bagian 8. Jika tidak, cookie berakhir saat aplikasi ditutup, sesi di server paling lama 12 jam, dan email tidak diingat (untuk HP pinjaman).
+- Tombol "Lihat" pada kolom password. Password salah: "Email atau password salah.", email tetap terisi.
 - Batas percobaan sama dengan login panel: 30 kali gagal per 15 menit per alamat IP (`authLimiter`). Tidak ada penguncian akun, seperti di panel sekarang.
 - Akun tanpa `community_chat.view`: "Akun Anda belum punya akses Inbox Pasien."
 - Akun yang wajib ganti password: diminta menggantinya di panel dahulu.
@@ -108,17 +113,17 @@ EE  Erita Eka Anggraini        02-12
 ## 8. Sesi perangkat
 
 - Setelah login, server membuat **sesi perangkat**: kode acak 32 byte dalam cookie `HttpOnly; Secure; SameSite=Strict; Path=/api/staff-inbox`. Database hanya menyimpan SHA-256-nya.
-- Sesi berlaku 30 hari sejak terakhir dipakai **[usulan]**, dan diperpanjang tiap dipakai.
+- Dengan "Ingat password", sesi berlaku 30 hari sejak terakhir dipakai dan diperpanjang tiap dipakai. Tanpa itu, paling lama 12 jam dan tidak diperpanjang (kolom `remember`).
 - Aplikasi menukar cookie dengan token staf berumur 15 menit yang hanya ada di memori halaman. Isi token sama dengan token login biasa, sehingga API chat dan pemeriksaan izin yang ada bekerja tanpa jalur khusus.
 - Tiap penukaran memeriksa: sesi tidak dicabut, belum kedaluwarsa, akun aktif, izin masih ada.
 - Sesi dicabut oleh: "Keluar", "Keluarkan" dari perangkat lain, "Keluarkan" oleh pengelola akses, dan setiap perubahan password staf. Push berhenti seketika; akses lewat aplikasi ini berhenti paling lambat 15 menit.
-- **Batas:** ini tidak mengeluarkan login *panel staf* di HP yang sama. Login panel yang tersimpan tetap berlaku sampai 7 hari, seperti sekarang. Untuk HP hilang yang juga dipakai membuka panel, akunnya harus dinonaktifkan sementara di Kelola Akses. Pencabutan login panel adalah pekerjaan terpisah.
+- **Batas:** ini tidak mengeluarkan login *panel staf* di HP yang sama. Login panel yang tersimpan tetap berlaku sampai 7 hari, seperti sekarang. Untuk HP hilang yang juga dipakai membuka panel, akunnya harus dinonaktifkan sementara di Kelola Akses, lalu passwordnya diganti, karena password juga bisa tersimpan di HP itu. Pencabutan login panel adalah pekerjaan terpisah.
 - **Panel → Kelola Akses**, pada akun terpilih: "Perangkat Inbox Pasien" dengan nama perangkat, terakhir dipakai, dan "Keluarkan" (`access.manage`, tercatat di audit akses).
 
 ## 9. Server
 
 **Migrasi** (dijalankan sebelum kode):
-- Tabel `staff_inbox_devices`: `id`, `staff_id`, `token_hash` (unik), `label`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`, `push_enabled`, `push_endpoint`, `push_endpoint_hash` (unik, boleh NULL), `push_p256dh`, `push_auth`.
+- Tabel `staff_inbox_devices`: `id`, `staff_id`, `token_hash` (unik), `label`, `created_at`, `last_used_at`, `expires_at`, `remember`, `revoked_at`, `push_enabled`, `push_endpoint`, `push_endpoint_hash` (unik, boleh NULL), `push_p256dh`, `push_auth`.
 - Kolom `community_chat_messages.client_message_id` CHAR(36) NULL, unik bersama (`room_id`, `sender_type`, `sender_id`).
 
 **API baru `/api/staff-inbox`** (no-store):
@@ -154,7 +159,7 @@ Rute yang memakai cookie juga mewajibkan header `X-Staff-Inbox: 1`. Semua rute d
 ## 11. Pengujian
 
 - **Unit:** sesi (dibuat, diperpanjang, kedaluwarsa, dicabut, akun nonaktif, izin dicabut, password diganti); penerima push; push tanpa isi pesan; kedua jalur pemicu; kiriman ulang; `before`/`after`; pasien ditolak di semua `/api/staff-inbox`; token panel ditolak di `POST /devices`; panel tidak menghapus service worker `/inbox-pasien/`; batas 100 KB.
-- **Browser** (server lokal, API tiruan, 390×844): masuk, daftar, balas, gagal lalu kirim ulang, tutup lalu buka lagi, balasan staf lain, buka dari notifikasi, tanpa koneksi.
+- **Browser** (server lokal, API tiruan, 390×844): masuk dengan dan tanpa "Ingat password", password tidak ada di penyimpanan aplikasi, daftar, balas, gagal lalu kirim ulang, tutup lalu buka lagi, balasan staf lain, buka dari notifikasi, tanpa koneksi.
 - **Database sementara di VPS:** migrasi dan alur sesi serta kiriman ulang.
 - **Memori:** heap halaman dengan 200 pesan diukur dan dibandingkan dengan panel staf. Angkanya dilaporkan apa adanya.
 - **HP asli:** Android dan, jika ada, iPhone. Termasuk: buka panel staf di HP yang sama, tekan "Perbarui Aplikasi", lalu pastikan notifikasi Inbox tetap datang. Pesan uji hanya dari akun uji milik pemilik (P2026510), bukan pasien nyata.
