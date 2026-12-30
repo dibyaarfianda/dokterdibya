@@ -92,7 +92,7 @@ describe('removing a phone in Kelola Akses: server', () => {
 
     beforeEach(() => {
         users = {
-            S01: { new_id: 'S01', user_type: 'staff', role_id: 22, is_superadmin: 0, access_version: 4 },
+            S01: { new_id: 'S01', user_type: 'staff', role_id: 22, is_superadmin: 0, access_version: 4, is_active: 1, has_password: 1 },
             DR1: { new_id: 'DR1', user_type: 'staff', role_id: ROLE_IDS.DOKTER, is_superadmin: 1, access_version: 7 },
             P01: { new_id: 'P01', user_type: 'patient', role_id: null, is_superadmin: 0, access_version: 1 }
         };
@@ -114,6 +114,10 @@ describe('removing a phone in Kelola Akses: server', () => {
                 audits.push(params);
                 return [{ affectedRows: 1 }];
             }
+            if (/^UPDATE users SET is_active/.test(sql)) { users[params[1]].is_active = params[0]; return [{ affectedRows: 1 }]; }
+            if (/^UPDATE user_access_policies SET access_version/.test(sql)) { users[params[1]].access_version = params[0]; return [{ affectedRows: 1 }]; }
+            if (/FROM permissions WHERE name IN/.test(sql)) return [params[0].map((name, index) => ({ id: index + 1, name }))];
+            if (/INSERT IGNORE INTO user_permission_grants/.test(sql)) return [{ affectedRows: 1 }];
             if (/FROM users/.test(sql)) {
                 const user = users[params[0]];
                 return [user && (user.user_type === 'staff' || !/user_type = 'staff'/.test(sql)) ? [{ ...user }] : []];
@@ -127,6 +131,7 @@ describe('removing a phone in Kelola Akses: server', () => {
         };
         const auth = (req, _res, next) => { req.user = { id: 'DR1' }; next(); };
         app = express();
+        app.use(express.json());
         app.use('/api/access-control', createAccessControlRouter({
             managementService: new AccessControlManagementService({ db: { query: jest.fn(query), getConnection: async () => connection } }),
             templateService: {}, effectiveAccessService: {}, refreshAccessRooms: jest.fn(),
@@ -196,6 +201,33 @@ describe('removing a phone in Kelola Akses: server', () => {
         expect((await list(id).expect(404)).body.code).toBe('STAFF_NOT_FOUND');
         expect((await remove(id, 1).expect(404)).body.code).toBe('STAFF_NOT_FOUND');
         expect(audits).toEqual([]);
+    });
+
+    describe('an account that is deactivated', () => {
+        const setActive = (is_active, access_version = users.S01.access_version) => request(app).patch('/api/access-control/users/S01/status').send({ is_active, access_version });
+
+        test('loses all its phones in the same transaction; activating it again revives none', async () => {
+            await setActive(false).expect(200);
+            expect(live()).toEqual([3]);
+            expect(devicesDb.devices[0]).toMatchObject({ push_enabled: 0, push_endpoint: null });
+            expect(steps.indexOf('UPDATE staff_inbox_devices SET')).toBeGreaterThan(steps.indexOf('UPDATE users SET'));
+            expect(steps.slice(-2)).toEqual(['commit', 'release']);
+            await setActive(true).expect(200);
+            expect(live()).toEqual([3]);
+        });
+
+        test('stays active when its phones cannot be ended', async () => {
+            devicesDb.query.mockRejectedValue(new Error('down'));
+            await setActive(false).expect(500);
+            expect(steps).not.toContain('commit');
+            expect(steps.slice(-2)).toEqual(['rollback', 'release']);
+        });
+
+        test('activating leaves the phones alone, and so does a refused change', async () => {
+            await setActive(true).expect(200);
+            await setActive(false, 1).expect(409);
+            expect(live()).toEqual([1, 2, 3, 4]);
+        });
     });
 
     test('only for the access manager', async () => {
@@ -308,7 +340,8 @@ describe('in the browser', () => {
             await page.click(`${LIST} [data-inbox-device="2"]`);
             await page.waitForFunction(() => window.__alerts.length === 1);
             expect(await calls('DELETE')).toEqual([]);
-            expect(await page.evaluate(() => window.__alerts[0].text)).toContain('Sari');
+            expect(await page.evaluate(() => window.__alerts[0].text)).toBe('iPhone milik Sari tidak lagi menerima notifikasi dan harus masuk lagi. '
+                + 'Akses lewat aplikasi ini berhenti paling lambat 15 menit. Jika HP hilang, nonaktifkan juga akunnya dan ganti passwordnya.');
 
             await page.evaluate(() => { window.__confirm = true; });
             await page.click(`${LIST} [data-inbox-device="2"]`);

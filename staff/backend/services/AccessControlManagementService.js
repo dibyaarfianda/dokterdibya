@@ -700,6 +700,8 @@ class AccessControlManagementService {
             if (input.is_active) await this._grantRequiredDrdAccess(connection, userId);
             const nextVersion = Number(target.access_version) + 1;
             await connection.query('UPDATE users SET is_active = ? WHERE new_id = ?', [input.is_active ? 1 : 0, userId]);
+            // Otherwise activating the account again would also bring back a lost phone.
+            if (!input.is_active) await staffInboxDevices.revokeAll(userId, connection);
             await connection.query('UPDATE user_access_policies SET access_version = ? WHERE user_id = ?', [nextVersion, userId]);
             await this._writeAudit(connection, {
                 actorUserId,

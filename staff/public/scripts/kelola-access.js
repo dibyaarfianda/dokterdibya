@@ -343,7 +343,7 @@ async function revokeInboxDevice(user, device, button) {
     const options = {
         icon: 'warning',
         title: 'Keluarkan perangkat ini?',
-        text: `${device.label} milik ${user.name || user.email} tidak lagi menerima notifikasi dan harus masuk lagi. Aksesnya berhenti paling lambat 15 menit.`,
+        text: `${device.label} milik ${user.name || user.email} tidak lagi menerima notifikasi dan harus masuk lagi. Akses lewat aplikasi ini berhenti paling lambat 15 menit. Jika HP hilang, nonaktifkan juga akunnya dan ganti passwordnya.`,
         showCancelButton: true,
         confirmButtonText: 'Keluarkan',
         cancelButtonText: 'Batal'

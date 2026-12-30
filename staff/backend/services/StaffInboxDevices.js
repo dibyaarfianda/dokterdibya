@@ -103,11 +103,11 @@ function createStaffInboxDevices({
         const keep = remember === true;
         const cookie = crypto.randomBytes(32).toString('base64url');
         const at = now();
-        // Reads the password again, so a change made meanwhile (which signs out all phones) also stops this one.
+        // Reads the account again: a new password or a deactivation meanwhile signs out all phones, so also this one.
         const [saved] = await db.query(
             `INSERT INTO staff_inbox_devices
                 (staff_id, token_hash, label, remember, created_at, last_used_at, expires_at)
-             SELECT ?, ?, ?, ?, ?, ?, ? FROM users WHERE new_id = ? AND password_hash = ?`,
+             SELECT ?, ?, ?, ?, ?, ?, ? FROM users WHERE new_id = ? AND password_hash = ? AND is_active = 1`,
             [user.new_id, hashCookie(cookie), cleanLabel(label), keep ? 1 : 0, at, at,
                 new Date(at.getTime() + (keep ? REMEMBER_MS : SHORT_MS)), user.new_id, user.password_hash]
         );

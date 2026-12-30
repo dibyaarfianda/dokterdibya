@@ -126,8 +126,8 @@ describe('login', () => {
         expect(db.devices).toHaveLength(0);
     });
 
-    test('a password changed while signing in leaves no device behind', async () => {
-        const access = { getEffectiveAccess: jest.fn(async () => { users[0].password_hash = 'baru'; return grants; }) };
+    test.each([['a changed password', { password_hash: 'baru' }], ['a deactivated account', { is_active: 0 }]])('%s while signing in leaves no device behind', async (_what, change) => {
+        const access = { getEffectiveAccess: jest.fn(async () => { Object.assign(users[0], change); return grants; }) };
         devices = createStaffInboxDevices({ db, bcrypt, jwt, access, now: () => new Date(time) });
         expect(await failure(login())).toEqual(wrong);
         expect(db.devices).toHaveLength(0);

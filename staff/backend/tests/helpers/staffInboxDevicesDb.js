@@ -14,7 +14,8 @@ function createDevicesDb(users) {
         }
         if (text.startsWith('INSERT INTO staff_inbox_devices')) {
             const [staff_id, token_hash, label, remember, created_at, last_used_at, expires_at, userId, passwordHash] = params;
-            if (!users.some(row => row.new_id === userId && row.password_hash === passwordHash)) return [{ affectedRows: 0, insertId: 0 }];
+            if (!users.some(row => row.new_id === userId && row.password_hash === passwordHash
+                && (!text.includes('AND is_active = 1') || row.is_active === 1))) return [{ affectedRows: 0, insertId: 0 }];
             const row = {
                 id: devices.length + 1, staff_id, token_hash, label, remember, created_at, last_used_at, expires_at,
                 revoked_at: null, push_enabled: 0, push_endpoint: null, push_endpoint_hash: null, push_p256dh: null, push_auth: null
@@ -58,6 +59,7 @@ function createDevicesDb(users) {
             const [at, key] = params;
             return [devices.filter(row => row.push_enabled === 1 && live(row, at)
                 && (!text.includes('AND staff_id IN (?)') || key.includes(row.staff_id))
+                && (!text.includes('AND remember = 1 AND expires_at <= ?') || (row.remember === 1 && row.expires_at <= key))
                 && (!text.includes('AND id = ?') || row.id === key)).map(row => ({ ...row }))];
         }
         if (text.startsWith('UPDATE staff_inbox_devices SET push_enabled = 1')) {
