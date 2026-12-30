@@ -214,6 +214,9 @@ function buildEmbeddedSundayClinicUrl(req) {
 }
 
 function isLegacyPatientNativeAppRequest(req) {
+    // The staff inbox app shares the chat API, and some Android browsers look like the old app.
+    if (req.headers['x-staff-inbox'] === '1') return false;
+
     const origin = (req.headers.origin || '').toLowerCase();
     const userAgent = req.headers['user-agent'] || '';
     const fullPath = req.originalUrl || req.url || '';
@@ -987,6 +990,9 @@ require('./services/StockOpnameScheduler').initScheduler();
 
 // Patient portal health: flush recorded request outcomes every minute, alerts, daily summary
 require('./services/PortalHealthScheduler').initScheduler();
+
+// Inbox Pasien app: daily reminder to phones that are about to be signed out
+require('./services/StaffInboxReminderScheduler').initScheduler();
 
 const usgBulkUploadBotScheduler = require('./services/UsgBulkUploadBotScheduler');
 usgBulkUploadBotScheduler.initScheduler();

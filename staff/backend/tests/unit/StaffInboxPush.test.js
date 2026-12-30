@@ -39,6 +39,7 @@ const subscription = name => ({
 });
 const gone = statusCode => Object.assign(new Error('gone'), { statusCode });
 const settle = () => new Promise(resolve => setImmediate(resolve));
+const failing = (name, error) => async target => { if (target.endpoint.endsWith(`/${name}`)) throw error; };
 
 let db;
 let grants;
@@ -89,6 +90,18 @@ afterEach(() => {
     delete process.env.STAFF_INBOX_APP_LIVE;
     jest.restoreAllMocks();
 });
+
+// Past the pause before the second try.
+async function ring() {
+    jest.useFakeTimers();
+    try {
+        const counts = push.notifyPatientMessage(room, message, patient);
+        await jest.advanceTimersByTimeAsync(5000);
+        return await counts;
+    } finally {
+        jest.useRealTimers();
+    }
+}
 
 describe('a patient message', () => {
     test('rings with the patient name and never with the message text', async () => {
@@ -157,8 +170,9 @@ describe('a patient message', () => {
 
     test('404 and 410 remove the subscription, 500 keeps it, and one failure stops nobody', async () => {
         const rows = ['a', 'b', 'c', 'd'].map(name => addDevice('S01', name));
-        sender.mockRejectedValueOnce(gone(404)).mockRejectedValueOnce(gone(410)).mockImplementationOnce(() => { throw gone(500); });
-        expect(await push.notifyPatientMessage(room, message, patient)).toEqual({ sent: 1, failed: 3 });
+        const errors = { a: gone(404), b: gone(410), c: gone(500) };
+        sender.mockImplementation(async target => { const error = errors[target.endpoint.split('/').pop()]; if (error) throw error; });
+        expect(await ring()).toEqual({ sent: 1, failed: 3 });
         expect(pushOf(rows[0])).toEqual(OFF);
         expect(pushOf(rows[1])).toEqual(OFF);
         expect(rows[2].push_enabled).toBe(1);
@@ -190,8 +204,8 @@ describe('a patient message', () => {
     test('logs one line with id and counts only', async () => {
         addDevice('S01', 'a');
         addDevice('S02', 'b');
-        sender.mockRejectedValueOnce(gone(500));
-        await push.notifyPatientMessage(room, message, patient);
+        sender.mockImplementation(failing('a', gone(500)));
+        await ring();
         expect(logger.info.mock.calls).toEqual([[expect.any(String), { message_id: 50, sent: 1, failed: 1 }]]);
         const logged = JSON.stringify(Object.values(logger).flatMap(fn => fn.mock.calls));
         for (const secret of [PATIENT, TEXT, 'fcm.googleapis', room.slug]) expect(logged).not.toContain(secret);
@@ -199,14 +213,110 @@ describe('a patient message', () => {
 
     test('a push that fails logs the device and the reason, nothing else', async () => {
         ['a', 'b', 'c', 'd'].forEach(name => addDevice('S01', name));
-        const failing = details => Object.assign(new Error(`${PATIENT} ${TEXT}`), { endpoint: subscription('a').endpoint, body: TEXT }, details);
-        sender.mockRejectedValueOnce(failing({ statusCode: 500 })).mockRejectedValueOnce(failing({ code: 'ETIMEDOUT' })).mockRejectedValueOnce(failing());
-        await push.notifyPatientMessage(room, message, patient);
+        const secret = details => Object.assign(new Error(`${PATIENT} ${TEXT}`), { endpoint: subscription('a').endpoint, body: TEXT }, details);
+        const errors = { a: secret({ statusCode: 500 }), b: secret({ code: 'ETIMEDOUT' }), c: secret() };
+        sender.mockImplementation(async target => { const error = errors[target.endpoint.split('/').pop()]; if (error) throw error; });
+        await ring();
         expect(logger.warn.mock.calls.map(([, details]) => details)).toEqual([
             { device_id: 1, statusCode: 500 }, { device_id: 2, code: 'ETIMEDOUT' }, { device_id: 3, code: 'unknown' }
         ]);
         const logged = JSON.stringify(Object.values(logger).flatMap(fn => fn.mock.calls));
-        for (const secret of [PATIENT, TEXT, 'fcm.googleapis', room.slug]) expect(logged).not.toContain(secret);
+        for (const word of [PATIENT, TEXT, 'fcm.googleapis', room.slug]) expect(logged).not.toContain(word);
+    });
+
+    describe('that fails for a moment', () => {
+        beforeEach(() => jest.useFakeTimers());
+        afterEach(() => jest.useRealTimers());
+
+        test.each([['429', gone(429)], ['503', gone(503)], ['no answer', Object.assign(new Error('x'), { code: 'ETIMEDOUT' })]])(
+            '%s: tried once more after 5 seconds; the other phones do not wait', async (_name, error) => {
+                addDevice('S01', 'a');
+                addDevice('S02', 'b');
+                sender.mockRejectedValueOnce(error);
+                const counts = push.notifyPatientMessage(room, message, patient);
+                await jest.advanceTimersByTimeAsync(4900);
+                expect(sentTo()).toEqual(['a', 'b']);
+                await jest.advanceTimersByTimeAsync(200);
+                expect(sentTo()).toEqual(['a', 'a', 'b']);
+                expect(await counts).toEqual({ sent: 2, failed: 0 });
+                expect(sender.mock.calls[2]).toEqual(sender.mock.calls[0]); // same slug, so the same notification
+                expect(logger.warn).not.toHaveBeenCalled();
+            });
+
+        test('never a third time, and one line in the log', async () => {
+            addDevice('S01', 'a');
+            sender.mockRejectedValue(gone(503));
+            const counts = push.notifyPatientMessage(room, message, patient);
+            await jest.advanceTimersByTimeAsync(60000);
+            expect(await counts).toEqual({ sent: 0, failed: 1 });
+            expect(sender).toHaveBeenCalledTimes(2);
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+        });
+
+        test.each([400, 403, 404, 410, 413])('%i is not tried again', async statusCode => {
+            addDevice('S01', 'a');
+            sender.mockRejectedValue(gone(statusCode));
+            const counts = push.notifyPatientMessage(room, message, patient);
+            await jest.advanceTimersByTimeAsync(60000);
+            expect(await counts).toEqual({ sent: 0, failed: 1 });
+            expect(sender).toHaveBeenCalledTimes(1);
+        });
+
+        test.each([
+            ['signed out', row => { row.revoked_at = NOW; }],
+            ['taken over by another account', row => { row.push_endpoint_hash = Buffer.alloc(32); }]
+        ])('a phone %s meanwhile does not get the patient name', async (_name, change) => {
+            const row = addDevice('S01', 'a');
+            sender.mockRejectedValueOnce(gone(503));
+            const counts = push.notifyPatientMessage(room, message, patient);
+            await jest.advanceTimersByTimeAsync(1000);
+            change(row);
+            await jest.advanceTimersByTimeAsync(5000);
+            expect(await counts).toEqual({ sent: 0, failed: 1 });
+            expect(sender).toHaveBeenCalledTimes(1);
+        });
+    });
+});
+
+describe('reminder before a phone is signed out', () => {
+    const inDays = days => new Date(NOW.getTime() + days * DAY);
+
+    test('goes once to each phone whose 30 days end within 3 days', async () => {
+        addDevice('S01', 'ends-soon', { expires_at: inDays(2.9) });
+        addDevice('S02', 'ends-today', { expires_at: inDays(0.1) });
+        addDevice('S01', 'later', { expires_at: inDays(3.1) });
+        addDevice('S01', 'not-remembered', { expires_at: inDays(0.4), remember: 0 });
+        addDevice('S01', 'ended', { expires_at: NOW });
+        addDevice('S01', 'signed-out', { expires_at: inDays(1), revoked_at: NOW });
+        addDevice('S01', 'push-off', { expires_at: inDays(1), push_enabled: 0 });
+        addDevice('S03', 'inactive', { expires_at: inDays(1) });
+        addDevice('S04', 'no-view', { expires_at: inDays(1) });
+        grants.S03 = { ...grant('community_chat.view'), isActive: false };
+        grants.S04 = grant('community_chat.write');
+        expect(await push.remindEnding()).toEqual({ sent: 2, failed: 0 });
+        expect(sentTo()).toEqual(['ends-soon', 'ends-today']);
+        expect(JSON.parse(sender.mock.calls[0][1])).toEqual({
+            type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.'
+        });
+        expect(logger.info.mock.calls).toEqual([[expect.any(String), { sent: 2, failed: 0 }]]);
+    });
+
+    test('a dead phone is removed and stops nobody', async () => {
+        const dead = addDevice('S01', 'a');
+        addDevice('S02', 'b');
+        sender.mockImplementation(failing('a', gone(410)));
+        expect(await push.remindEnding()).toEqual({ sent: 1, failed: 1 });
+        expect(pushOf(dead)).toEqual(OFF);
+    });
+
+    test.each([
+        ['the gate is off', () => { delete process.env.STAFF_INBOX_APP_LIVE; }], ['VAPID is not configured', () => { ready = false; }]
+    ])('nothing is read or sent when %s', async (_name, arrange) => {
+        addDevice('S01', 'a');
+        arrange();
+        expect(await push.remindEnding()).toEqual(NONE);
+        expect(sender).not.toHaveBeenCalled();
+        expect(db.query).not.toHaveBeenCalled();
     });
 });
 

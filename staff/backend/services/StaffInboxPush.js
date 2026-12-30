@@ -12,6 +12,8 @@ const { validateSubscription } = require('./AssistantDafPushService');
 const { PUSH_OFF, isInboxAppLive, mayInInbox } = require('./StaffInboxDevices');
 
 const OPTIONS = { TTL: 86400, urgency: 'high', timeout: 10000 };
+const RETRY_MS = 5000;
+const REMIND_MS = 3 * 24 * 60 * 60 * 1000;
 const TURN_OFF = `UPDATE staff_inbox_devices SET ${PUSH_OFF}`;
 
 function createStaffInboxPush({
@@ -55,17 +57,46 @@ function createStaffInboxPush({
         return devices.filter(device => ring.has(device.staff_id));
     }
 
-    // True when the push service took it. A subscription that no longer exists is removed.
-    async function deliver(device, payload) {
+    // Null when the push service took it, else what went wrong.
+    async function send(device, payload) {
         try {
             await sender({ endpoint: device.push_endpoint, keys: { p256dh: device.push_p256dh, auth: device.push_auth } }, payload, OPTIONS);
-            return true;
+            return null;
         } catch (error) {
-            // Never the error itself: it carries the address of the phone.
-            logger.warn('Inbox Pasien push failed', { device_id: device.id, ...(error?.statusCode ? { statusCode: error.statusCode } : { code: error?.code || 'unknown' }) });
-            if ([404, 410].includes(error?.statusCode)) await forget(device);
+            return { statusCode: error?.statusCode, code: error?.code || 'unknown' };
+        }
+    }
+
+    // A phone that was signed out or changed hands during the pause must not get the name of a patient.
+    async function sameSubscription(device) {
+        try {
+            const [current] = await liveDevices(' AND id = ?', [device.id]);
+            return Boolean(current?.push_endpoint_hash.equals(device.push_endpoint_hash));
+        } catch {
             return false;
         }
+    }
+
+    // True when the push service took it. A subscription that no longer exists is removed.
+    async function deliver(device, payload, { again = false } = {}) {
+        let problem = await send(device, payload);
+        // Busy, broken or no answer: once more. The notification has the same tag, so it never shows twice.
+        if (problem && again && (!problem.statusCode || problem.statusCode === 429 || problem.statusCode >= 500)) {
+            await new Promise(resolve => setTimeout(resolve, RETRY_MS));
+            if (await sameSubscription(device)) problem = await send(device, payload);
+        }
+        if (!problem) return true;
+        // Never the error itself: it carries the address of the phone.
+        logger.warn('Inbox Pasien push failed', { device_id: device.id, ...(problem.statusCode ? { statusCode: problem.statusCode } : { code: problem.code }) });
+        if ([404, 410].includes(problem.statusCode)) await forget(device);
+        return false;
+    }
+
+    async function ring(devices, content) {
+        const payload = JSON.stringify(content);
+        const results = await Promise.all(devices.map(device => deliver(device, payload, { again: true })));
+        const sent = results.filter(Boolean).length;
+        return { sent, failed: results.length - sent };
     }
 
     // Only the subscription that failed: the phone may have registered a new one meanwhile.
@@ -122,20 +153,24 @@ function createStaffInboxPush({
         if (!isOpen() || Number(room.is_direct) !== 1 || Number(room.is_archived) === 1 || author?.userType !== 'patient') {
             return { sent: 0, failed: 0 };
         }
-        const devices = await onlyAllowed(await liveDevices());
-        let results = [];
-        if (devices.length) {
-            const payload = JSON.stringify({
-                type: 'patient_message',
-                slug: room.slug,
-                title: room.direct_patient_name || `Pasien ${room.direct_patient_id}`,
-                body: 'Pesan baru di Inbox Pasien'
-            });
-            results = await Promise.all(devices.map(device => deliver(device, payload)));
-        }
-        const sent = results.filter(Boolean).length;
-        const counts = { sent, failed: results.length - sent };
+        const counts = await ring(await onlyAllowed(await liveDevices()), {
+            type: 'patient_message',
+            slug: room.slug,
+            title: room.direct_patient_name || `Pasien ${room.direct_patient_id}`,
+            body: 'Pesan baru di Inbox Pasien'
+        });
         logger.info('Inbox Pasien push', { message_id: message.id, ...counts });
+        return counts;
+    }
+
+    // A phone whose 30 days run out stops ringing without a sign. Opening the app starts them again.
+    async function remindEnding() {
+        if (!isOpen()) return { sent: 0, failed: 0 };
+        const until = new Date(now().getTime() + REMIND_MS);
+        const counts = await ring(await onlyAllowed(await liveDevices(' AND remember = 1 AND expires_at <= ?', [until])), {
+            type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.'
+        });
+        logger.info('Inbox Pasien reminder', counts);
         return counts;
     }
 
@@ -146,7 +181,7 @@ function createStaffInboxPush({
         return new Set(devices.map(device => String(device.staff_id)));
     }
 
-    return { publicKey, register, disable, test, notifyPatientMessage, staffWithPush };
+    return { publicKey, register, disable, test, notifyPatientMessage, remindEnding, staffWithPush };
 }
 
 module.exports = { createStaffInboxPush, staffInboxPush: createStaffInboxPush() };
