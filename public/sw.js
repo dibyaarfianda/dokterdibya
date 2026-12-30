@@ -47,6 +47,7 @@ const PRECACHE_FILES = [
   '/styles/patient-tool-retrofit.css',
   '/styles/patient-my-corner.css',
   '/scripts/patient-menu-shell.js',
+  '/scripts/portal-fresh.js',
   '/scripts/patient-inbox-badge.js',
   '/scripts/community-chat-badge.js',
   '/scripts/patient-community-chat.js',
