@@ -26,9 +26,24 @@
             return Promise.race([promise, new Promise((_resolve, reject) => { setTimeout(reject, ms, new Error('timeout')); })]);
         }
 
+        // The patient portal has a worker for the whole site. The browser gives that one while ours is not there
+        // yet; its subscription and notifications are not ours to touch.
+        async function ownWorker() {
+            const registration = await navigator.serviceWorker?.getRegistration(BASE);
+            return registration && new URL(registration.scope).pathname === BASE ? registration : null;
+        }
+
+        async function activeWorker() {
+            for (let tries = 0; tries < 40; tries += 1) {
+                const registration = await ownWorker();
+                if (registration?.active) return registration;
+                await new Promise(resolve => { setTimeout(resolve, 250); });
+            }
+            throw new Error('no worker');
+        }
+
         async function currentSubscription() {
-            const registration = await navigator.serviceWorker.getRegistration(BASE);
-            return registration ? registration.pushManager.getSubscription() : null;
+            return await (await ownWorker())?.pushManager.getSubscription();
         }
 
         function serverKey(text) {
@@ -37,7 +52,7 @@
         }
 
         async function subscribe() {
-            const registration = await within(10000, navigator.serviceWorker.ready);
+            const registration = await activeWorker();
             const applicationServerKey = serverKey(await api.pushKey());
             return within(20000, registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey }));
         }
@@ -126,7 +141,7 @@
 
         async function closeNotifications(slug) {
             try {
-                const registration = await navigator.serviceWorker.getRegistration(BASE);
+                const registration = await ownWorker();
                 for (const notification of await registration.getNotifications(slug ? { tag: slug } : {})) notification.close();
             } catch { /* no worker */ }
         }
@@ -191,7 +206,7 @@
         $('push-toggle').addEventListener('click', once(() => (pushState === 'on' ? turnOff() : turnOn())));
         $('push-test').addEventListener('click', once(testPush));
 
-        return { showSettings, renderNotice, syncPush, dropSubscription, closeNotifications, pushStatus: () => pushState, forgetNo };
+        return { showSettings, renderNotice, syncPush, dropSubscription, closeNotifications, ownWorker, pushStatus: () => pushState, forgetNo };
     }
 
     window.InboxSettings = { createSettings };

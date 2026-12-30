@@ -148,6 +148,9 @@ function createServer(world) {
     });
     app.use('/api/community-chat', chat);
 
+    // Another page of the same site with its own worker for everything, as the patient portal has.
+    app.get('/other', (_req, res) => res.type('html').send('<p>Lain'));
+    app.get('/other.js', (_req, res) => res.type('js').send(''));
     app.use('/inbox-pasien', (_req, res, next) => { for (const [name, value] of HEADERS) res.setHeader(name, value); next(); }, express.static(root, { etag: false, lastModified: false, cacheControl: false }));
     return new Promise(resolve => { const server = app.listen(0, '127.0.0.1', () => resolve(server)); });
 }
@@ -162,9 +165,16 @@ function preparePhone({ noStorage }) {
     if (noStorage) Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
     if (window.PasswordCredential) CredentialsContainer.prototype.store = async credential => { window.__saved = [credential.id, credential.password.length]; };
     if (!window.PushManager) return;
-    const subscription = endpoint => ({ endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'x', auth: 'y' } }), unsubscribe: async () => { await window.__phone('unsubscribe'); return true; } });
-    PushManager.prototype.getSubscription = async () => { const endpoint = await window.__phone('get'); return endpoint ? subscription(endpoint) : null; };
-    PushManager.prototype.subscribe = async () => subscription(await window.__phone('subscribe'));
+    Object.defineProperty(ServiceWorkerRegistration.prototype, 'pushManager', {
+        get() {
+            const ask = action => window.__phone(action, new URL(this.scope).pathname);
+            const subscription = endpoint => ({ endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'x', auth: 'y' } }), unsubscribe: async () => { await ask('unsubscribe'); return true; } });
+            return {
+                getSubscription: async () => { const endpoint = await ask('get'); return endpoint ? subscription(endpoint) : null; },
+                subscribe: async () => subscription(await ask('subscribe'))
+            };
+        }
+    });
     Object.defineProperty(Notification, 'permission', { configurable: true, get: () => window.__permission || 'default' });
     Notification.requestPermission = async () => { window.__permission = await window.__phone('ask'); return window.__permission; };
 }
@@ -172,7 +182,7 @@ function preparePhone({ noStorage }) {
 async function openPhone(browser, { world = createWorld(), signedInAs, permission = 'default', noStorage = false, iphone = false, profile = null } = {}) {
     const server = await createServer(world);
     const base = `http://127.0.0.1:${server.address().port}/inbox-pasien/`;
-    const phone = { endpoint: null, count: 0, permission, answer: 'granted' };
+    const phone = { others: [], endpoint: null, count: 0, permission, answer: 'granted' };
     const settings = {
         viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce', timezoneId: 'America/New_York',
         ...(iphone ? { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1' } : {})
@@ -182,7 +192,11 @@ async function openPhone(browser, { world = createWorld(), signedInAs, permissio
         ? await chromium.launchPersistentContext(profile, { ...launch, ...settings, args: ['--disable-features=NativeNotifications,SystemNotifications'] })
         : await browser.newContext(settings);
     context.setDefaultTimeout(8000);
-    await context.exposeFunction('__phone', action => {
+    await context.exposeFunction('__phone', (action, scope) => {
+        if (scope && scope !== '/inbox-pasien/') {
+            phone.others.push(`${action} ${scope}`);
+            return action === 'unsubscribe' ? null : 'https://push.test/other';
+        }
         if (action === 'subscribe') { phone.count += 1; phone.endpoint = `https://push.test/${phone.count}`; }
         if (action === 'unsubscribe') phone.endpoint = null;
         if (action === 'ask') { phone.permission = phone.answer; return phone.permission; }
@@ -759,6 +773,26 @@ const cases = {
         await page.reload();
         await page.getByText('Notifikasi mati.').waitFor();
         assert.equal(p.phone.endpoint, null);
+        await p.finish();
+    },
+    'the worker and the notifications of another page of the site are left alone': async browser => {
+        const p = await openPhone(browser, { permission: 'granted' });
+        const other = await p.context.newPage();
+        await other.goto(new URL('/other', p.base).href);
+        await other.evaluate(async () => { await navigator.serviceWorker.register('/other.js', { scope: '/' }); await navigator.serviceWorker.ready; });
+        const page = await p.newPage();
+        await page.evaluate(() => { window.__same = true; });
+        await until(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL.includes('/inbox-pasien/')), 'own worker');
+        await new Promise(resolve => setTimeout(resolve, 300));
+        assert.equal(await page.evaluate(() => window.__same), true, 'the first install is not a new version');
+        await login(page, STAFF.A);
+        await page.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await until(() => p.phone.endpoint && [...p.world.sessions.values()][0].endpoint === p.phone.endpoint, 'registered with the own worker');
+        await page.getByRole('button', { name: 'Pengaturan' }).click();
+        await page.getByRole('button', { name: 'Keluar', exact: true }).click();
+        await page.getByRole('alertdialog').getByRole('button', { name: 'Keluar', exact: true }).click();
+        await until(() => p.phone.endpoint === null, 'unsubscribed');
+        assert.deepEqual(p.phone.others, []);
         await p.finish();
     },
     'notifications: closed line, refused permission, no server key, iPhone in Safari': async browser => {

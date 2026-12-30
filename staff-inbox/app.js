@@ -352,7 +352,8 @@
     function startWorker() {
         if (!('serviceWorker' in navigator)) return;
         const worker = navigator.serviceWorker;
-        let controlled = Boolean(worker.controller);
+        // The portal's worker for the whole site may be in charge at the first visit.
+        let controlled = Boolean(worker.controller?.scriptURL.includes(BASE));
         worker.register(`${BASE}sw.js`, { scope: BASE, updateViaCache: 'none' }).catch(() => {});
         worker.addEventListener('controllerchange', () => {
             state.newVersion = controlled; // the first worker of this phone is no new version
@@ -370,7 +371,7 @@
 
     async function lookForNewVersion() {
         try {
-            await (await navigator.serviceWorker.getRegistration(BASE)).update();
+            await (await settings.ownWorker()).update();
         } catch { /* no worker or no connection */ }
         maybeReload();
     }
