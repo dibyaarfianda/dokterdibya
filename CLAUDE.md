@@ -2333,3 +2333,19 @@ Spec: `docs/superpowers/specs/2026-12-29-kartu-darurat-kronologi-design.md`. Bui
 - **Announcement published 29 Dec 2026 18:38 WIB (user: "setuju"):** patient #38 "Kartu Darurat Kini Memuat Kronologi Kunjungan Anda" (890 pop ups, push 68 sent / 1 failed, no WhatsApp). Published from the server with the route's own `sendAnnouncementToAllPatients` in a one-time script, without a staff token, so no `announcement:new` socket event was sent. Do not publish it again.
 - **Versions:** patient `20261229kartu1`; no staff bump.
 - **State 29 Dec 2026:** open for everyone (`EMERGENCY_TIMELINE_LIVE`, `EMERGENCY_TIMELINE_AI_LIVE`; no pilot list), approved by dr. Dibya. Choices made for 681 of 683 patients, the other two records are empty. New and changed visits go to Haiku by themselves. The first review of 20 patients led to `PROMPT_VERSION` 5.
+
+### 100. NIK Pasien (30 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-30-patient-nik-design.md`. Plan: `docs/superpowers/plans/2026-12-30-patient-nik.md`.
+
+- **User decision: stages 1 and 2 only.** The NIK is typed by the patient (registration, Profil, before a Klinik Privat booking); only its form is checked, then staff look at the KTP. No SATUSEHAT, BPJS or Medify check, and the NIK is never taken from Medify. Purpose: the portal holds the NIK so patients can later send health data to any facility.
+- **Table `patient_identities`** (migration `20261230_patient_identities.sql`), one row per patient, kept out of `patients` because many staff routes read every column of that table. `nik` is indexed, not unique. Never add a `nik` column to `patients`, and never store a NIK in the intake payload.
+- **One rule file** `public/scripts/nik-rules.js` (portal and server): 16 digits after removing spaces and dots; digits 7-12 against the birth date (women: day + 40) is only a warning. `owner`: `self`, `mother` (under 17 only; at 17 her own NIK is asked), `none` with a reason (`wna`, `belum_terbit`).
+- **Service** `services/PatientIdentity.js`. The full NIK leaves it only through `reveal()`, and the staff route refuses when the activity log line cannot be written. Everything else is masked (`3506********0001`). Never log a NIK, put it in a URL, or send it to an AI (`EmergencyCard.loadIdentity` scrubs it).
+- **Patient:** `GET|PUT /api/patient/identity`, form `public/scripts/patient-nik-form.js` (`PatientNikForm`), max 3 changes a day. The birth date is saved from this form only while the patient has none.
+- **Booking:** `/book` answers 400 `NIK_REQUIRED` (never 409: the page reads that as "slot already taken"); the page opens the form and books again after the save. A failure to read the NIK lets the booking through. Walk-ins and hospital bookings never ask.
+- **Staff:** row "NIK" in Detail Pasien (`shared/patient-identity-panel.js`, `/api/patient-identities`): view `patients.view`; Lihat NIK, Ubah and Sudah dicek (KTP / Kartu Keluarga) `patients.edit`. A new NIK, name or birth date makes the check outdated.
+- **Gates:** `PATIENT_NIK_LIVE`, `PATIENT_NIK_PATIENTS` (ids, empty = everyone), `PATIENT_NIK_BOOKING_LIVE`. Env + `pm2 reload ... --update-env`; off = old behaviour, data stays. Review accounts are not forced unless the pilot list names them.
+- **Merge:** a real NIK wins over "Tidak punya NIK". Run the migration BEFORE the code: the emergency card chronology reads the table.
+- **QA:** `node scripts/verify-patient-identity-isolated.js` (scratch DB on the VPS), `CHROME_PATH=<chrome> node tests/browser/patient-nik.cjs [output dir]`.
+- **Versions:** patient `20261230nik1`, staff `v618`.
