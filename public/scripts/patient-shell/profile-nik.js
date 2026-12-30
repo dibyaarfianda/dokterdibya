@@ -5,7 +5,7 @@
  *   mountProfileNik({ token, toast })   after the window is drawn
  */
 
-const VERSION = '20261230nik2';
+const VERSION = '20261230segar1';
 const FILES = ['/scripts/nik-rules.js', '/scripts/patient-nik-form.js'];
 
 function loadFile(path) {

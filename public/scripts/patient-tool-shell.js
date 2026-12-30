@@ -596,7 +596,7 @@
     }
 
     function mountProfileNik() {
-        import('/scripts/patient-shell/profile-nik.js?v=20261230nik2').then(function (module) {
+        import('/scripts/patient-shell/profile-nik.js?v=20261230segar1').then(function (module) {
             return module.mountProfileNik({ token: getToken(), toast: showShellToast });
         }).catch(function () {});
     }
@@ -828,7 +828,7 @@
         var token = getToken();
         if (!token || isMockToken(token) || window.PatientSession?.isDemoMode?.()) return;
         window.__preAnamnesaLockStarted = true;
-        import('/scripts/patient-shell/pre-anamnesa-lock.js?v=20261230nik2').then(function (mod) {
+        import('/scripts/patient-shell/pre-anamnesa-lock.js?v=20261230segar1').then(function (mod) {
             return mod.runPreAnamnesaLock({ token: token });
         }).catch(function () {});
     }

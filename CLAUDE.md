@@ -2368,3 +2368,14 @@ Spec: `docs/superpowers/specs/2026-12-30-nik-bpjs-check-design.md`. Replaces "no
 - **QA:** `NikBpjsCheck.test.js` (real queue + real program + BPJS stand-in), `verify-patient-identity-isolated.js` (31 checks), `tests/browser/patient-nik.cjs`. Migration `20261231_patient_identity_bpjs.sql` before the code.
 - **Profil window:** `/profil.html` has almost no link in the portal; patients use the "Profil" window of the avatar (Beranda `patient-menu-shell.js`, other pages `patient-tool-shell.js`). Both draw NIK + consent with `public/scripts/patient-shell/profile-nik.js`. A new profile field must go there too, not only on `/profil.html`.
 - **Versions:** patient `20261230bpjs1`, then `20261230nik2` (Profil window), staff `v620`.
+
+### 102. New Portal Versions Reach Patients Who Never Close the Portal (30 December 2026)
+
+User rule: always look from the patient's side, not the developer's. Never tell a patient to close, refresh or clear anything to get a new version.
+
+- **How it was:** opening any page always gives the newest one (HTML and JS come from the network), but an installed portal left on one page, mostly Beranda, kept the old version for days until the patient went to another page.
+- **`public/scripts/portal-fresh.js`** (17 pages that show information): when she comes back to the portal, the page compares its own `?v=` with `CACHE_VERSION` of `/sw.js` and loads itself again when they differ. Not while there is typed text, a chosen photo, an open window, or a form used in the last 10 minutes; then at the next return.
+- **Never on** a page with a booking, payment, form, code shown once or a running timer. The lists are `PAGES` and `NEVER` in `PortalFresh.test.js`: put every NEW patient page in one of them.
+- **Every patient release must change the version everywhere at once** (replace the old string in `public/` and the tests). The test fails when a page's tag differs from `CACHE_VERSION`: such a page would load itself again on every return.
+- **Limit:** a page that was already open before this release has no such script; it gets it at the patient's next change of page.
+- **QA:** `CHROME_PATH=<chrome> node tests/browser/portal-fresh.cjs` (from `staff/backend`). **Versions:** patient `20261230segar1`.
