@@ -2348,4 +2348,7 @@ Spec: `docs/superpowers/specs/2026-12-30-patient-nik-design.md`. Plan: `docs/sup
 - **Gates:** `PATIENT_NIK_LIVE`, `PATIENT_NIK_PATIENTS` (ids, empty = everyone), `PATIENT_NIK_BOOKING_LIVE`. Env + `pm2 reload ... --update-env`; off = old behaviour, data stays. Review accounts are not forced unless the pilot list names them.
 - **Merge:** a real NIK wins over "Tidak punya NIK". Run the migration BEFORE the code: the emergency card chronology reads the table.
 - **QA:** `node scripts/verify-patient-identity-isolated.js` (scratch DB on the VPS), `CHROME_PATH=<chrome> node tests/browser/patient-nik.cjs [output dir]`.
+- **Registration:** a database failure of the NIK never stops a registration (the booking asks again). Log only `error.code` there: a mysql2 error carries the whole statement, NIK included.
+- **OPEN TO ALL patients since 30 Dec 2026 (user decision):** `PATIENT_NIK_LIVE=true`, `PATIENT_NIK_BOOKING_LIVE=true`, no pilot list (backup `/root/backups/env-pre-nik-20261230`). Live check with P2026669: refused without NIK, saved, still there in a fresh session, not in any log; the test NIK was removed. Rollback = `PATIENT_NIK_BOOKING_LIVE=false` (asks, not required) or `PATIENT_NIK_LIVE=false`, then `pm2 reload ... --update-env`.
+- **Not seen live yet:** the staff row with a real staff login (only the live v618 code with mocked answers) and a real new registration.
 - **Versions:** patient `20261230nik1`, staff `v618`.
