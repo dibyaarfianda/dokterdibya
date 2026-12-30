@@ -13,6 +13,7 @@ const { accessControlService } = require('../../services/AccessControlService');
 const { AccessControlManagementService } = require('../../services/AccessControlManagementService');
 const { createStaffInboxDevices } = require('../../services/StaffInboxDevices');
 const { createStaffInboxPush } = require('../../services/StaffInboxPush');
+const { staffTokenClaims } = require('../../services/StaffTokenClaims');
 const { createStaffInboxRouter } = require('../../routes/staff-inbox');
 const { createRuntimeAccessResolver } = require('../../security/accountModeAccess');
 const { isPatientAllowedRoute } = require('../../security/patientRouteAccess');
@@ -459,6 +460,26 @@ describe('own devices', () => {
         expect((await withCookie(request(app).get('/api/staff-inbox/devices'), cookie)).status).toBe(401);
         users[0].is_active = 0;
         expect((await request(app).get('/api/staff-inbox/devices').set('Authorization', bearer('S01'))).status).toBe(403);
+    });
+});
+
+describe('the login of the staff panel', () => {
+    const authApp = express();
+    authApp.use(express.json(), require('../../routes/auth'));
+    authApp.use((error, _req, res, _next) => res.status(error.statusCode || 500).json({ success: false, message: error.message }));
+
+    test.each([
+        ['staff', {}],
+        ['a superadmin', { is_superadmin: 1, role: 'x' }],
+        ['the finance manager', { is_superadmin: 1, role: 'x', role_id: ROLE_IDS.FINANCE_MANAGER }],
+        ['an account whose role comes from the roles table', { role: null, resolved_role_name: ROLE_NAMES.BIDAN }]
+    ])('signs the claims of staffTokenClaims: %s', async (_who, overrides) => {
+        const row = staff(overrides);
+        pool.query.mockImplementation(async sql => (/FROM users u/.test(sql) ? [[row]] : [{ affectedRows: 1 }]));
+        const response = await request(authApp).post('/api/auth/login').send({ email: row.email, password: PASSWORD });
+        expect(response.status).toBe(200);
+        const { iat: _iat, exp: _exp, ...claims } = jwt.verify(response.body.data.token, process.env.JWT_SECRET);
+        expect(claims).toEqual(staffTokenClaims(row));
     });
 });
 

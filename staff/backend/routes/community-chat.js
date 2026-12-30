@@ -937,13 +937,13 @@ router.post('/rooms/:slug/messages', verifyToken, async (req, res) => {
         }
 
         const message = await loadStoredMessage('m.id = ?', [result.insertId]);
+        dispatchStaffInboxPush(room, message, identity);
         await attention.notify(room, message, identity, attention.recipients(metadata.mentions, metadata.reply, identity));
         // Push delivery must not delay the persisted message response or make a saved message look failed.
         chatNotifications.notify(room, message, identity).catch(() => {
             console.warn('[CommunityChat] chat push dispatch failed', { message_id: message.id });
         });
         dispatchPatientInboxNotification(room, message, identity);
-        dispatchStaffInboxPush(room, message, identity);
 
         if (ioRef) {
             ioRef.to(`community:${room.slug}`).emit('community:message:new', {

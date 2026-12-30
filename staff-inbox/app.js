@@ -58,16 +58,26 @@
         show('wait');
     }
 
+    let holder = null; // whose text this window holds
+
     // Every session passes here before anything is shown or sent: the text on the phone belongs to one person.
     function adopt(session, changed) {
         const id = String(session.user.id);
-        if (keep.get(OWNER) !== id) {
+        const known = keep.get(OWNER) === id; // also when they signed in from another window
+        const other = holder !== null && holder !== id;
+        holder = id;
+        if (!known) {
             clearUnsent();
             keep.remove(EMAIL);
             settings.forgetNo();
             keep.set(OWNER, id);
-            history.replaceState(null, '', BASE);
+        } else if (other) {
+            drafts.forgetOwn();
+            outbox.forgetOwn();
+            stopSending();
+            reply.value = '';
         }
+        if (!known || other) history.replaceState(null, '', BASE);
         const arrives = !state.user || changed;
         state.user = session.user;
         state.canWrite = session.can_write;

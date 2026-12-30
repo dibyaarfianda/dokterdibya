@@ -28,7 +28,7 @@ const DAY = 24 * 3600 * 1000;
 const NOW = new Date('2026-12-31T01:00:00.000Z');
 const PATIENT = 'Erita Eka Anggraini';
 const TEXT = 'Darah banyak';
-const room = { id: 7, slug: 'direct-p-P2-abc', name: 'Chat', is_direct: 1, is_archived: 0, direct_patient_id: 'P2' };
+const room = { id: 7, slug: 'direct-p-P2-abc', name: 'Chat', is_direct: 1, is_archived: 0, direct_patient_id: 'P2', direct_patient_name: PATIENT };
 const message = { id: 50, message: TEXT, sender_nickname: 'Buna' };
 const patient = { userId: 'P2', userType: 'patient', nickname: 'Buna' };
 const NONE = { sent: 0, failed: 0 };
@@ -71,7 +71,7 @@ const OFF = [0, null, null, null, null];
 beforeEach(() => {
     jest.clearAllMocks();
     process.env.STAFF_INBOX_APP_LIVE = 'true';
-    db = createDevicesDb([], [{ id: 'P2', full_name: PATIENT }]);
+    db = createDevicesDb([]);
     grants = { S01: grant('community_chat.view'), S02: grant('community_chat.view') };
     access = {
         getEffectiveAccess: jest.fn(async id => {
@@ -106,7 +106,7 @@ describe('a patient message', () => {
 
     test('without a name the title is the patient id', async () => {
         addDevice('S01', 'a');
-        await push.notifyPatientMessage({ ...room, direct_patient_id: 'P9' }, message, patient);
+        await push.notifyPatientMessage({ ...room, direct_patient_id: 'P9', direct_patient_name: null }, message, patient);
         expect(JSON.parse(sender.mock.calls[0][1]).title).toBe('Pasien P9');
     });
 
@@ -196,6 +196,18 @@ describe('a patient message', () => {
         const logged = JSON.stringify(Object.values(logger).flatMap(fn => fn.mock.calls));
         for (const secret of [PATIENT, TEXT, 'fcm.googleapis', room.slug]) expect(logged).not.toContain(secret);
     });
+
+    test('a push that fails logs the device and the reason, nothing else', async () => {
+        ['a', 'b', 'c', 'd'].forEach(name => addDevice('S01', name));
+        const failing = details => Object.assign(new Error(`${PATIENT} ${TEXT}`), { endpoint: subscription('a').endpoint, body: TEXT }, details);
+        sender.mockRejectedValueOnce(failing({ statusCode: 500 })).mockRejectedValueOnce(failing({ code: 'ETIMEDOUT' })).mockRejectedValueOnce(failing());
+        await push.notifyPatientMessage(room, message, patient);
+        expect(logger.warn.mock.calls.map(([, details]) => details)).toEqual([
+            { device_id: 1, statusCode: 500 }, { device_id: 2, code: 'ETIMEDOUT' }, { device_id: 3, code: 'unknown' }
+        ]);
+        const logged = JSON.stringify(Object.values(logger).flatMap(fn => fn.mock.calls));
+        for (const secret of [PATIENT, TEXT, 'fcm.googleapis', room.slug]) expect(logged).not.toContain(secret);
+    });
 });
 
 describe('subscription of a phone', () => {
@@ -282,6 +294,7 @@ describe('test notification', () => {
         sender.mockRejectedValueOnce(gone(500));
         expect(await push.test(row.id)).toEqual({ sent: false });
         expect(row.push_enabled).toBe(1);
+        expect(logger.warn.mock.calls).toEqual([[expect.any(String), { device_id: row.id, statusCode: 500 }]]);
         sender.mockRejectedValueOnce(gone(410));
         expect(await push.test(row.id)).toEqual({ sent: false });
         expect(pushOf(row)).toEqual(OFF);
@@ -395,6 +408,19 @@ describe('both ways a patient message arrives', () => {
             await settle();
             expect(warn.mock.calls).toEqual([[expect.any(String), { message_id: 50 }]]);
         });
+
+    test('the phones do not wait for a slow notification of a mentioned colleague', async () => {
+        let finish;
+        const slow = jest.spyOn(attention, 'notify').mockReturnValue(new Promise(resolve => { finish = resolve; }));
+        const answer = send().then(response => response);
+        while (!slow.mock.calls.length) await settle();
+        await settle();
+        const rung = notify.mock.calls.length;
+        finish();
+        expect((await answer).status).toBe(200);
+        expect(rung).toBe(1);
+        expect(notify).toHaveBeenCalledTimes(1);
+    });
 
     test('a resend of a stored message does not ring again', async () => {
         replay = [{ id: 50, room_id: 7, sender_id: 'P2', sender_type: 'patient', message: TEXT }];

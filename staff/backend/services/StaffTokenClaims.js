@@ -5,7 +5,7 @@ const { ROLE_IDS, ROLE_NAMES } = require('../constants/roles');
 function staffTokenClaims(row) {
     // Preserve the actual job label for identity and chat badges.
     const role = Number(row.role_id) === ROLE_IDS.FINANCE_MANAGER ? ROLE_NAMES.FINANCE_MANAGER :
-                 row.is_superadmin ? 'dokter' :
+                 row.is_superadmin ? ROLE_NAMES.DOKTER :
                  row.role || row.resolved_role_name || 'viewer';
 
     return {

@@ -213,6 +213,23 @@ describe('createOutbox', () => {
         expect(outbox.forRoom('b')).toEqual([{ ...waiting, state: 'failed' }]);
     });
 
+    test('forgetOwn drops what this window wrote, not what another window stored', () => {
+        const storage = fakeStorage();
+        const [first, second] = [core.createOutbox(storage), core.createOutbox(storage)];
+        first.add('a', 'dari jendela ini');
+        const other = second.add('a', 'dari jendela lain');
+        first.forgetOwn();
+        expect(first.forRoom('a')).toEqual([other]);
+        expect(second.forRoom('a')).toEqual([other]);
+    });
+
+    test('forgetOwn also drops what could only be kept in memory', () => {
+        const outbox = core.createOutbox(brokenStorage());
+        outbox.add('a', 'halo');
+        outbox.forgetOwn();
+        expect(outbox.forRoom('a')).toEqual([]);
+    });
+
     test('clear empties memory and storage', () => {
         const storage = fakeStorage({ other: '1' });
         const outbox = core.createOutbox(storage);
@@ -259,6 +276,18 @@ describe('createDrafts', () => {
         const storage = fakeStorage({ 'inbox:draft:a': '1', 'inbox:draft:b': '2', 'inbox:outbox': '[]', 'inbox:draft:c': '3', theme: 'x' });
         core.createDrafts(storage).clear();
         expect([...storage.map.keys()]).toEqual(['inbox:outbox', 'theme']);
+    });
+
+    test('forgetOwn drops what this window wrote, not what another window stored', () => {
+        const storage = fakeStorage();
+        const [first, second] = [core.createDrafts(storage), core.createDrafts(storage)];
+        first.set('a', 'jendela ini');
+        first.set('b', 'jendela ini');
+        second.set('b', 'jendela lain');
+        first.forgetOwn();
+        expect(first.get('a')).toBe('');
+        expect(first.get('b')).toBe('jendela lain');
+        expect([...storage.map.keys()]).toEqual(['inbox:draft:b']);
     });
 
     test('works in memory when storage throws', () => {

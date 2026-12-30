@@ -320,7 +320,10 @@
             let colleague = null;
             try {
                 colleague = await colleagueSince(slug, Math.max(seen, agreed.get(slug) || 0));
-            } catch { /* a check that fails does not stop the reply */ }
+            } catch (error) {
+                if (error.ended) return; // written by the person before: never sent with the next one's token
+                // Any other check that fails does not stop the reply.
+            }
             // The answer is shown before the question; somebody who came back just now may not have it yet.
             if (inCharge() && colleague && state.room?.slug === slug && !state.room.loaded) await loadNewest();
             if (!inCharge()) return;

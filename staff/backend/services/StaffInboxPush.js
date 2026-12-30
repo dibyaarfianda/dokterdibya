@@ -61,6 +61,8 @@ function createStaffInboxPush({
             await sender({ endpoint: device.push_endpoint, keys: { p256dh: device.push_p256dh, auth: device.push_auth } }, payload, OPTIONS);
             return true;
         } catch (error) {
+            // Never the error itself: it carries the address of the phone.
+            logger.warn('Inbox Pasien push failed', { device_id: device.id, ...(error?.statusCode ? { statusCode: error.statusCode } : { code: error?.code || 'unknown' }) });
             if ([404, 410].includes(error?.statusCode)) await forget(device);
             return false;
         }
@@ -123,11 +125,10 @@ function createStaffInboxPush({
         const devices = await onlyAllowed(await liveDevices());
         let results = [];
         if (devices.length) {
-            const [[patient]] = await db.query('SELECT full_name FROM patients WHERE id = ?', [room.direct_patient_id]);
             const payload = JSON.stringify({
                 type: 'patient_message',
                 slug: room.slug,
-                title: patient?.full_name || `Pasien ${room.direct_patient_id}`,
+                title: room.direct_patient_name || `Pasien ${room.direct_patient_id}`,
                 body: 'Pesan baru di Inbox Pasien'
             });
             results = await Promise.all(devices.map(device => deliver(device, payload)));

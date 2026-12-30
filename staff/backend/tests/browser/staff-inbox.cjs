@@ -494,6 +494,69 @@ const cases = {
         assert.equal(await page.evaluate(() => localStorage.getItem('inbox:owner')), 'S2');
         await p.finish();
     },
+    'shared phone: signed in from a second window, then in the first one that still remembers': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page, 'Tuti Contoh');
+        await box(page).fill('Ketikan lama Sari');
+        await page.goBack();
+        await openRoom(page);
+        const [shut, open] = gate();
+        p.world.slowAfter = shut;
+        await send(page, 'Balasan rahasia Sari');
+        await until(() => p.world.log.some(line => line.includes('after=')), 'the check is on its way');
+        p.world.sessions.clear();
+        p.world.tokens.clear();
+        await page.clock.runFor(10000);
+        await page.getByRole('button', { name: 'Masuk' }).waitFor();
+
+        const second = await p.newPage();
+        await login(second, STAFF.B);
+        await openRoom(second, 'Tuti Contoh');
+        await box(second).fill('Ketikan Bima');
+        await page.bringToFront();
+        await login(page, STAFF.B);
+        await page.locator('.conv').first().waitFor();
+        open();
+        await pause(400);
+        assert.deepEqual(p.world.bodies, [], 'the text of A went out');
+        await openRoom(page);
+        assert.ok(!(await page.locator('#messages').innerText()).includes('Sari'));
+        await page.goBack();
+        await openRoom(page, 'Tuti Contoh');
+        assert.equal(await box(page).inputValue(), 'Ketikan Bima');
+        assert.ok(!JSON.stringify((await stored(page)).local).includes('Sari'));
+        await p.finish();
+    },
+    'shared phone: the check before sending finds out that another person signed in': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        // What the second window leaves behind: its session on this phone and its name as the owner.
+        p.world.sessions.get('c0').staff = STAFF.B;
+        p.world.tokens.clear();
+        await page.evaluate(() => { localStorage.setItem('inbox:owner', 'S2'); localStorage.setItem('inbox:draft:chat-tuti', 'Ketikan Bima'); });
+        await box(page).fill('Balasan rahasia Sari');
+        await page.evaluate(() => { // the tap and the next words, before any answer
+            document.querySelector('#send').click();
+            document.querySelector('#reply').value = 'Ketikan terlambat Sari';
+            document.querySelector('#reply').dispatchEvent(new Event('input'));
+        });
+        await until(() => p.world.log.filter(line => line === 'POST /api/staff-inbox/session').length === 2, 'asked again');
+        await pause(400);
+        assert.deepEqual(p.world.bodies, [], 'the text of A went out');
+        await page.locator('.conv').first().waitFor();
+        await openRoom(page);
+        assert.ok(!(await page.locator('#messages').innerText()).includes('Balasan rahasia'));
+        assert.equal(await box(page).inputValue(), '');
+        await send(page, 'Balasan Bima');
+        await until(() => p.world.bodies.length === 1, 'B can write');
+        const kept = (await stored(page)).local;
+        assert.ok(!JSON.stringify(kept).includes('Sari'), JSON.stringify(kept));
+        assert.equal(kept['inbox:draft:chat-tuti'], 'Ketikan Bima');
+        assert.deepEqual([p.world.bodies[0].by, p.world.bodies[0].message], ['S2', 'Balasan Bima']);
+        await p.finish();
+    },
     'names and messages with code or very long words are plain text': async browser => {
         const world = createWorld();
         const evil = '<img src=x onerror="window.__hacked=1">';

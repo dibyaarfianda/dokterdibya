@@ -1,7 +1,7 @@
 // In-memory stand-in for the queries of services/StaffInboxDevices.js and services/StaffInboxPush.js.
 const PUSH_COLUMNS = ['push_endpoint', 'push_endpoint_hash', 'push_p256dh', 'push_auth'];
 
-function createDevicesDb(users, patients = []) {
+function createDevicesDb(users) {
     const devices = [];
     const same = (a, b) => Buffer.isBuffer(a) && Buffer.isBuffer(b) && a.equals(b);
     const live = (row, at) => !row.revoked_at && row.expires_at > at;
@@ -53,9 +53,6 @@ function createDevicesDb(users, patients = []) {
                 PUSH_COLUMNS.forEach(name => { if (text.includes(`${name} = NULL`)) row[name] = null; });
             });
             return [{ affectedRows: matches.length }];
-        }
-        if (text === 'SELECT full_name FROM patients WHERE id = ?') {
-            return [patients.filter(row => row.id === params[0]).map(({ full_name }) => ({ full_name }))];
         }
         if (text.startsWith('SELECT') && text.includes('WHERE push_enabled = 1 AND revoked_at IS NULL AND expires_at > ?')) {
             const [at, key] = params;

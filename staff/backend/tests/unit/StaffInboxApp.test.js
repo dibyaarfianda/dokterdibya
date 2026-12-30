@@ -38,6 +38,12 @@ describe('app files', () => {
         expect(conf).toContain("frame-ancestors 'none'");
     });
 
+    // Its own add_header lines switch off those of the server block, so this one is repeated.
+    test('the app is served with HTTPS only', () => {
+        const block = conf.slice(conf.indexOf('location ^~ /inbox-pasien/ {'));
+        expect(block).toContain('add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;');
+    });
+
     test('the password is never in a storage call', () => {
         for (const name of scripts) {
             for (const line of read(name).split('\n')) {

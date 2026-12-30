@@ -85,6 +85,7 @@
     function createOutbox(storage) {
         let items = [];
         let inMemoryOnly = false; // the last write failed: storage is behind
+        const own = new Set(); // written in this window
 
         // Another window of the app may have changed the list, so it is read again before each use.
         function load() {
@@ -117,6 +118,7 @@
         return {
             add(slug, text) {
                 const item = { id: uuid(), slug, text, state: 'sending' };
+                own.add(item.id);
                 change(list => [...list, item]);
                 return { ...item };
             },
@@ -127,6 +129,13 @@
             forRoom(slug) {
                 load();
                 return items.filter(item => item.slug === slug).map(item => ({ ...item }));
+            },
+            // Somebody else signed in elsewhere: what they stored stays, what this window holds goes.
+            forgetOwn() {
+                items = [];
+                inMemoryOnly = false;
+                change(list => list.filter(item => !own.has(item.id)));
+                own.clear();
             },
             clear() {
                 items = [];
@@ -149,6 +158,13 @@
                 attempt(() => value
                     ? storage.setItem(DRAFT_PREFIX + slug, value)
                     : storage.removeItem(DRAFT_PREFIX + slug));
+            },
+            // As in the outbox.
+            forgetOwn() {
+                attempt(() => memory.forEach((text, slug) => {
+                    if (storage.getItem(DRAFT_PREFIX + slug) === text) storage.removeItem(DRAFT_PREFIX + slug);
+                }));
+                memory.clear();
             },
             clear() {
                 memory.clear();
