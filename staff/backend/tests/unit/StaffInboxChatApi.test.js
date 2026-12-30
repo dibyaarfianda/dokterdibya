@@ -71,7 +71,7 @@ beforeEach(() => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     db.query.mockReset();
     db.query.mockImplementation(async (sql, params) => {
-        if (sql.includes('FROM community_chat_rooms r')) return [[room]];
+        if (sql.includes('FROM community_chat_rooms')) return [[room]];
         if (/FROM users(?:\s|$)/.test(sql)) return [[staffRow]];
         if (sql.includes('INSERT INTO community_chat_messages')) {
             if (insertError) throw insertError;
@@ -238,6 +238,22 @@ describe('safe resend', () => {
 
     test('the stored id never leaves through the shared message shape', () => {
         expect(attention.messageDto({ id: 1, client_message_id: UUID })).not.toHaveProperty('client_message_id');
+    });
+});
+
+// A mysql2 error carries the whole statement, message text included.
+describe('a failed save logs its code only', () => {
+    const secret = 'Darah banyak';
+    const sqlError = code => Object.assign(new Error(`INSERT ... '${secret}'`), { sql: secret, ...(code ? { code } : {}) });
+    test.each([
+        ['/inbox/start', 'ER_LOCK_DEADLOCK', 'ER_LOCK_DEADLOCK'], ['/inbox/start', null, 'Error'],
+        [`/rooms/${room.slug}/messages`, 'ER_LOCK_DEADLOCK', 'ER_LOCK_DEADLOCK'], [`/rooms/${room.slug}/messages`, null, 'Error']
+    ])('%s, code %p', async (path, code, logged) => {
+        insertError = sqlError(code);
+        console.error.mockClear();
+        const result = await request(app).post(path).set('x-user', 'P2').set('x-type', 'patient').send({ message: secret });
+        expect(result.status).toBe(500);
+        expect(console.error.mock.calls).toEqual([[expect.any(String), logged]]);
     });
 });
 

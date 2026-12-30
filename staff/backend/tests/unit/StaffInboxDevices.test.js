@@ -145,7 +145,8 @@ describe('exchange', () => {
     test('gives a fresh token and the push state', async () => {
         const { cookie } = await login();
         db.devices[0].push_enabled = 1;
-        const session = await devices.exchange(cookie);
+        const { session, maxAgeMs } = await devices.exchange(cookie);
+        expect(maxAgeMs).toBe(30 * DAY);
         expect(session).toMatchObject({ expires_in: 900, user: { id: 'S01', name: 'Bidan Ani' }, can_write: true, device: { id: 1, push_enabled: true } });
         expect(jwt.verify(session.token, process.env.JWT_SECRET).id).toBe('S01');
     });
@@ -165,7 +166,7 @@ describe('exchange', () => {
     test('without remember it ends 12 hours after login, however often it is used', async () => {
         const { cookie } = await login({ remember: false });
         time += 11 * HOUR;
-        await devices.exchange(cookie);
+        expect((await devices.exchange(cookie)).maxAgeMs).toBeNull();
         expect(db.devices[0].expires_at.getTime()).toBe(START.getTime() + 12 * HOUR);
         time += HOUR;
         expect(await failure(devices.exchange(cookie))).toEqual(ended);

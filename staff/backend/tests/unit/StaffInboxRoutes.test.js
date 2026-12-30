@@ -75,7 +75,8 @@ afterEach(() => {
     jest.restoreAllMocks();
 });
 
-const signIn = (body = {}) => request(app).post('/api/staff-inbox/devices').send({ email: 'ani@example.test', password: PASSWORD, remember: true, label: 'HP Ani', ...body });
+const signIn = (body = {}) => request(app).post('/api/staff-inbox/devices').set('X-Staff-Inbox', '1')
+    .send({ email: 'ani@example.test', password: PASSWORD, remember: true, label: 'HP Ani', ...body });
 const cookieLine = response => (response.headers['set-cookie'] || [])[0];
 const cookieOf = response => cookieLine(response).split(';')[0];
 const withCookie = (call, cookie) => call.set('X-Staff-Inbox', '1').set('Cookie', cookie);
@@ -158,7 +159,7 @@ describe('POST /devices', () => {
 
     test('a saved panel login is no replacement for the password', async () => {
         for (const body of [undefined, {}, { email: 'ani@example.test' }, { password: PASSWORD }, { email: 'ani@example.test', password: '' }, { email: { a: 1 }, password: PASSWORD }]) {
-            const response = await request(app).post('/api/staff-inbox/devices').set('Authorization', bearer('S01')).send(body);
+            const response = await request(app).post('/api/staff-inbox/devices').set('X-Staff-Inbox', '1').set('Authorization', bearer('S01')).send(body);
             expect(response.status).toBe(400);
             expect(response.body).toMatchObject({ success: false, code: 'CREDENTIALS_REQUIRED' });
         }
@@ -181,6 +182,40 @@ describe('POST /devices', () => {
         const response = await signIn();
         expect(response.status).toBe(403);
         expect(response.body).toEqual({ success: false, code: 'NO_INBOX_ACCESS', message: 'Akun Anda belum punya akses Inbox Pasien.' });
+    });
+
+    test('needs the app header, before the limiter and the password check', async () => {
+        const limiter = jest.fn((_req, _res, next) => next());
+        const response = await request(build({ limiter })).post('/api/staff-inbox/devices').send({ email: 'ani@example.test', password: PASSWORD });
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({ success: false, code: 'APP_HEADER_REQUIRED', message: expect.any(String) });
+        expect(limiter).not.toHaveBeenCalled();
+        expect(db.query).not.toHaveBeenCalled();
+    });
+
+    test('ends the session the phone still carried, also of another staff member', async () => {
+        const old = cookieOf(await signIn());
+        Object.assign(db.devices[0], { push_enabled: 1, push_endpoint: 'https://push.test/x' });
+        expect((await signIn({ password: 'salah-sekali' }).set('Cookie', old)).status).toBe(401);
+        expect(db.devices[0].revoked_at).toBeNull();
+        const response = await signIn({ email: 'beta@example.test' }).set('Cookie', old);
+        expect(response.status).toBe(200);
+        expect(db.devices[0]).toMatchObject({ revoked_at: expect.any(Date), push_enabled: 0, push_endpoint: null });
+        expect(db.devices[1]).toMatchObject({ staff_id: 'S02', revoked_at: null });
+        expect((await withCookie(request(app).post('/api/staff-inbox/session'), cookieOf(response))).status).toBe(200);
+    });
+
+    test('signs in even when the old session could not be ended', async () => {
+        const old = cookieOf(await signIn());
+        const query = db.query.getMockImplementation();
+        db.query.mockImplementation(async (sql, params) => {
+            if (sql.includes('SET revoked_at')) throw Object.assign(new Error('row of ani@example.test'), { code: 'ER_X' });
+            return query(sql, params);
+        });
+        const response = await signIn().set('Cookie', old);
+        expect(response.status).toBe(200);
+        expect(cookieOf(response)).not.toBe(old);
+        expect(logger.warn.mock.calls).toEqual([[expect.any(String), { staffId: 'S01', code: 'ER_X' }]]);
     });
 
     test('writes one activity line with the client IP; its failure does not matter', async () => {
@@ -221,6 +256,13 @@ describe('/session', () => {
         expect(response.body.data).toMatchObject({ expires_in: 900, user: { id: 'S01' }, device: { id: 1 } });
         expect(cookieOf(response)).toBe(cookie);
         expect(cookieLine(response)).toContain(`Max-Age=${THIRTY_DAYS}`);
+    });
+
+    test('exchange looks the phone up once', async () => {
+        const cookie = cookieOf(await signIn());
+        db.query.mockClear();
+        expect((await withCookie(request(app).post('/api/staff-inbox/session'), cookie)).status).toBe(200);
+        expect(db.query.mock.calls.filter(([sql]) => sql.includes('token_hash = ?'))).toHaveLength(1);
     });
 
     test('exchange of a 12-hour session sends no cookie', async () => {

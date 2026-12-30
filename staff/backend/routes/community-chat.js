@@ -532,7 +532,8 @@ router.post('/inbox/start', verifyToken, async (req, res) => {
         dispatchStaffInboxPush(room, message, identity);
         res.json({ success: true, room: { slug: room.slug }, message });
     } catch (error) {
-        console.error('community inbox start error:', error);
+        // Never the error itself: a database error carries the statement with the message text.
+        console.error('community inbox start error:', error?.code || error?.name);
         res.status(500).json({ success: false, message: 'Gagal mengirim pesan' });
     }
 });
@@ -954,7 +955,7 @@ router.post('/rooms/:slug/messages', verifyToken, async (req, res) => {
 
         res.json({ success: true, message });
     } catch (error) {
-        console.error('community send message error:', error);
+        console.error('community send message error:', error?.code || error?.name); // see /inbox/start
         res.status(error.status || 500).json({ success: false, message: error.status ? error.message : 'Gagal mengirim pesan' });
     }
 });

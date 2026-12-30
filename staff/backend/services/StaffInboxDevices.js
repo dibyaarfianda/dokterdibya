@@ -144,7 +144,7 @@ function createStaffInboxDevices({
             [at, new Date(at.getTime() + REMEMBER_MS), device.id]
         );
         if (!used.affectedRows) throw failure('DEVICE_SESSION_ENDED');
-        return buildSession(user, rights, device);
+        return { maxAgeMs: device.remember ? REMEMBER_MS : null, session: buildSession(user, rights, device) };
     }
 
     async function revokeByCookie(cookie) {
@@ -191,5 +191,5 @@ function createStaffInboxDevices({
 }
 
 module.exports = {
-    PUSH_OFF, REMEMBER_MS, isInboxAppLive, mayInInbox, createStaffInboxDevices, staffInboxDevices: createStaffInboxDevices()
+    PUSH_OFF, isInboxAppLive, mayInInbox, createStaffInboxDevices, staffInboxDevices: createStaffInboxDevices()
 };

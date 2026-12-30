@@ -6,7 +6,7 @@ const express = require('express');
 const defaultAuth = require('../middleware/auth');
 const { authLimiter } = require('../middleware/rateLimiter');
 const defaultActivityLogger = require('../services/activityLogger');
-const { REMEMBER_MS, isInboxAppLive, staffInboxDevices } = require('../services/StaffInboxDevices');
+const { isInboxAppLive, staffInboxDevices } = require('../services/StaffInboxDevices');
 const { staffInboxPush } = require('../services/StaffInboxPush');
 const logger = require('../utils/logger');
 
@@ -82,7 +82,7 @@ function createStaffInboxRouter({
         return next();
     });
 
-    router.post('/devices', limiter, handle(async (req, res) => {
+    router.post('/devices', requireAppHeader, limiter, handle(async (req, res) => {
         const { email, password, remember, label } = req.body || {};
         if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
             return fail(res, 400, 'CREDENTIALS_REQUIRED', 'Isi email dan password.');
@@ -94,15 +94,21 @@ function createStaffInboxRouter({
         } catch (error) {
             logger.warn('Inbox Pasien app login not written to the activity log', { staffId: session.user.id, code: error?.code || 'unknown' });
         }
+        try {
+            // The phone gets a new session: the one it still carried must not keep ringing.
+            await devices.revokeByCookie(readCookie(req));
+        } catch (error) {
+            logger.warn('Inbox Pasien app: previous session of the phone not ended', { staffId: session.user.id, code: error?.code || 'unknown' });
+        }
         setCookie(res, cookie, maxAgeMs);
         return res.json({ success: true, data: session });
     }));
 
-    router.post('/session', cookieSession, handle(async (req, res) => {
+    router.post('/session', requireAppHeader, handle(async (req, res) => {
         const cookie = readCookie(req);
-        const session = await devices.exchange(cookie);
+        const { session, maxAgeMs } = await devices.exchange(cookie);
         // The 30 days count from the last use, in the browser too.
-        if (req.staffInboxDevice.remember) setCookie(res, cookie, REMEMBER_MS);
+        if (maxAgeMs) setCookie(res, cookie, maxAgeMs);
         return res.json({ success: true, data: session });
     }));
 

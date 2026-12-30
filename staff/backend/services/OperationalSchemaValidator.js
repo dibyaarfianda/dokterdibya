@@ -94,13 +94,20 @@ const SCOPE_MIGRATION_NAMES = Object.freeze({
     patientAccountSuspension: '20261031_patient_account_suspensions.sql'
 });
 
+// Columns added later to a table of an older scope.
+const COLUMN_MIGRATION_NAMES = Object.freeze({
+    'community_chat_messages.client_message_id': '20261231_staff_inbox_app.sql'
+});
+
 const scopeValidationPromises = new Map();
 let allValidationPromise = null;
 
 function schemaError(scopeName, missing) {
+    const migrations = new Set(missing.map((column) =>
+        COLUMN_MIGRATION_NAMES[column] || SCOPE_MIGRATION_NAMES[scopeName] || MIGRATION_NAME));
     const error = new Error(
         `Operational schema scope "${scopeName}" is incomplete: ${missing.join(', ')}. ` +
-        `Run migration ${SCOPE_MIGRATION_NAMES[scopeName] || MIGRATION_NAME}.`
+        `Run migration ${[...migrations].join(', ')}.`
     );
     error.code = 'OPERATIONAL_SCHEMA_MISSING';
     error.statusCode = 503;
