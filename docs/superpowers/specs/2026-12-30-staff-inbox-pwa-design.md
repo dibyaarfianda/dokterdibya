@@ -98,7 +98,7 @@ EE  Erita Eka Anggraini        02-12
 - Berlaku 24 jam di layanan push. Langganan yang dijawab 404/410 dihapus.
 - Kegagalan push tidak menunda dan tidak menggagalkan penyimpanan pesan. Log hanya memuat id pesan dan jumlah, tanpa nama atau isi.
 - Tidak ada jam tenang **[usulan]**: pasien hamil bisa menulis hal mendesak malam hari. Staf memakai mode Jangan Ganggu HP.
-- Staf yang perangkat Inbox-nya aktif tidak lagi menerima push DocBoard untuk kutipan atau sebutan di percakapan pribadi, supaya tidak berbunyi dua kali. Staf lain tetap menerimanya.
+- Staf yang perangkat Inbox-nya aktif tidak lagi menerima push DocBoard untuk kutipan atau sebutan *yang ditulis pasien* di percakapan pribadi, supaya tidak berbunyi dua kali. Untuk pesan yang ditulis staf, aplikasi ini tidak berbunyi, jadi push DocBoard tetap dikirim. Staf lain tetap menerimanya.
 - Setiap kali dibuka, aplikasi memeriksa langganan push-nya dan mendaftar ulang jika hilang. Jika izin HP dicabut, tampil "Notifikasi mati di HP ini."
 - Batas: jika staf lain sudah membalas, notifikasi di HP lain tidak hilang sendiri. Notifikasi hilang saat aplikasi atau percakapan itu dibuka.
 
