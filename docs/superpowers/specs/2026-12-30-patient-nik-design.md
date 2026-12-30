@@ -136,10 +136,11 @@ staf tidak dipakai. NIK di tabel baru juga ditambahkan ke daftar yang dihapus se
 
 Bila salah satu gagal, bagian lain tetap berjalan dengan pemeriksaan KTP saja.
 
-## Harus selesai lebih dulu
+## Prasyarat yang sudah selesai
 
-`PUT /api/patients/profile` mengosongkan tanggal lahir dan umur bila keduanya tidak dikirim, dan `profil.html` memang tidak
-mengirimnya. Bug ini diperbaiki terpisah **sebelum** tahap 1, karena umur dan pencocokan NIK bergantung pada tanggal lahir.
+`PUT /api/patients/profile` dulu mengosongkan tanggal lahir dan umur bila keduanya tidak dikirim. Sudah diperbaiki dan aktif
+sejak 30 Des 2026 (`a79ca4cfd`). Masih ada 28 pasien tanpa tanggal lahir; di 9 backup (Mar-Des 2026) tanggalnya juga kosong,
+jadi mereka mengisinya lewat formulir NIK ini atau lewat staf.
 
 ## Sakelar dan tahapan
 
