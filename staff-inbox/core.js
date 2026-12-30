@@ -105,11 +105,14 @@
             return { ...rest, state, ...(reason ? { reason } : {}) };
         }));
 
-        // Still 'sending' means the app closed before the answer came.
-        load();
-        if (items.some(item => item.state === 'sending')) {
+        function failSending() {
+            load();
+            if (!items.some(item => item.state === 'sending')) return;
             change(list => list.map(item => (item.state === 'sending' ? { ...item, state: 'failed' } : item)));
         }
+
+        // Still 'sending' means the app closed before the answer came.
+        failSending();
 
         return {
             add(slug, text) {
@@ -119,6 +122,7 @@
             },
             fail: (id, reason) => setState(id, 'failed', reason),
             retry: id => setState(id, 'sending'),
+            failSending,
             done: id => change(list => list.filter(item => item.id !== id)),
             forRoom(slug) {
                 load();

@@ -200,6 +200,19 @@ describe('createOutbox', () => {
         expect(outbox.forRoom('a')[0].reason).toBeUndefined();
     });
 
+    test('when the session ends, everything under way becomes failed; a kept reason stays', () => {
+        const storage = fakeStorage();
+        const outbox = core.createOutbox(storage);
+        outbox.failSending();
+        expect(storage.getItem('inbox:outbox')).toBeNull();
+        const refused = outbox.add('a', 'satu');
+        const waiting = outbox.add('b', 'dua');
+        outbox.fail(refused.id, 'Ditolak');
+        outbox.failSending();
+        expect(outbox.forRoom('a')).toEqual([{ ...refused, state: 'failed', reason: 'Ditolak' }]);
+        expect(outbox.forRoom('b')).toEqual([{ ...waiting, state: 'failed' }]);
+    });
+
     test('clear empties memory and storage', () => {
         const storage = fakeStorage({ other: '1' });
         const outbox = core.createOutbox(storage);

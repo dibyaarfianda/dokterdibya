@@ -80,7 +80,7 @@ function createServer(world) {
     inbox.post('/session', needDevice, (req, res) => (world.noAccess
         ? problem(res, 403, 'NO_INBOX_ACCESS', 'Akun Anda belum punya akses Inbox Pasien.') : res.json({ success: true, data: session(req.device) })));
     inbox.delete('/session', (req, res) => { world.sessions.delete(req.cookie); res.json({ success: true, data: null }); });
-    inbox.get('/push/key', needDevice, (_req, res) => (world.pushReady ? res.json({ success: true, data: { public_key: 'BAAA' } }) : problem(res, 503, 'PUSH_NOT_READY', 'Notifikasi belum tersedia di server.')));
+    inbox.get('/push/key', async (req, _res, next) => { await world.slowKey; req.device = world.sessions.get(req.cookie); next(); }, needDevice, (_req, res) => (world.pushReady ? res.json({ success: true, data: { public_key: 'BAAA' } }) : problem(res, 503, 'PUSH_NOT_READY', 'Notifikasi belum tersedia di server.')));
     inbox.put('/push', needDevice, (req, res) => { req.device.endpoint = req.body.subscription.endpoint; res.json({ success: true, data: { push_enabled: true } }); });
     inbox.delete('/push', needDevice, (req, res) => { req.device.endpoint = null; res.json({ success: true, data: { push_enabled: false } }); });
     inbox.post('/push/test', needDevice, (req, res) => { if (!world.sent) req.device.endpoint = null; res.json({ success: true, data: { sent: world.sent } }); });
@@ -102,7 +102,7 @@ function createServer(world) {
 
     const chat = express.Router();
     chat.use(signedIn);
-    chat.get('/inbox', (req, res) => {
+    chat.get('/inbox', async (req, res) => {
         const conversations = Object.entries(world.rooms).filter(([, room]) => !room.archived && !room.community
             && (!req.query.q || room.patient.name.toLowerCase().includes(String(req.query.q).toLowerCase()))).map(([slug, room]) => {
             const last = room.messages.at(-1);
@@ -114,6 +114,9 @@ function createServer(world) {
                 awaiting_reply: last?.sender_type === 'patient'
             };
         }).sort((a, b) => Date.parse(b.last_message_at) - Date.parse(a.last_message_at));
+        const wait = world.slowInbox;
+        world.slowInbox = null;
+        await wait;
         res.json({ success: true, conversations, unread_total: 0, awaiting_reply: 0 });
     });
     const room = (req, res, next) => {
@@ -129,6 +132,10 @@ function createServer(world) {
         else if (req.query.after) messages = messages.filter(item => item.id > Number(req.query.after)).slice(0, limit);
         else messages = messages.slice(-limit);
         if (!req.query.after && !req.query.before && world.slowPage) await world.slowPage;
+        if (req.query.after && world.slowAfter) {
+            await world.slowAfter;
+            if (world.failCheck) { world.checksFailed = true; return res.status(500).json({ success: false, message: 'Gagal memuat pesan' }); }
+        }
         return res.json({ success: true, room: { slug: req.params.slug, name: req.room.patient.name, is_direct: !req.room.community, direct_patient_id: req.room.patient.id }, messages });
     });
     chat.post('/rooms/:slug/messages', room, async (req, res) => {
@@ -247,6 +254,11 @@ const openRoom = async (page, name = 'Erna Contoh') => {
 };
 const box = page => page.locator('#reply');
 const send = async (page, text) => { await box(page).fill(text); await page.getByRole('button', { name: 'Kirim', exact: true }).click(); };
+// An answer of the server that comes when the case says so.
+const gate = () => { let open; const shut = new Promise(resolve => { open = resolve; }); return [shut, open]; };
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sending = page => page.locator('#messages .msg', { hasText: 'Mengirim…' }).count();
+const failedOnes = page => page.getByRole('button', { name: 'Gagal. Ketuk untuk kirim ulang.' }).count();
 const noSideScroll = async (page, where) => {
     const wide = await page.evaluate(() => [document.scrollingElement, ...document.querySelectorAll('*')].filter(node => node.scrollWidth > node.clientWidth + 1
         && !['hidden', 'clip'].includes(getComputedStyle(node).overflowX) && getComputedStyle(node).display !== 'inline' && node.getClientRects().length).map(node => `${node.tagName}#${node.id}.${node.className}`));
@@ -410,7 +422,7 @@ const cases = {
         await box(page).fill('Balasan yang belum selesai');
         p.world.sessions.clear();
         p.world.tokens.clear();
-        await page.getByRole('button', { name: 'Kirim', exact: true }).click();
+        await page.clock.runFor(10000);
         await see(page, 'Sesi di HP ini sudah berakhir.');
         assert.equal(await box(page).isVisible(), false);
         await login(page, STAFF.A);
@@ -519,7 +531,8 @@ const cases = {
         assert.ok(message.y + message.height <= question.y, 'the question hides the message');
         await shoot(page, '06-colleague');
         await page.getByRole('button', { name: 'Batal' }).click();
-        assert.equal(await box(page).inputValue(), 'Jawaban saya');
+        await until(async () => await box(page).inputValue() === 'Jawaban saya', 'the text is back');
+        assert.equal(await sending(page), 0);
         assert.equal(p.world.bodies.length, 0);
         await page.getByRole('button', { name: 'Kirim', exact: true }).click(); // seen now: no second question
         await until(() => p.world.bodies.length === 1, 'sent');
@@ -534,6 +547,219 @@ const cases = {
         p.world.failCheck = true;
         await page.getByRole('button', { name: 'Kirim', exact: true }).click();
         await until(() => p.world.bodies.length === 2, 'a failed check does not block');
+        await p.finish();
+    },
+    'what is typed after the tap is the next reply': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        const [shut, open] = gate();
+        p.world.slowAfter = shut;
+        await send(page, 'Baik, Ibu.');
+        await pause(200); // well before the check gives up by itself
+        assert.equal(await sending(page), 1, 'shown at once');
+        assert.equal(p.world.bodies.length, 0);
+        assert.equal((await bubbles(page)).at(-1), 'Baik, Ibu.');
+        assert.equal(await box(page).inputValue(), '');
+        await shoot(page, '13-sending');
+        await box(page).fill('Nanti sa');
+        open();
+        await until(async () => p.world.bodies.length === 1 && await sending(page) === 0, 'sent');
+        assert.equal(p.world.bodies[0].message, 'Baik, Ibu.');
+        assert.equal(await box(page).inputValue(), 'Nanti sa');
+        assert.equal(await page.evaluate(() => localStorage.getItem('inbox:draft:chat-erna')), 'Nanti sa');
+        await p.finish();
+    },
+    'left during the check, no colleague: still sent': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        for (const broken of [false, true]) {
+            const [shut, open] = gate();
+            const before = p.world.bodies.length;
+            await openRoom(page);
+            await until(() => p.world.rooms['chat-erna'].read?.S1, 'marked as read');
+            p.world.slowAfter = shut;
+            await send(page, `Kontrol hari Senin ${broken}`);
+            await page.goBack();
+            await page.locator('.conv').first().waitFor();
+            p.world.slowAfter = null;
+            p.world.failCheck = broken;
+            open();
+            await until(() => p.world.bodies.length === before + 1, `sent, check broken: ${broken}`);
+            await see(page, `Sari Contoh: Kontrol hari Senin ${broken}`);
+            assert.equal(await page.getByText('Gagal terkirim').count(), 0);
+        }
+        assert.equal(p.world.checksFailed, true);
+        await p.finish();
+    },
+    'left during the check, a colleague answered: not sent, marked, sent by a tap': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        const [shut, open] = gate();
+        p.world.slowAfter = shut;
+        p.world.rooms['chat-erna'].messages.push(p.world.message(STAFF.B, 'Sudah saya jawab, Ibu.', 0));
+        await send(page, 'Jawaban saya');
+        await page.goBack();
+        await page.locator('.conv').first().waitFor();
+        open();
+        await see(page, 'Gagal terkirim');
+        assert.equal(await page.getByRole('alertdialog').isVisible(), false);
+        assert.equal(p.world.bodies.length, 0);
+        p.world.slowAfter = null;
+        await openRoom(page);
+        await page.getByRole('button', { name: 'Gagal. Ketuk untuk kirim ulang.' }).click(); // the colleague's reply is on the screen
+        await until(() => p.world.bodies.length === 1, 'sent');
+        assert.equal(p.world.bodies[0].message, 'Jawaban saya');
+        await p.finish();
+    },
+    'the question: "Batal" gives the text back in front, "Tetap kirim" sends it': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        const { messages } = p.world.rooms['chat-erna'];
+        for (const answer of ['Batal', 'Tetap kirim']) {
+            const [shut, open] = gate();
+            p.world.slowAfter = shut;
+            messages.push(p.world.message(STAFF.B, `Dari Bima sebelum ${answer}`, 0));
+            await send(page, 'Jawaban pertama');
+            await box(page).fill('lalu yang kedua');
+            open();
+            p.world.slowAfter = null;
+            await page.getByRole('alertdialog').getByRole('button', { name: answer }).click();
+            await until(async () => await sending(page) === 0, 'no longer under way');
+            assert.equal(await box(page).inputValue(), answer === 'Batal' ? 'Jawaban pertama\nlalu yang kedua' : 'lalu yang kedua');
+            assert.deepEqual(p.world.bodies.map(body => body.message), answer === 'Batal' ? [] : ['Jawaban pertama']);
+            assert.equal(await page.evaluate(() => localStorage.getItem('inbox:outbox')), '[]');
+        }
+        await p.finish();
+    },
+    'the question under a long reply: the message of the colleague is on the screen': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        p.world.rooms['chat-erna'].messages.push(p.world.message(STAFF.B, 'Sudah saya jawab, Ibu.', 0));
+        await send(page, 'Penjelasan yang panjang sekali. '.repeat(50));
+        await see(page, 'Tetap kirim?');
+        await pause(200);
+        const [message, question, head] = await Promise.all([page.locator('#messages .bubble', { hasText: 'Sudah saya jawab' }), page.getByRole('alertdialog'), page.locator('#view-room .bar')].map(item => item.boundingBox()));
+        assert.ok(message.y >= head.y + head.height && message.y + message.height <= question.y, JSON.stringify([head, message, question]));
+        await shoot(page, '14-question-long-reply');
+        await p.finish();
+    },
+    'the session ends with two replies under way: both can be sent again': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        const [shut, open] = gate();
+        p.world.hold = shut;
+        await send(page, 'Balasan satu');
+        await until(() => p.world.bodies.length === 1, 'the first hangs');
+        await send(page, 'Balasan dua');
+        await until(async () => await sending(page) === 2, 'the second waits');
+        p.world.sessions.clear();
+        p.world.tokens.clear();
+        await page.clock.runFor(10000);
+        await see(page, 'Sesi di HP ini sudah berakhir.');
+        p.world.hold = null;
+        await login(page, STAFF.A);
+        await box(page).waitFor();
+        await until(async () => await failedOnes(page) === 2, 'both failed');
+        assert.equal(await sending(page), 0);
+        await page.getByRole('button', { name: 'Gagal. Ketuk untuk kirim ulang.' }).last().click();
+        await until(() => p.world.bodies.length === 2, 'not held up by the request of the old session');
+        assert.equal(p.world.bodies[1].message, 'Balasan dua');
+        open();
+        await until(async () => await failedOnes(page) === 1 && await sending(page) === 0, 'sent');
+        await page.getByRole('button', { name: 'Gagal. Ketuk untuk kirim ulang.' }).click();
+        await until(async () => await failedOnes(page) === 0 && await sending(page) === 0, 'both sent');
+        assert.equal(p.world.stored.size, 2);
+        assert.equal((await bubbles(page)).length, 4);
+        await p.finish();
+    },
+    'sending again also asks when a colleague answered meanwhile': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await openRoom(page);
+        p.world.refuse = { status: 500, message: 'Gagal mengirim pesan' };
+        await send(page, 'Jawaban saya');
+        await see(page, 'Gagal. Ketuk untuk kirim ulang.');
+        p.world.refuse = null;
+        const before = p.world.bodies.length;
+        p.world.rooms['chat-erna'].messages.push(p.world.message(STAFF.B, 'Sudah saya jawab, Ibu.', 0));
+        await page.getByRole('button', { name: 'Gagal. Ketuk untuk kirim ulang.' }).click();
+        await see(page, 'Bima Contoh baru saja membalas. Tetap kirim?');
+        assert.equal(p.world.bodies.length, before);
+        await page.getByRole('button', { name: 'Tetap kirim' }).click();
+        await until(() => p.world.bodies.length === before + 1, 'sent');
+        await p.finish();
+    },
+    'a push during a refresh causes one more; a hanging one does not stop other conversations': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const refresh = slug => page.evaluate(value => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'refresh', slug: value } })), slug);
+        const asked = slug => p.world.log.filter(line => line.includes(`${slug}/messages`) && line.includes('after=')).length;
+        await openRoom(page);
+        let [shut, open] = gate();
+        p.world.slowAfter = shut;
+        await refresh('chat-erna');
+        await until(() => asked('chat-erna') === 1, 'refresh under way');
+        p.world.rooms['chat-erna'].messages.push(p.world.message({ id: 'P1', name: 'Erna Contoh' }, 'Datang di tengah', 0));
+        await refresh('chat-erna');
+        await refresh('chat-erna');
+        p.world.slowAfter = null;
+        open();
+        await until(async () => (await bubbles(page)).includes('Datang di tengah'), 'the second refresh');
+        await pause(150);
+        assert.equal(asked('chat-erna'), 2);
+        [shut, open] = gate();
+        p.world.slowAfter = shut;
+        await refresh('chat-erna');
+        await until(() => asked('chat-erna') === 3, 'hangs');
+        p.world.slowAfter = null;
+        await page.goBack();
+        await openRoom(page, 'Tuti Contoh');
+        await until(() => p.world.rooms['chat-tuti'].read?.S1, 'loaded');
+        await refresh('chat-tuti');
+        await until(() => asked('chat-tuti') === 1, 'the other conversation refreshes');
+        open();
+        await p.finish();
+    },
+    'an old list that arrives last does not replace the newer one': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await page.locator('.conv').first().waitFor();
+        const [shut, open] = gate();
+        p.world.slowInbox = shut;
+        const count = () => p.world.log.filter(line => line.endsWith('/inbox')).length;
+        const before = count();
+        await page.evaluate(() => window.__screen(true));
+        await until(() => count() === before + 1, 'the slow one');
+        p.world.rooms['chat-erna'].messages.push(p.world.message(STAFF.B, 'Yang terbaru', 0));
+        await page.evaluate(() => window.__screen(true));
+        await see(page, 'Bima Contoh: Yang terbaru');
+        open();
+        await pause(200);
+        assert.equal(await page.getByText('Yang terbaru').count(), 1);
+        await p.finish();
+    },
+    'a late notification step leaves the login alone': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const [shut, open] = gate();
+        p.world.slowKey = shut;
+        await page.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await until(() => p.world.log.some(line => line.endsWith('/push/key')), 'asked for the key');
+        await openRoom(page);
+        p.world.sessions.clear();
+        p.world.tokens.clear();
+        await page.clock.runFor(10000); // less than the key request waits
+        await see(page, 'Sesi di HP ini sudah berakhir.');
+        await page.locator('#password').fill('sedang diketik');
+        open();
+        await pause(300);
+        assert.equal(await page.locator('#password').inputValue(), 'sedang diketik');
+        assert.equal(p.phone.endpoint, null);
         await p.finish();
     },
     'a message between two refreshes is not lost behind the own reply': async browser => {
@@ -888,6 +1114,13 @@ const cases = {
         await box(page).fill('');
         await until(() => page.evaluate(() => window.__same !== true).catch(() => false), 'reloaded');
         await page.locator('#messages .bubble').first().waitFor(); // the same conversation
+        // A reply that waits in its conversation does not keep the list on the old version.
+        await box(page).fill('Belum selesai');
+        await page.evaluate(() => { window.__same = true; navigator.serviceWorker.dispatchEvent(new Event('controllerchange')); });
+        await page.goBack();
+        await until(() => page.evaluate(() => window.__same !== true).catch(() => false), 'reloaded on the list');
+        await openRoom(page);
+        assert.equal(await box(page).inputValue(), 'Belum selesai');
         await page.goBack();
         await page.locator('.conv').first().waitFor();
         await p.finish();

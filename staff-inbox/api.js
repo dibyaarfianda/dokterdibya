@@ -102,6 +102,7 @@
         // With the short staff token.
         const asStaff = (url, options) => guarded(async () => {
             const mine = epoch;
+            if (userId === null) throw ended();
             if (!token || Date.now() > expiresAt) await exchange();
             const used = token;
             const run = () => {
@@ -119,10 +120,12 @@
 
         // With the cookie of this phone.
         const asPhone = (path, options) => guarded(async () => {
+            const mine = epoch;
+            if (userId === null) throw ended();
             try {
                 return (await request(INBOX + path, { ...options, headers: appOnly })).data;
             } catch (error) {
-                if (error.code === 'DEVICE_SESSION_ENDED') throw endSession(error);
+                if (error.code === 'DEVICE_SESSION_ENDED' && mine === epoch) throw endSession(error);
                 throw error;
             }
         });

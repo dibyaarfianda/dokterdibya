@@ -11,7 +11,7 @@
     function createRoom({ api, state, outbox, drafts, show, back, loadList, maybeReload, closeNotifications }) {
         function showRoom(slug) {
             if (state.room?.slug !== slug) {
-                state.room = { slug, name: '', patientId: '', messages: [], loaded: false, error: null, older: false, seen: 0, read: 0, below: false };
+                state.room = { slug, name: '', patientId: '', messages: [], loaded: false, error: null, older: false, seen: 0, read: 0, below: false, polling: false, again: false };
                 state.atBottom = true;
                 reply.value = drafts.get(slug);
             }
@@ -25,6 +25,7 @@
 
         function leaveRoom() {
             state.room = null;
+            reply.value = ''; // kept as a draft
             messagesBox.replaceChildren();
         }
 
@@ -59,9 +60,14 @@
         function drawUnsent(item) {
             const actions = [];
             if (item.state === 'failed') {
-                if (item.reason) actions.push(make('span', 'error', item.reason));
-                else actions.push(makeButton('text resend', 'Gagal. Ketuk untuk kirim ulang.', () => resend(item)));
-                if (item.reason && state.canWrite) actions.push(makeButton('text', 'Ubah', () => editAgain(item)));
+                if (item.reason) {
+                    actions.push(make('span', 'error', item.reason));
+                    if (state.canWrite) actions.push(makeButton('text', 'Ubah', () => { takeBack(item); reply.focus(); }));
+                } else {
+                    const again = makeButton('text resend', 'Gagal. Ketuk untuk kirim ulang.', () => resend(item));
+                    again.disabled = !state.room.loaded; // first see what a colleague may have answered
+                    actions.push(again);
+                }
                 actions.push(makeButton('text', 'Hapus', () => { outbox.done(item.id); renderMessages(); }));
             }
             return make('div', 'msg staff mine', '',
@@ -165,36 +171,40 @@
         }
 
         // Only what came after the last known message.
-        async function loadNew(room, timeout) {
-            const received = [];
+        async function loadNew(room) {
             for (;;) {
                 const from = room.seen;
-                const { messages } = await api.messages(room.slug, PAGE, from ? `&after=${from}` : '', timeout);
-                if (state.room !== room) return received;
-                received.push(...messages);
+                const { messages } = await api.messages(room.slug, PAGE, from ? `&after=${from}` : '');
+                if (state.room !== room) return;
                 if (messages.length) {
                     take(room, Core.mergeMessages(room.messages, messages), messages);
                 } else {
                     connection(null);
                     shown(room);
                 }
-                if (messages.length < PAGE || room.seen === from) return received;
+                if (messages.length < PAGE || room.seen === from) return;
             }
         }
 
-        let polling = false;
-        async function poll() {
+        // again: something is known to have arrived. A refresh already under way may have missed it.
+        async function poll(again = false) {
             const { room } = state;
-            if (polling || !room) return;
-            polling = true;
-            try {
-                if (room.loaded) await loadNew(room);
-                else await loadNewest();
-            } catch (error) {
-                roomFailed(room, error);
-            } finally {
-                polling = false;
+            if (!room) return;
+            if (room.polling) {
+                room.again ||= again;
+                return;
             }
+            room.polling = true;
+            do {
+                room.again = false;
+                try {
+                    if (room.loaded) await loadNew(room);
+                    else await loadNewest();
+                } catch (error) {
+                    roomFailed(room, error);
+                }
+            } while (room.again && state.room === room);
+            room.polling = false;
         }
 
         async function loadOlder(event) {
@@ -226,7 +236,7 @@
         function syncComposer() {
             $('composer').hidden = !state.canWrite;
             $('read-only').hidden = state.canWrite;
-            $('send').disabled = !reply.value.trim() || !state.room?.loaded || state.checking;
+            $('send').disabled = !reply.value.trim() || !state.room?.loaded;
             reply.style.height = 'auto';
             reply.style.height = `${Math.min(140, reply.scrollHeight + 2)}px`;
         }
@@ -242,83 +252,121 @@
             typed();
         }
 
-        async function submit(event) {
+        // The text is taken at the tap; what is typed from now on is the next reply.
+        function submit(event) {
             event.preventDefault();
             const { room } = state;
-            if (!reply.value.trim() || !room?.loaded || state.checking) return;
-            state.checking = true;
-            syncComposer();
-            try {
-                if (!await mayAnswer(room) || state.room !== room) return;
-                const text = reply.value.trim(); // typing went on during the check
-                if (!text) return;
-                const item = outbox.add(room.slug, text);
-                setReply('');
-                renderMessages('bottom');
-                send(item);
-            } finally {
-                state.checking = false;
-                syncComposer();
-            }
+            const text = reply.value.trim();
+            if (!text || !room?.loaded) return;
+            send(outbox.add(room.slug, text), room.seen);
+            setReply('');
+            renderMessages('bottom');
         }
 
-        // Did a colleague answer meanwhile? A check that fails does not stop the reply.
-        async function mayAnswer(room) {
-            const lastSeen = room.seen;
-            let colleague;
-            try {
-                colleague = Core.newStaffReply(await loadNew(room, CHECK_MS), state.user?.id, lastSeen);
-            } catch (error) {
-                if (error.ended) return false;
-                if (![403, 404].includes(error.status)) return true;
-                roomFailed(room, error);
-                return false;
+        function resend(item) {
+            outbox.retry(item.id);
+            send(item, state.room.seen);
+            renderMessages('bottom');
+        }
+
+        // Out of the outbox, back into the box or the draft, in front of what was typed meanwhile.
+        function takeBack({ id, slug, text }) {
+            const before = typed => (typed.trim() ? `${text}\n${typed}` : text);
+            outbox.done(id);
+            if (state.room?.slug === slug) {
+                setReply(before(reply.value));
+                renderMessages('bottom');
+            } else {
+                drafts.set(slug, before(drafts.get(slug)));
             }
-            if (!colleague || state.room !== room) return true;
-            toBottom();
-            return ask(`${colleague} baru saja membalas. Tetap kirim?`, 'Tetap kirim');
         }
 
         // One after the other, so that replies arrive in the order they were written.
         let queue = Promise.resolve();
-        function send(item) {
+        const turns = new Map(); // message id -> the send that is in charge of it
+        const agreed = new Map(); // conversation -> newest message seen when "Tetap kirim" was tapped
+
+        // seen = newest message on the screen at the tap.
+        function send(item, seen) {
+            const turn = {};
+            const inCharge = () => turns.get(item.id) === turn;
+            turns.set(item.id, turn);
             state.sending += 1;
-            queue = queue.then(() => deliver(item)).finally(() => {
+            queue = queue.then(() => deliver(item, seen, inCharge)).catch(() => {}).then(() => {
+                if (inCharge()) finish(item, () => outbox.fail(item.id));
                 state.sending -= 1;
                 maybeReload();
             });
         }
 
-        async function deliver({ id, slug, text }) {
-            // Gone from the outbox: signed out, somebody else signed in, or removed.
-            if (!state.user || !outbox.forRoom(slug).some(entry => entry.id === id)) return;
-            let message = null;
+        // The session is over: nothing is under way any more, and the next one does not wait for old requests.
+        function stopSending() {
+            queue = Promise.resolve();
+            turns.clear();
+            agreed.clear();
+            outbox.failSending();
+        }
+
+        function finish({ id, slug }, change) {
+            turns.delete(id);
+            change();
+            if (state.room?.slug === slug) renderMessages();
+            else if (state.view === 'list') loadList();
+        }
+
+        async function deliver(item, seen, inCharge) {
+            const { id, slug, text } = item;
+            if (!inCharge()) return;
+            let colleague = null;
             try {
-                ({ message } = await api.send(slug, id, text));
-                outbox.done(id);
+                colleague = await colleagueSince(slug, Math.max(seen, agreed.get(slug) || 0));
+            } catch { /* a check that fails does not stop the reply */ }
+            // The answer is shown before the question; somebody who came back just now may not have it yet.
+            if (inCharge() && colleague && state.room?.slug === slug && !state.room.loaded) await loadNewest();
+            if (!inCharge()) return;
+            if (colleague) {
+                if (state.room?.slug !== slug || !state.room.loaded) {
+                    finish(item, () => outbox.fail(id));
+                    return;
+                }
+                toBottom();
+                const answer = ask(`${colleague} baru saja membalas. Tetap kirim?`, 'Tetap kirim');
+                // The own reply stands below it and may be long.
+                [...messagesBox.querySelectorAll('.msg.staff:not(.mine)')].at(-1)?.scrollIntoView({ block: 'nearest' });
+                const yes = await answer;
+                if (!inCharge()) return;
+                if (!yes) {
+                    finish(item, () => takeBack(item));
+                    return;
+                }
+                agreed.set(slug, state.room.seen);
+            }
+            let settle;
+            try {
+                const { message } = await api.send(slug, id, text);
+                settle = () => {
+                    outbox.done(id);
+                    if (state.room?.slug === slug) state.room.messages = Core.mergeMessages(state.room.messages, [message]);
+                };
             } catch (error) {
                 // Refused for good: sending the same again cannot help.
-                outbox.fail(id, [400, 403, 404].includes(error.status) ? error.message : '');
+                settle = () => outbox.fail(id, [400, 403, 404].includes(error.status) ? error.message : '');
             }
-            if (state.room?.slug !== slug) {
-                if (state.view === 'list') loadList();
-                return;
-            }
-            if (message) state.room.messages = Core.mergeMessages(state.room.messages, [message]);
-            renderMessages();
+            if (inCharge()) finish(item, settle);
         }
 
-        function resend(item) {
-            outbox.retry(item.id);
-            renderMessages('bottom');
-            send(item);
-        }
-
-        function editAgain(item) {
-            outbox.done(item.id);
-            setReply(reply.value.trim() ? `${item.text}\n${reply.value}` : item.text);
-            renderMessages('bottom');
-            reply.focus();
+        // Did a colleague answer after `since`? Shows what it finds when the conversation is still open.
+        async function colleagueSince(slug, since) {
+            const received = [];
+            let page;
+            do {
+                const from = received.at(-1)?.id || since;
+                page = (await api.messages(slug, PAGE, from ? `&after=${from}` : '', CHECK_MS)).messages;
+                received.push(...page);
+            } while (since && page.length === PAGE);
+            const { room } = state;
+            if (received.length && room?.slug === slug && room.loaded) take(room, Core.mergeMessages(room.messages, received), received);
+            return Core.newStaffReply(received, state.user.id, since);
         }
 
         messagesBox.addEventListener('scroll', () => {
@@ -335,7 +383,7 @@
             if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && window.matchMedia('(pointer: fine)').matches) submit(event);
         });
 
-        return { showRoom, leaveRoom, renderHead, loadNewest, poll, syncComposer };
+        return { showRoom, leaveRoom, renderHead, loadNewest, poll, syncComposer, stopSending };
     }
 
     window.InboxRoom = { createRoom };

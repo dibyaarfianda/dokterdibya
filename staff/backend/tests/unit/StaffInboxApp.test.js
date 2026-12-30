@@ -142,6 +142,22 @@ describe('service worker', () => {
         }
     });
 
+    test('a network that does not answer: the kept page after 4 seconds', async () => {
+        jest.useFakeTimers();
+        try {
+            const sw = start({ fetch: jest.fn(() => new Promise(() => {})) });
+            await sw.fire('install');
+            const got = jest.fn();
+            sw.fire('fetch', { request: { method: 'GET', url: `${origin}/inbox-pasien/`, mode: 'navigate' } }).then(got);
+            await jest.advanceTimersByTimeAsync(3900);
+            expect(got).not.toHaveBeenCalled();
+            await jest.advanceTimersByTimeAsync(200);
+            expect(got).toHaveBeenCalledWith('cached /inbox-pasien/');
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
     test('a patient message: one notification per conversation that rings again, then the open app is told', async () => {
         const open = client();
         const sw = start({ clients: [open] });

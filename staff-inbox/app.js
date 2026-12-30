@@ -21,7 +21,7 @@
     const state = {
         user: null, canWrite: false, view: 'wait', starting: false,
         conversations: null, listError: null, search: '', filter: 'all', drawnList: '',
-        room: null, atBottom: true, checking: false, sending: 0,
+        room: null, atBottom: true, sending: 0,
         wanted: null, // conversation of a tapped notification that still has to open
         noticeClosed: false, newVersion: false
     };
@@ -35,7 +35,7 @@
     const api = window.InboxApi.createApi({ onSession: adopt, onEnded: sessionEnded });
     const settings = window.InboxSettings.createSettings({ api, state, show, openSettings: () => go({ view: 'settings' }) });
     const { syncPush, renderNotice, closeNotifications } = settings;
-    const { showRoom, leaveRoom, renderHead, loadNewest, poll, syncComposer } = window.InboxRoom.createRoom({
+    const { showRoom, leaveRoom, renderHead, loadNewest, poll, syncComposer, stopSending } = window.InboxRoom.createRoom({
         api, state, outbox, drafts, show, back, loadList, maybeReload, closeNotifications
     });
 
@@ -85,6 +85,7 @@
     function clearUnsent() {
         drafts.clear();
         outbox.clear();
+        stopSending();
         reply.value = '';
     }
 
@@ -110,10 +111,10 @@
     function signOutScreen() {
         stopTimers();
         closeAsk(false);
+        stopSending();
         state.user = null;
         state.conversations = null;
         leaveRoom();
-        reply.value = '';
         state.search = $('search').value = '';
         $('list').replaceChildren();
         $('devices').replaceChildren();
@@ -205,6 +206,7 @@
         show('list');
         renderNotice();
         renderList();
+        maybeReload();
         return loadList();
     }
 
@@ -242,17 +244,21 @@
     }
 
     // ---- List ----
+    let listAsked = 0, listShown = 0; // an older answer never replaces a newer one
     async function loadList() {
         const { search } = state;
+        listAsked += 1;
+        const mine = listAsked;
         try {
             const conversations = await api.conversations(search);
-            if (search !== state.search) return;
+            if (search !== state.search || mine < listShown) return;
+            listShown = mine;
             state.conversations = conversations;
             state.listError = null;
             if (state.room) renderHead();
             else connection(null);
         } catch (error) {
-            if (error.ended || search !== state.search) return;
+            if (error.ended || search !== state.search || mine < listShown) return;
             state.listError = error.message;
             if (!state.room && state.conversations) connection(error);
         }
@@ -320,7 +326,7 @@
         stopTimers();
         if (document.hidden) return;
         timers = [
-            setInterval(poll, ROOM_MS),
+            setInterval(() => poll(), ROOM_MS),
             setInterval(() => { if (state.view === 'list') loadList(); }, LIST_MS)
         ];
     }
@@ -344,7 +350,7 @@
 
     // ---- New version: loads by itself, but never over something that is being typed or sent ----
     function maybeReload() {
-        if (!state.newVersion || state.sending || state.checking || asking() || reply.value.trim() || $('password').value) return;
+        if (!state.newVersion || state.sending || asking() || reply.value.trim() || $('password').value) return;
         state.newVersion = false;
         location.reload();
     }
@@ -363,7 +369,7 @@
         worker.addEventListener('message', ({ data }) => {
             if (data?.type === 'open') openFromNotification(data.slug);
             if (data?.type === 'refresh' && !document.hidden && state.user) {
-                if (state.room) poll();
+                if (state.room) poll(true);
                 else if (state.view === 'list') loadList();
             }
         });
