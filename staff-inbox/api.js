@@ -154,6 +154,7 @@
             pushKey: async () => (await asPhone('/push/key')).public_key,
             pushOn: subscription => asPhone('/push', { method: 'PUT', body: { subscription } }),
             pushOff: () => asPhone('/push', { method: 'DELETE' }),
+            pushProblem: problem => asPhone('/push/problem', { method: 'POST', body: problem }),
             pushTest: () => asPhone('/push/test', { method: 'POST' })
         };
     }

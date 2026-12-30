@@ -23,7 +23,7 @@ const { createDevicesDb } = require('../helpers/staffInboxDevicesDb');
 const PASSWORD = 'Rahasia-123';
 const HASH = bcrypt.hashSync(PASSWORD, 4);
 const THIRTY_DAYS = 30 * 24 * 3600;
-const PUSH_ROUTES = [['put', '/push'], ['delete', '/push'], ['post', '/push/test'], ['get', '/push/key']];
+const PUSH_ROUTES = [['put', '/push'], ['delete', '/push'], ['post', '/push/test'], ['get', '/push/key'], ['post', '/push/problem']];
 const TOKEN_ROUTES = [['get', '/devices'], ['delete', '/devices/1']];
 const ROUTES = [['post', '/devices'], ['post', '/session'], ['delete', '/session'], ...PUSH_ROUTES, ...TOKEN_ROUTES];
 const staff = overrides => ({
@@ -368,6 +368,16 @@ describe('/push', () => {
         expect(response.status).toBe(200);
         expect(response.body.data).toEqual({ sent: false });
         expect(db.devices[0].push_enabled).toBe(0);
+    });
+
+    test('POST /push/problem logs known words only', async () => {
+        logger.warn.mockClear();
+        await call('post', '/push/problem', cookie).send({ step: 'silent', reason: '', installed: true });
+        await call('post', '/push/problem', cookie).send({ step: 'Ibu Sari', reason: 'https://fcm.googleapis.com/x', installed: 'ya' });
+        expect(logger.warn.mock.calls.map(([, detail]) => detail)).toEqual([
+            { deviceId: 1, step: 'silent', reason: '', installed: true },
+            { deviceId: 1, step: 'unknown', reason: '', installed: false }
+        ]);
     });
 
     test('GET /push/key gives the public key', async () => {

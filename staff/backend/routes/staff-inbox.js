@@ -10,6 +10,7 @@ const { isInboxAppLive, staffInboxDevices } = require('../services/StaffInboxDev
 const { staffInboxPush } = require('../services/StaffInboxPush');
 const logger = require('../utils/logger');
 
+const PUSH_STEPS = ['silent', 'default', 'denied', 'failed', 'refused', 'unset'];
 const COOKIE = 'staff_inbox_device';
 const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'strict', path: '/api/staff-inbox' };
 
@@ -131,6 +132,18 @@ function createStaffInboxRouter({
     router.delete('/push', cookieSession, handle(async (req, res) => {
         await push.disable(req.staffInboxDevice.id);
         return res.json({ success: true, data: { push_enabled: false } });
+    }));
+
+    // Why a phone could not be registered. Only known words reach the log.
+    router.post('/push/problem', cookieSession, handle(async (req, res) => {
+        const { step, reason, installed } = req.body || {};
+        logger.warn('Inbox Pasien push not on', {
+            deviceId: req.staffInboxDevice.id,
+            step: PUSH_STEPS.includes(step) ? step : 'unknown',
+            reason: /^[A-Za-z_]{1,40}$/.test(reason) ? reason : '',
+            installed: installed === true
+        });
+        return res.json({ success: true, data: null });
     }));
 
     router.post('/push/test', cookieSession, requirePushReady, requireAccount, handle(async (req, res) => {

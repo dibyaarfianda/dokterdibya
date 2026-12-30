@@ -37,7 +37,7 @@ function createWorld() {
     };
     return {
         rooms, message, live: true, down: false, canWrite: true, pushReady: true, sent: true,
-        sessions: new Map(), tokens: new Map(), log: [], subscription: null, bodies: [], stored: new Map(), before: null
+        sessions: new Map(), tokens: new Map(), log: [], problems: [], subscription: null, bodies: [], stored: new Map(), before: null
     };
 }
 
@@ -93,6 +93,7 @@ function createServer(world) {
         return res.json({ success: true, data: { push_enabled: true } });
     });
     inbox.delete('/push', needDevice, (req, res) => { req.device.endpoint = null; res.json({ success: true, data: { push_enabled: false } }); });
+    inbox.post('/push/problem', needDevice, (req, res) => { world.problems.push(req.body); res.json({ success: true, data: null }); });
     inbox.post('/push/test', needDevice, (req, res) => { if (!world.sent) req.device.endpoint = null; res.json({ success: true, data: { sent: world.sent } }); });
 
     const signedIn = (req, res, next) => {
@@ -1318,6 +1319,38 @@ const cases = {
         await until(async () => await text.innerText() === 'Browser ini belum didukung untuk notifikasi. Pakai Chrome.', 'a push service the server does not know');
         await page.goBack();
         await page.locator('#notice').getByText('Browser ini belum didukung untuk notifikasi. Pakai Chrome.').waitFor();
+        await p.finish();
+    },
+    'notifications: a phone that keeps the question back is not met with silence': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const line = page.locator('#notice');
+        await line.getByRole('button', { name: 'Nyalakan notifikasi' }).waitFor();
+        await page.evaluate(() => {
+            Notification.requestPermission = () => new Promise(resolve => {
+                window.__answer = value => { window.__permission = value; resolve(value); };
+            });
+        });
+        await line.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await line.getByText('Sedang menyalakan notifikasi…').waitFor();
+        await page.clock.fastForward(9000);
+        await line.getByText('HP ini belum memberi izin notifikasi.').waitFor();
+        await until(() => p.world.problems.length === 1, 'told to the server');
+        assert.deepEqual(p.world.problems[0], { step: 'silent', reason: '', installed: false });
+        await line.getByRole('button', { name: 'Cara menyalakan' }).click();
+        await see(page, 'Buka Pengaturan HP → Notifikasi');
+        await page.evaluate(() => window.__answer('granted'));
+        await see(page, 'Notifikasi menyala di HP ini.');
+        assert.equal(await page.locator('#android-steps').isVisible(), false);
+        await p.finish();
+    },
+    'notifications: the question is closed without an answer': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await page.evaluate(() => { Notification.requestPermission = async () => 'default'; });
+        await page.locator('#notice').getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await page.locator('#notice').getByText('HP ini belum memberi izin notifikasi.').waitFor();
+        await until(() => p.world.problems[0]?.step === 'default', 'told');
         await p.finish();
     },
     'notifications: refused permission, no server key, iPhone in Safari': async browser => {
