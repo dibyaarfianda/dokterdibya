@@ -158,6 +158,7 @@ function createServer(world) {
         const known = world.stored.get(req.body.client_message_id);
         const saved = known || world.message(req.staff, req.body.message, 0, { client_message_id: req.body.client_message_id });
         if (!known) { world.stored.set(req.body.client_message_id, saved); req.room.messages.push(saved); }
+        if (world.dropAnswer === 'and the connection') world.down = true;
         if (world.dropAnswer) return req.socket.destroy(); // Chrome itself may repeat such a request once, with the same id
         if (world.holdAnswer) await world.holdAnswer;
         return res.json({ success: true, message: forCaller(saved, req), ...(known ? { duplicate: true } : {}) });
@@ -406,12 +407,12 @@ const cases = {
         const p = await openPhone(browser, { signedInAs: STAFF.A });
         let page = await p.newPage();
         await openRoom(page);
-        p.world.dropAnswer = true;
+        p.world.dropAnswer = 'and the connection'; // else the next refresh finds the stored reply at once
         await send(page, 'Silakan datang pukul 16.00.');
         await see(page, 'Gagal. Ketuk untuk kirim ulang.');
         await shoot(page, '05-failed');
         await page.close();
-        p.world.dropAnswer = false;
+        p.world.dropAnswer = p.world.down = false;
         page = await p.newPage();
         await see(page, 'Gagal terkirim');
         const before = p.world.bodies.length;
@@ -1266,7 +1267,7 @@ const cases = {
         await page.goBack();
         await setPermission('denied');
         await openSettings();
-        await see(page, 'Izinkan notifikasi untuk Inbox Pasien di pengaturan HP');
+        await see(page, 'Buka Pengaturan HP → Notifikasi');
         assert.equal(p.phone.asked, 1, 'asked without a tap');
         await p.finish();
     },
@@ -1450,6 +1451,18 @@ const cases = {
         assert.equal(await box(page).inputValue(), 'Belum selesai');
         await page.goBack();
         await page.locator('.conv').first().waitFor();
+        await p.finish();
+    },
+    'an app that stays on the screen looks for a new version by itself': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await page.locator('.conv').first().waitFor();
+        await page.evaluate(() => {
+            window.__looked = 0;
+            ServiceWorkerRegistration.prototype.update = async () => { window.__looked += 1; };
+        });
+        await page.clock.fastForward(5 * 60000 + 1000);
+        await until(() => page.evaluate(() => window.__looked === 1), 'looked while nobody left the app');
         await p.finish();
     },
     'keyboard: the reply box stays above it': async browser => {

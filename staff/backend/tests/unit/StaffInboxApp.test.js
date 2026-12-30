@@ -53,6 +53,13 @@ describe('app files', () => {
         expect(conf.slice(conf.indexOf('location ^~ /inbox-pasien/ {'))).toMatch(/^    open_file_cache off;$/m);
     });
 
+    // Rule of the owner: an update or a changed setting arrives by itself.
+    test('nobody is told to close, reopen or refresh the app', () => {
+        const guide = fs.readFileSync(path.resolve(root, '../docs/operations/inbox-pasien/panduan-staf.md'), 'utf8');
+        const said = [...texts.map(read).map(text => text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')), guide].join('\n');
+        expect(said).not.toMatch(/buka (lagi|kembali|ulang)|tutup (dulu )?(aplikasi|inbox)|muat ulang|segarkan|hard refresh/i);
+    });
+
     test('the password is never in a storage call', () => {
         for (const name of scripts) {
             for (const line of read(name).split('\n')) {

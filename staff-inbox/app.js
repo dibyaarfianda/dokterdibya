@@ -8,6 +8,7 @@
     const BASE = '/inbox-pasien/';
     const ROOM_MS = 10000;
     const LIST_MS = 30000;
+    const VERSION_MS = 5 * 60 * 1000;
     const OWNER = 'inbox:owner';
     const EMAIL = 'inbox:email';
     const SESSION_ENDED = 'Sesi di HP ini sudah berakhir. Silakan masuk lagi.';
@@ -437,6 +438,8 @@
 
     window.addEventListener('popstate', () => { goingBack = false; route(); });
     window.addEventListener('online', resume);
+    // An app that is never left gets a new version too: nobody is asked to close it.
+    setInterval(() => { if (!document.hidden) lookForNewVersion(); }, VERSION_MS);
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) return stopTimers();
         resume();

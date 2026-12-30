@@ -195,7 +195,7 @@
                 unset: 'Notifikasi belum dinyalakan di HP ini.',
                 busy: 'Sedang menyalakan notifikasi…',
                 blocked: 'HP ini belum memberi izin notifikasi. Kalau muncul pertanyaan, pilih Izinkan. Kalau tidak muncul:',
-                denied: 'Notifikasi mati di HP ini. Izinkan notifikasi untuk Inbox Pasien di pengaturan HP, lalu buka lagi halaman ini.',
+                denied: 'Notifikasi mati di HP ini. Caranya:',
                 failed: `Notifikasi belum aktif di HP ini. ${offline ? 'Periksa koneksi, lalu coba lagi.' : 'Coba lagi.'}`,
                 refused: NOT_SUPPORTED_YET,
                 iphone: 'Di iPhone, notifikasi hanya jalan setelah aplikasi dipasang (iOS 16.4 atau lebih baru):',
