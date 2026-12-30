@@ -555,6 +555,7 @@
             try { localStorage.setItem('patient_user', JSON.stringify(profile)); } catch (error) {}
             updateAvatarInitials(profile);
             openTopbarModal('Profil', 'Akun pasien', renderProfileModal(profile));
+            mountProfileNik();
             showShellToast('Foto profil berhasil diperbarui');
         } catch (error) {
             showShellToast(error.message || 'Upload foto gagal');
@@ -594,6 +595,12 @@
             '</div>';
     }
 
+    function mountProfileNik() {
+        import('/scripts/patient-shell/profile-nik.js?v=20261230nik2').then(function (module) {
+            return module.mountProfileNik({ token: getToken(), toast: showShellToast });
+        }).catch(function () {});
+    }
+
     async function openProfileModal(event) {
         if (event && typeof event.preventDefault === 'function') event.preventDefault();
         if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
@@ -602,6 +609,7 @@
             var profile = await fetchProfile();
             updateAvatarInitials(profile);
             openTopbarModal('Profil', 'Akun pasien', renderProfileModal(profile));
+            mountProfileNik();
         } catch (error) {}
     }
 
@@ -820,7 +828,7 @@
         var token = getToken();
         if (!token || isMockToken(token) || window.PatientSession?.isDemoMode?.()) return;
         window.__preAnamnesaLockStarted = true;
-        import('/scripts/patient-shell/pre-anamnesa-lock.js?v=20261230bpjs1').then(function (mod) {
+        import('/scripts/patient-shell/pre-anamnesa-lock.js?v=20261230nik2').then(function (mod) {
             return mod.runPreAnamnesaLock({ token: token });
         }).catch(function () {});
     }

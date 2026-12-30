@@ -1,4 +1,4 @@
-import './clinic-booking-policy.js?v=20261230bpjs1';
+import './clinic-booking-policy.js?v=20261230nik2';
 import { createPortalNicknameStore } from './patient-shell/portal-nickname.js?v=20260917nickname1';
 import {
     getPatientToken as getToken,
@@ -18,10 +18,10 @@ import {
     getGuestNavigationUrl,
     isGuestLoginRoute,
     PATIENT_MENU_DATA
-} from './patient-shell/routes.js?v=20261230bpjs1';
+} from './patient-shell/routes.js?v=20261230nik2';
 import { createPatientSheetController } from './patient-shell/sheet-controller.js';
 import { loadDocUnread } from './patient-shell/doc-unread.js?v=20261214ketuban1';
-import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261230bpjs1';
+import { loadHomeVisits } from './patient-shell/home-visits.js?v=20261230nik2';
 import { createMyCornerController } from './patient-shell/features/my-corner-controller.js';
 import { createBugReportController } from './patient-shell/features/bug-report-controller.js';
 import { createPatientNotificationController } from './patient-shell/features/notification-controller.js';
@@ -1232,6 +1232,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261214ketub
                 window.currentProfile = currentProfile;
                 updateProfileAvatar(currentProfile);
                 openTopbarModal('Profil', 'Akun pasien', renderProfileModal(currentProfile));
+                mountProfileNik();
                 showToast('Foto profil berhasil diperbarui');
                 return true;
             } catch (error) {
@@ -1293,6 +1294,11 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261214ketub
             }
         }
 
+        function mountProfileNik() {
+            import('/scripts/patient-shell/profile-nik.js?v=20261230nik2')
+                .then(m => m.mountProfileNik({ token: getToken(), toast: showToast })).catch(() => {});
+        }
+
         async function openProfileModal(event) {
             stopTopbarEvent(event);
             if (!requireRealPatient('Profil berisi data pasien pribadi. Masuk dengan akun pasien untuk melihatnya.', event)) return;
@@ -1300,6 +1306,7 @@ import { pickHomeBooking } from './patient-shell/home-booking.js?v=20261214ketub
             try {
                 const profile = await fetchProfileForModal();
                 openTopbarModal('Profil', 'Akun pasien', renderProfileModal(profile));
+                mountProfileNik();
             } catch (error) {
                 if (error.message === 'unauthorized') logout();
             }

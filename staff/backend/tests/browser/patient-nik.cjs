@@ -47,7 +47,7 @@ app.post('/api/patients/complete-profile', async (req, res) => {
         res.status(error.status).json({ message: error.message, code: error.code, field: error.field });
     }
 });
-app.get('/api/patients/profile', (_req, res) => res.json({ user: { id: 'P1', fullname: 'Ny. Contoh', email: 'contoh@example.test', phone: '6281200000000', birth_date: store.patients.P1.birth_date } }));
+app.get('/api/patients/profile', (_req, res) => res.json({ user: { id: 'P1', fullname: 'Ny. Contoh', email: 'contoh@example.test', phone: '6281200000000', birth_date: store.patients.P1.birth_date, intake_completed: true } }));
 app.get('/api/sunday-appointments/sundays', (_req, res) => res.json({ sundays: [{ date: '2027-01-03', formatted: 'Minggu, 3 Januari 2027', dayName: 'Minggu' }] }));
 app.get('/api/sunday-appointments/available', (_req, res) => res.json({ sessions: [{ session: 1, label: 'Pagi', slots: [{ number: 1, time: '09:00', available: true }, { number: 2, time: '09:15', available: true }] }] }));
 app.post('/api/sunday-appointments/book', async (req, res) => {
@@ -143,6 +143,42 @@ app.use(express.static(path.join(root, 'public')));
         await page.click('#nik-consent input');
         await page.waitForFunction(() => document.querySelector('#nik-consent input:checked:not(:disabled)'));
         assert.ok(store.identities.P1.bpjs_consent_at);
+
+        // 2b. The Profil window of Beranda and of the other pages: the same NIK, change and consent.
+        for (const [name, address] of [['beranda', '/patient-menu.html'], ['halaman-lain', '/saldo-saya.html']]) {
+            const open = async () => {
+                await page.goto(base + address);
+                await page.waitForSelector('#user-avatar', { state: 'attached', timeout: 8000 });
+                await page.waitForTimeout(800);
+                await page.evaluate(() => document.querySelector('#user-avatar').click());
+                await page.waitForSelector('[data-profile-nik="consent"] input');
+                await page.waitForTimeout(400);
+            };
+            const agreed = () => page.isChecked('[data-profile-nik="consent"] input');
+            await open();
+            assert.match(await page.textContent('[data-profile-nik="number"]'), /3506\*{8}0001/);
+            assert.equal(await page.locator('[data-profile-nik]').count(), 2);
+            assert.equal(await agreed(), true);
+            await page.locator('[data-profile-nik="consent"] input').scrollIntoViewIfNeeded();
+            await shot(`2b-${name}`);
+            await page.locator('[data-profile-nik="consent"] input').click();
+            await page.waitForFunction(() => document.querySelector('[data-profile-nik="consent"] input:not(:checked):not(:disabled)'));
+            assert.equal(store.identities.P1.bpjs_consent_at, null);
+            await open();
+            assert.equal(await agreed(), false);
+            await page.locator('[data-profile-nik="consent"] input').click();
+            await page.waitForFunction(() => document.querySelector('[data-profile-nik="consent"] input:checked:not(:disabled)'));
+            assert.ok(store.identities.P1.bpjs_consent_at);
+            await page.locator('[data-profile-nik="number"] button').click();
+            await page.waitForSelector('#nik-overlay');
+            await page.waitForTimeout(300);
+            await page.locator('#nik-input').click(); // fails when the window behind covers the form
+            await shot(`2b-${name}-ubah`);
+            await page.locator('.nik-close').click();
+            await page.waitForSelector('#nik-overlay', { state: 'detached' });
+        }
+        await page.goto(`${base}/profil.html`);
+        await page.waitForSelector('#nik-row:not([hidden])');
         await tap('#nik-edit-btn');
         await page.waitForSelector('#nik-overlay');
         assert.equal(await page.inputValue('#nik-input'), '');
