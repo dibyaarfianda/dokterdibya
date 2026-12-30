@@ -1624,6 +1624,8 @@
     const NIK_STATUS_BADGES = {
         kosong: ['light border', 'NIK kosong'],
         belum_dicek: ['secondary', 'NIK belum dicek'],
+        cocok_bpjs: ['info', 'NIK cocok BPJS'],
+        beda_bpjs: ['danger', 'Data berbeda, cek KTP'],
         dicek: ['success', 'NIK ✓'],
         tanpa_nik: ['warning', 'Tanpa NIK'],
         perlu_diganti: ['warning', 'NIK ibu, perlu diganti']

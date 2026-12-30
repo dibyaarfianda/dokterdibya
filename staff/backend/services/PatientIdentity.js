@@ -8,8 +8,13 @@
  * Nothing here logs a NIK or sends one to another service.
  *
  * Gates: PATIENT_NIK_LIVE=true, PATIENT_NIK_PATIENTS (ids, empty = everyone), PATIENT_NIK_BOOKING_LIVE=true.
+ *
+ * Check against BPJS (only with the patient's consent): the program on the Melinda computer takes the queue with
+ * claimBpjs() and answers with saveBpjsResult(). Gates: PATIENT_NIK_BPJS_LIVE=true, PATIENT_NIK_BPJS_SECRET
+ * (32 characters or more), PATIENT_NIK_BPJS_PATIENTS (ids, empty = everyone).
  */
 
+const crypto = require('crypto');
 const {
     ADULT_AGE, NO_NIK_REASONS, maskNik, ageOn, birthDateMatches, validateIdentity
 } = require('../../../public/scripts/nik-rules.js');
@@ -19,6 +24,12 @@ const MAX_CHANGES_PER_DAY = 3;
 const CHECK_METHODS = ['ktp', 'kk'];
 const NIK_REQUIRED = 'NIK_REQUIRED';
 const OLDEST_BIRTH_DATE = '1900-01-01';
+const BPJS_BATCH = 5;
+const BPJS_MAX_ATTEMPTS = 10;
+const BPJS_RETRY_MINUTES = [15, 60, 240, 1440];
+const BPJS_RESULTS = ['match', 'mismatch', 'not_found'];
+const BPJS_EMPTY = `bpjs_claim = NULL, bpjs_attempts = 0, bpjs_name = NULL, bpjs_birth_date = NULL,
+                 bpjs_result = NULL, bpjs_checked_at = NULL`;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
 const PATIENT_SQL = `SELECT id, full_name, DATE_FORMAT(birth_date, '%Y-%m-%d') AS birth_date
@@ -26,8 +37,23 @@ const PATIENT_SQL = `SELECT id, full_name, DATE_FORMAT(birth_date, '%Y-%m-%d') A
 const IDENTITY_SQL = `SELECT patient_id, nik, owner, no_nik_reason, entered_by_staff,
         DATE_FORMAT(change_day, '%Y-%m-%d') AS change_day, change_count,
         staff_checked_by, staff_checked_at, staff_check_method, checked_name,
-        DATE_FORMAT(checked_birth_date, '%Y-%m-%d') AS checked_birth_date
+        DATE_FORMAT(checked_birth_date, '%Y-%m-%d') AS checked_birth_date,
+        bpjs_consent_at, bpjs_name, DATE_FORMAT(bpjs_birth_date, '%Y-%m-%d') AS bpjs_birth_date, bpjs_result, bpjs_checked_at
     FROM patient_identities WHERE patient_id = ?`;
+
+/** The queue: consented, her own NIK, not yet checked by staff, and never compared or compared with older data. */
+const BPJS_QUEUE_SQL = `SELECT pi.patient_id, pi.nik, p.full_name, DATE_FORMAT(p.birth_date, '%Y-%m-%d') AS birth_date, pi.bpjs_attempts
+    FROM patient_identities pi JOIN patients p ON p.id = pi.patient_id
+    WHERE pi.bpjs_consent_at IS NOT NULL AND pi.owner = 'self' AND pi.nik IS NOT NULL AND p.birth_date IS NOT NULL
+      AND pi.staff_checked_at IS NULL AND pi.bpjs_next_at <= ? AND pi.bpjs_attempts < ${BPJS_MAX_ATTEMPTS}
+      AND (pi.bpjs_result IS NULL OR NOT (pi.bpjs_name <=> p.full_name) OR NOT (pi.bpjs_birth_date <=> p.birth_date))
+    ORDER BY pi.bpjs_next_at LIMIT 50`;
+
+/** The shared secret while the check is on, else null. */
+function bpjsSecret(env = process.env) {
+    const secret = String(env.PATIENT_NIK_BPJS_SECRET || '');
+    return String(env.PATIENT_NIK_BPJS_LIVE || '').toLowerCase() === 'true' && secret.length >= 32 ? secret : null;
+}
 
 class PatientIdentityError extends Error {
     constructor(message, { status = 400, code = 'INVALID_IDENTITY', field = null } = {}) {
@@ -42,7 +68,8 @@ class PatientIdentityError extends Error {
 /** For the patient list: everything the status needs, without the NIK itself. */
 const STATUS_SQL = `SELECT p.id, p.full_name, DATE_FORMAT(p.birth_date, '%Y-%m-%d') AS birth_date,
         pi.owner, pi.staff_checked_at, pi.checked_name,
-        DATE_FORMAT(pi.checked_birth_date, '%Y-%m-%d') AS checked_birth_date
+        DATE_FORMAT(pi.checked_birth_date, '%Y-%m-%d') AS checked_birth_date,
+        pi.bpjs_name, DATE_FORMAT(pi.bpjs_birth_date, '%Y-%m-%d') AS bpjs_birth_date, pi.bpjs_result
     FROM patients p LEFT JOIN patient_identities pi ON pi.patient_id = p.id
     WHERE p.id IN (?)`;
 
@@ -63,11 +90,18 @@ function acceptedBirthDate(value, today) {
 
 function createPatientIdentity({ db, env = process.env, clock = () => new Date(), reviewAccounts = null, onPatientChanged = () => {} }) {
     const today = () => todayWib(clock());
-    const listed = () => String(env.PATIENT_NIK_PATIENTS || '').split(',').map(id => id.trim()).filter(Boolean);
+    const ids = value => String(value || '').split(',').map(id => id.trim()).filter(Boolean);
+    const listed = () => ids(env.PATIENT_NIK_PATIENTS);
 
     function isOpenFor(patientId) {
         if (String(env.PATIENT_NIK_LIVE || '').toLowerCase() !== 'true') return false;
         const pilot = listed();
+        return pilot.length === 0 || pilot.includes(String(patientId));
+    }
+
+    function isBpjsOpenFor(patientId) {
+        if (!bpjsSecret(env) || !isOpenFor(patientId)) return false;
+        const pilot = ids(env.PATIENT_NIK_BPJS_PATIENTS);
         return pilot.length === 0 || pilot.includes(String(patientId));
     }
 
@@ -106,7 +140,9 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
             birth_date: patient.birth_date,
             owner: row ? row.owner : null,
             nik_masked: row ? maskNik(row.nik) : null,
-            no_nik_reason: row ? row.no_nik_reason : null
+            no_nik_reason: row ? row.no_nik_reason : null,
+            bpjs_check: isBpjsOpenFor(patientId),
+            bpjs_consent: !!(row && row.bpjs_consent_at)
         };
     }
 
@@ -126,30 +162,53 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
     async function write(conn, patientId, row, value, { staffName = null, limited = false } = {}) {
         const same = row && row.owner === value.owner
             && (row.nik || null) === value.nik && (row.no_nik_reason || null) === value.no_nik_reason;
-        if (same) return;
+        if (same) return false;
         if (!row) {
             await conn.query(
                 `INSERT INTO patient_identities (patient_id, nik, owner, no_nik_reason, entered_by_staff)
                  VALUES (?, ?, ?, ?, ?)`,
                 [patientId, value.nik, value.owner, value.no_nik_reason, staffName]
             );
-            return;
+            return true;
         }
         const day = today();
         const used = row.change_day === day ? Number(row.change_count || 0) : 0;
         if (limited && used >= MAX_CHANGES_PER_DAY) {
             throw new PatientIdentityError('NIK sudah diubah 3 kali hari ini. Silakan coba lagi besok.', { status: 429, code: 'TOO_MANY_CHANGES' });
         }
-        // A changed NIK is a new, unchecked one.
+        // A changed NIK is a new, unchecked one, and the consent was given for the old one.
         await conn.query(
             `UPDATE patient_identities
              SET nik = ?, owner = ?, no_nik_reason = ?, entered_by_staff = ?, change_day = ?, change_count = ?,
                  staff_checked_by = NULL, staff_checked_at = NULL, staff_check_method = NULL,
-                 checked_name = NULL, checked_birth_date = NULL
+                 checked_name = NULL, checked_birth_date = NULL,
+                 bpjs_consent_at = NULL, bpjs_next_at = NULL, ${BPJS_EMPTY}
              WHERE patient_id = ?`,
             [value.nik, value.owner, value.no_nik_reason, staffName, limited ? day : row.change_day,
                 limited ? used + 1 : Number(row.change_count || 0), patientId]
         );
+        return true;
+    }
+
+    /** `wanted` true puts the NIK in the queue, false withdraws it with its result, anything else keeps what is there. */
+    async function setConsent(conn, patientId, owner, had, wanted) {
+        if (wanted === true && !had && owner === 'self' && isBpjsOpenFor(patientId)) {
+            const now = clock();
+            await conn.query(
+                `UPDATE patient_identities SET bpjs_consent_at = ?, bpjs_next_at = ?, ${BPJS_EMPTY} WHERE patient_id = ?`,
+                [now, now, patientId]
+            );
+        } else if (wanted === false && had) {
+            await conn.query(
+                `UPDATE patient_identities SET bpjs_consent_at = NULL, bpjs_next_at = NULL, ${BPJS_EMPTY} WHERE patient_id = ?`,
+                [patientId]
+            );
+        }
+    }
+
+    async function writeByPatient(conn, patientId, row, value, wanted) {
+        const changed = await write(conn, patientId, row, value, { limited: true });
+        await setConsent(conn, patientId, value.owner, !changed && !!row.bpjs_consent_at, wanted);
     }
 
     async function inTransaction(work) {
@@ -182,7 +241,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
                 await conn.query('UPDATE patients SET birth_date = ?, age = ? WHERE id = ?',
                     [birthDate, ageOn(birthDate, today()), patientId]);
             }
-            await write(conn, patientId, row, value, { limited: true });
+            await writeByPatient(conn, patientId, row, value, body.bpjs_consent);
             return !patient.birth_date;
         });
         if (filledBirthDate) onPatientChanged(patientId);
@@ -194,15 +253,75 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
         if (!isOpenFor(patientId)) return null;
         const given = body && (body.nik || body.owner);
         if (!given && !await isRequiredFor(patientId)) return null;
-        return checked(body, birthDate);
+        return { ...checked(body, birthDate), bpjs_consent: body && body.bpjs_consent };
     }
 
     async function saveAtRegistration(patientId, value) {
         if (!value) return;
         await inTransaction(async (conn) => {
             const { row } = await load(patientId, conn, true);
-            await write(conn, patientId, row, value, { limited: true });
+            await writeByPatient(conn, patientId, row, value, value.bpjs_consent);
         });
+    }
+
+    /** Consent for a NIK that is already saved (Profil). */
+    async function saveBpjsConsent(patientId, wanted) {
+        if (typeof wanted !== 'boolean') throw new PatientIdentityError('Pilihan tidak dikenal.');
+        // Withdrawing is always possible, also while the check is closed.
+        if (wanted && !isBpjsOpenFor(patientId)) throw new PatientIdentityError('Pencocokan BPJS belum dibuka.', { status: 403, code: 'NOT_OPEN' });
+        await inTransaction(async (conn) => {
+            const { row } = await load(patientId, conn, true);
+            if (!row || !row.nik || (wanted && row.owner !== 'self')) {
+                throw new PatientIdentityError('NIK Anda belum diisi.', { status: 409, code: 'NIK_EMPTY' });
+            }
+            await setConsent(conn, patientId, row.owner, !!row.bpjs_consent_at, wanted);
+        });
+        return getForPatient(patientId);
+    }
+
+    /** Up to 5 rows of the queue, each with a new random code. Taking a row plans its next try, so a lost answer is asked again. */
+    async function claimBpjs() {
+        const now = clock();
+        const [rows] = await db.query(BPJS_QUEUE_SQL, [now]);
+        const items = [];
+        for (const row of rows) {
+            if (items.length === BPJS_BATCH) break;
+            if (!isBpjsOpenFor(row.patient_id) || !realBirthDate(row.birth_date)) continue;
+            const ref = crypto.randomBytes(16).toString('hex');
+            const attempts = Number(row.bpjs_attempts || 0);
+            const wait = BPJS_RETRY_MINUTES[Math.min(attempts, BPJS_RETRY_MINUTES.length - 1)];
+            const [taken] = await db.query(
+                `UPDATE patient_identities
+                 SET bpjs_claim = ?, bpjs_attempts = ?, bpjs_next_at = ?, bpjs_name = ?, bpjs_birth_date = ?,
+                     bpjs_result = NULL, bpjs_checked_at = NULL
+                 WHERE patient_id = ? AND nik = ? AND bpjs_consent_at IS NOT NULL AND bpjs_next_at <= ?`,
+                [ref, attempts + 1, new Date(now.getTime() + wait * 60000), row.full_name, row.birth_date, row.patient_id, row.nik, now]
+            );
+            if (taken.affectedRows === 1) items.push({ ref, nik: row.nik, name: row.full_name, birth_date: row.birth_date });
+        }
+        return items;
+    }
+
+    /** False when the NIK or the consent changed after the row was taken, or the code is unknown. */
+    async function saveBpjsResult(ref, outcome) {
+        if (!/^[0-9a-f]{32}$/.test(String(ref || ''))) return false;
+        if (outcome === 'error') {
+            const [freed] = await db.query('UPDATE patient_identities SET bpjs_claim = NULL WHERE bpjs_claim = ?', [ref]);
+            return freed.affectedRows === 1;
+        }
+        if (!BPJS_RESULTS.includes(outcome)) return false;
+        const [saved] = await db.query(
+            `UPDATE patient_identities SET bpjs_result = ?, bpjs_checked_at = ?, bpjs_claim = NULL, bpjs_attempts = 0
+             WHERE bpjs_claim = ?`,
+            [outcome, clock(), ref]
+        );
+        return saved.affectedRows === 1;
+    }
+
+    /** The BPJS result while it still belongs to the present name and birth date. */
+    function bpjsResultOf(patient, row) {
+        return row.bpjs_result && nameKey(row.bpjs_name) === nameKey(patient.full_name)
+            && row.bpjs_birth_date === patient.birth_date ? row.bpjs_result : null;
     }
 
     /** A check counts only for the name and birth date it was made with. */
@@ -243,11 +362,14 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
             checked: current,
             checked_by: current ? row.staff_checked_by : null,
             checked_at: current ? row.staff_checked_at : null,
-            check_method: current ? row.staff_check_method : null
+            check_method: current ? row.staff_check_method : null,
+            bpjs_result: bpjsResultOf(patient, row),
+            bpjs_checked_at: bpjsResultOf(patient, row) ? row.bpjs_checked_at : null,
+            bpjs_waiting: !!row.bpjs_consent_at && !bpjsResultOf(patient, row)
         };
     }
 
-    /** kosong | tanpa_nik | perlu_diganti (mother's NIK at 17 or older) | dicek | belum_dicek */
+    /** kosong | tanpa_nik | perlu_diganti (mother's NIK at 17 or older) | dicek | beda_bpjs | cocok_bpjs | belum_dicek */
     function statusOf(patient, row) {
         if (!row || !row.owner) return 'kosong';
         if (row.owner === 'none') return 'tanpa_nik';
@@ -255,7 +377,8 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
             const age = ageOn(patient.birth_date, today());
             if (age === null || age >= ADULT_AGE) return 'perlu_diganti';
         }
-        return checkIsCurrent(patient, row) ? 'dicek' : 'belum_dicek';
+        if (checkIsCurrent(patient, row)) return 'dicek';
+        return { mismatch: 'beda_bpjs', match: 'cocok_bpjs' }[bpjsResultOf(patient, row)] || 'belum_dicek';
     }
 
     /** Map patient id -> status; patients for whom the feature is closed are left out. */
@@ -305,7 +428,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
     }
 
     return {
-        isOpenFor, isRequiredFor, getForPatient, bookingBlocked, statusesFor, saveByPatient,
+        isOpenFor, isRequiredFor, getForPatient, bookingBlocked, statusesFor, saveByPatient, saveBpjsConsent, claimBpjs, saveBpjsResult,
         checkRegistration, saveAtRegistration, getForStaff, reveal, saveByStaff, setCheck
     };
 }
@@ -321,4 +444,4 @@ function getPatientIdentity() {
     return defaultService;
 }
 
-module.exports = { MAX_CHANGES_PER_DAY, NIK_REQUIRED, PatientIdentityError, createPatientIdentity, getPatientIdentity };
+module.exports = { MAX_CHANGES_PER_DAY, NIK_REQUIRED, bpjsSecret, PatientIdentityError, createPatientIdentity, getPatientIdentity };

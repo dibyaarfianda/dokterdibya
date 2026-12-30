@@ -22,7 +22,7 @@ fs.mkdirSync(output, { recursive: true });
 
 const NIK = '3506014507900001'; // invented: woman born 5 July 1990
 const store = fakeDb();
-const env = { PATIENT_NIK_LIVE: 'true', PATIENT_NIK_BOOKING_LIVE: 'true' };
+const env = { PATIENT_NIK_LIVE: 'true', PATIENT_NIK_BOOKING_LIVE: 'true', PATIENT_NIK_BPJS_LIVE: 'true', PATIENT_NIK_BPJS_SECRET: 's'.repeat(40) };
 const service = createPatientIdentity({ db: store, env, reviewAccounts: { findReviewRow: async () => null } });
 const bookings = [];
 const registrations = [];
@@ -38,7 +38,7 @@ app.use('/api/patient-identities', createPatientIdentitiesRouter({
 }));
 app.post('/api/patients/complete-profile', async (req, res) => {
     try {
-        const value = await service.checkRegistration('P1', { nik: req.body.nik, owner: req.body.nik_owner, no_nik_reason: req.body.no_nik_reason }, req.body.birth_date);
+        const value = await service.checkRegistration('P1', { nik: req.body.nik, owner: req.body.nik_owner, no_nik_reason: req.body.no_nik_reason, bpjs_consent: req.body.nik_bpjs_consent }, req.body.birth_date);
         await service.saveAtRegistration('P1', value);
         registrations.push(req.body);
         res.json({ success: true });
@@ -100,6 +100,8 @@ app.use(express.static(path.join(root, 'public')));
         await page.fill('#phone', '081234567890');
         await page.evaluate(() => { const i = document.getElementById('birthdate'); i.value = '1990-07-06'; i.dispatchEvent(new Event('change', { bubbles: true })); });
         await page.evaluate(() => { document.getElementById('data_consent').checked = true; });
+        await page.waitForSelector('#nik-bpjs-consent');
+        assert.equal(await page.isChecked('#nik-bpjs-consent'), false);
         await tap('#submit-btn');
         assert.match(dialogs.pop(), /NIK wajib diisi/);
         await page.fill('#nik-input', '3506 0145 0790 0001');
@@ -113,10 +115,14 @@ app.use(express.static(path.join(root, 'public')));
         assert.equal(registrations.length, 0);
         await page.evaluate(() => { const i = document.getElementById('birthdate'); i.value = '1990-07-05'; i.dispatchEvent(new Event('change', { bubbles: true })); });
         assert.equal(await page.textContent('#nik-group .nik-warning'), '');
+        await page.check('#nik-bpjs-consent');
+        await page.locator('#nik-bpjs-consent').scrollIntoViewIfNeeded();
+        await shot('1b-persetujuan');
         await tap('#submit-btn');
         await page.waitForURL('**/patient-intake.html');
         assert.equal(registrations[0].nik, NIK);
         assert.equal(store.identities.P1.nik, NIK);
+        assert.ok(store.identities.P1.bpjs_consent_at);
 
         // 2. Profil: masked, survives a new visit, and can be changed.
         store.patients.P1.birth_date = '1990-07-05';
@@ -125,7 +131,18 @@ app.use(express.static(path.join(root, 'public')));
         assert.equal(await page.textContent('#info-nik'), '3506********0001');
         assert.ok(!(await page.content()).includes(NIK));
         await page.locator('#nik-row').scrollIntoViewIfNeeded();
+        assert.equal(await page.isChecked('#nik-consent input'), true);
+        await fits();
         await shot('2-profil');
+        await page.click('#nik-consent input');
+        await page.waitForFunction(() => document.querySelector('#nik-consent input:not(:checked):not(:disabled)'));
+        assert.equal(store.identities.P1.bpjs_consent_at, null);
+        await page.reload();
+        await page.waitForSelector('#nik-consent input');
+        assert.equal(await page.isChecked('#nik-consent input'), false);
+        await page.click('#nik-consent input');
+        await page.waitForFunction(() => document.querySelector('#nik-consent input:checked:not(:disabled)'));
+        assert.ok(store.identities.P1.bpjs_consent_at);
         await tap('#nik-edit-btn');
         await page.waitForSelector('#nik-overlay');
         assert.equal(await page.inputValue('#nik-input'), '');
@@ -135,6 +152,7 @@ app.use(express.static(path.join(root, 'public')));
         await page.click('.nik-save');
         await page.waitForSelector('#nik-overlay', { state: 'detached' });
         assert.equal(await page.textContent('#info-nik'), 'Tidak punya NIK');
+        assert.equal(await page.$('#nik-consent input'), null);
 
         // 3. Booking of a patient without NIK and birth date: asked first, closed, refused, asked again, booked.
         delete store.identities.P1;
@@ -176,6 +194,8 @@ app.use(express.static(path.join(root, 'public')));
         await page.waitForSelector('[data-identity-row]:not([hidden])');
         const cell = () => page.textContent('#patient-identity-host');
         assert.match(await cell(), /3506\*{8}0001.*Belum dicek/);
+        const waiting = await cell();
+        assert.ok(!waiting.includes('BPJS'));
         const mark = id => page.textContent(`[data-nik-status="${id}"]`);
         assert.equal(await mark('P1'), 'NIK belum dicek');
         await page.click('text=Lihat NIK');
@@ -196,6 +216,20 @@ app.use(express.static(path.join(root, 'public')));
         await page.click('text=Simpan');
         await page.waitForFunction(() => /16 angka/.test(document.getElementById('patient-identity-host').textContent));
         await shot('7-staf-ubah');
+
+        // 4b. Results of the BPJS check.
+        await service.saveByStaff('P1', { nik: NIK }, 'Admin');
+        for (const [outcome, label, text] of [['match', 'NIK cocok BPJS', /cocok dengan BPJS/], ['mismatch', 'Data berbeda, cek KTP', /berbeda dengan data BPJS/], ['not_found', 'NIK belum dicek', /Tidak ditemukan di BPJS/]]) {
+            await service.saveBpjsConsent('P1', false);
+            await service.saveBpjsConsent('P1', true);
+            const [item] = await service.claimBpjs();
+            await service.saveBpjsResult(item.ref, outcome);
+            await page.goto(`${base}/staff-fixture`);
+            await page.waitForSelector('[data-identity-row]:not([hidden])');
+            assert.equal(await mark('P1'), label);
+            assert.match(await cell(), text);
+            await shot(`8-bpjs-${outcome}`);
+        }
 
         // 5. Closed: no trace on any page.
         env.PATIENT_NIK_LIVE = 'false';

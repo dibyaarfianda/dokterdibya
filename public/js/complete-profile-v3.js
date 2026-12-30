@@ -92,14 +92,16 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     // NIK: shown when the server asks for it, or as soon as a save is refused because it is missing.
     let nikFields = null;
+    let nikState = null;
     const nikGroup = document.getElementById('nik-group');
     function showNikFields() {
         if (nikFields || !nikGroup || !window.PatientNikForm) return;
         nikGroup.hidden = false;
-        nikFields = window.PatientNikForm.fields(nikGroup, { getBirthDate: () => birthdateInput?.value || null });
+        nikFields = window.PatientNikForm.fields(nikGroup, { state: nikState, getBirthDate: () => birthdateInput?.value || null });
         ['input', 'change'].forEach(type => birthdateInput?.addEventListener(type, nikFields.refresh));
     }
     window.PatientNikForm?.load(googleToken).then(state => {
+        nikState = state;
         if (state?.enabled) showNikFields();
     });
 
@@ -205,7 +207,8 @@ document.addEventListener('DOMContentLoaded', async function() {
                         ...(identity ? {
                             nik: identity.value.nik,
                             nik_owner: identity.value.owner,
-                            no_nik_reason: identity.value.no_nik_reason
+                            no_nik_reason: identity.value.no_nik_reason,
+                            nik_bpjs_consent: identity.value.bpjs_consent
                         } : {})
                     })
                 });

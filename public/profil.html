@@ -647,6 +647,10 @@
             display: none !important;
         }
 
+        #nik-consent:not(:empty) {
+            padding: 4px 0 10px;
+        }
+
         .edit-modal.active {
             display: flex;
         }
@@ -947,6 +951,7 @@
                         <span class="info-value"><span id="info-nik">-</span>
                             <button type="button" id="nik-edit-btn" style="border:0;background:none;color:#1f6f64;font:inherit;font-weight:700;text-decoration:underline;min-height:44px;padding:0 0 0 10px;cursor:pointer;">Isi</button></span>
                     </div>
+                    <div id="nik-consent" class="nik-form"></div>
                 </div>
 
                 <!-- Menu Sections -->
@@ -1167,11 +1172,11 @@
         })();
     </script>
 
-    <script src="/scripts/nik-rules.js?v=20261230nik1"></script>
-    <script src="/scripts/patient-nik-form.js?v=20261230nik1"></script>
+    <script src="/scripts/nik-rules.js?v=20261230bpjs1"></script>
+    <script src="/scripts/patient-nik-form.js?v=20261230bpjs1"></script>
     <script type="module">
         import { getToken, checkAuth, apiRequest, showToast, formatDate, logout as utilLogout, escapeHtml } from '/scripts/patient-utils.js';
-        import { mountProfileConsent } from '/scripts/wa-consent.js?v=20261230nik1';
+        import { mountProfileConsent } from '/scripts/wa-consent.js?v=20261230bpjs1';
 
         // State
         let profileData = null;
@@ -1257,6 +1262,26 @@
                 }
             });
             document.getElementById('nik-row').hidden = false;
+            renderNikConsent(state);
+        }
+
+        // BPJS check of a NIK that is already saved: she can agree or withdraw here.
+        function renderNikConsent(state) {
+            const host = document.getElementById('nik-consent');
+            const consent = state.owner === 'self' ? window.PatientNikForm.consentChoice(state) : null;
+            host.replaceChildren(...(consent ? [consent.label] : []));
+            consent?.input.addEventListener('change', async () => {
+                const wanted = consent.input.checked;
+                consent.input.disabled = true;
+                try {
+                    renderNikConsent(await window.PatientNikForm.saveConsent(getToken(), wanted));
+                    showToast(wanted ? 'Persetujuan disimpan' : 'Persetujuan dicabut', 'success');
+                } catch (error) {
+                    consent.input.checked = !wanted;
+                    consent.input.disabled = false;
+                    showToast(error.message, 'error');
+                }
+            });
         }
 
         // Render profile

@@ -129,6 +129,10 @@
             parts.push(line);
             const note = (text, className) => parts.push(el('div', `small ${className || 'text-muted'}`, text));
             if (data.checked) note(`Dicek dengan ${METHOD_LABELS[data.check_method]} oleh ${data.checked_by}, ${dateTime(data.checked_at)}`);
+            if (!data.checked && data.bpjs_result === 'match') note(`Nama dan tanggal lahir cocok dengan BPJS, ${dateTime(data.bpjs_checked_at)}`);
+            if (!data.checked && data.bpjs_result === 'mismatch') note('Nama atau tanggal lahir berbeda dengan data BPJS. Cek KTP.', 'text-danger');
+            if (!data.checked && data.bpjs_result === 'not_found') note('Tidak ditemukan di BPJS (bisa jadi bukan peserta JKN). Cek KTP.');
+            if (!data.checked && data.bpjs_waiting) note('Menunggu pencocokan dengan BPJS.');
             if (data.birth_date_matches === false) note('Tanggal lahir di NIK berbeda dengan data pasien.', 'text-danger');
             if (data.filled && !data.complete && data.owner === 'mother') note('Pasien sudah 17 tahun. NIK sendiri diminta saat booking berikutnya.', 'text-danger');
             if (data.duplicate_patient_ids && data.duplicate_patient_ids.length) {

@@ -5,6 +5,8 @@
  *
  * GET /api/patient/identity   { enabled, complete, booking_required, birth_date, owner, nik_masked, no_nik_reason }
  * PUT /api/patient/identity   body { nik, owner: 'self'|'mother'|'none', no_nik_reason, birth_date (only while she has none) }
+ *                             bpjs_consent: true|false (left out = unchanged)
+ * PUT /api/patient/identity/bpjs-consent   body { consent: true|false }, for a NIK that is already saved
  *
  * The patient id comes only from the session (req.patient.id). The full NIK is never sent back or logged.
  */
@@ -43,8 +45,16 @@ function createPatientIdentityRouter({ service, verifyPatientToken = defaultVeri
 
     router.put('/', verifyPatientToken, noStore, async (req, res) => {
         try {
-            const { nik, owner, no_nik_reason, birth_date } = req.body || {};
-            res.json({ success: true, ...await identity().saveByPatient(req.patient.id, { nik, owner, no_nik_reason, birth_date }) });
+            const { nik, owner, no_nik_reason, birth_date, bpjs_consent } = req.body || {};
+            res.json({ success: true, ...await identity().saveByPatient(req.patient.id, { nik, owner, no_nik_reason, birth_date, bpjs_consent }) });
+        } catch (error) {
+            fail(res, error);
+        }
+    });
+
+    router.put('/bpjs-consent', verifyPatientToken, noStore, async (req, res) => {
+        try {
+            res.json({ success: true, ...await identity().saveBpjsConsent(req.patient.id, req.body && req.body.consent) });
         } catch (error) {
             fail(res, error);
         }

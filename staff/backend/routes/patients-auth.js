@@ -1637,7 +1637,8 @@ router.post('/complete-profile', verifyToken, async (req, res) => {
             identityValue = await getPatientIdentity().checkRegistration(req.user.id, {
                 nik: req.body.nik,
                 owner: req.body.nik_owner,
-                no_nik_reason: req.body.no_nik_reason
+                no_nik_reason: req.body.no_nik_reason,
+                bpjs_consent: req.body.nik_bpjs_consent
             }, birth_date);
         } catch (error) {
             if (error instanceof PatientIdentityError) {

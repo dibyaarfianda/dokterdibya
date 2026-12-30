@@ -54,7 +54,8 @@ describe('patient', () => {
         const view = await svc.saveByPatient('P1', { nik: '3506 0145 0790 0001' });
         expect(view).toEqual({
             enabled: true, complete: true, booking_required: true, birth_date: '1990-07-05',
-            owner: 'self', nik_masked: '3506********0001', no_nik_reason: null
+            owner: 'self', nik_masked: '3506********0001', no_nik_reason: null,
+            bpjs_check: false, bpjs_consent: false
         });
         expect(JSON.stringify(view)).not.toContain(NIK);
         expect(await svc.bookingBlocked('P1')).toBe(false);

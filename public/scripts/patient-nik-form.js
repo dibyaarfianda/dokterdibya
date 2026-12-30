@@ -6,6 +6,8 @@
  *   fields(host, { getBirthDate, state }) -> { validate(), refresh(), focus() }
  *                                        validate() -> { valid, message, value } or null when she wants to correct the date
  *   open({ token, state, onSaved, note })  -> closes the window after a save and calls onSaved(newState)
+ *   consentChoice(state)              -> { label, input } for the BPJS check, null while it is closed
+ *   saveConsent(token, wanted)        -> the new state (a NIK that is already saved)
  *
  * The typed NIK is never logged, stored in the browser, or put in an address.
  */
@@ -63,6 +65,18 @@
         return { label, input };
     }
 
+    const CONSENT = 'Saya setuju NIK, nama, dan tanggal lahir saya dicocokkan dengan data BPJS Kesehatan melalui RSIA Melinda. Boleh tidak dicentang.';
+
+    /** Never ticked for her: only her own earlier consent shows as a tick. */
+    function consentChoice(state) {
+        if (!state || !state.bpjs_check) return null;
+        addStyle();
+        const consent = choice(CONSENT);
+        consent.input.id = 'nik-bpjs-consent';
+        consent.input.checked = state.bpjs_consent === true;
+        return consent;
+    }
+
     function fields(host, { getBirthDate, state } = {}) {
         addStyle();
         const birthDate = () => (getBirthDate ? getBirthDate() : (state && state.birth_date)) || null;
@@ -98,7 +112,8 @@
         reason.appendChild(new Option('Pilih alasan', ''));
         Object.entries(rules().NO_NIK_REASONS).forEach(([value, text]) => reason.appendChild(new Option(text, value)));
         reasonBlock.append(reasonLabel, reason);
-        box.append(numberBlock, reasonBlock, mother.label, none.label);
+        const consent = consentChoice(state);
+        box.append(numberBlock, reasonBlock, mother.label, none.label, ...(consent ? [consent.label] : []));
         host.replaceChildren(box);
 
         if (state && state.owner === 'mother') mother.input.checked = true;
@@ -119,6 +134,7 @@
             numberBlock.hidden = without;
             reasonBlock.hidden = !without;
             label.textContent = mother.input.checked ? 'NIK ibu *' : 'NIK *';
+            if (consent) consent.label.hidden = owner() !== 'self';
             warning.textContent = mismatch() ? MISMATCH : '';
         }
 
@@ -132,6 +148,7 @@
                 input.focus();
                 return null;
             }
+            if (result.valid && consent && owner() === 'self') result.value.bpjs_consent = consent.input.checked;
             return result;
         }
 
@@ -153,11 +170,11 @@
         }
     }
 
-    async function save(token, value) {
+    async function save(token, value, path = '') {
         let response;
         let body = null;
         try {
-            response = await fetch(ENDPOINT, {
+            response = await fetch(ENDPOINT + path, {
                 method: 'PUT',
                 headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify(value)
@@ -253,5 +270,7 @@
         (birth || { focus: form.focus }).focus();
     }
 
-    root.PatientNikForm = { load, fields, open };
+    const saveConsent = (token, wanted) => save(token, { consent: wanted }, '/bpjs-consent');
+
+    root.PatientNikForm = { load, fields, open, consentChoice, saveConsent };
 })(window);

@@ -1,7 +1,7 @@
 // NIK pasien - check on real MariaDB (run on the VPS as root):
 //   node scripts/verify-patient-identity-isolated.js
 // Copies table STRUCTURES only (CREATE TABLE ... LIKE dibyaklinik.*) into a unique patient_nik_qa_* database,
-// runs migrations/20261230_patient_identities.sql there TWICE, writes invented patients, calls the real
+// runs migrations/20261230_patient_identities.sql and 20261231_patient_identity_bpjs.sql there TWICE, writes invented patients, calls the real
 // PatientIdentity service and the merge transfer, then drops that database (also on failure).
 // Never reads or writes data in dibyaklinik.
 const fs = require('fs');
@@ -36,9 +36,11 @@ async function main() {
             await admin.query(`CREATE TABLE \`${qaName}\`.\`${table}\` LIKE dibyaklinik.\`${table}\``);
         }
         await admin.query('USE `' + qaName + '`');
-        const sql = fs.readFileSync(path.join(root, 'migrations/20261230_patient_identities.sql'), 'utf8');
-        await admin.query(sql);
-        await admin.query(sql);
+        for (const file of ['20261230_patient_identities.sql', '20261231_patient_identity_bpjs.sql']) {
+            const sql = fs.readFileSync(path.join(root, 'migrations', file), 'utf8');
+            await admin.query(sql);
+            await admin.query(sql);
+        }
         check('migration runs twice', true);
 
         pool = mysql.createPool({ user: 'root', socketPath, database: qaName, timezone: '+07:00', connectionLimit: 6 });
@@ -46,8 +48,9 @@ async function main() {
         await patient('QA1', 'Sari Contoh', '1990-07-05');
         await patient('QA2', 'Dewi Contoh', null);
         await patient('QA3', 'Sari Contoh', '1990-07-05');
-        const env = { PATIENT_NIK_LIVE: 'true', PATIENT_NIK_BOOKING_LIVE: 'true' };
-        const svc = createPatientIdentity({ db: pool, env, reviewAccounts: { findReviewRow: async () => null } });
+        const env = { PATIENT_NIK_LIVE: 'true', PATIENT_NIK_BOOKING_LIVE: 'true', PATIENT_NIK_BPJS_LIVE: 'true', PATIENT_NIK_BPJS_SECRET: 's'.repeat(40) };
+        let ahead = 0; // minutes
+        const svc = createPatientIdentity({ db: pool, env, clock: () => new Date(Date.now() + ahead * 60000), reviewAccounts: { findReviewRow: async () => null } });
         const row = async (id) => (await pool.query('SELECT * FROM patient_identities WHERE patient_id = ?', [id]))[0][0];
 
         check('booking blocked without NIK', await svc.bookingBlocked('QA1') === true);
@@ -79,6 +82,33 @@ async function main() {
         await patient('QA6', 'Kosong', null);
         const statuses = Object.fromEntries(await svc.statusesFor(['QA1', 'QA3', 'QA6']));
         check('status for the patient list', statuses.QA1 === 'belum_dicek' && statuses.QA3 === 'dicek' && statuses.QA6 === 'kosong', JSON.stringify(statuses));
+
+        // BPJS queue.
+        await patient('QA7', 'Nur Aini', '1990-07-05');
+        await svc.saveByPatient('QA7', { nik: NIK });
+        check('nothing queued without consent', (await svc.claimBpjs()).length === 0);
+        await svc.saveBpjsConsent('QA7', true);
+        const both7 = await Promise.all([svc.claimBpjs(), svc.claimBpjs()]);
+        check('two programs at once: handed out once', both7.flat().length === 1 && both7.flat()[0].name === 'Nur Aini' && both7.flat()[0].birth_date === '1990-07-05', JSON.stringify(both7.map(x => x.length)));
+        check('not handed out again at once', (await svc.claimBpjs()).length === 0);
+        ahead = 16;
+        const again = await svc.claimBpjs();
+        check('a lost answer is asked again after 15 minutes', again.length === 1);
+        check('the old code no longer counts', await svc.saveBpjsResult(both7.flat()[0].ref, 'match') === false);
+        check('result saved', await svc.saveBpjsResult(again[0].ref, 'match') === true && (await svc.getForStaff('QA7')).status === 'cocok_bpjs');
+        ahead = 5000;
+        check('a finished row stays finished', (await svc.claimBpjs()).length === 0);
+        await pool.query("UPDATE patients SET full_name = 'Nur Lain' WHERE id = 'QA7'");
+        const renamed = await svc.claimBpjs();
+        check('a new name is compared again', renamed.length === 1 && renamed[0].name === 'Nur Lain');
+        check('an error frees the row', await svc.saveBpjsResult(renamed[0].ref, 'error') === true && (await row('QA7')).bpjs_claim === null);
+        await svc.saveBpjsConsent('QA7', false);
+        const cleared = await row('QA7');
+        check('withdrawing clears everything', !cleared.bpjs_consent_at && !cleared.bpjs_name && !cleared.bpjs_next_at && cleared.nik === NIK);
+        await svc.saveByPatient('QA7', { nik: OTHER, bpjs_consent: true });
+        await svc.saveByStaff('QA7', { nik: NIK }, 'Admin QA');
+        check('a NIK typed by staff is not queued', (await svc.claimBpjs()).length === 0);
+        ahead = 0;
 
         await patient('QA4', 'Baru', '1995-01-01');
         const both = await Promise.allSettled([svc.saveByPatient('QA4', { nik: NIK }), svc.saveByPatient('QA4', { nik: OTHER })]);

@@ -822,6 +822,8 @@ const { createPatientWhatsAppConsentRouter } = require('./routes/patient-whatsap
 app.use('/api/patient/whatsapp-consent', createPatientWhatsAppConsentRouter());
 const { createPatientIdentityRouter } = require('./routes/patient-identity');
 app.use('/api/patient/identity', createPatientIdentityRouter());
+const { createNikCheckWorkerRouter } = require('./routes/nik-check-worker');
+app.use('/api/nik-check', createNikCheckWorkerRouter());
 const { createPatientBookingCategoryRouter } = require('./routes/patient-booking-category');
 app.use('/api/patient/booking-category', createPatientBookingCategoryRouter());
 // Buat Gambar: AI pictures, stage 1 (test accounts only, off by default)
