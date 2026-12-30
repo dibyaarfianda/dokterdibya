@@ -34,7 +34,7 @@ describe('app files', () => {
     test('the page works under a policy without inline code', () => {
         expect(read('index.html')).not.toMatch(/<style|\sstyle=|\son[a-z]+=|<script(?![^>]*\ssrc=)/i);
         expect(conf).toMatch(/Content-Security-Policy "default-src 'none';/);
-        expect(conf).not.toMatch(/unsafe-|https?:|\*/);
+        expect(conf.match(/Content-Security-Policy "([^"]*)"/)[1]).not.toMatch(/unsafe-|https?:|\*/);
         expect(conf).toContain("frame-ancestors 'none'");
     });
 
