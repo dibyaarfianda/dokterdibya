@@ -28,7 +28,8 @@ const BPJS_BATCH = 5;
 const BPJS_MAX_ATTEMPTS = 10;
 const BPJS_RETRY_MINUTES = [15, 60, 240, 1440];
 const BPJS_RESULTS = ['match', 'mismatch', 'not_found'];
-const BPJS_EMPTY = `bpjs_claim = NULL, bpjs_attempts = 0, bpjs_name = NULL, bpjs_birth_date = NULL,
+// The attempts and the next try stay: ticking off and on may not ask BPJS again and again.
+const BPJS_EMPTY = `bpjs_claim = NULL, bpjs_name = NULL, bpjs_birth_date = NULL,
                  bpjs_result = NULL, bpjs_checked_at = NULL`;
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -38,14 +39,16 @@ const IDENTITY_SQL = `SELECT patient_id, nik, owner, no_nik_reason, entered_by_s
         DATE_FORMAT(change_day, '%Y-%m-%d') AS change_day, change_count,
         staff_checked_by, staff_checked_at, staff_check_method, checked_name,
         DATE_FORMAT(checked_birth_date, '%Y-%m-%d') AS checked_birth_date,
-        bpjs_consent_at, bpjs_name, DATE_FORMAT(bpjs_birth_date, '%Y-%m-%d') AS bpjs_birth_date, bpjs_result, bpjs_checked_at
+        bpjs_consent_at, bpjs_attempts, bpjs_next_at, bpjs_name, DATE_FORMAT(bpjs_birth_date, '%Y-%m-%d') AS bpjs_birth_date, bpjs_result, bpjs_checked_at
     FROM patient_identities WHERE patient_id = ?`;
 
-/** The queue: consented, her own NIK, not yet checked by staff, and never compared or compared with older data. */
-const BPJS_QUEUE_SQL = `SELECT pi.patient_id, pi.nik, p.full_name, DATE_FORMAT(p.birth_date, '%Y-%m-%d') AS birth_date, pi.bpjs_attempts
+/** The queue: consented, her own NIK, no valid staff check, and never compared or compared with older data. */
+const BPJS_QUEUE_SQL = `SELECT pi.patient_id, pi.nik, p.full_name, DATE_FORMAT(p.birth_date, '%Y-%m-%d') AS birth_date, pi.bpjs_attempts,
+        pi.staff_checked_at, pi.checked_name, DATE_FORMAT(pi.checked_birth_date, '%Y-%m-%d') AS checked_birth_date
     FROM patient_identities pi JOIN patients p ON p.id = pi.patient_id
     WHERE pi.bpjs_consent_at IS NOT NULL AND pi.owner = 'self' AND pi.nik IS NOT NULL AND p.birth_date IS NOT NULL
-      AND pi.staff_checked_at IS NULL AND pi.bpjs_next_at <= ? AND pi.bpjs_attempts < ${BPJS_MAX_ATTEMPTS}
+      AND (pi.staff_checked_at IS NULL OR NOT (pi.checked_name <=> p.full_name) OR NOT (pi.checked_birth_date <=> p.birth_date))
+      AND pi.bpjs_next_at <= ? AND pi.bpjs_attempts < ${BPJS_MAX_ATTEMPTS}
       AND (pi.bpjs_result IS NULL OR NOT (pi.bpjs_name <=> p.full_name) OR NOT (pi.bpjs_birth_date <=> p.birth_date))
     ORDER BY pi.bpjs_next_at LIMIT 50`;
 
@@ -182,7 +185,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
              SET nik = ?, owner = ?, no_nik_reason = ?, entered_by_staff = ?, change_day = ?, change_count = ?,
                  staff_checked_by = NULL, staff_checked_at = NULL, staff_check_method = NULL,
                  checked_name = NULL, checked_birth_date = NULL,
-                 bpjs_consent_at = NULL, bpjs_next_at = NULL, ${BPJS_EMPTY}
+                 bpjs_consent_at = NULL, bpjs_next_at = NULL, bpjs_attempts = 0, ${BPJS_EMPTY}
              WHERE patient_id = ?`,
             [value.nik, value.owner, value.no_nik_reason, staffName, limited ? day : row.change_day,
                 limited ? used + 1 : Number(row.change_count || 0), patientId]
@@ -191,16 +194,16 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
     }
 
     /** `wanted` true puts the NIK in the queue, false withdraws it with its result, anything else keeps what is there. */
-    async function setConsent(conn, patientId, owner, had, wanted) {
+    async function setConsent(conn, patientId, owner, had, wanted, nextAt) {
         if (wanted === true && !had && owner === 'self' && isBpjsOpenFor(patientId)) {
             const now = clock();
             await conn.query(
                 `UPDATE patient_identities SET bpjs_consent_at = ?, bpjs_next_at = ?, ${BPJS_EMPTY} WHERE patient_id = ?`,
-                [now, now, patientId]
+                [now, nextAt && new Date(nextAt) > now ? nextAt : now, patientId]
             );
         } else if (wanted === false && had) {
             await conn.query(
-                `UPDATE patient_identities SET bpjs_consent_at = NULL, bpjs_next_at = NULL, ${BPJS_EMPTY} WHERE patient_id = ?`,
+                `UPDATE patient_identities SET bpjs_consent_at = NULL, ${BPJS_EMPTY} WHERE patient_id = ?`,
                 [patientId]
             );
         }
@@ -208,7 +211,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
 
     async function writeByPatient(conn, patientId, row, value, wanted) {
         const changed = await write(conn, patientId, row, value, { limited: true });
-        await setConsent(conn, patientId, value.owner, !changed && !!row.bpjs_consent_at, wanted);
+        await setConsent(conn, patientId, value.owner, !changed && !!row.bpjs_consent_at, wanted, changed ? null : row.bpjs_next_at);
     }
 
     async function inTransaction(work) {
@@ -274,7 +277,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
             if (!row || !row.nik || (wanted && row.owner !== 'self')) {
                 throw new PatientIdentityError('NIK Anda belum diisi.', { status: 409, code: 'NIK_EMPTY' });
             }
-            await setConsent(conn, patientId, row.owner, !!row.bpjs_consent_at, wanted);
+            await setConsent(conn, patientId, row.owner, !!row.bpjs_consent_at, wanted, row.bpjs_next_at);
         });
         return getForPatient(patientId);
     }
@@ -286,7 +289,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
         const items = [];
         for (const row of rows) {
             if (items.length === BPJS_BATCH) break;
-            if (!isBpjsOpenFor(row.patient_id) || !realBirthDate(row.birth_date)) continue;
+            if (!isBpjsOpenFor(row.patient_id) || !realBirthDate(row.birth_date) || checkIsCurrent(row, row)) continue;
             const ref = crypto.randomBytes(16).toString('hex');
             const attempts = Number(row.bpjs_attempts || 0);
             const wait = BPJS_RETRY_MINUTES[Math.min(attempts, BPJS_RETRY_MINUTES.length - 1)];
@@ -311,7 +314,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
         }
         if (!BPJS_RESULTS.includes(outcome)) return false;
         const [saved] = await db.query(
-            `UPDATE patient_identities SET bpjs_result = ?, bpjs_checked_at = ?, bpjs_claim = NULL, bpjs_attempts = 0
+            `UPDATE patient_identities SET bpjs_result = ?, bpjs_checked_at = ?, bpjs_claim = NULL
              WHERE bpjs_claim = ?`,
             [outcome, clock(), ref]
         );
@@ -365,7 +368,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
             check_method: current ? row.staff_check_method : null,
             bpjs_result: bpjsResultOf(patient, row),
             bpjs_checked_at: bpjsResultOf(patient, row) ? row.bpjs_checked_at : null,
-            bpjs_waiting: !!row.bpjs_consent_at && !bpjsResultOf(patient, row)
+            bpjs_waiting: !!row.bpjs_consent_at && !bpjsResultOf(patient, row) && Number(row.bpjs_attempts || 0) < BPJS_MAX_ATTEMPTS
         };
     }
 

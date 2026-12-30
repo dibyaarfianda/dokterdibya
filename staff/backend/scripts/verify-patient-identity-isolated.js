@@ -104,7 +104,14 @@ async function main() {
         check('an error frees the row', await svc.saveBpjsResult(renamed[0].ref, 'error') === true && (await row('QA7')).bpjs_claim === null);
         await svc.saveBpjsConsent('QA7', false);
         const cleared = await row('QA7');
-        check('withdrawing clears everything', !cleared.bpjs_consent_at && !cleared.bpjs_name && !cleared.bpjs_next_at && cleared.nik === NIK);
+        check('withdrawing clears the result and keeps the waiting time', !cleared.bpjs_consent_at && !cleared.bpjs_name && !!cleared.bpjs_next_at && cleared.nik === NIK);
+        await svc.saveBpjsConsent('QA7', true);
+        check('ticking again does not ask at once', (await svc.claimBpjs()).length === 0);
+        await svc.setCheck('QA7', 'ktp', 'Admin QA');
+        ahead = 9000;
+        check('a KTP check takes her out of the queue', (await svc.claimBpjs()).length === 0);
+        await pool.query("UPDATE patients SET full_name = 'Nur Ketiga' WHERE id = 'QA7'");
+        check('an outdated KTP check puts her back', (await svc.claimBpjs()).length === 1);
         await svc.saveByPatient('QA7', { nik: OTHER, bpjs_consent: true });
         await svc.saveByStaff('QA7', { nik: NIK }, 'Admin QA');
         check('a NIK typed by staff is not queued', (await svc.claimBpjs()).length === 0);

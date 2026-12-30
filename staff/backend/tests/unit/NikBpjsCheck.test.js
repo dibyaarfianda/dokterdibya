@@ -110,7 +110,22 @@ describe('results', () => {
             later(1441);
         }
         expect(tries).toBe(10);
+        expect((await svc.getForStaff('P1')).bpjs_waiting).toBe(false);
         expect((await svc.getForStaff('P1')).status).toBe('belum_dicek');
+    });
+
+    test('ticking off and on does not ask BPJS again at once', async () => {
+        const db = fakeDb({ patients: { P1: person() } });
+        const svc = make(db);
+        await svc.saveByPatient('P1', { nik: NIK(1), bpjs_consent: true });
+        let asked = 0;
+        for (let i = 0; i < 24 * 60; i += 1) {
+            await svc.saveBpjsConsent('P1', false);
+            await svc.saveBpjsConsent('P1', true);
+            for (const item of await svc.claimBpjs()) { asked += 1; await svc.saveBpjsResult(item.ref, 'match'); }
+            later(1);
+        }
+        expect(asked).toBeLessThanOrEqual(4);
     });
 
     test('a new name makes the result outdated and puts her back in the queue; the KTP check wins over BPJS', async () => {
@@ -127,14 +142,17 @@ describe('results', () => {
         await svc.saveBpjsResult(again.ref, 'mismatch');
         expect((await svc.statusesFor(['P1'])).get('P1')).toBe('beda_bpjs');
         expect(await svc.setCheck('P1', 'ktp', 'Bidan')).toMatchObject({ status: 'dicek' });
-        db.patients.P1.full_name = 'Nama Ketiga';
+        later(5000);
         expect(await svc.claimBpjs()).toEqual([]);
+        db.patients.P1.full_name = 'Nama Ketiga';
+        expect((await svc.claimBpjs())[0].name).toBe('Nama Ketiga');
     });
 });
 
 test('names: titles, order of marks and longer names agree; other people do not', () => {
     for (const [a, b] of [['Sari Contoh', 'SARI CONTOH'], ["dr. Hj. Siti Nur'aini, Sp.OG", 'SITI NURAINI'], ['Ny. Siti Nur Aini', 'SITI NURAINI'],
-        ['Siti Aminah', 'SITI AMINAH PUTRI'], ['Setyaní Alfinuha', 'SETYANI ALFINUHA']]) expect([a, b, sameName(a, b)]).toEqual([a, b, true]);
+        ['Siti Aminah', 'SITI AMINAH PUTRI'], ['Setyaní Alfinuha', 'SETYANI ALFINUHA'],
+        ['An Nisa Putri', 'ANNISA PUTRI'], ['An. Nisa Putri', 'NISA PUTRI']]) expect([a, b, sameName(a, b)]).toEqual([a, b, true]);
     for (const [a, b] of [['Siti', 'SITI AMINAH'], ['Siti Aminah', 'SITI AMALIA'], ['', ''], ['Sari Sari', 'SARI CONTOH'], ['Dr', 'SARI']]) {
         expect([a, b, sameName(a, b)]).toEqual([a, b, false]);
     }
@@ -144,7 +162,8 @@ test('names: titles, order of marks and longer names agree; other people do not'
     expect(outcomeOf(item, found({ tglLahir: '1990-07-06' }))).toBe('mismatch');
     expect(outcomeOf(item, found({ nik: NIK(2) }))).toBe('error');
     expect(outcomeOf(item, found({ tglLahir: null }))).toBe('error');
-    expect(outcomeOf(item, { code: '201' })).toBe('not_found');
+    expect(outcomeOf(item, { code: '201', note: 'kode 201 No.Kartu Tidak Sesuai' })).toBe('not_found');
+    expect(outcomeOf(item, { code: '201', note: 'kode 201 Sistem sedang sibuk' })).toBe('error');
     expect(outcomeOf(item, { note: 'tidak tersambung' })).toBe('error');
 });
 
@@ -186,30 +205,37 @@ describe('the Melinda program against the real queue and a BPJS stand-in', () =>
     afterEach(() => { spy.mockRestore(); portalServer.close(); bpjs.close(); });
 
     test('every outcome reaches the staff list, and no NIK, name or card number is logged', async () => {
-        expect((await runOnce(settings, {}, { gapMs: 0 })).counts).toEqual({ match: 1, mismatch: 1, not_found: 1, error: 1 });
+        expect(await runOnce(settings, {}, { gapMs: 0 })).toEqual({ match: 1, mismatch: 1, not_found: 1, error: 1 });
         expect(Object.fromEntries(await svc.statusesFor(['P1', 'P2', 'P3', 'P4']))).toEqual({
             P1: 'cocok_bpjs', P2: 'beda_bpjs', P3: 'belum_dicek', P4: 'belum_dicek'
         });
         expect((await svc.getForStaff('P3')).bpjs_result).toBe('not_found');
-        expect((await runOnce(settings, {}, { gapMs: 0 })).counts).toEqual({});
+        expect(await runOnce(settings, {}, { gapMs: 0 })).toEqual({});
         const text = JSON.stringify(logs);
         expect(text).not.toMatch(/35060145|SARI|Sari|0001112223334|ssssss|secret1234/);
         expect(JSON.stringify(db.identities)).not.toContain('0001112223334');
     });
 
     test('refused keys stop the round after one question and pause an hour', async () => {
-        const done = await runOnce({ ...settings, bpjs: { ...bpjs.keys, userKey: 'x' } }, {}, { gapMs: 0 });
-        expect(done).toEqual({ counts: { error: 4 }, pauseMs: 3600000 });
-        const wrongSecret = await startBpjs({});
+        const state = {};
+        expect(await runOnce({ ...settings, bpjs: { ...bpjs.keys, userKey: 'x' } }, state, { gapMs: 0 })).toEqual({ error: 4 });
+        expect(state).toMatchObject({ used: 1, pausedUntil: expect.any(Number) });
         later(20);
-        expect((await runOnce({ ...settings, bpjs: { ...wrongSecret.keys, secretKey: 'x' } }, {}, { gapMs: 0 })).pauseMs).toBe(3600000);
-        expect(wrongSecret.asked).toEqual([]);
-        wrongSecret.close();
+        expect(await runOnce(settings, state, { gapMs: 0 })).toEqual({});
+        expect(bpjs.asked).toEqual([]);
+
+        // The pause also holds when the result could not be sent back.
+        const second = {};
+        svc.saveBpjsResult = async () => { throw new Error('down'); };
+        await expect(runOnce({ ...settings, bpjs: { ...bpjs.keys, secretKey: 'x' } }, second, { gapMs: 0 })).rejects.toThrow('HTTP 500');
+        later(2000);
+        expect(await runOnce(settings, second, { gapMs: 0 })).toEqual({});
+        expect(bpjs.asked).toEqual([]);
     });
 
     test('the daily limit takes nothing from the queue', async () => {
         const day = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
-        expect((await runOnce(settings, { day, used: DAILY_LIMIT }, { gapMs: 0 })).counts).toEqual({});
+        expect(await runOnce(settings, { day, used: DAILY_LIMIT }, { gapMs: 0 })).toEqual({});
         expect(bpjs.asked).toEqual([]);
     });
 

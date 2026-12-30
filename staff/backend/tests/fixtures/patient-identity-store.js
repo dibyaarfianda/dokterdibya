@@ -7,11 +7,11 @@ function fakeDb({ patients = {}, identities = {} } = {}) {
         calls, patients, identities, committed: 0, rolledBack: 0,
         async query(sql, params) {
             calls.push({ sql, params });
-            const none = { bpjs_claim: null, bpjs_attempts: 0, bpjs_name: null, bpjs_birth_date: null, bpjs_result: null, bpjs_checked_at: null };
+            const none = { bpjs_claim: null, bpjs_name: null, bpjs_birth_date: null, bpjs_result: null, bpjs_checked_at: null };
             const byClaim = ref => Object.values(identities).find(r => r.bpjs_claim === ref);
             if (/^SELECT pi\.patient_id, pi\.nik/.test(sql)) {
                 return [Object.entries(identities).map(([id, r]) => ({ ...patients[id], ...r, patient_id: id }))
-                    .filter(r => r.bpjs_consent_at && r.owner === 'self' && r.nik && r.birth_date && !r.staff_checked_at
+                    .filter(r => r.bpjs_consent_at && r.owner === 'self' && r.nik && r.birth_date && (!r.staff_checked_at || r.checked_name !== r.full_name || r.checked_birth_date !== r.birth_date)
                         && r.bpjs_next_at <= params[0] && (r.bpjs_attempts || 0) < 10
                         && (!r.bpjs_result || r.bpjs_name !== r.full_name || r.bpjs_birth_date !== r.birth_date))];
             }
@@ -20,7 +20,7 @@ function fakeDb({ patients = {}, identities = {} } = {}) {
                 return [{ affectedRows: 1 }];
             }
             if (/SET bpjs_consent_at = NULL/.test(sql)) {
-                Object.assign(identities[params[0]], none, { bpjs_consent_at: null, bpjs_next_at: null });
+                Object.assign(identities[params[0]], none, { bpjs_consent_at: null });
                 return [{ affectedRows: 1 }];
             }
             if (/SET bpjs_claim = \?/.test(sql)) {
@@ -37,7 +37,7 @@ function fakeDb({ patients = {}, identities = {} } = {}) {
             }
             if (/SET bpjs_result = \?/.test(sql)) {
                 const r = byClaim(params[2]);
-                if (r) Object.assign(r, { bpjs_result: params[0], bpjs_checked_at: params[1], bpjs_claim: null, bpjs_attempts: 0 });
+                if (r) Object.assign(r, { bpjs_result: params[0], bpjs_checked_at: params[1], bpjs_claim: null });
                 return [{ affectedRows: r ? 1 : 0 }];
             }
             if (/FROM patients WHERE id/.test(sql)) {

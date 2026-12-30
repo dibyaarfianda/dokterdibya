@@ -222,6 +222,7 @@ app.use(express.static(path.join(root, 'public')));
         for (const [outcome, label, text] of [['match', 'NIK cocok BPJS', /cocok dengan BPJS/], ['mismatch', 'Data berbeda, cek KTP', /berbeda dengan data BPJS/], ['not_found', 'NIK belum dicek', /Tidak ditemukan di BPJS/]]) {
             await service.saveBpjsConsent('P1', false);
             await service.saveBpjsConsent('P1', true);
+            store.identities.P1.bpjs_next_at = new Date(0);
             const [item] = await service.claimBpjs();
             await service.saveBpjsResult(item.ref, outcome);
             await page.goto(`${base}/staff-fixture`);

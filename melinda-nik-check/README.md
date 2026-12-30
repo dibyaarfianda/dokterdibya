@@ -3,30 +3,27 @@
 Program kecil ini mengambil antrean NIK dari Sisiwanita tiap menit, mencocokkannya dengan BPJS VClaim, lalu mengirim balik
 hasilnya saja. Pasien yang diambil hanya yang sudah menyetujui.
 
-**Syarat:** satu komputer yang selalu menyala, tersambung internet, dengan [Node.js](https://nodejs.org) versi 20 ke atas.
-Port jaringan tidak perlu dibuka.
+**Syarat:** satu komputer Windows yang selalu menyala dan tersambung internet, dengan [Node.js](https://nodejs.org) LTS
+(versi 20 ke atas). Port jaringan tidak perlu dibuka.
 
 ## Pasang
 
-1. Salin folder ini ke komputer Melinda, misalnya `C:\cek-nik`.
-2. Buka PowerShell, lalu isi key BPJS **VClaim** (Cons ID, Secret Key, User Key). Key tampil sebagai bintang:
+1. Salin folder ini ke komputer Melinda.
+2. Buka PowerShell **sebagai Administrator** di folder itu, lalu:
 
-       cd C:\cek-nik
-       node nik-check.js setup
+       powershell -ExecutionPolicy Bypass -File .\pasang.ps1
 
-3. Coba jalankan. Harus muncul "Layanan cek NIK berjalan":
+3. Isi Cons ID, Secret Key, dan User Key **VClaim**. Yang tampil hanya bintang. (Bila diminta "Rahasia Sisiwanita", isi dari
+   server; folder yang sudah disiapkan tidak memintanya.)
+4. Bila muncul "Layanan cek NIK berjalan", selesai. Hapus folder asalnya. Yang dipakai adalah `C:\cek-nik`, yang hanya bisa
+   dibuka Administrator.
 
-       node nik-check.js
+Ganti key: jalankan `C:\cek-nik\pasang.ps1` lagi dengan cara yang sama. Catatan kerja (tanpa NIK dan nama): `C:\cek-nik\log.txt`.
 
-4. Supaya menyala sendiri setiap komputer hidup, buka PowerShell **sebagai Administrator**:
+## Menghentikan (PowerShell sebagai Administrator)
 
-       schtasks /Create /TN "Cek NIK Sisiwanita" /SC ONSTART /RU SYSTEM /TR "cmd /c cd /d C:\cek-nik && node nik-check.js >> log.txt 2>&1"
-       schtasks /Run /TN "Cek NIK Sisiwanita"
-
-## Menghentikan
-
-    schtasks /End /TN "Cek NIK Sisiwanita"
-    schtasks /Change /TN "Cek NIK Sisiwanita" /DISABLE
+    Stop-ScheduledTask "Cek NIK Sisiwanita"
+    Disable-ScheduledTask "Cek NIK Sisiwanita"
 
 Tanpa program ini Sisiwanita tetap berjalan; NIK hanya tetap "belum dicek" dan staf melihat KTP.
 

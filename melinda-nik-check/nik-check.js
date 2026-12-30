@@ -1,4 +1,5 @@
 // Pencocokan NIK pasien Sisiwanita dengan BPJS, dijalankan di komputer RSIA Melinda.
+// Pemasangan: pasang.ps1 (lihat README.md).
 //   node nik-check.js setup   mengisi key BPJS (sekali saja), lalu mengujinya
 //   node nik-check.js         menjalankan layanan
 // Key BPJS hanya ada di settings.json di komputer ini. Yang dikembalikan ke Sisiwanita hanya
@@ -42,14 +43,14 @@ async function portal(settings, action, body = {}) {
 /** BPJS menolak key, bukan menolak NIK: berhenti dulu supaya akses Melinda tidak terkunci. */
 const keysRefused = (found) => ['401', '403'].includes(String(found.code || found.httpStatus || ''));
 
-/** Satu putaran -> { counts, pauseMs }. */
+/** Satu putaran -> { hasil: jumlah }. */
 async function runOnce(settings, state, { gapMs = GAP_MS } = {}) {
     const counts = {};
     const day = wib().slice(0, 10);
     if (state.day !== day) { state.day = day; state.used = 0; }
-    if (state.used >= DAILY_LIMIT) return { counts, pauseMs: POLL_MS };
+    if (state.used >= DAILY_LIMIT || Date.now() < (state.pausedUntil || 0)) return counts;
     const { items } = await portal(settings, 'claim');
-    let stopped = null;
+    let stopped = false;
     for (const item of items) {
         let outcome = 'error';
         if (!stopped) {
@@ -58,14 +59,16 @@ async function runOnce(settings, state, { gapMs = GAP_MS } = {}) {
             const found = await lookup(settings.bpjs, item.nik);
             outcome = outcomeOf(item, found);
             if (outcome === 'error') say(`BPJS: ${found.note}${found.code === '200' ? ', isi jawaban tidak terbaca' : ''}`);
-            if (keysRefused(found)) stopped = 'key';
-            else if (!found.code) stopped = 'jaringan';
+            if (keysRefused(found)) {
+                stopped = true;
+                state.pausedUntil = Date.now() + KEY_REFUSED_PAUSE_MS;
+                say('Key BPJS ditolak. Dicoba lagi satu jam lagi. Untuk mengisi ulang key: jalankan pasang.ps1');
+            } else if (!found.code) stopped = true;
         }
         counts[outcome] = (counts[outcome] || 0) + 1;
         await portal(settings, 'result', { ref: item.ref, outcome });
     }
-    if (stopped === 'key') say('Key BPJS ditolak. Dicoba lagi satu jam lagi. Periksa key dengan: node nik-check.js setup');
-    return { counts, pauseMs: stopped === 'key' ? KEY_REFUSED_PAUSE_MS : POLL_MS };
+    return counts;
 }
 
 async function setup() {
@@ -85,7 +88,7 @@ async function setup() {
         quit(1);
     }
     fs.writeFileSync(FILE, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-    console.log('Key BPJS diterima dan disimpan di settings.json. Jalankan layanan dengan: node nik-check.js');
+    console.log('Key BPJS diterima dan disimpan di komputer ini.');
     quit(0);
 }
 
@@ -99,18 +102,16 @@ async function serve() {
     const state = {};
     let silent = false;
     for (;;) {
-        let pauseMs = POLL_MS;
         try {
-            const done = await runOnce(settings, state);
-            pauseMs = done.pauseMs;
-            if (Object.keys(done.counts).length) say(`Selesai: ${JSON.stringify(done.counts)}`);
+            const counts = await runOnce(settings, state);
+            if (Object.keys(counts).length) say(`Selesai: ${JSON.stringify(counts)}`);
             if (silent) say('Tersambung lagi.');
             silent = false;
         } catch (error) {
             if (!silent) say(`Belum tersambung: ${error.message}. Dicoba lagi tiap menit.`);
             silent = true;
         }
-        await sleep(pauseMs);
+        await sleep(POLL_MS);
     }
 }
 
