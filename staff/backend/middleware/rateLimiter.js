@@ -112,7 +112,7 @@ function getCoalesceStats() {
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,   // 15 min
     max: 30,                     // 30 attempts per window
-    message: { success: false, message: 'Terlalu banyak percobaan login. Coba lagi 15 menit.' },
+    message: { success: false, code: 'LOGIN_RATE_LIMITED', message: 'Terlalu banyak percobaan login. Coba lagi 15 menit.' },
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: true,

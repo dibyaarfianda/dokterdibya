@@ -234,7 +234,8 @@ describe('POST /devices', () => {
     test('uses the panel login limiter: 30 failures per address', async () => {
         app = build({ limiter: undefined });
         for (let i = 0; i < 30; i += 1) expect((await signIn({ password: 'x' }).set('X-Forwarded-For', '198.51.100.9')).status).toBe(401);
-        expect((await signIn().set('X-Forwarded-For', '198.51.100.9')).status).toBe(429);
+        const refused = await signIn().set('X-Forwarded-For', '198.51.100.9');
+        expect([refused.status, refused.body.code]).toEqual([429, 'LOGIN_RATE_LIMITED']); // the app tells it from other limits by this
         expect((await signIn().set('X-Forwarded-For', '198.51.100.10')).status).toBe(200);
     });
 

@@ -127,6 +127,41 @@ describe('message paging', () => {
         });
 });
 
+describe('own_ids: which stored messages are my own sends', () => {
+    const get = (query, user = 'S01', type = 'staff') => request(app).get(`/rooms/${room.slug}/messages${query}`).set('x-user', user).set('x-type', type);
+    const idsOf = result => Object.fromEntries(result.body.messages.map(m => [m.id, m.client_message_id]));
+    const id = n => UUID.slice(0, -1) + n;
+
+    beforeEach(() => {
+        listRows = [
+            { ...stored, id: 14, sender_id: 'P2', sender_type: 'patient', client_message_id: id(4) },
+            { ...stored, id: 13, sender_id: 'S01', sender_type: 'patient', client_message_id: id(3) },
+            { ...stored, id: 12, sender_id: 'S02', client_message_id: id(2) },
+            { ...stored, id: 11, client_message_id: id(1) },
+            { ...stored, id: 10, client_message_id: null }
+        ];
+    });
+
+    test.each(['?own_ids=1', '?own_ids=1&before=20', '?own_ids=1&after=5&limit=9'])('%s adds the id to the messages of the caller only', async query => {
+        const result = await get(query);
+        expect(result.status).toBe(200);
+        expect(flat(listCall()[0])).toContain('m.created_at, m.client_message_id FROM community_chat_messages m');
+        expect(idsOf(result)).toEqual({ 10: undefined, 11: id(1), 12: undefined, 13: undefined, 14: undefined });
+        expect(JSON.stringify(result.body).match(/client_message_id/g)).toHaveLength(1);
+        for (const other of [2, 3, 4]) expect(JSON.stringify(result.body)).not.toContain(id(other));
+    });
+
+    test('a patient gets their own', async () => {
+        expect(idsOf(await get('?own_ids=1', 'P2', 'patient'))).toMatchObject({ 11: undefined, 14: id(4) });
+    });
+
+    test.each(['', '?own_ids=0', '?own_ids=true', '?own_ids=1&own_ids=1'])('%p: no id and the SQL of before', async query => {
+        const result = await get(query);
+        expect(flat(listCall()[0])).toBe(flat(LEGACY_LIST_SQL));
+        expect(JSON.stringify(result.body)).not.toContain('client_message_id');
+    });
+});
+
 describe('safe resend', () => {
     const send = (body, user = 'S01') => request(app).post(`/rooms/${room.slug}/messages`).set('x-user', user).send(body);
     const expectNoSideEffects = () => {

@@ -421,7 +421,7 @@ function mapRoom(row, currentUserType, currentUserId) {
 }
 
 // One shape for a stored message: the list, a send and a resend all answer with it.
-const MESSAGE_SELECT = `SELECT
+const messageSelect = (extra = '') => `SELECT
                 m.id,
                 m.room_id,
                 m.sender_id,
@@ -436,7 +436,7 @@ const MESSAGE_SELECT = `SELECT
                     ELSE COALESCE(NULLIF(cp.avatar_url, ''), NULLIF(m.sender_avatar, ''))
                 END AS sender_avatar,
                 m.message, m.mentions_json, m.reply_to_message_id, m.reply_snapshot,
-                m.created_at
+                m.created_at${extra}
              FROM community_chat_messages m
              LEFT JOIN community_chat_profiles cp
                 ON cp.user_id = m.sender_id AND cp.user_type = m.sender_type
@@ -444,6 +444,7 @@ const MESSAGE_SELECT = `SELECT
                 ON pps.patient_id = m.sender_id AND m.sender_type = 'patient'
              LEFT JOIN patients p
                 ON p.id = m.sender_id AND m.sender_type = 'patient'`;
+const MESSAGE_SELECT = messageSelect();
 
 async function loadStoredMessage(where, params) {
     const [rows] = await db.query(
@@ -785,8 +786,11 @@ router.get('/rooms/:slug/messages', verifyToken, async (req, res) => {
 
         const limit = Math.min(parseInt(req.query.limit, 10) || 100, 200);
         const markerSql = marker === undefined ? '' : ` AND m.id ${newer ? '>' : '<'} ?`;
+        const ownIds = req.query.own_ids === '1';
+        const userType = isPatientUser(req.user) ? 'patient' : 'staff';
+        const isOwn = row => row.sender_type === userType && String(row.sender_id) === String(req.user.id);
         const [rows] = await db.query(
-            `${MESSAGE_SELECT}
+            `${ownIds ? messageSelect(', m.client_message_id') : MESSAGE_SELECT}
              WHERE m.room_id = ?${markerSql}
              ORDER BY m.id ${newer ? 'ASC' : 'DESC'}
              LIMIT ?`,
@@ -795,8 +799,12 @@ router.get('/rooms/:slug/messages', verifyToken, async (req, res) => {
 
         res.json({
             success: true,
-            room: mapRoom(roomForResponse || room, isPatientUser(req.user) ? 'patient' : 'staff', String(req.user.id)),
-            messages: (await hydrateStaffMessages(db, newer ? rows : rows.reverse())).map(attention.messageDto)
+            room: mapRoom(roomForResponse || room, userType, String(req.user.id)),
+            // own_ids=1 tells a sender which of their sends are stored; the ids of others stay here.
+            messages: (await hydrateStaffMessages(db, newer ? rows : rows.reverse())).map(row => ({
+                ...attention.messageDto(row),
+                ...(ownIds && row.client_message_id && isOwn(row) ? { client_message_id: row.client_message_id } : {})
+            }))
         });
     } catch (error) {
         console.error('community messages error:', error);
