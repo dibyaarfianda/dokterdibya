@@ -12,12 +12,13 @@ melalui ONE, lalu mengirimnya sebagai usulan. Dokter atau bidan yang menyetujui.
 
 1. Sesedikit mungkin request; tidak membebani server; tidak memaksa satu hal berulang kali.
 2. Lewat ONE.
-3. Sumber hanya **Ranap Kirana** dan **Rawat Jalan BKIA**. Yang lain tidak dibuka.
+3. Sumber hanya **Ranap Kirana**, karena yang dicari hanya persalinan. BKIA semula termasuk, lalu dicabut pengguna
+   (30 Des 2026). Yang lain tidak dibuka.
 4. DPJP: dr. Dibya, dr. Tri Aji, dr. Latifa. (dr. Dibya tetap termasuk adalah tafsiran penulis; dikoreksi bila salah.)
 
 ## Bukan sasaran
 
-- Ruangan, poli, dan DPJP lain; RSIA Melinda; RS Bhayangkara.
+- Rawat jalan, termasuk BKIA; ruangan dan DPJP lain; RSIA Melinda; RS Bhayangkara.
 - Kasus bayi, CPPT, resep, penunjang, laporan operasi, APGAR, formulir SatuSehat.
 - Data lama 2026. Itu pekerjaan terpisah dengan persetujuan dan hitungan request sendiri.
 - Jadwal otomatis. Diputuskan setelah tahap tombol terbukti baik.
@@ -33,7 +34,7 @@ melalui ONE, lalu mengirimnya sebagai usulan. Dokter atau bidan yang menyetujui.
 
 | Cara | Untung rugi |
 |---|---|
-| **A. Daftar dulu, buka yang cocok saja (dipilih)** | 2 request daftar per jalan, lalu 1 halaman per ibu yang cocok |
+| **A. Daftar dulu, buka yang cocok saja (dipilih)** | 1 request daftar per jalan, lalu 1 halaman per ibu yang cocok |
 | B. Cari per pasien | Minimal 1 request per kandidat, dan perlu nomor RM Gambiran yang sering belum ada |
 | C. Hidupkan perayap COMM | Terlalu luas; pembacaan latarnya dijeda sejak 6 Okt 2026 (COMM `284432f`) |
 
@@ -45,28 +46,21 @@ Daftar ini ditulis di kode sebagai satu-satunya alamat yang diizinkan. Alamat la
 |---|---|---|
 | `GET /login`, `POST /login` dan pemeriksaan sesi dari klien ONE | sesi | sekali |
 | `GET /api/rawatinap/transaksi/get`, `bangsal_id[]=14`, `dokter_id[]` tiga dokter | daftar Kirana | 1 (paling banyak 2 halaman) |
-| `GET /api/rawatjalan/transaksi/get`, `poliklinik_id[]=5`, tiga dokter, `status_batal=all` | daftar BKIA | 1 (paling banyak 2 halaman) |
-| `GET /kasus/{id}/alat-bantu/persalinan` | persalinan dan bayi | 1 per ibu yang cocok, dari daftar Kirana saja |
+| `GET /kasus/{id}/alat-bantu/persalinan` | persalinan dan bayi | 1 per ibu yang cocok |
 
 - ID dokter: dr. Dibya 795 (terbukti untuk rawat inap). dr. Latifa 955 dan dr. Tri Aji 1025 berasal dari daftar kamar
-  operasi; berlakunya di dua daftar ini **perlu diuji**.
-- Guna BKIA hanya satu: mengenali nomor RM Gambiran pasien Klinik Privat, supaya barisnya di Kirana bisa dicocokkan dengan
-  pasti. Kasus BKIA tidak pernah dibuka.
-- **Penyaring dokter BKIA belum terbukti.** Pada 18 Nov hasilnya 0 baris, tetapi dengan format `status_batal[]` yang salah.
-  Format yang benar (24 Nov) baru dicoba untuk semua dokter. Jika uji tahap 1 menunjukkan penyaring tidak bekerja, langkah
-  BKIA **dimatikan** dan ditanyakan ke pengguna. Robot tidak beralih sendiri ke "semua dokter".
+  operasi; berlakunya di daftar Kirana **perlu diuji**. Dokter yang ID-nya tidak berlaku tidak dibaca; ditanyakan ke pengguna.
 
 ## Alur satu kali jalan
 
 1. Pengguna menekan "Ambil data kelahiran" di ONE. Paling sering sekali sehari.
 2. ONE meminta kandidat ke DokterDibya. Tidak ada kandidat = selesai tanpa menyentuh Medify.
-3. ONE login sekali, lalu membaca daftar BKIA: dari akhir jendela sukses terakhir sampai kemarin, paling lama 14 hari.
-   Jalan pertama: 7 hari terakhir. Nomor RM dari pasien yang cocok pasti langsung dipakai di langkah berikut.
-4. ONE membaca daftar Kirana menurut tanggal pulang untuk jendela yang sama.
-5. Pencocokan di memori ONE. Baris yang tidak cocok langsung dibuang.
-6. Untuk ibu yang cocok pasti dan belum pernah dibuka, ditambah kasus tertunda dari jalan sebelumnya: baca halaman persalinannya. Nomor RM di halaman harus sama dengan
+3. ONE login sekali, lalu membaca daftar Kirana menurut tanggal pulang: dari akhir jendela sukses terakhir sampai kemarin,
+   paling lama 14 hari. Jalan pertama: 7 hari terakhir.
+4. Pencocokan di memori ONE. Baris yang tidak cocok langsung dibuang.
+5. Untuk ibu yang cocok pasti dan belum pernah dibuka, ditambah kasus tertunda dari jalan sebelumnya: baca halaman persalinannya. Nomor RM di halaman harus sama dengan
    baris daftar; bila tidak, hasil dibuang dan dicatat sebagai gagal.
-7. Hasil dikirim ke DokterDibya dan ringkasan jumlah ditampilkan (tanpa nama di log).
+6. Hasil dikirim ke DokterDibya dan ringkasan jumlah ditampilkan (tanpa nama di log).
 
 **Kandidat:** pasien dengan kunjungan Klinik Privat yang (a) punya kehamilan `ongoing` berusia ≥ 20 minggu, atau (b) punya
 kehamilan yang berakhir ≤ 60 hari lalu dan kartu atau data bayinya belum lengkap. Yang dikirim: ID pasien, nama, tanggal
@@ -85,8 +79,7 @@ perlu diuji. Jika baris tidak memuat NIK maupun tanggal lahir, hanya pasien deng
 ## Batas beban
 
 - Paling banyak **15 request** per jalan, login termasuk. Satu per satu, jeda ≥ 12 detik.
-- Perkiraan biasa: 2 login + 2 daftar + jumlah ibu yang cocok. Ukuran daftar rawat inap 12-16 KB per baris (terukur),
-  BKIA ~5 KB per baris (terukur). Ukuran halaman persalinan belum diketahui.
+- Perkiraan biasa: 2 login + 1 daftar + jumlah ibu yang cocok. Ukuran daftar rawat inap 12-16 KB per baris (terukur). Ukuran halaman persalinan belum diketahui.
 - Lebih dari 100 baris: halaman kedua. Lebih dari 200: berhenti, jendela tidak digeser, pengguna diberi tahu.
 - Berhenti seketika, tanpa mengulang: 403, 429, sesi habis, timeout, 5xx, atau satu respons > 8 detik.
 - Setelah berhenti, tombol terkunci sampai besok. Setelah **dua** jalan gagal berturut-turut, robot mati sampai pengguna
@@ -130,7 +123,7 @@ Nilai yang tidak dikenali tidak ditebak; dikirim sebagai kosong.
   Hasil `unknown` boleh menjadi `lahir_hidup` saat disetujui. Bila data RS berbeda dengan catatan klinik, keduanya ditampilkan
   dan tidak ada yang berubah otomatis.
 - **Tidak menimpa:** isian yang sudah ada dari staf atau ibu tetap; hanya kolom kosong yang diisi.
-- **Nomor RM** disimpan ke `patient_external_ids` begitu cocok pasti (dari BKIA atau Kirana), tanpa menunggu persetujuan
+- **Nomor RM** disimpan ke `patient_external_ids` begitu cocok pasti, tanpa menunggu persetujuan
   kelahiran. RM yang bertentangan dengan yang tersimpan tidak menimpa.
 - **Bayi meninggal atau lahir mati** (salah satu bayi): tidak ada usulan kartu. Hanya tanda netral untuk dokter/bidan di
   "Riwayat perlu dicek".
@@ -157,8 +150,8 @@ untuk pembacaan otomatis ini. Dasar hukumnya belum diverifikasi.
 
 ## Tahapan
 
-1. **Uji sekali**, atas izin pengguna: paling banyak 7 request. Login; daftar Kirana 5 baris dengan tanggal pulang dan tiga
-   dokter; daftar BKIA 5 baris dengan tiga dokter; satu halaman persalinan dari kasus yang ditunjuk pengguna. Yang dicetak:
+1. **Uji sekali**, atas izin pengguna: paling banyak 5 request. Login; daftar Kirana 5 baris dengan tanggal pulang dan tiga
+   dokter; satu halaman persalinan dari kasus yang ditunjuk pengguna. Yang dicetak:
    jumlah baris, nama kolom, ukuran, ada/tidaknya isian. Tidak ada nama atau nilai. Yang gagal tidak dicoba dengan varian lain.
 2. **Sesuaikan dokumen ini** dengan hasil uji, lalu bangun dan uji dengan data buatan.
 3. **Tombol** selama 3-4 minggu; pengguna memeriksa setiap usulan dan catatan request.
