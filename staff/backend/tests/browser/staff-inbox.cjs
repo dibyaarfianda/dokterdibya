@@ -1336,13 +1336,21 @@ const cases = {
         await line.getByText('Sedang menyalakan notifikasi…').waitFor();
         await page.clock.fastForward(9000);
         await line.getByText('HP ini belum memberi izin notifikasi.').waitFor();
-        await until(() => p.world.problems.length === 1, 'told to the server');
-        assert.deepEqual(p.world.problems[0], { step: 'silent', reason: '', installed: false });
+        await until(() => p.world.problems.length === 2, 'told to the server');
+        assert.deepEqual(p.world.problems, ['unset', 'silent'].map(step => ({ step, reason: '', installed: false })));
         await line.getByRole('button', { name: 'Cara menyalakan' }).click();
         await see(page, 'Buka Pengaturan HP → Notifikasi');
         await page.evaluate(() => window.__answer('granted'));
         await see(page, 'Notifikasi menyala di HP ini.');
         assert.equal(await page.locator('#android-steps').isVisible(), false);
+        await p.finish();
+    },
+    'notifications: a blocked phone tells the server without any tap': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A, permission: 'denied' });
+        const page = await p.newPage();
+        await page.locator('#notice').getByText('Notifikasi mati di HP ini.').waitFor();
+        await until(() => p.world.problems.length === 1, 'told');
+        assert.equal(p.world.problems[0].step, 'denied');
         await p.finish();
     },
     'notifications: the question is closed without an answer': async browser => {
@@ -1351,7 +1359,7 @@ const cases = {
         await page.evaluate(() => { Notification.requestPermission = async () => 'default'; });
         await page.locator('#notice').getByRole('button', { name: 'Nyalakan notifikasi' }).click();
         await page.locator('#notice').getByText('HP ini belum memberi izin notifikasi.').waitFor();
-        await until(() => p.world.problems[0]?.step === 'default', 'told');
+        await until(() => p.world.problems.at(-1)?.step === 'default', 'told');
         await p.finish();
     },
     'notifications: refused permission, no server key, iPhone in Safari': async browser => {

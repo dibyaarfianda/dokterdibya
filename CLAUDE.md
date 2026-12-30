@@ -2396,4 +2396,4 @@ Spec: `docs/superpowers/specs/2026-12-30-staff-inbox-pwa-design.md`. Plan: `docs
 - **ON since 31 Dec 2026 01:51 WIB (user decision, pilot on the owner's phone first):** backup `/root/backups/env-pre-inbox-app-on-20261231-015120`. A real phone, real push and iPhone were not tried yet at that time. The live Nginx block is a copy, `/etc/nginx/snippets/dokterdibya-staff-inbox.conf`: copy it again after a change.
 - **Gate:** `STAFF_INBOX_APP_LIVE=true`. Off = routes answer 404, no push, no reminder, no menu item "Pasang Inbox Pasien di HP"; Kelola Akses still lists and removes phones. Env + `pm2 reload ... --update-env`.
 - **QA:** `node scripts/verify-staff-inbox-isolated.js` (scratch DB on the VPS), `CHROME_PATH=<chrome> node tests/browser/staff-inbox.cjs` (from `staff/backend`).
-- **Versions:** app `20261231inbox3`, staff `v621`.
+- **Versions:** app `20261231inbox4`, staff `v621`.

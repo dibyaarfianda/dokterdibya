@@ -10,7 +10,7 @@ const { isInboxAppLive, staffInboxDevices } = require('../services/StaffInboxDev
 const { staffInboxPush } = require('../services/StaffInboxPush');
 const logger = require('../utils/logger');
 
-const PUSH_STEPS = ['silent', 'default', 'denied', 'failed', 'refused', 'unset'];
+const PUSH_STEPS = ['silent', 'default', 'denied', 'failed', 'refused', 'unset', 'off', 'iphone', 'unsupported'];
 const COOKIE = 'staff_inbox_device';
 const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'strict', path: '/api/staff-inbox' };
 

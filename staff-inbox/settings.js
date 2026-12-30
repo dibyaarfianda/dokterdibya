@@ -117,7 +117,7 @@
                 setPushState('blocked');
                 if (answer === 'silent') question.then(late => late !== 'default' && syncPush(false), () => {});
             } else await syncPush(false);
-            if (pushState !== 'on') api.pushProblem({ step: pushState === 'blocked' ? answer : pushState, reason, installed }).catch(() => {});
+            if (pushState === 'blocked') tell(answer);
         }
 
         function tryAgain() {
@@ -142,8 +142,18 @@
             }
         }
 
+        // The server learns why this phone does not ring, also when nobody taps anything. Once per state.
+        let told = '';
+        function tell(step) {
+            if (step === told) return;
+            told = step;
+            api.pushProblem({ step, reason, installed }).catch(() => {});
+        }
+
         function setPushState(value) {
             pushState = value;
+            if (value === 'busy' || value === 'on') told = reason = '';
+            else if (value !== 'blocked' && state.user) tell(value);
             renderNotice();
             renderPushSettings();
         }
