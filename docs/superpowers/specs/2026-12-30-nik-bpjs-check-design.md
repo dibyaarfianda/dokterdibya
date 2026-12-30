@@ -1,5 +1,8 @@
 # Pencocokan NIK ke BPJS lewat komputer Melinda
 
+> **Changed on 30 Dec 2026 (user decision):** the program runs on the Sisiwanita server as the service `cek-nik`, not on a Melinda
+> computer. The keys are in a root-only file there. The rest of this design is unchanged.
+
 Tanggal: 30 Desember 2026. Disetujui pengguna di chat ("Ya, bangun sekarang", lalu "langsung nyalakan").
 Lanjutan dari `2026-12-30-patient-nik-design.md`.
 
