@@ -1621,6 +1621,26 @@
         }
     };
 
+    const NIK_STATUS_BADGES = {
+        kosong: ['light border', 'NIK kosong'],
+        belum_dicek: ['secondary', 'NIK belum dicek'],
+        dicek: ['success', 'NIK ✓'],
+        tanpa_nik: ['warning', 'Tanpa NIK'],
+        perlu_diganti: ['warning', 'NIK ibu, perlu diganti']
+    };
+    // No status = the NIK feature is closed or could not be read: no mark at all.
+    function nikStatusBadge(status) {
+        const badge = NIK_STATUS_BADGES[status];
+        return badge ? `<span class="badge badge-${badge[0]}">${badge[1]}</span>` : '';
+    }
+    // The NIK was changed or checked in Detail Pasien: the row in the list follows.
+    document.addEventListener('patient-nik-status', event => {
+        const { patientId, status } = event.detail;
+        document.querySelectorAll('#manage-patients-tbody [data-nik-status]').forEach(mark => {
+            if (mark.dataset.nikStatus === String(patientId)) mark.innerHTML = nikStatusBadge(status);
+        });
+    });
+
     function renderManagePatientRow(patient) {
         const registeredAt = patient.registration_date || patient.created_at;
         const registerDate = formatPatientTableDate(registeredAt);
@@ -1667,7 +1687,7 @@
         const nameMeta = patient.mr_id
             ? `${safePatientId} - <a href="${mrIdUrl}" class="text-primary" title="Buka Rekam Medis"><small>${safeMrId}</small></a>${locationBadge}`
             : `${safePatientId}${visitHistoryBadge ? ` - ${visitHistoryBadge}` : ''}`;
-        const nameCell = `<div><a href="#" class="text-primary font-weight-semibold" onclick="${onclickCall('showPatientMRList', [patientIdRaw, patientNameRaw])}; return false;" title="Lihat Daftar Rekam Medis">${escapeHtmlSafe(patientNameRaw || '-')}</a></div><div class="small text-muted">${nameMeta}</div>`;
+        const nameCell = `<div><a href="#" class="text-primary font-weight-semibold" onclick="${onclickCall('showPatientMRList', [patientIdRaw, patientNameRaw])}; return false;" title="Lihat Daftar Rekam Medis">${escapeHtmlSafe(patientNameRaw || '-')}</a></div><div class="small text-muted">${nameMeta}</div><div data-nik-status="${safePatientId}">${nikStatusBadge(patient.nik_status)}</div>`;
         let hplCell = '-';
         if (patient.is_obstetri && patient.hpl && !patient.pregnancy_end) {
             const hplDate = new Date(patient.hpl);

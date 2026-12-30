@@ -126,6 +126,32 @@ describe('registration', () => {
 });
 
 describe('staff', () => {
+    test('status of many patients for the list: one query that never reads the NIK', async () => {
+        const db = fakeDb({
+            patients: { P1: adult(), P2: adult(), P3: adult(), P4: adult(), P5: { ...adult(), birth_date: '2015-01-01' }, P6: adult(), P7: adult() },
+            identities: {
+                P2: { nik: NIK, owner: 'self' },
+                P3: { owner: 'none', no_nik_reason: 'wna' },
+                P4: { nik: NIK, owner: 'mother' },
+                P5: { nik: NIK, owner: 'mother' }
+            }
+        });
+        const svc = make(db);
+        await svc.saveByPatient('P6', { nik: NIK });
+        await svc.setCheck('P6', 'ktp', 'Bidan');
+        await svc.saveByPatient('P7', { nik: NIK });
+        await svc.setCheck('P7', 'kk', 'Bidan');
+        db.patients.P7.full_name = 'Nama Lain';
+        db.calls.length = 0;
+        const statuses = await svc.statusesFor(['P1', 'P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P1']);
+        expect(Object.fromEntries(statuses)).toEqual({
+            P1: 'kosong', P2: 'belum_dicek', P3: 'tanpa_nik', P4: 'perlu_diganti', P5: 'belum_dicek', P6: 'dicek', P7: 'belum_dicek'
+        });
+        expect(db.calls).toHaveLength(1);
+        expect(db.calls[0].sql).not.toMatch(/\bnik\b/);
+        for (const [id, status] of statuses) expect((await svc.getForStaff(id)).status).toBe(status);
+    });
+
     test('check, stale after a name change, cleared by a new NIK, cancel', async () => {
         const db = fakeDb({ patients: { P1: adult(), P2: adult() }, identities: { P2: { nik: NIK, owner: 'self' } } });
         const svc = make(db);

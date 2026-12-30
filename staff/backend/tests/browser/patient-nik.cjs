@@ -60,7 +60,12 @@ app.get('/staff-fixture', (_req, res) => res.send(`<!DOCTYPE html><html><head><m
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css"></head><body class="p-3">
     <table class="table table-bordered"><tr><th width="40%">Usia</th><td>36 tahun</td></tr>
     <tr data-identity-row hidden><th>NIK</th><td id="patient-identity-host"></td></tr></table>
+    <table class="table table-sm"><tbody id="manage-patients-tbody"></tbody></table>
     <script>window.getAuthToken = () => 'test-only';</script>
+    <script>window.DibyaDateTime = { date: () => '30-12-2026' }; window.hasAccountPermission = () => true;</script>
+    <script src="/staff/public/scripts/legacy/patient-tools.js"></script>
+    <script>document.getElementById('manage-patients-tbody').innerHTML = [['P1', 'Ny. Contoh', 'kosong'], ['P2', 'Ny. Kedua', 'kosong'], ['P3', 'Ny. Ketiga', 'dicek']]
+        .map(([id, full_name, nik_status]) => renderManagePatientRow({ id, full_name, status: 'active', nik_status })).join('');</script>
     <script src="/staff/public/scripts/shared/patient-identity-panel.js"></script>
     <script>window.PatientIdentityPanel.mount(document.getElementById('patient-identity-host'), 'P1');</script></body></html>`));
 app.use('/staff/public', express.static(path.join(root, 'staff/public')));
@@ -166,11 +171,13 @@ app.use(express.static(path.join(root, 'public')));
         assert.equal(store.patients.P1.birth_date, '1990-07-05');
 
         // 4. Staff row: masked, shown on request, checked with the KTP, cancelled, changed.
-        await page.setViewportSize({ width: 560, height: 420 });
+        await page.setViewportSize({ width: 1000, height: 620 });
         await page.goto(`${base}/staff-fixture`);
         await page.waitForSelector('[data-identity-row]:not([hidden])');
         const cell = () => page.textContent('#patient-identity-host');
         assert.match(await cell(), /3506\*{8}0001.*Belum dicek/);
+        const mark = id => page.textContent(`[data-nik-status="${id}"]`);
+        assert.equal(await mark('P1'), 'NIK belum dicek');
         await page.click('text=Lihat NIK');
         await page.waitForFunction(nik => document.getElementById('patient-identity-host').textContent.includes(nik), NIK);
         assert.equal(viewed[0][2], 'Lihat NIK Pasien');
@@ -179,9 +186,11 @@ app.use(express.static(path.join(root, 'public')));
         await page.waitForSelector('text=Batalkan cek');
         assert.match(await cell(), /Sudah dicek staf.*KTP oleh Bidan Contoh/);
         assert.ok(!(await cell()).includes(NIK));
+        assert.deepEqual([await mark('P1'), await mark('P2'), await mark('P3')], ['NIK ✓', 'NIK kosong', 'NIK ✓']);
         await shot('6-staf');
         await page.click('text=Batalkan cek');
         await page.waitForSelector('text=Sudah dicek: KTP');
+        assert.equal(await mark('P1'), 'NIK belum dicek');
         await page.click('#patient-identity-host >> text=/^Ubah$/');
         await page.fill('#patient-identity-host input', '35');
         await page.click('text=Simpan');

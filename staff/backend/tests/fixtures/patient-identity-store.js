@@ -11,6 +11,9 @@ function fakeDb({ patients = {}, identities = {} } = {}) {
                 const p = patients[params[0]];
                 return [p ? [{ id: params[0], ...p }] : []];
             }
+            if (/WHERE p\.id IN \(\?\)/.test(sql)) {
+                return [params[0].filter(id => patients[id]).map(id => ({ id, ...patients[id], ...identities[id], nik: undefined }))];
+            }
             if (/WHERE nik = \?/.test(sql)) {
                 return [Object.entries(identities).filter(([id, r]) => r.nik === params[0] && r.owner === 'self' && id !== params[1])
                     .map(([patient_id]) => ({ patient_id }))];

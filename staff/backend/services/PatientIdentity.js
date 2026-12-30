@@ -11,7 +11,7 @@
  */
 
 const {
-    NO_NIK_REASONS, maskNik, ageOn, birthDateMatches, validateIdentity
+    ADULT_AGE, NO_NIK_REASONS, maskNik, ageOn, birthDateMatches, validateIdentity
 } = require('../../../public/scripts/nik-rules.js');
 const { todayWib } = require('./ClinicStartTime');
 
@@ -38,6 +38,13 @@ class PatientIdentityError extends Error {
         this.field = field;
     }
 }
+
+/** For the patient list: everything the status needs, without the NIK itself. */
+const STATUS_SQL = `SELECT p.id, p.full_name, DATE_FORMAT(p.birth_date, '%Y-%m-%d') AS birth_date,
+        pi.owner, pi.staff_checked_at, pi.checked_name,
+        DATE_FORMAT(pi.checked_birth_date, '%Y-%m-%d') AS checked_birth_date
+    FROM patients p LEFT JOIN patient_identities pi ON pi.patient_id = p.id
+    WHERE p.id IN (?)`;
 
 const nameKey = value => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -198,11 +205,18 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
         });
     }
 
+    /** A check counts only for the name and birth date it was made with. */
+    function checkIsCurrent(patient, row) {
+        return !!row.staff_checked_at
+            && nameKey(row.checked_name) === nameKey(patient.full_name)
+            && row.checked_birth_date === patient.birth_date;
+    }
+
     async function getForStaff(patientId) {
         if (!isOpenFor(patientId)) return { enabled: false };
         const state = await load(patientId);
         const { patient, row } = state;
-        if (!row) return { enabled: true, filled: false, complete: false, birth_date: patient.birth_date };
+        if (!row) return { enabled: true, filled: false, complete: false, status: 'kosong', birth_date: patient.birth_date };
 
         let duplicates = [];
         if (row.nik && row.owner === 'self') {
@@ -212,9 +226,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
                 [row.nik, patientId]
             );
         }
-        const checkIsCurrent = !!row.staff_checked_at
-            && nameKey(row.checked_name) === nameKey(patient.full_name)
-            && row.checked_birth_date === patient.birth_date;
+        const current = checkIsCurrent(patient, row);
         return {
             enabled: true,
             filled: true,
@@ -227,11 +239,31 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
             birth_date_matches: row.owner === 'self' ? birthDateMatches(row.nik, patient.birth_date) : null,
             duplicate_patient_ids: duplicates.map(item => item.patient_id),
             entered_by_staff: row.entered_by_staff || null,
-            checked: checkIsCurrent,
-            checked_by: checkIsCurrent ? row.staff_checked_by : null,
-            checked_at: checkIsCurrent ? row.staff_checked_at : null,
-            check_method: checkIsCurrent ? row.staff_check_method : null
+            status: statusOf(patient, row),
+            checked: current,
+            checked_by: current ? row.staff_checked_by : null,
+            checked_at: current ? row.staff_checked_at : null,
+            check_method: current ? row.staff_check_method : null
         };
+    }
+
+    /** kosong | tanpa_nik | perlu_diganti (mother's NIK at 17 or older) | dicek | belum_dicek */
+    function statusOf(patient, row) {
+        if (!row || !row.owner) return 'kosong';
+        if (row.owner === 'none') return 'tanpa_nik';
+        if (row.owner === 'mother') {
+            const age = ageOn(patient.birth_date, today());
+            if (age === null || age >= ADULT_AGE) return 'perlu_diganti';
+        }
+        return checkIsCurrent(patient, row) ? 'dicek' : 'belum_dicek';
+    }
+
+    /** Map patient id -> status; patients for whom the feature is closed are left out. */
+    async function statusesFor(patientIds) {
+        const ids = [...new Set(patientIds.map(String))].filter(isOpenFor);
+        if (!ids.length) return new Map();
+        const [rows] = await db.query(STATUS_SQL, [ids]);
+        return new Map(rows.map(row => [String(row.id), statusOf({ ...row, birth_date: realBirthDate(row.birth_date) }, row)]));
     }
 
     async function reveal(patientId) {
@@ -273,7 +305,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
     }
 
     return {
-        isOpenFor, isRequiredFor, getForPatient, bookingBlocked, saveByPatient,
+        isOpenFor, isRequiredFor, getForPatient, bookingBlocked, statusesFor, saveByPatient,
         checkRegistration, saveAtRegistration, getForStaff, reveal, saveByStaff, setCheck
     };
 }

@@ -25,6 +25,7 @@ const PatientAccountSuspensionService = require('../services/PatientAccountSuspe
 const { limitOf, scopeOf, encodeCursor, decodeCursor, seekAfter, PatientCursorError } = require('../services/PatientListCursor');
 const { PatientMergeService, PatientMergeError } = require('../services/PatientMergeService');
 const { loadCurrentPregnancies, listFields } = require('../services/CurrentPregnancy');
+const { getPatientIdentity } = require('../services/PatientIdentity');
 const { createPregnancyOutcomeService, PregnancyOutcomeError } = require('../services/PregnancyOutcomeService');
 const { createPregnancyEpisodeService, assertCanClose } = require('../services/PregnancyEpisodeService');
 const { markPatientDelivered } = require('../services/MarkDelivered');
@@ -62,6 +63,15 @@ const _enrichFailures = {
 };
 function getEnrichmentStats() {
     return { ..._enrichFailures };
+}
+// Unlike the enrichments below, a failure here never costs staff the patient list: only the mark is missing.
+async function nikStatusesFor(patientIds) {
+    try {
+        return await getPatientIdentity().statusesFor(patientIds);
+    } catch (error) {
+        logger.warn('NIK status of the patient list skipped', { code: error.code || error.name });
+        return new Map();
+    }
 }
 function _enrichFail(key, err) {
     _enrichFailures[key]++;
@@ -620,6 +630,7 @@ router.get('/api/patients', verifyStaffToken, async (req, res) => {
         const medicalHistorySet = new Set();
         const obstetriMap = {}; // patient_id -> hpht
         let currentPregnancies = new Map(); // patient_id -> { ongoing, lastEnded } from the pregnancies table
+        let nikStatuses = new Map();
 
         const batchPromises = [];
 
@@ -706,6 +717,7 @@ router.get('/api/patients', verifyStaffToken, async (req, res) => {
             try {
                 currentPregnancies = await loadCurrentPregnancies(db, patientIds);
             } catch (err) { _enrichFail('currentPregnancy', err); }
+            nikStatuses = await nikStatusesFor(patientIds);
         }
         const listToday = new Date();
         listToday.setHours(0, 0, 0, 0);
@@ -757,6 +769,7 @@ router.get('/api/patients', verifyStaffToken, async (req, res) => {
                 is_obstetri,
                 has_delivered,
                 pregnancy_end,
+                nik_status: nikStatuses.get(String(patient.id)) || null,
                 is_access_blocked: isPatientAccessBlocked(patient, blockedPatientNames),
                 account_suspension: accountSuspensions.get(String(patient.id)) || null
             };
@@ -958,6 +971,7 @@ router.get('/api/patients/search/advanced', verifyStaffToken, async (req, res) =
         const lastVisitTypeMap = {};  // patient_id → mr_category
         const obstetriMap = {};       // patient_id → hpht string
         let currentPregnancies = new Map(); // patient_id -> { ongoing, lastEnded } from the pregnancies table
+        let nikStatuses = new Map();
 
         if (patientIds.length > 0) {
             const ph = patientIds.map(() => '?').join(',');
@@ -999,6 +1013,9 @@ router.get('/api/patients/search/advanced', verifyStaffToken, async (req, res) =
                 loadCurrentPregnancies(db, patientIds)
                     .then(map => { currentPregnancies = map; })
                     .catch(error => _enrichFail('currentPregnancy', error)),
+
+                // Batch 4: NIK status (never the NIK itself)
+                nikStatusesFor(patientIds).then(map => { nikStatuses = map; }),
             ]);
         }
 
@@ -1026,6 +1043,7 @@ router.get('/api/patients/search/advanced', verifyStaffToken, async (req, res) =
                 is_obstetri,
                 has_delivered,
                 pregnancy_end,
+                nik_status: nikStatuses.get(String(patient.id)) || null,
                 is_access_blocked: isPatientAccessBlocked(patient, blockedPatientNames),
                 account_suspension: accountSuspensions.get(String(patient.id)) || null
             };

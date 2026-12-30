@@ -68,6 +68,12 @@
             }
         }
 
+        /** New data from the server: the patient list behind this window follows. */
+        function show(data) {
+            render(data);
+            document.dispatchEvent(new CustomEvent('patient-nik-status', { detail: { patientId, status: data.status } }));
+        }
+
         function editForm(data) {
             const form = el('form', 'mt-2');
             form.noValidate = true;
@@ -99,7 +105,7 @@
             form.append(owner, nik, reason, save, button('Batal', () => render(data)));
             form.addEventListener('submit', (event) => {
                 event.preventDefault();
-                run(async () => render(await call(patientId, 'PUT', '', {
+                run(async () => show(await call(patientId, 'PUT', '', {
                     owner: owner.value, nik: nik.value, no_nik_reason: reason.value
                 })), save);
             });
@@ -133,18 +139,18 @@
             if (canEdit()) {
                 const actions = el('div');
                 if (data.nik_masked) {
-                    const show = button('Lihat NIK', () => run(async () => {
+                    const reveal = button('Lihat NIK', () => run(async () => {
                         const { nik } = await call(patientId, 'POST', '/reveal');
                         line.querySelector('.text-monospace').textContent = nik;
-                        show.remove();
-                    }, show));
-                    actions.append(show);
+                        reveal.remove();
+                    }, reveal));
+                    actions.append(reveal);
                     if (data.checked) {
-                        const cancel = button('Batalkan cek', () => run(async () => render(await call(patientId, 'DELETE', '/check')), cancel));
+                        const cancel = button('Batalkan cek', () => run(async () => show(await call(patientId, 'DELETE', '/check')), cancel));
                         actions.append(cancel);
                     } else {
                         Object.entries(METHOD_LABELS).forEach(([method, label]) => {
-                            const check = button(`Sudah dicek: ${label}`, () => run(async () => render(await call(patientId, 'POST', '/check', { method })), check), 'btn-outline-success');
+                            const check = button(`Sudah dicek: ${label}`, () => run(async () => show(await call(patientId, 'POST', '/check', { method })), check), 'btn-outline-success');
                             actions.append(check);
                         });
                     }
@@ -160,7 +166,7 @@
 
         return call(patientId, 'GET').then((data) => {
             if (!data.enabled) return;
-            render(data);
+            show(data);
             row.hidden = false;
         }).catch((failure) => {
             host.replaceChildren(el('span', 'text-danger small', failure.message));

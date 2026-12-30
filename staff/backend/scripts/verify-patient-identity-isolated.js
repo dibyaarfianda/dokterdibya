@@ -75,6 +75,11 @@ async function main() {
         const byStaff = await svc.saveByStaff('QA1', { nik: NIK }, 'Admin QA');
         check('staff may still change it', byStaff.entered_by_staff === 'Admin QA' && await svc.reveal('QA1') === NIK);
 
+        await svc.setCheck('QA3', 'kk', 'Bidan QA');
+        await patient('QA6', 'Kosong', null);
+        const statuses = Object.fromEntries(await svc.statusesFor(['QA1', 'QA3', 'QA6']));
+        check('status for the patient list', statuses.QA1 === 'belum_dicek' && statuses.QA3 === 'dicek' && statuses.QA6 === 'kosong', JSON.stringify(statuses));
+
         await patient('QA4', 'Baru', '1995-01-01');
         const both = await Promise.allSettled([svc.saveByPatient('QA4', { nik: NIK }), svc.saveByPatient('QA4', { nik: OTHER })]);
         check('two saves at once: no error, one row', both.every(r => r.status === 'fulfilled') && !!(await row('QA4')),
