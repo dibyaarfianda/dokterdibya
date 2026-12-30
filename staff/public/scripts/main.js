@@ -3703,6 +3703,10 @@ async function showPatientDetail(patientId) {
                                             <th>Usia</th>
                                             <td>${normalizedPatient.age || '-'} tahun</td>
                                         </tr>
+                                        <tr data-identity-row hidden>
+                                            <th>NIK</th>
+                                            <td id="patient-identity-host"></td>
+                                        </tr>
                                     </table>
                                 </div>
                                 <div class="col-md-6">
@@ -3868,6 +3872,12 @@ async function showPatientDetail(patientId) {
         // Add and show modal
         $('body').append(modal);
         $('#patientDetailModal').modal('show');
+
+        // NIK row (masked); it stays hidden while the feature is closed
+        window.ensureStaffFeature?.('patientIdentity').then(() => {
+            const host = document.getElementById('patient-identity-host');
+            if (host) window.PatientIdentityPanel.mount(host, normalizedPatient.id);
+        }).catch(error => console.error('[PatientDetail] NIK row not loaded:', error));
 
         // Bind event for "Kunjungan Baru" button
         document.getElementById('btn-new-visit')?.addEventListener('click', function() {

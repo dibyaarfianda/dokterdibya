@@ -18,6 +18,7 @@ const PatientPasswordResetService = require('../services/PatientPasswordResetSer
 const PatientPortalSettingsService = require('../services/PatientPortalSettingsService');
 const PatientAccountSuspensionService = require('../services/PatientAccountSuspensionService');
 const { validatePatientName, formatPatientName } = require('../../../public/scripts/patient-name-rules.js');
+const { PatientIdentityError, getPatientIdentity } = require('../services/PatientIdentity');
 const { ROLE_NAMES, isSuperadminRole, isAdminRole } = require('../constants/roles');
 const patientActivityLogger = require('../services/patientActivityLogger');
 const pushService = require('../services/pushNotificationService');
@@ -1628,6 +1629,19 @@ router.post('/complete-profile', verifyToken, async (req, res) => {
             return res.status(400).json({ message: 'Format nomor telepon tidak valid. Harus dimulai dengan 628 dan 12-15 digit total' });
         }
 
+        // NIK: checked before anything is written, saved just before the profile (null = not asked).
+        let identityValue;
+        try {
+            identityValue = await getPatientIdentity().checkRegistration(req.user.id, {
+                nik: req.body.nik,
+                owner: req.body.nik_owner,
+                no_nik_reason: req.body.no_nik_reason
+            }, birth_date);
+        } catch (error) {
+            if (!(error instanceof PatientIdentityError)) throw error;
+            return res.status(error.status).json({ message: error.message, code: error.code, field: error.field });
+        }
+
         // Check if user is a Google Sign-In user (skip registration code for them)
         let isGoogleUser = false;
         if (google_flow) {
@@ -1664,6 +1678,8 @@ router.post('/complete-profile', verifyToken, async (req, res) => {
                 return res.status(400).json({ message: 'Nomor telepon tidak sesuai dengan kode registrasi' });
             }
         }
+
+        await getPatientIdentity().saveAtRegistration(req.user.id, identityValue);
 
         // Update patient data and mark profile as completed
         // Also set whatsapp = phone so both fields are populated
@@ -1737,7 +1753,6 @@ router.post('/complete-profile-full', verifyToken, async (req, res) => {
             patient_phone,
             patient_dob,
             patient_age,
-            nik,
             patient_emergency_contact,
             patient_address,
             patient_marital_status,
@@ -1816,7 +1831,6 @@ router.post('/complete-profile-full', verifyToken, async (req, res) => {
             patient_phone,
             patient_dob,
             patient_age: age,
-            nik: nik || null,
             patient_emergency_contact: patient_emergency_contact || null,
             patient_address: patient_address || null,
             patient_marital_status: patient_marital_status || null,
@@ -1840,18 +1854,18 @@ router.post('/complete-profile-full', verifyToken, async (req, res) => {
             // Update existing
             await db.query(
                 `UPDATE patient_intake_submissions
-                 SET full_name = ?, phone = ?, birth_date = ?, nik = ?, payload = ?, updated_at = NOW()
+                 SET full_name = ?, phone = ?, birth_date = ?, payload = ?, updated_at = NOW()
                  WHERE patient_id = ?`,
-                [patient_name, patient_phone, patient_dob, nik || null, JSON.stringify(intakePayload), req.user.id]
+                [patient_name, patient_phone, patient_dob, JSON.stringify(intakePayload), req.user.id]
             );
         } else {
             // Create new submission
             const submissionId = 'AND-' + Date.now().toString(36).toUpperCase();
             await db.query(
                 `INSERT INTO patient_intake_submissions
-                 (submission_id, patient_id, full_name, phone, birth_date, nik, payload, status, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, 'verified', NOW())`,
-                [submissionId, req.user.id, patient_name, patient_phone, patient_dob, nik || null, JSON.stringify(intakePayload)]
+                 (submission_id, patient_id, full_name, phone, birth_date, payload, status, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 'verified', NOW())`,
+                [submissionId, req.user.id, patient_name, patient_phone, patient_dob, JSON.stringify(intakePayload)]
             );
         }
 

@@ -17,6 +17,7 @@ const db = require('../db');
 const { getGMT7Timestamp } = require('../utils/idGenerator');
 const { ROLE_IDS, ROLE_NAMES, isSuperadminRole } = require('../constants/roles');
 const { validatePatientName, formatPatientName } = require('../../../public/scripts/patient-name-rules.js');
+const { maskNik } = require('../../../public/scripts/nik-rules.js');
 
 const router = express.Router();
 const STORAGE_DIR = path.join(__dirname, '..', 'logs', 'patient-intake');
@@ -926,6 +927,7 @@ router.get('/api/patient-intake/my-intake', verifyPatientToken, async (req, res,
             const linkedRow = await findAndLinkAuthenticatedPatientIntake(patientId, patientEmail);
             if (linkedRow) {
                 const payload = typeof linkedRow.payload === 'string' ? JSON.parse(linkedRow.payload) : linkedRow.payload;
+                if (payload?.nik) payload.nik = maskNik(payload.nik);
                 logger.info('Found existing intake', { submissionId: linkedRow.submission_id, quickId: linkedRow.quick_id });
                 return res.json({
                     success: true,
@@ -963,6 +965,7 @@ router.get('/api/patient-intake/my-intake', verifyPatientToken, async (req, res,
             if (rows.length > 0) {
                 const row = rows[0];
                 const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload;
+                if (payload?.nik) payload.nik = maskNik(payload.nik);
                 
                 logger.info('Found existing intake', { submissionId: row.submission_id, quickId: row.quick_id });
                 

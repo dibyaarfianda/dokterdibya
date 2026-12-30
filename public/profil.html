@@ -938,6 +938,11 @@
                         <span class="info-label">Tanggal Lahir</span>
                         <span class="info-value" id="info-birthdate">-</span>
                     </div>
+                    <div class="info-row" id="nik-row" hidden>
+                        <span class="info-label">NIK</span>
+                        <span class="info-value"><span id="info-nik">-</span>
+                            <button type="button" id="nik-edit-btn" style="border:0;background:none;color:#1f6f64;font:inherit;font-weight:700;text-decoration:underline;min-height:44px;padding:0 0 0 10px;cursor:pointer;">Isi</button></span>
+                    </div>
                 </div>
 
                 <!-- Menu Sections -->
@@ -1158,9 +1163,11 @@
         })();
     </script>
 
+    <script src="/scripts/nik-rules.js?v=20261230nik1"></script>
+    <script src="/scripts/patient-nik-form.js?v=20261230nik1"></script>
     <script type="module">
         import { getToken, checkAuth, apiRequest, showToast, formatDate, logout as utilLogout, escapeHtml } from '/scripts/patient-utils.js';
-        import { mountProfileConsent } from '/scripts/wa-consent.js?v=20261230antrian3';
+        import { mountProfileConsent } from '/scripts/wa-consent.js?v=20261230nik1';
 
         // State
         let profileData = null;
@@ -1192,6 +1199,7 @@
             }
 
             await loadProfile();
+            loadNik();
 
             // Setup avatar upload
             document.getElementById('avatar-input').addEventListener('change', handleAvatarUpload);
@@ -1222,6 +1230,29 @@
                 console.error('[PROFIL] Exception:', error);
                 showToast('Gagal memuat profil', 'error');
             }
+        }
+
+        // NIK: masked by the server; the row stays hidden while the feature is closed or cannot be read.
+        async function loadNik() {
+            const state = await window.PatientNikForm?.load(getToken());
+            if (state?.enabled) renderNik(state);
+        }
+
+        function renderNik(state) {
+            const text = state.owner === 'none' ? 'Tidak punya NIK' : (state.nik_masked || 'Belum diisi');
+            document.getElementById('info-nik').textContent = state.owner === 'mother' ? `${text} (ibu)` : text;
+            const button = document.getElementById('nik-edit-btn');
+            button.textContent = state.owner ? 'Ubah' : 'Isi';
+            button.onclick = () => window.PatientNikForm.open({
+                token: getToken(),
+                state,
+                onSaved: async (saved) => {
+                    renderNik(saved);
+                    showToast('NIK disimpan', 'success');
+                    if (!state.birth_date) await loadProfile();
+                }
+            });
+            document.getElementById('nik-row').hidden = false;
         }
 
         // Render profile

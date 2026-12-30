@@ -90,6 +90,19 @@ document.addEventListener('DOMContentLoaded', async function() {
 
     window.PatientNameRules?.bindNameInput(document.getElementById('fullname'));
 
+    // NIK: shown when the server asks for it, or as soon as a save is refused because it is missing.
+    let nikFields = null;
+    const nikGroup = document.getElementById('nik-group');
+    function showNikFields() {
+        if (nikFields || !nikGroup || !window.PatientNikForm) return;
+        nikGroup.hidden = false;
+        nikFields = window.PatientNikForm.fields(nikGroup, { getBirthDate: () => birthdateInput?.value || null });
+        ['input', 'change'].forEach(type => birthdateInput?.addEventListener(type, nikFields.refresh));
+    }
+    window.PatientNikForm?.load(googleToken).then(state => {
+        if (state?.enabled) showNikFields();
+    });
+
     // Handle form submission
     const completeProfileForm = document.getElementById('complete-profile-form');
 
@@ -126,6 +139,17 @@ document.addEventListener('DOMContentLoaded', async function() {
                 return;
             }
             fullname = nameCheck.normalized;
+        }
+
+        let identity = null;
+        if (nikFields) {
+            identity = nikFields.validate();
+            if (!identity) return;
+            if (!identity.valid) {
+                showError(identity.message);
+                nikFields.focus();
+                return;
+            }
         }
 
         const consentInput = document.getElementById('data_consent');
@@ -177,7 +201,12 @@ document.addEventListener('DOMContentLoaded', async function() {
                         age: age ? parseInt(age) : null,
                         registration_code: registrationCode || null,
                         google_flow: true,
-                        data_consent: Boolean(document.getElementById('data_consent')?.checked)
+                        data_consent: Boolean(document.getElementById('data_consent')?.checked),
+                        ...(identity ? {
+                            nik: identity.value.nik,
+                            nik_owner: identity.value.owner,
+                            no_nik_reason: identity.value.no_nik_reason
+                        } : {})
                     })
                 });
 
@@ -194,6 +223,7 @@ document.addEventListener('DOMContentLoaded', async function() {
                     // Redirect to intake form
                     window.location.href = '/patient-intake.html';
                 } else {
+                    if (data.code === 'NIK_REQUIRED') showNikFields();
                     showError(data.message || 'Gagal menyimpan profil. Silakan coba lagi.');
                     if (submitBtn) {
                         submitBtn.disabled = false;

@@ -1039,7 +1039,7 @@
     </style>
     <script>window.__patientPortalHeaderInstalled = true;</script>
 <script src="/scripts/booking-break-display.js?v=20260923-1"></script>
-<script src="/scripts/clinic-booking-policy.js?v=20261230antrian3"></script>
+<script src="/scripts/clinic-booking-policy.js?v=20261230nik1"></script>
 </head>
 <body class="home-sections-locked patient-tool-shell legacy-tool-retrofit booking-klinik-page" data-tool-shell-active="jadwal" data-tool-kicker="Booking Klinik" data-tool-title="Atur janji klinik." data-tool-copy="Pilih tanggal praktik, slot waktu, jenis konsultasi, lalu kirim permintaan booking ke staff klinik." data-tool-meta-label="Alur" data-tool-meta-value="4 langkah">
     <!-- Top Bar -->
@@ -1199,6 +1199,8 @@
     <!-- Toast Container -->
     <div id="toast-container"></div>
 
+    <script src="/scripts/nik-rules.js?v=20261230nik1"></script>
+    <script src="/scripts/patient-nik-form.js?v=20261230nik1"></script>
     <script type="module">
         // Portal theme switch
         (function() {
@@ -1213,7 +1215,7 @@
         })();
 
         import { getToken, checkAuth, showToast } from '/scripts/patient-utils.js';
-        import { mountBookingConsent } from '/scripts/wa-consent.js?v=20261230antrian3';
+        import { mountBookingConsent } from '/scripts/wa-consent.js?v=20261230nik1';
 
         // Check auth
         if (!checkAuth()) {
@@ -1253,6 +1255,21 @@
         // Initialize
         loadSundays();
         setupEventListeners();
+
+        // NIK is asked before the booking. Closing the form is allowed; the server then refuses the
+        // booking with NIK_REQUIRED and the form opens again, after which the booking goes on by itself.
+        const NIK_NOTE = 'Isi NIK sekali saja, lalu lanjutkan booking Anda.';
+        window.PatientNikForm?.load(token).then(state => {
+            if (state?.enabled && state.booking_required && !state.complete) {
+                window.PatientNikForm.open({ token, state, note: NIK_NOTE, onSaved: () => showToast('NIK disimpan', 'success') });
+            }
+        });
+
+        async function askNikThenBook() {
+            const state = await window.PatientNikForm?.load(token);
+            if (!state?.enabled) return;
+            window.PatientNikForm.open({ token, state, note: NIK_NOTE, onSaved: () => { clearAlert(); submitBooking(); } });
+        }
 
         function setupEventListeners() {
             document.getElementById('btn-next').addEventListener('click', nextStep);
@@ -2081,6 +2098,7 @@
                         btn.innerHTML = '<i class="fa-solid fa-check"></i> Konfirmasi Booking';
                         return;
                     }
+                    if (data.code === 'NIK_REQUIRED') askNikThenBook();
                     throw new Error(data.message || 'Gagal membuat janji temu');
                 }
 
@@ -2130,7 +2148,7 @@
     </script>
 <script src="/js/patient-tracker.js?v=20260209"></script>
 <script src="/js/push-subscribe.js?v=20260209"></script>
-    <script src="/scripts/patient-tool-shell.js?v=20261230antrian3"></script>
+    <script src="/scripts/patient-tool-shell.js?v=20261230nik1"></script>
     <script src="/scripts/patient-tool-retrofit.js?v=20260924realtime2"></script>
 </body>
 </html>

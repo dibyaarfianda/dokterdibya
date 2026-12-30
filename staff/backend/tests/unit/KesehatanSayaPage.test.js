@@ -3,7 +3,7 @@ const path = require('path');
 
 const root = path.resolve(__dirname, '../../../../');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
-const VERSION = '20261230antrian3';
+const VERSION = '20261230nik1';
 
 describe('kesehatan-saya.html', () => {
     const html = read('public/kesehatan-saya.html');

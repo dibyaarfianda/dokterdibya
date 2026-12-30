@@ -165,6 +165,7 @@ describe('on the card', () => {
             sql.push(text);
             if (/b\.mr_id IN/.test(text)) { if (failPrescriptions) throw new Error('down'); return [[{ mr_id: 'D1', item_name: 'Letrozole', item_data: '{"caraPakai":"1x1"}' }]]; }
             if (/FROM surgery_schedules|FROM sunday_clinic_billing_items|FROM pregnancies/.test(text)) return [[]];
+            if (/FROM patient_identities/.test(text)) return [[]];
             if (/FROM patient_intake_submissions/.test(text)) return [[{ payload: JSON.stringify({ patient_husband_name: 'Budi', patient_address: 'Blok C Pare' }), received_on: '2026-01-01' }]];
             if (/SELECT phone, whatsapp/.test(text)) return [[{ phone: '081234567890', whatsapp: null, email: null }]];
             if (/FROM patients/.test(text)) return [[{ id: 'P1', full_name: 'Siti Aminah', birth_date: '1996-03-14', allergy: null }]];

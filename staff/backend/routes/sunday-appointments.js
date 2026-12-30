@@ -17,6 +17,7 @@ const { verifyPatientToken, verifyStaffToken } = require('../middleware/auth');
 const { createPreAnamnesaService } = require('../services/PreAnamnesaService');
 const { getPreAnamnesaRecorder } = require('../services/PreAnamnesaRecorder');
 const { startExamForDoctor } = require('../services/DoctorExamStart');
+const { NIK_REQUIRED, getPatientIdentity } = require('../services/PatientIdentity');
 const logger = require('../utils/logger');
 
 let preAnamnesaService = null;
@@ -52,6 +53,16 @@ const { resolveBookingConfirmation } = require('../services/ClinicStartBookingRu
 const ACTIVE_BOOKING_STATUSES = ['pending', 'pending_confirmation', 'confirmed'];
 const REACTIVATABLE_STATUSES = ['cancelled', 'no_show'];
 const ACTIVE_BOOKING_CONFLICT_MESSAGE = 'Pasien sudah memiliki booking aktif pada tanggal tersebut.';
+
+// A failure to read the NIK never costs a patient her booking.
+async function nikMissing(patientId) {
+    try {
+        return await getPatientIdentity().bookingBlocked(patientId);
+    } catch (error) {
+        logger.error('[Booking] NIK check skipped', { code: error.code || error.name });
+        return false;
+    }
+}
 
 // Another live booking of the same patient on the same date (re-activating this row would duplicate it).
 async function hasOtherActiveBooking(appointment) {
@@ -414,6 +425,11 @@ router.post('/book', verifyPatientToken, async (req, res) => {
 
         const acknowledgement = bookingPolicy.acknowledgement(req.body, req.headers);
         if (acknowledgement.error) return res.status(400).json(acknowledgement.error);
+
+        // Not 409: the booking page reads that as "slot already taken".
+        if (await nikMissing(req.user.id)) {
+            return res.status(400).json({ code: NIK_REQUIRED, message: 'Lengkapi NIK di sisiwanita.id sebelum booking.' });
+        }
 
         // Get dynamic session settings for validation
         const sessionSettings = await getSessionSettings();

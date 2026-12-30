@@ -505,6 +505,9 @@ app.use('/api/pregnancies', require('./routes/pregnancies'));
 // Patient health events: screening, IUD/implant, HPV vaccine (staff only)
 app.use('/api/health-events', require('./routes/health-events'));
 
+// NIK of a patient: masked view, KTP check (staff only)
+app.use('/api/patient-identities', require('./routes/patient-identities'));
+
 // Legacy routes (keep for backward compatibility)
 app.use('/', tindakanRoutes);
 app.use('/', obatRoutes);
@@ -817,6 +820,8 @@ const { createPatientPreAnamnesaRouter } = require('./routes/patient-pre-anamnes
 app.use('/api/patient/pre-anamnesa', createPatientPreAnamnesaRouter());
 const { createPatientWhatsAppConsentRouter } = require('./routes/patient-whatsapp-consent');
 app.use('/api/patient/whatsapp-consent', createPatientWhatsAppConsentRouter());
+const { createPatientIdentityRouter } = require('./routes/patient-identity');
+app.use('/api/patient/identity', createPatientIdentityRouter());
 const { createPatientBookingCategoryRouter } = require('./routes/patient-booking-category');
 app.use('/api/patient/booking-category', createPatientBookingCategoryRouter());
 // Buat Gambar: AI pictures, stage 1 (test accounts only, off by default)

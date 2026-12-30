@@ -183,13 +183,15 @@ function createEmergencyCard({ db, env = process.env, now = () => new Date(), re
 
     /** Only read so that it can be taken out of the text the AI gets. -> { names, values } */
     async function loadIdentity(patient) {
-        const [[contacts], [forms]] = await Promise.all([
+        const [[contacts], [forms], [identities]] = await Promise.all([
             db.query('SELECT phone, whatsapp, email FROM patients WHERE id = ?', [patient.id]),
-            db.query('SELECT full_name, phone, nik, payload FROM patient_intake_submissions WHERE patient_id = ?', [patient.id])
+            db.query('SELECT full_name, phone, nik, payload FROM patient_intake_submissions WHERE patient_id = ?', [patient.id]),
+            db.query('SELECT nik FROM patient_identities WHERE patient_id = ?', [patient.id])
         ]);
         const names = [patient.full_name];
         const values = [];
         (contacts || []).forEach((row) => values.push(row.phone, row.whatsapp, row.email));
+        (identities || []).forEach((row) => values.push(row.nik));
         (forms || []).forEach((row) => {
             const form = parseJson(row.payload, {}) || {};
             names.push(row.full_name, form.full_name, form.husband_name, form.patient_husband_name);

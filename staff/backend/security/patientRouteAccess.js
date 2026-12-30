@@ -116,6 +116,7 @@ const PATIENT_ROUTE_RULES = [
     createRule('POST', /^\/api\/patient\/images\/(?:translate|\d+\/generate)$/),
 
     createRule(['GET', 'PUT'], /^\/api\/patient\/whatsapp-consent$/),
+    createRule(['GET', 'PUT'], /^\/api\/patient\/identity$/),
 
     createRule('GET', /^\/api\/patient-billing\/(?:my-bills|[^/]+\/(?:details|payment-details)|[^/]+\/payment-status\/[^/]+)$/),
     createRule('POST', /^\/api\/patient-billing\/[^/]+\/(?:create-payment|create-insurance-payment)$/),

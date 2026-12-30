@@ -13,6 +13,7 @@ const TRANSFER_EXCLUDED_TABLES = new Set([
     'patient_password_reset_tokens'
 ]);
 const PREGNANCY_TABLE = 'pregnancies';
+const IDENTITY_TABLE = 'patient_identities';
 const PREGNANCY_MERGE_REVIEW_REASON = 'Digabung dari pasien lain';
 const PREGNANCY_DUPLICATE_REVIEW_REASON = 'Kemungkinan duplikat setelah gabung pasien';
 
@@ -310,6 +311,10 @@ class PatientMergeService {
                 continue;
             }
 
+            if (metadata.tableName === IDENTITY_TABLE) {
+                await this.preferIdentityWithNik(connection, targetPatientId, sourcePatientIds);
+            }
+
             if (metadata.hasUniquePatientKey) {
                 for (const sourcePatientId of sourcePatientIds) {
                     const setName = metadata.hasPatientName ? ', patient_name = ?' : '';
@@ -349,6 +354,21 @@ class PatientMergeService {
         }
 
         return { summary, tableMetadata };
+    }
+
+    /** "Tidak punya NIK" on one account must not win over a real NIK on another one. */
+    async preferIdentityWithNik(connection, targetPatientId, sourcePatientIds) {
+        const ids = [targetPatientId, ...sourcePatientIds];
+        const [rows] = await connection.query(
+            `SELECT patient_id FROM ${IDENTITY_TABLE}
+             WHERE nik IS NOT NULL AND patient_id IN (${placeholders(ids)}) LIMIT 1 FOR UPDATE`,
+            ids
+        );
+        if (!rows.length) return;
+        await connection.query(
+            `DELETE FROM ${IDENTITY_TABLE} WHERE nik IS NULL AND patient_id IN (${placeholders(ids)})`,
+            ids
+        );
     }
 
     async clearCollidingPregnancyFingerprints(connection, targetPatientId, sourcePatientIds) {

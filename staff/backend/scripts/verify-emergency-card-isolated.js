@@ -24,7 +24,7 @@ if (!safeName()) {
 }
 const socket = '/run/mysqld/mysqld.sock';
 const TABLES = ['patients', 'pregnancies', 'sunday_clinic_records', 'medical_records', 'surgery_schedules', 'surgery_operation_types', 'sunday_appointments',
-    'sunday_clinic_billings', 'sunday_clinic_billing_items', 'patient_intake_submissions'];
+    'sunday_clinic_billings', 'sunday_clinic_billing_items', 'patient_intake_submissions', 'patient_identities'];
 
 process.env.NODE_ENV = 'test';
 const { createEmergencyCard } = require('../services/EmergencyCard');
