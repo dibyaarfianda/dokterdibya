@@ -262,6 +262,52 @@ async function main() {
                 && rows[0].actor_user_id === A && rows[0].target_user_id === B && !!(await row(phone.id)).revoked_at, JSON.stringify(rows.map(r => r.action)));
         });
 
+        await section('deactivation in Kelola Akses', async () => {
+            await reset();
+            const manager = new AccessControlManagementService({ db: pool, notificationService: {} });
+            const phones = [await signIn(B), await signIn(B, false)];
+            const other = await signIn(A);
+            for (const [device, name] of [[phones[0], 'd1'], [phones[1], 'd2'], [other, 'd3']]) await push.register(device.id, subscription(name));
+            const version = async () => Number((await pool.query('SELECT access_version AS v FROM user_access_policies WHERE user_id = ?', [B]))[0][0]?.v || 1);
+            const ended = async (device) => { const r = await row(device.id); return !!r.revoked_at && pushCleared(r); };
+            const stale = await refused(async () => manager.setStatus(B, { is_active: false, access_version: await version() + 7 }, A));
+            check('a refused deactivation keeps the phones', !!stale && !(await row(phones[0].id)).revoked_at, String(stale));
+            await manager.setStatus(B, { is_active: false, access_version: await version() }, A);
+            const [[account]] = await pool.query('SELECT is_active FROM users WHERE new_id = ?', [B]);
+            check('deactivation ends all phones of the account', Number(account.is_active) === 0 && await ended(phones[0]) && await ended(phones[1]));
+            check('phones of others stay', !(await row(other.id)).revoked_at && Number((await row(other.id)).push_enabled) === 1);
+            await pool.query('UPDATE users SET is_active = 1 WHERE new_id = ?', [B]);
+            check('active again: the old phone stays signed out', await refused(() => devices.exchange(phones[0].cookie)) === 'DEVICE_SESSION_ENDED');
+        });
+
+        await section('reminder in the last 3 days', async () => {
+            await reset();
+            const plan = { soon: [A, 71], today: [B, 1], later: [A, 73], ended: [A, -1], signedOut: [A, 24], off: [A, 24], gone2: [A, 24], inactive: [C, 24], noright: [D, 24] };
+            const made = {};
+            for (const [name, [staffId, hours]] of Object.entries(plan)) {
+                made[name] = await signIn(staffId);
+                if (name !== 'off') await push.register(made[name].id, subscription('rem-' + name));
+                await pool.query('UPDATE staff_inbox_devices SET expires_at = NOW() + INTERVAL ? HOUR WHERE id = ?', [hours, made[name].id]);
+            }
+            const short = await signIn(B, false);
+            await push.register(short.id, subscription('rem-short'));
+            await pool.query('UPDATE staff_inbox_devices SET revoked_at = NOW() WHERE id = ?', [made.signedOut.id]);
+            await pool.query('UPDATE users SET is_active = 0 WHERE new_id = ?', [C]);
+            await pool.query('DELETE FROM user_permission_grants WHERE user_id = ? AND permission_id = 1', [D]);
+            fake.gone.add('https://fcm.googleapis.com/fcm/send/qa-rem-gone2');
+            fake.sent.length = 0;
+            const counts = await push.remindEnding();
+            const names = fake.sent.map(s => s.endpoint.split('qa-rem-')[1]).sort().join();
+            check('only remembered, live, allowed phones near their end', names === 'soon,today' && counts.sent === 2 && counts.failed === 1, names + ' ' + JSON.stringify(counts));
+            check('410 clears that subscription', pushCleared(await row(made.gone2.id)));
+            await devices.exchange(made.soon.cookie);
+            fake.sent.length = 0;
+            await push.remindEnding();
+            check('opening the app stops the reminders', fake.sent.map(s => s.endpoint.split('qa-rem-')[1]).join() === 'today');
+            await pool.query('UPDATE users SET is_active = 1 WHERE new_id = ?', [C]);
+            await pool.query('INSERT INTO user_permission_grants (user_id, permission_id) VALUES (?, 1)', [D]);
+        });
+
         const room = { slug: 'qa-room', is_direct: 1, is_archived: 0, direct_patient_id: 'QAIB1', direct_patient_name: 'Sari Contoh' };
         const SECRET_TEXT = 'isi rahasia percakapan';
 
@@ -376,6 +422,16 @@ async function main() {
             await same('before: older ones', `?before=${ids[3]}`, ids.slice(0, 3));
             await same('before with limit: the nearest ones', `?before=${ids[3]}&limit=2`, ids.slice(1, 3));
             check('no answer holds client_message_id', answers.every(m => m && !('client_message_id' in m)));
+
+            const colleague = sign({ id: B, name: 'Petugas B', role: 'admin', role_id: 24, user_type: 'staff' });
+            const theirs = crypto.randomUUID();
+            await post(url, colleague, { message: 'Balasan kolega', client_message_id: theirs });
+            const own = async (token) => {
+                const response = await request(app).get('/api/community-chat' + url + '?own_ids=1').set('Authorization', 'Bearer ' + token);
+                return (response.body.messages || []).filter(m => 'client_message_id' in m).map(m => m.client_message_id).join();
+            };
+            check('own_ids: the caller sees only their own ids', await own(staff) === [once, twice].join() && await own(colleague) === theirs
+                && await own(patient) === '', `${await own(staff)} | ${await own(colleague)} | ${await own(patient)}`);
         });
     } finally {
         if (pool) await pool.end().catch(() => {});
