@@ -18,12 +18,13 @@ const { sendSuccess, sendError } = require('../utils/response');
 const { HTTP_STATUS, ERROR_MESSAGES, SUCCESS_MESSAGES } = require('../config/constants');
 const logger = require('../utils/logger');
 const { deletePatientWithRelations, deletePatientByEmail } = require('../services/patientDeletion');
-const { ROLE_IDS, ROLE_NAMES, isSuperadminRole } = require('../constants/roles');
+const { ROLE_NAMES, isSuperadminRole } = require('../constants/roles');
 const activityLogger = require('../services/activityLogger');
 const PatientPasswordService = require('../services/PatientPasswordService');
 const PatientPasswordResetService = require('../services/PatientPasswordResetService');
 const sharp = require('sharp');
 const { resolveStaffIdentity, decodeDataImageUrl } = require('../utils/staffIdentity');
+const { staffTokenClaims } = require('../services/StaffTokenClaims');
 const { accessControlService } = require('../services/AccessControlService');
 const {
     BLOCKED_PATIENT_MESSAGE,
@@ -80,12 +81,9 @@ router.post('/api/auth/login', validateLogin, asyncHandler(async (req, res) => {
     const userId = user.new_id;
 
     // Set role based on user type and superadmin status
-    // Preserve the actual job label for identity and chat badges.
-    const resolvedRole = Number(user.role_id) === ROLE_IDS.FINANCE_MANAGER ? ROLE_NAMES.FINANCE_MANAGER :
-                         user.is_superadmin ? 'dokter' :
-                         user.role || user.resolved_role_name || 'viewer';
-    const resolvedRoleDisplay = user.resolved_role_display || resolvedRole || null;
-    const roleForToken = resolvedRole;
+    const claims = staffTokenClaims(user);
+    const roleForToken = claims.role;
+    const resolvedRoleDisplay = user.resolved_role_display || roleForToken;
 
     if (!user.role && user.resolved_role_name) {
         try {
@@ -109,19 +107,7 @@ router.post('/api/auth/login', validateLogin, asyncHandler(async (req, res) => {
         throw new AppError('Akses ditolak. Pasien tidak dapat mengakses panel admin.', HTTP_STATUS.FORBIDDEN);
     }
 
-    const token = jwt.sign(
-        {
-            id: userId,
-            name: user.name || 'Staff',
-            email: user.email,
-            role: roleForToken,
-            role_id: user.role_id || null,
-            user_type: user.user_type || 'patient',
-            is_superadmin: user.is_superadmin || false
-        },
-        JWT_SECRET,
-        { expiresIn: JWT_EXPIRES_IN }
-    );
+    const token = jwt.sign(claims, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
 
     logger.info(`User logged in: ${user.email}`);
 

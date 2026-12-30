@@ -83,8 +83,8 @@ describe('Operational & Finance Manager role', () => {
     });
 
     test('login keeps the finance manager role name in the token', () => {
-        const src = fs.readFileSync(path.join(__dirname, '../../routes/auth.js'), 'utf8');
-        expect(src).toMatch(/Number\(user\.role_id\) === ROLE_IDS\.FINANCE_MANAGER \? ROLE_NAMES\.FINANCE_MANAGER :\s*user\.is_superadmin \? 'dokter'/);
+        const src = fs.readFileSync(path.join(__dirname, '../../services/StaffTokenClaims.js'), 'utf8');
+        expect(src).toMatch(/Number\(row\.role_id\) === ROLE_IDS\.FINANCE_MANAGER \? ROLE_NAMES\.FINANCE_MANAGER :\s*row\.is_superadmin \? 'dokter'/);
     });
 
     test('migration creates the role with id 27 and can run twice', () => {
