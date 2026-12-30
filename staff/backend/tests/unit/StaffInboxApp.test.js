@@ -44,6 +44,11 @@ describe('app files', () => {
         expect(block).toContain('add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;');
     });
 
+    // A file that nginx still remembers from before a deploy would be kept under the new version.
+    test('an update is never served half old', () => {
+        expect(conf.slice(conf.indexOf('location ^~ /inbox-pasien/ {'))).toMatch(/^    open_file_cache off;$/m);
+    });
+
     test('the password is never in a storage call', () => {
         for (const name of scripts) {
             for (const line of read(name).split('\n')) {
@@ -172,6 +177,18 @@ describe('service worker', () => {
         expect(title).toBe('Ibu Contoh');
         expect(options).toMatchObject({ body: 'Pesan baru di Inbox Pasien', tag: 'room-1', renotify: true, data: { slug: 'room-1' } });
         expect(open.postMessage).toHaveBeenCalledWith({ type: 'refresh', slug: 'room-1' });
+    });
+
+    test('the reminder has a tag of its own and is no message for the open app', async () => {
+        const open = client();
+        const sw = start({ clients: [open] });
+        await sw.fire('push', push('{broken')); // may be a patient message
+        open.postMessage.mockClear();
+        await sw.fire('push', push({ type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.' }));
+        const [unknown, reminder] = sw.registration.showNotification.mock.calls.map(([, options]) => options);
+        expect(reminder).toMatchObject({ body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.', tag: 'inbox-pengingat', data: { slug: '' } });
+        expect(reminder.tag).not.toBe(unknown.tag);
+        expect(open.postMessage).not.toHaveBeenCalled();
     });
 
     test('the test notification', async () => {

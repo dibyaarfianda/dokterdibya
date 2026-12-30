@@ -2,7 +2,7 @@
 (function () {
     'use strict';
     const Core = window.InboxCore;
-    const { $, make, makeButton, toast, ask, connection } = window.InboxUi;
+    const { $, make, makeButton, toast, ask, closeAsk, connection } = window.InboxUi;
     const PAGE = 30;
     const CHECK_MS = 6000;
     const reply = $('reply');
@@ -130,12 +130,18 @@
             closeNotifications(room.slug);
         }
 
+        async function getMessages(slug, marker, timeout) {
+            const answer = await api.messages(slug, PAGE, marker, timeout);
+            dropStored(slug, answer.messages);
+            return answer;
+        }
+
         // The newest messages as they are now, so that deleted ones disappear.
         async function loadNewest() {
             const { room } = state;
             const before = room.messages;
             try {
-                const answer = await api.messages(room.slug, PAGE);
+                const answer = await getMessages(room.slug);
                 if (state.room !== room) return;
                 if (!answer.room.is_direct) {
                     unavailable();
@@ -174,7 +180,7 @@
         async function loadNew(room) {
             for (;;) {
                 const from = room.seen;
-                const { messages } = await api.messages(room.slug, PAGE, from ? `&after=${from}` : '');
+                const { messages } = await getMessages(room.slug, from ? `&after=${from}` : '');
                 if (state.room !== room) return;
                 if (messages.length) {
                     take(room, Core.mergeMessages(room.messages, messages), messages);
@@ -212,7 +218,7 @@
             const button = event.currentTarget;
             button.disabled = true;
             try {
-                const { messages } = await api.messages(room.slug, PAGE, `&before=${room.messages[0].id}`);
+                const { messages } = await getMessages(room.slug, `&before=${room.messages[0].id}`);
                 if (state.room !== room) return;
                 room.older = messages.length === PAGE;
                 room.messages = Core.mergeMessages(room.messages, messages);
@@ -285,6 +291,7 @@
         let queue = Promise.resolve();
         const turns = new Map(); // message id -> the send that is in charge of it
         const agreed = new Map(); // conversation -> newest message seen when "Tetap kirim" was tapped
+        let askedFor = null; // message id of the open question
 
         // seen = newest message on the screen at the tap.
         function send(item, seen) {
@@ -314,6 +321,16 @@
             else if (state.view === 'list') loadList();
         }
 
+        // The server has it: whatever became of the answer, it was sent.
+        function dropStored(slug, messages) {
+            const ids = new Set(messages.map(message => message.client_message_id));
+            for (const item of outbox.forRoom(slug)) {
+                if (!ids.has(item.id)) continue;
+                finish(item, () => outbox.done(item.id));
+                if (askedFor === item.id) closeAsk(false); // nobody is in charge any more, so the text stays away
+            }
+        }
+
         async function deliver(item, seen, inCharge) {
             const { id, slug, text } = item;
             if (!inCharge()) return;
@@ -333,10 +350,12 @@
                     return;
                 }
                 toBottom();
+                askedFor = id;
                 const answer = ask(`${colleague} baru saja membalas. Tetap kirim?`, 'Tetap kirim');
                 // The own reply stands below it and may be long.
                 [...messagesBox.querySelectorAll('.msg.staff:not(.mine)')].at(-1)?.scrollIntoView({ block: 'nearest' });
                 const yes = await answer;
+                askedFor = null;
                 if (!inCharge()) return;
                 if (!yes) {
                     finish(item, () => takeBack(item));
@@ -364,7 +383,7 @@
             let page;
             do {
                 const from = received.at(-1)?.id || since;
-                page = (await api.messages(slug, PAGE, from ? `&after=${from}` : '', CHECK_MS)).messages;
+                page = (await getMessages(slug, from ? `&after=${from}` : '', CHECK_MS)).messages;
                 received.push(...page);
             } while (since && page.length === PAGE);
             const { room } = state;

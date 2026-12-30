@@ -23,7 +23,7 @@
         conversations: null, listError: null, search: '', filter: 'all', drawnList: '',
         room: null, atBottom: true, sending: 0,
         wanted: null, // conversation of a tapped notification that still has to open
-        noticeClosed: false, newVersion: false
+        newVersion: false
     };
 
     function show(view) {
@@ -105,7 +105,6 @@
         if (slug) openRoom(slug);
         else route();
         if (state.view !== 'list') loadList();
-        closeNotifications();
         startTimers();
     }
 
@@ -176,7 +175,7 @@
             hidePassword(true);
             $('password').value = '';
         } catch (error) {
-            loginError(error.status === 429 ? 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.' : error.status === 404 ? NOT_OPEN : error.message);
+            loginError(error.code === 'LOGIN_RATE_LIMITED' ? 'Terlalu banyak percobaan. Coba lagi 15 menit lagi.' : error.status === 404 ? NOT_OPEN : error.message);
         } finally {
             $('login-button').disabled = false;
         }
@@ -214,6 +213,7 @@
         leaveRoom();
         if (at?.view === 'settings') return settings.showSettings();
         show('list');
+        if (!document.hidden) closeNotifications(); // the list shows them all; a conversation closes only its own
         renderNotice();
         renderList();
         maybeReload();
@@ -238,7 +238,10 @@
     }
 
     function openFromNotification(slug) {
-        if (!slug) return;
+        if (!slug) { // the reminder: the list
+            back();
+            return;
+        }
         if (!state.user) {
             state.wanted = slug;
             return;
@@ -354,7 +357,8 @@
             loadList();
             if (state.room) loadNewest();
             if (settings.pushStatus() === 'failed') syncPush(false);
-            closeNotifications();
+            else settings.checkPermission();
+            if (state.view === 'list') closeNotifications();
         }
     }
 

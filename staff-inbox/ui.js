@@ -3,7 +3,7 @@
     'use strict';
     const $ = id => document.getElementById(id);
 
-    // ---- What stays on the phone: only unsent text (core.js), the email, the owner and the notification wish ----
+    // ---- What stays on the phone: only unsent text (core.js), the email, the owner and two notification choices ----
     const storage = (() => { try { return window.localStorage; } catch { return undefined; } })();
     const memory = new Map(); // when storage is blocked or full
     const keep = {

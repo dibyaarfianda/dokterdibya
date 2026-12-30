@@ -57,13 +57,15 @@ self.addEventListener('push', event => event.waitUntil(showPush(readPush(event.d
 
 async function showPush(payload) {
     const slug = text(payload.slug, '');
+    const reminder = payload.type === 'reminder'; // about this phone, not about a patient
     await self.registration.showNotification(text(payload.title, DEFAULT_TITLE), {
         body: text(payload.body, DEFAULT_BODY),
-        tag: slug || 'inbox-pasien',
+        tag: reminder ? 'inbox-pengingat' : slug || 'inbox-pasien',
         renotify: true,
         icon: `${SCOPE}icon-192.png`,
         data: { slug }
     });
+    if (reminder) return;
     for (const client of await appWindows()) client.postMessage({ type: 'refresh', slug });
 }
 

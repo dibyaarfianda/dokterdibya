@@ -6,6 +6,7 @@
     const CHAT = '/api/community-chat';
     const TIMEOUT_MS = 20000;
     const NO_CONNECTION = 'Tidak ada koneksi.';
+    const TOO_MANY = 'Terlalu banyak permintaan. Coba lagi sebentar.';
 
     const failure = (message, details) => Object.assign(new Error(message), details);
 
@@ -32,7 +33,7 @@
         try { answer = JSON.parse(text); } catch { /* a page of a proxy, not an answer of the server */ }
         if (response.ok && answer?.success) return answer;
         if (response.ok) throw failure(NO_CONNECTION, { status: 0 });
-        throw failure(answer?.message || 'Server sedang bermasalah. Coba lagi.', { status: response.status, code: answer?.code });
+        throw failure(response.status === 429 ? TOO_MANY : answer?.message || 'Server sedang bermasalah. Coba lagi.', { status: response.status, code: answer?.code });
     }
 
     // onSession(session, changed): changed = the phone now belongs to someone else (signed in from another window).
@@ -42,7 +43,7 @@
         let epoch = 0; // grows at every sign-in and sign-out: work of the person before must stop
 
         const ended = () => failure('Sesi berganti.', { ended: true });
-        const appOnly = { 'X-Staff-Inbox': '1' };
+        const appOnly = { 'X-Staff-Inbox': '1' }; // on every request: without it the server takes some browsers for the old patient app
 
         function forget() {
             epoch += 1;
@@ -107,7 +108,7 @@
             const used = token;
             const run = () => {
                 if (mine !== epoch) throw ended();
-                return request(url, { ...options, headers: { Authorization: `Bearer ${token}` } });
+                return request(url, { ...options, headers: { ...appOnly, Authorization: `Bearer ${token}` } });
             };
             try {
                 return await run();
@@ -144,7 +145,8 @@
                 forget();
             },
             conversations: async search => (await asStaff(`${CHAT}/inbox${search ? `?q=${encodeURIComponent(search)}` : ''}`)).conversations,
-            messages: (slug, limit, marker = '', timeout) => asStaff(`${room(slug)}/messages?limit=${limit}${marker}`, { timeout }),
+            // own_ids: the caller's own messages carry the id they were sent with.
+            messages: (slug, limit, marker = '', timeout) => asStaff(`${room(slug)}/messages?limit=${limit}&own_ids=1${marker}`, { timeout }),
             send: (slug, id, text) => asStaff(`${room(slug)}/messages`, { method: 'POST', body: { message: text, client_message_id: id } }),
             read: (slug, messageId) => asStaff(`${room(slug)}/read`, { method: 'POST', body: { message_id: messageId } }),
             devices: async () => (await asStaff(`${INBOX}/devices`)).data,

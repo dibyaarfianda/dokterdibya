@@ -5,25 +5,33 @@
     const { $, keep, make, makeButton, toast, ask } = window.InboxUi;
     const BASE = '/inbox-pasien/';
     const WISH = 'inbox:push'; // on | off; missing = not asked yet
+    const LATER = 'inbox:notice'; // the line above the list stays away until this time
+    const LATER_MS = 7 * 24 * 60 * 60 * 1000;
+    const NOT_SUPPORTED_YET = 'Browser ini belum didukung untuk notifikasi. Pakai Chrome.';
 
     function createSettings({ api, state, show, openSettings }) {
         // ---- Notifications ----
         const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
         const onIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
         const installed = Boolean(navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches;
-        let pushState = 'unset'; // on | off | unset | denied | failed | iphone | unsupported
+        let pushState = 'unset'; // on | off | unset | denied | failed | refused | iphone | unsupported
+        let offline = false; // why it failed
+        let permission; // as it was at the last sync
 
         // Steps never overlap: a late "register" must not come after the "unsubscribe" of the login screen.
         let pushWork = Promise.resolve();
         function pushStep(work) {
-            pushWork = pushWork.then(work).catch(() => 'failed').then(result => {
+            pushWork = pushWork.then(work).catch(error => {
+                offline = error?.status === 0;
+                return error?.code === 'PUSH_INVALID' ? 'refused' : 'failed'; // refused: the server does not know this push service
+            }).then(result => {
                 if (result) setPushState(result);
             });
             return pushWork;
         }
 
         function within(ms, promise) {
-            return Promise.race([promise, new Promise((_resolve, reject) => { setTimeout(reject, ms, new Error('timeout')); })]);
+            return Promise.race([promise, new Promise((_resolve, reject) => { setTimeout(reject, ms, Object.assign(new Error('timeout'), { status: 0 })); })]);
         }
 
         // The patient portal has a worker for the whole site. The browser gives that one while ours is not there
@@ -63,7 +71,8 @@
                 if (!pushSupported) return onIphone && !installed ? 'iphone' : 'unsupported';
                 const wish = keep.get(WISH);
                 let subscription = await currentSubscription();
-                const blocked = Notification.permission === 'denied' ? 'denied' : Notification.permission !== 'granted' && 'unset';
+                ({ permission } = Notification);
+                const blocked = permission === 'denied' ? 'denied' : permission !== 'granted' && 'unset';
                 if (wish !== 'on' || blocked) {
                     await subscription?.unsubscribe();
                     return wish === 'off' ? 'off' : blocked || 'unset';
@@ -78,9 +87,15 @@
             });
         }
 
+        // Changed in the settings of the phone while the app stayed open.
+        function checkPermission() {
+            if (permission && permission !== Notification.permission) syncPush(false);
+        }
+
         // The "no" of somebody else does not count for the person who signs in now.
         function forgetNo() {
             if (keep.get(WISH) === 'off') keep.remove(WISH);
+            keep.remove(LATER);
         }
 
         // On the login screen this phone rings for nobody.
@@ -90,9 +105,10 @@
 
         async function turnOn() {
             // Asked right in the tap; browsers refuse it later.
-            const permission = await Notification.requestPermission();
-            if (permission === 'granted') keep.set(WISH, 'on');
-            else keep.remove(WISH);
+            const answer = await Notification.requestPermission();
+            // Blocked: the wish stays, so that allowing it in the settings of the phone is enough.
+            if (answer === 'default') keep.remove(WISH);
+            else keep.set(WISH, 'on');
             return syncPush(false);
         }
 
@@ -124,19 +140,20 @@
                 unset: ['Nyalakan notifikasi supaya tahu saat pasien menulis.', 'Nyalakan notifikasi', turnOn],
                 denied: ['Notifikasi mati di HP ini.', 'Cara menyalakan', openSettings],
                 failed: ['Notifikasi belum aktif di HP ini.', 'Coba lagi', () => syncPush(false)],
+                refused: [NOT_SUPPORTED_YET, 'Pengaturan', openSettings],
                 iphone: ['Pasang aplikasi ini supaya bisa menerima notifikasi.', 'Cara memasang', openSettings]
             }[pushState];
-            $('notice').hidden = !notice || state.noticeClosed || keep.get(WISH) === 'off';
+            $('notice').hidden = !notice || Number(keep.get(LATER)) > Date.now() || keep.get(WISH) === 'off';
             if (!notice) return;
             $('notice-text').textContent = notice[0];
             $('notice-action').textContent = notice[1];
             $('notice-action').onclick = notice[2];
         }
 
+        // Only this line: switching off is done in the settings.
         function closeNotice() {
-            state.noticeClosed = true;
-            if (keep.get(WISH) !== 'on') keep.set(WISH, 'off');
-            syncPush(false);
+            keep.set(LATER, String(Date.now() + LATER_MS));
+            renderNotice();
         }
 
         async function closeNotifications(slug) {
@@ -151,6 +168,7 @@
             show('settings');
             $('account').textContent = `Masuk sebagai ${state.user.name}.`;
             renderPushSettings();
+            checkPermission();
             loadDevices();
         }
 
@@ -160,12 +178,13 @@
                 off: 'Notifikasi mati.',
                 unset: 'Notifikasi belum dinyalakan di HP ini.',
                 denied: 'Notifikasi mati di HP ini. Izinkan notifikasi untuk Inbox Pasien di pengaturan HP, lalu buka lagi halaman ini.',
-                failed: 'Notifikasi belum aktif di HP ini. Periksa koneksi, lalu coba lagi.',
+                failed: `Notifikasi belum aktif di HP ini. ${offline ? 'Periksa koneksi, lalu coba lagi.' : 'Coba lagi.'}`,
+                refused: NOT_SUPPORTED_YET,
                 iphone: 'Di iPhone, notifikasi hanya jalan setelah aplikasi dipasang (iOS 16.4 atau lebih baru):',
                 unsupported: 'Browser di HP ini tidak mendukung notifikasi.'
             }[pushState];
             $('iphone-steps').hidden = pushState !== 'iphone';
-            $('push-toggle').hidden = ['denied', 'iphone', 'unsupported'].includes(pushState);
+            $('push-toggle').hidden = ['denied', 'refused', 'iphone', 'unsupported'].includes(pushState);
             $('push-toggle').textContent = pushState === 'on' ? 'Matikan notifikasi' : 'Nyalakan notifikasi';
             $('push-test').hidden = pushState !== 'on';
         }
@@ -206,7 +225,7 @@
         $('push-toggle').addEventListener('click', once(() => (pushState === 'on' ? turnOff() : turnOn())));
         $('push-test').addEventListener('click', once(testPush));
 
-        return { showSettings, renderNotice, syncPush, dropSubscription, closeNotifications, ownWorker, pushStatus: () => pushState, forgetNo };
+        return { showSettings, renderNotice, syncPush, dropSubscription, closeNotifications, ownWorker, pushStatus: () => pushState, checkPermission, forgetNo };
     }
 
     window.InboxSettings = { createSettings };
