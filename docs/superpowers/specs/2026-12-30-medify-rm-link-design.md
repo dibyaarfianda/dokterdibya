@@ -1,6 +1,7 @@
 # No. RM Melinda di Klinik Privat, dan riwayat Klinik Privat di ONEassist
 
-Tanggal: 30 Desember 2026. Status: **menunggu persetujuan pengguna atas dokumen ini**. Belum ada kode.
+Tanggal: 30 Desember 2026. Status: **dibatalkan pengguna pada hari yang sama**. Yang dibutuhkan hanya NIK di portal Sisiwanita
+(`2026-12-30-patient-nik-design.md`). Jangan dikerjakan.
 
 ## Tujuan
 
