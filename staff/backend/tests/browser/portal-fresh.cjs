@@ -46,7 +46,7 @@ const profile = { id: 'P1', fullname: 'Ny. Contoh', email: 'contoh@example.test'
             await page.waitForTimeout(1200);
             return loads - before;
         };
-        return { page, comeBack, close: () => context.close() };
+        return { page, comeBack, loads: () => loads, close: () => context.close() };
     };
 
     const cases = {
@@ -63,11 +63,17 @@ const profile = { id: 'P1', fullname: 'Ny. Contoh', email: 'contoh@example.test'
             assert.equal(await comeBack(), 0);
             await close();
         },
-        'open Profil window: not taken away': async () => {
-            const { page, comeBack, close } = await visit('patient-menu');
+        'open Profil window: not taken away, the new version arrives once she closes it': async () => {
+            const { page, comeBack, loads, close } = await visit('patient-menu');
             await page.evaluate(() => document.querySelector('#user-avatar').click());
             await page.waitForTimeout(700);
             assert.equal(await comeBack(), 0);
+            await page.evaluate(() => document.querySelector('.shell-profile-grid').click());
+            await page.waitForTimeout(2000);
+            assert.equal(loads(), 1);
+            await page.evaluate(() => document.querySelector('.shell-modal-actions [data-shell-action="close-modal"]').click());
+            await page.waitForTimeout(2800);
+            assert.equal(loads(), 2);
             await close();
         },
         'typed text: not lost': async () => {

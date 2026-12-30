@@ -2374,8 +2374,8 @@ Spec: `docs/superpowers/specs/2026-12-30-nik-bpjs-check-design.md`. Replaces "no
 User rule: always look from the patient's side, not the developer's. Never tell a patient to close, refresh or clear anything to get a new version.
 
 - **How it was:** opening any page always gives the newest one (HTML and JS come from the network), but an installed portal left on one page, mostly Beranda, kept the old version for days until the patient went to another page.
-- **`public/scripts/portal-fresh.js`** (17 pages that show information): when she comes back to the portal, the page compares its own `?v=` with `CACHE_VERSION` of `/sw.js` and loads itself again when they differ. Not while there is typed text, a chosen photo, an open window, or a form used in the last 10 minutes; then at the next return.
+- **`public/scripts/portal-fresh.js`** (17 pages that show information): when she comes back to the portal, the page compares its own `?v=` with `CACHE_VERSION` of `/sw.js` and loads itself again when they differ. Not while there is typed text, a chosen photo, an open window, or a form used in the last 10 minutes; an open window only delays it until she closes that window, the rest until the next return.
 - **Never on** a page with a booking, payment, form, code shown once or a running timer. The lists are `PAGES` and `NEVER` in `PortalFresh.test.js`: put every NEW patient page in one of them.
 - **Every patient release must change the version everywhere at once** (replace the old string in `public/` and the tests). The test fails when a page's tag differs from `CACHE_VERSION`: such a page would load itself again on every return.
 - **Limit:** a page that was already open before this release has no such script; it gets it at the patient's next change of page.
-- **QA:** `CHROME_PATH=<chrome> node tests/browser/portal-fresh.cjs` (from `staff/backend`). **Versions:** patient `20261230segar1`.
+- **QA:** `CHROME_PATH=<chrome> node tests/browser/portal-fresh.cjs` (from `staff/backend`). **Versions:** patient `20261230segar2`.

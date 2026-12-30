@@ -6,7 +6,8 @@
  * with the one on the server (CACHE_VERSION in /sw.js) and loads itself again when they differ.
  *
  * It never does so while she could lose something: typed text, a chosen photo, an open window, or a form used in the
- * last ten minutes (the camera also hides the page). Then it waits for the next time she comes back.
+ * last ten minutes (the camera also hides the page). With an open window it waits until she has closed it, otherwise
+ * for the next time she comes back.
  * Only on pages that show information. Never on a page with a booking, payment, form or running timer
  * (list in PortalFresh.test.js): those are always opened anew.
  */
@@ -26,6 +27,7 @@
 
     let lastCheck = 0;
     let lastForm = 0;
+    let waiting = null; // the new version, while an open window holds it back
 
     const formUsed = (event) => {
         const field = event.target;
@@ -45,13 +47,14 @@
         return visible(node) && box.bottom > 0 && box.right > 0 && box.top < window.innerHeight && box.left < window.innerWidth;
     }
 
-    function wouldLoseSomething() {
+    const windowOpen = () => [...document.querySelectorAll(WINDOWS)].some(onScreen);
+
+    function formInUse() {
         if (lastForm && Date.now() - lastForm < FORM_REST) return true;
         const fields = [...document.querySelectorAll('textarea, input')];
-        if (fields.some(field => (field.type === 'file' ? field.files.length > 0
+        return fields.some(field => (field.type === 'file' ? field.files.length > 0
             : ['text', 'search', 'tel', 'email', 'number', 'textarea', 'password'].includes(field.type)
-                && visible(field) && field.value !== field.defaultValue))) return true;
-        return [...document.querySelectorAll(WINDOWS)].some(onScreen);
+                && visible(field) && field.value !== field.defaultValue));
     }
 
     function triedJustNow(version) {
@@ -65,6 +68,18 @@
         }
     }
 
+    function renew(version) {
+        waiting = null;
+        if (document.hidden || formInUse()) return;
+        if (windowOpen()) waiting = version;
+        else if (!triedJustNow(version)) location.reload();
+    }
+
+    // Closing a window is a tap; the pause lets it close and send what it has to send.
+    document.addEventListener('click', () => {
+        if (waiting) setTimeout(() => { if (waiting) renew(waiting); }, 1500);
+    }, true);
+
     async function check() {
         if (document.hidden || Date.now() - lastCheck < CHECK_GAP) return;
         lastCheck = Date.now();
@@ -72,8 +87,7 @@
             const response = await fetch('/sw.js', { cache: 'no-store' });
             if (!response.ok) return;
             const found = (await response.text()).match(/CACHE_VERSION = '([^']+)'/);
-            if (!found || found[1] === mine || document.hidden || wouldLoseSomething() || triedJustNow(found[1])) return;
-            location.reload();
+            if (found && found[1] !== mine) renew(found[1]);
         } catch (_error) { /* no connection: next time */ }
     }
 
