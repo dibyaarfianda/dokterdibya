@@ -19,6 +19,7 @@ const DEFAULT_LOBBY_SLUG = 'lobby';
 const DEFAULT_ROOM_COLOR = '#2563eb';
 const MAX_ROOM_NAME = 80;
 const MAX_MESSAGE_LENGTH = 2000;
+const CLIENT_MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_PROFILE_BIO_LENGTH = 500;
 const COMMUNITY_NICKNAME_MIN_LENGTH = 3;
 const COMMUNITY_NICKNAME_MAX_LENGTH = 40;
@@ -418,6 +419,42 @@ function mapRoom(row, currentUserType, currentUserId) {
     };
 }
 
+// One shape for a stored message: the list, a send and a resend all answer with it.
+const MESSAGE_SELECT = `SELECT
+                m.id,
+                m.room_id,
+                m.sender_id,
+                m.sender_type,
+                m.sender_name,
+                CASE
+                    WHEN m.sender_type = 'patient' THEN COALESCE(NULLIF(cp.nickname, ''), NULLIF(pps.nickname, ''), NULLIF(m.sender_nickname, ''))
+                    ELSE m.sender_nickname
+                END AS sender_nickname,
+                CASE
+                    WHEN m.sender_type = 'patient' THEN COALESCE(NULLIF(cp.avatar_url, ''), NULLIF(p.photo_url, ''), NULLIF(m.sender_avatar, ''))
+                    ELSE COALESCE(NULLIF(cp.avatar_url, ''), NULLIF(m.sender_avatar, ''))
+                END AS sender_avatar,
+                m.message, m.mentions_json, m.reply_to_message_id, m.reply_snapshot,
+                m.created_at
+             FROM community_chat_messages m
+             LEFT JOIN community_chat_profiles cp
+                ON cp.user_id = m.sender_id AND cp.user_type = m.sender_type
+             LEFT JOIN patient_portal_settings pps
+                ON pps.patient_id = m.sender_id AND m.sender_type = 'patient'
+             LEFT JOIN patients p
+                ON p.id = m.sender_id AND m.sender_type = 'patient'`;
+
+async function loadStoredMessage(where, params) {
+    const [rows] = await db.query(
+        `${MESSAGE_SELECT}
+             WHERE ${where}
+             LIMIT 1`,
+        params
+    );
+    const [hydrated] = await hydrateStaffMessages(db, rows);
+    return attention.messageDto(hydrated);
+}
+
 router.use(async (req, res, next) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.set('Pragma', 'no-cache');
@@ -725,44 +762,31 @@ router.get('/rooms/:slug/messages', verifyToken, async (req, res) => {
             return res.status(403).json({ success: false, message: 'Anda tidak memiliki akses ke room ini' });
         }
 
+        const { before, after } = req.query;
+        const marker = before !== undefined ? before : after;
+        if ((before !== undefined && after !== undefined)
+            || (marker !== undefined && !(typeof marker === 'string' && /^[1-9]\d*$/.test(marker)))) {
+            return res.status(400).json({ success: false, message: 'Penanda pesan tidak valid' });
+        }
+        const newer = after !== undefined;
+
         await touchRoomMember(room, req.user);
         const roomForResponse = await getRoomBySlug(req.params.slug);
 
         const limit = Math.min(parseInt(req.query.limit, 10) || 100, 200);
+        const markerSql = marker === undefined ? '' : ` AND m.id ${newer ? '>' : '<'} ?`;
         const [rows] = await db.query(
-            `SELECT
-                m.id,
-                m.room_id,
-                m.sender_id,
-                m.sender_type,
-                m.sender_name,
-                CASE
-                    WHEN m.sender_type = 'patient' THEN COALESCE(NULLIF(cp.nickname, ''), NULLIF(pps.nickname, ''), NULLIF(m.sender_nickname, ''))
-                    ELSE m.sender_nickname
-                END AS sender_nickname,
-                CASE
-                    WHEN m.sender_type = 'patient' THEN COALESCE(NULLIF(cp.avatar_url, ''), NULLIF(p.photo_url, ''), NULLIF(m.sender_avatar, ''))
-                    ELSE COALESCE(NULLIF(cp.avatar_url, ''), NULLIF(m.sender_avatar, ''))
-                END AS sender_avatar,
-                m.message, m.mentions_json, m.reply_to_message_id, m.reply_snapshot,
-                m.created_at
-             FROM community_chat_messages m
-             LEFT JOIN community_chat_profiles cp
-                ON cp.user_id = m.sender_id AND cp.user_type = m.sender_type
-             LEFT JOIN patient_portal_settings pps
-                ON pps.patient_id = m.sender_id AND m.sender_type = 'patient'
-             LEFT JOIN patients p
-                ON p.id = m.sender_id AND m.sender_type = 'patient'
-             WHERE m.room_id = ?
-             ORDER BY m.id DESC
+            `${MESSAGE_SELECT}
+             WHERE m.room_id = ?${markerSql}
+             ORDER BY m.id ${newer ? 'ASC' : 'DESC'}
              LIMIT ?`,
-            [room.id, limit]
+            marker === undefined ? [room.id, limit] : [room.id, Number(marker), limit]
         );
 
         res.json({
             success: true,
             room: mapRoom(roomForResponse || room, isPatientUser(req.user) ? 'patient' : 'staff', String(req.user.id)),
-            messages: (await hydrateStaffMessages(db, rows.reverse())).map(attention.messageDto)
+            messages: (await hydrateStaffMessages(db, newer ? rows : rows.reverse())).map(attention.messageDto)
         });
     } catch (error) {
         console.error('community messages error:', error);
@@ -857,59 +881,50 @@ router.post('/rooms/:slug/messages', verifyToken, async (req, res) => {
         }
         const messageText = converted.message;
         metadata.mentions = converted.mentions;
+        const clientMessageId = req.body.client_message_id;
+        if (clientMessageId !== undefined
+            && !(typeof clientMessageId === 'string' && CLIENT_MESSAGE_ID.test(clientMessageId))) {
+            return res.status(400).json({ success: false, message: 'ID pesan tidak valid' });
+        }
         const identity = await resolveUserIdentity(req.user);
         const senderName = identity.defaultName;
+        // A resend of a stored message is answered before anything is written or anyone is notified.
+        const findStored = () => loadStoredMessage(
+            'm.room_id = ? AND m.sender_type = ? AND m.sender_id = ? AND m.client_message_id = ?',
+            [room.id, identity.userType, identity.userId, clientMessageId]
+        );
+        const replay = clientMessageId && await findStored();
+        if (replay) return res.json({ success: true, message: replay, duplicate: true });
         await touchRoomMember(room, req.user, identity);
 
-        const [result] = await db.query(
-            `INSERT INTO community_chat_messages
-                (room_id, sender_id, sender_type, sender_name, sender_nickname, sender_avatar, message, mentions_json, reply_to_message_id, reply_snapshot)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                room.id,
-                identity.userId,
-                identity.userType,
-                senderName,
-                attention.displayName(identity),
-                identity.avatarUrl,
-                messageText,
-                JSON.stringify(metadata.mentions),
-                metadata.reply?.id || null,
-                metadata.reply ? JSON.stringify(metadata.reply) : null
-            ]
-        );
+        let result;
+        try {
+            [result] = await db.query(
+                `INSERT INTO community_chat_messages
+                    (room_id, sender_id, sender_type, sender_name, sender_nickname, sender_avatar, message, mentions_json, reply_to_message_id, reply_snapshot${clientMessageId ? ', client_message_id' : ''})
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?${clientMessageId ? ', ?' : ''})`,
+                [
+                    room.id,
+                    identity.userId,
+                    identity.userType,
+                    senderName,
+                    attention.displayName(identity),
+                    identity.avatarUrl,
+                    messageText,
+                    JSON.stringify(metadata.mentions),
+                    metadata.reply?.id || null,
+                    metadata.reply ? JSON.stringify(metadata.reply) : null,
+                    ...(clientMessageId ? [clientMessageId] : [])
+                ]
+            );
+        } catch (error) {
+            // The same send arrived twice at once: the other request stored it.
+            const stored = clientMessageId && error.code === 'ER_DUP_ENTRY' && await findStored();
+            if (!stored) throw error;
+            return res.json({ success: true, message: stored, duplicate: true });
+        }
 
-        const [rows] = await db.query(
-            `SELECT
-                m.id,
-                m.room_id,
-                m.sender_id,
-                m.sender_type,
-                m.sender_name,
-                CASE
-                    WHEN m.sender_type = 'patient' THEN COALESCE(NULLIF(cp.nickname, ''), NULLIF(pps.nickname, ''), NULLIF(m.sender_nickname, ''))
-                    ELSE m.sender_nickname
-                END AS sender_nickname,
-                CASE
-                    WHEN m.sender_type = 'patient' THEN COALESCE(NULLIF(cp.avatar_url, ''), NULLIF(p.photo_url, ''), NULLIF(m.sender_avatar, ''))
-                    ELSE COALESCE(NULLIF(cp.avatar_url, ''), NULLIF(m.sender_avatar, ''))
-                END AS sender_avatar,
-                m.message, m.mentions_json, m.reply_to_message_id, m.reply_snapshot,
-                m.created_at
-             FROM community_chat_messages m
-             LEFT JOIN community_chat_profiles cp
-                ON cp.user_id = m.sender_id AND cp.user_type = m.sender_type
-             LEFT JOIN patient_portal_settings pps
-                ON pps.patient_id = m.sender_id AND m.sender_type = 'patient'
-             LEFT JOIN patients p
-                ON p.id = m.sender_id AND m.sender_type = 'patient'
-             WHERE m.id = ?
-             LIMIT 1`,
-            [result.insertId]
-        );
-
-        const [hydratedMessage] = await hydrateStaffMessages(db, rows);
-        const message = attention.messageDto(hydratedMessage);
+        const message = await loadStoredMessage('m.id = ?', [result.insertId]);
         await attention.notify(room, message, identity, attention.recipients(metadata.mentions, metadata.reply, identity));
         // Push delivery must not delay the persisted message response or make a saved message look failed.
         chatNotifications.notify(room, message, identity).catch(() => {

@@ -12,7 +12,7 @@ function parseJson(value, fallback) {
 
 function messageDto(row) {
     if (!row) return row;
-    const { mentions_json, reply_snapshot, ...message } = row;
+    const { mentions_json, reply_snapshot, client_message_id, ...message } = row;
     message.mentions = parseJson(mentions_json, []);
     message.reply = parseJson(reply_snapshot, null);
     return message;
