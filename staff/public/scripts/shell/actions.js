@@ -14,6 +14,17 @@ function logoutFallback() {
     window.location.replace('/staff/public/login.html');
 }
 
+// The phone app for patient messages. Shown only when the server says it is switched on (200).
+var INBOX_APP_ITEM = { icon: 'fa-mobile-alt', text: 'Pasang Inbox Pasien di HP', color: '#0d6efd', permission: 'community_chat.view',
+    href: '/inbox-pasien/', askFirst: '/api/staff-inbox/devices' };
+
+function showWhenAvailable(link, url) {
+    link.style.display = 'none';
+    fetch(url, { headers: { Authorization: 'Bearer ' + (window.getAuthToken?.() || '') }, cache: 'no-store' })
+        .then(function(response) { if (response.status === 200) link.style.display = 'flex'; })
+        .catch(function() {});
+}
+
 function openMobileMenu() {
     // Remove existing if any
     var existing = document.getElementById('dynamic-mobile-menu');
@@ -94,6 +105,7 @@ function openMobileMenu() {
         {icon: 'fa-calendar-day', text: 'Pengaturan Booking', fn: 'showBookingSettingsPage', color: '#0d6efd', doctorOnly: true},
         {icon: 'fa-pills', text: 'Penjualan', fn: 'showPenjualanObatPage', color: '#0d6efd'},
         {icon: 'divider'},
+        INBOX_APP_ITEM,
         {icon: 'fa-sync-alt', text: 'Perbarui Aplikasi', fn: 'clearAppCache', color: '#6c757d'},
         {icon: 'divider'},
         {icon: 'fa-sign-out-alt', text: 'Logout', fn: 'handleLogout', color: '#dc3545'}
@@ -110,6 +122,7 @@ function openMobileMenu() {
             { icon: 'fa-sliders-h', text: 'Atur Quick Menu', run: window.staffMobileQuickMenu.openEditor, color: '#0d6efd' },
             ...grouped,
             { icon: 'divider' },
+            INBOX_APP_ITEM,
             { icon: 'fa-sync-alt', text: 'Perbarui Aplikasi', fn: 'clearAppCache', color: '#6c757d' },
             { icon: 'fa-sign-out-alt', text: 'Logout', fn: 'handleLogout', color: '#dc3545' }
         ];
@@ -149,6 +162,14 @@ function openMobileMenu() {
                 if (item.run) item.run();
                 else if (typeof window[item.fn] === 'function') window[item.fn]();
             };
+            if (item.href) {
+                // Outside the panel's own app, so that the browser can install it.
+                link.href = item.href;
+                link.target = '_blank';
+                link.rel = 'noopener';
+                link.onclick = function() { setTimeout(closeMobileMenu, 0); };
+            }
+            if (item.askFirst) showWhenAvailable(link, item.askFirst);
 
             var icon = document.createElement('i');
             icon.className = 'fas ' + item.icon;
@@ -185,6 +206,7 @@ function closeMobileMenu() {
     if(m) m.remove();
     document.body.style.overflow = '';
 }
+// The Inbox Pasien app on the same site keeps its own worker and cache.
 function clearAppCache() {
     if(!confirm('Hapus cache dan muat ulang aplikasi?\nAnda perlu login ulang.')) return;
     var done = function(){ window.location.reload(true); };
@@ -192,14 +214,14 @@ function clearAppCache() {
     if('serviceWorker' in navigator) {
         tasks.push(
             navigator.serviceWorker.getRegistrations().then(function(regs){
-                return Promise.all(regs.map(function(r){ return r.unregister(); }));
+                return Promise.all(regs.filter(function(r){ return !new URL(r.scope).pathname.startsWith('/inbox-pasien/'); }).map(function(r){ return r.unregister(); }));
             })
         );
     }
     if('caches' in window) {
         tasks.push(
             caches.keys().then(function(keys){
-                return Promise.all(keys.map(function(k){ return caches.delete(k); }));
+                return Promise.all(keys.filter(function(k){ return !k.startsWith('inbox-pasien-'); }).map(function(k){ return caches.delete(k); }));
             })
         );
     }

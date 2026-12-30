@@ -130,20 +130,25 @@ function escapeHtml(value) {
         .replace(/'/g, '&#39;');
 }
 
+// The Inbox Pasien app on the same site keeps its own worker and cache.
 async function refreshStaffApplication() {
     const tasks = [];
 
     if ('serviceWorker' in navigator) {
         tasks.push(
             navigator.serviceWorker.getRegistrations()
-                .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
+                .then((registrations) => Promise.all(registrations
+                    .filter((registration) => !new URL(registration.scope).pathname.startsWith('/inbox-pasien/'))
+                    .map((registration) => registration.unregister())))
         );
     }
 
     if ('caches' in window) {
         tasks.push(
             caches.keys()
-                .then((keys) => Promise.all(keys.map((key) => caches.delete(key))))
+                .then((keys) => Promise.all(keys
+                    .filter((key) => !key.startsWith('inbox-pasien-'))
+                    .map((key) => caches.delete(key))))
         );
     }
 

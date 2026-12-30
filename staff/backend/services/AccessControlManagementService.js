@@ -719,6 +719,44 @@ class AccessControlManagementService {
         }
     }
 
+    async listInboxDevices(userId) {
+        const [rows] = await this.db.query(
+            "SELECT new_id FROM users WHERE new_id = ? AND user_type = 'staff' LIMIT 1",
+            [userId]
+        );
+        if (!rows.length) throw accessError('Akun staff tidak ditemukan.', 404, 'STAFF_NOT_FOUND');
+        return staffInboxDevices.list(userId, this.db);
+    }
+
+    // Also for a doctor: a lost phone is no change of access rights.
+    async revokeInboxDevice(userId, deviceId, actorUserId) {
+        const connection = await this.db.getConnection();
+        await connection.beginTransaction();
+        try {
+            const target = await this._getTargetForUpdate(connection, userId);
+            if (target.user_type !== 'staff') throw accessError('Akun staff tidak ditemukan.', 404, 'STAFF_NOT_FOUND');
+            const device = (await staffInboxDevices.list(userId, connection)).find(row => String(row.id) === String(deviceId));
+            if (!device || !await staffInboxDevices.revoke(userId, device.id, connection)) {
+                throw accessError('Perangkat tidak ditemukan.', 404, 'DEVICE_NOT_FOUND');
+            }
+            await this._writeAudit(connection, {
+                actorUserId,
+                targetUserId: userId,
+                action: 'inbox_device_revoked',
+                accessVersion: Number(target.access_version),
+                beforeState: { device_id: device.id, label: device.label },
+                afterState: null
+            });
+            await connection.commit();
+            return { revoked: true };
+        } catch (error) {
+            await connection.rollback();
+            throw error;
+        } finally {
+            connection.release();
+        }
+    }
+
     async _generateUniqueStaffId(connection) {
         for (let attempt = 0; attempt < 12; attempt += 1) {
             const candidate = `S${this.randomBytes(6).toString('hex').slice(0, 9).toUpperCase()}`;

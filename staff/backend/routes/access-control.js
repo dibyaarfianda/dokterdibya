@@ -97,6 +97,15 @@ function createAccessControlRouter({
         return sendData(res, data);
     }));
 
+    // Phones signed in to the Inbox Pasien app.
+    router.get('/users/:id/inbox-devices', asyncHandler(async (req, res) => {
+        return sendData(res, await managementService.listInboxDevices(req.params.id));
+    }));
+
+    router.delete('/users/:id/inbox-devices/:deviceId', asyncHandler(async (req, res) => {
+        return sendData(res, await managementService.revokeInboxDevice(req.params.id, req.params.deviceId, req.user.id));
+    }));
+
     router.post('/invitations', asyncHandler(async (req, res) => {
         const data = await managementService.createInvitation(req.body, req.user.id);
         return sendData(res, data, 201);

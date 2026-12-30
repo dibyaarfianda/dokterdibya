@@ -154,8 +154,8 @@ function createStaffInboxDevices({
         return result.affectedRows > 0;
     }
 
-    async function list(staffId) {
-        const [rows] = await db.query(
+    async function list(staffId, connection = db) {
+        const [rows] = await connection.query(
             `SELECT id, label, created_at, last_used_at, push_enabled FROM staff_inbox_devices
              WHERE staff_id = ? AND revoked_at IS NULL AND expires_at > ?
              ORDER BY last_used_at DESC, id DESC`,
@@ -164,9 +164,9 @@ function createStaffInboxDevices({
         return rows.map(row => ({ ...row, push_enabled: Boolean(row.push_enabled) }));
     }
 
-    async function revoke(staffId, deviceId) {
+    async function revoke(staffId, deviceId, connection = db) {
         if (!/^[1-9]\d{0,9}$/.test(String(deviceId))) return false;
-        const [result] = await db.query(
+        const [result] = await connection.query(
             `${REVOKE} WHERE staff_id = ? AND id = ? AND revoked_at IS NULL`,
             [now(), staffId, Number(deviceId)]
         );

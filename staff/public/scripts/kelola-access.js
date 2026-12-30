@@ -7,6 +7,7 @@ const state = {
     selected: null,
     selectedTemplateKey: null,
     activeView: 'accounts',
+    deviceLoad: 0,
     initialized: false
 };
 
@@ -153,7 +154,8 @@ function renderAuditHistory() {
         account_deactivated: 'Akun dinonaktifkan',
         account_invited: 'Akun dibuat dan diundang',
         invitation_resent: 'Undangan dikirim ulang',
-        invitation_accepted: 'Undangan diterima'
+        invitation_accepted: 'Undangan diterima',
+        inbox_device_revoked: 'Perangkat Inbox Pasien dikeluarkan'
     };
     const audits = state.selected.audits || [];
     body.innerHTML = audits.length ? audits.map(item => `<tr>
@@ -309,6 +311,56 @@ async function saveAccessTemplate(applyToAccounts = false) {
     }
 }
 
+// Phones signed in to the Inbox Pasien app. An answer that comes after another account was chosen is dropped.
+async function loadInboxDevices() {
+    const user = state.selected;
+    const list = document.getElementById('access-inbox-device-list');
+    state.deviceLoad += 1;
+    const mine = state.deviceLoad;
+    document.getElementById('access-inbox-devices').classList.remove('d-none');
+    list.innerHTML = '<div class="text-muted small">Memuat perangkat...</div>';
+    let devices;
+    try {
+        devices = await request(`/users/${encodeURIComponent(user.id)}/inbox-devices`);
+    } catch (_error) {
+        if (mine === state.deviceLoad) list.innerHTML = '<div class="text-danger small">Daftar perangkat belum dapat dimuat.</div>';
+        return;
+    }
+    if (mine !== state.deviceLoad) return;
+    list.innerHTML = devices.map(device => `<div class="d-flex align-items-center justify-content-between border-top py-2">
+        <div class="mr-3" style="min-width: 0; overflow-wrap: anywhere;">
+            <strong>${escapeHtml(device.label)}</strong>
+            <div class="small text-muted">Terakhir dipakai ${escapeHtml(window.DibyaDateTime.dateTime(device.last_used_at))}</div>
+        </div>
+        <button class="btn btn-outline-danger btn-sm flex-shrink-0" type="button" data-inbox-device="${escapeHtml(device.id)}">Keluarkan</button>
+    </div>`).join('') || '<div class="text-muted small">Belum ada HP yang masuk.</div>';
+    list.querySelectorAll('[data-inbox-device]').forEach((button, index) => {
+        button.addEventListener('click', () => revokeInboxDevice(user, devices[index], button));
+    });
+}
+
+async function revokeInboxDevice(user, device, button) {
+    const options = {
+        icon: 'warning',
+        title: 'Keluarkan perangkat ini?',
+        text: `${device.label} milik ${user.name || user.email} tidak lagi menerima notifikasi dan harus masuk lagi. Aksesnya berhenti paling lambat 15 menit.`,
+        showCancelButton: true,
+        confirmButtonText: 'Keluarkan',
+        cancelButtonText: 'Batal'
+    };
+    const confirmed = window.Swal
+        ? (await window.Swal.fire(options)).isConfirmed
+        : window.confirm(`${options.title}\n${options.text}`);
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+        await request(`/users/${encodeURIComponent(user.id)}/inbox-devices/${encodeURIComponent(device.id)}`, { method: 'DELETE' });
+    } catch (error) {
+        notify('error', 'Perangkat belum dikeluarkan', error.message);
+    }
+    if (state.selected?.id === user.id) loadInboxDevices();
+}
+
 function renderSelected() {
     const user = state.selected;
     if (!user) return;
@@ -321,6 +373,7 @@ function renderSelected() {
     document.getElementById('access-doctor-protected').classList.toggle('d-none', !user.is_doctor_protected);
     document.getElementById('access-editor').classList.toggle('d-none', user.is_doctor_protected);
     document.getElementById('access-editor-actions').classList.toggle('d-none', user.is_doctor_protected);
+    loadInboxDevices();
     if (user.is_doctor_protected) return;
 
     renderTemplateOptions(user.template_key);
