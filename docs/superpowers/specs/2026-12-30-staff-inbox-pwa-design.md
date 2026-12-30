@@ -80,11 +80,11 @@ EE  Erita Eka Anggraini        02-12
 - Kepala: nama, ID, nomor HP (tautan telepon). Isi sebagai teks biasa, dengan nama staf pada tiap balasan.
 - 30 pesan terbaru dimuat; "Pesan sebelumnya" memuat 30 lagi.
 - Kotak balas maksimal 2000 karakter. Tanpa `community_chat.write`, kotak balas diganti "Akun Anda hanya bisa membaca."
-- **Status kirim:** "Mengirim…", lalu jam kirim, atau "Gagal. Ketuk untuk kirim ulang." Pesan gagal tetap di layar dan tetap ada setelah aplikasi ditutup.
+- **Status kirim:** "Mengirim…", lalu jam kirim, atau "Gagal. Ketuk untuk kirim ulang." Pesan gagal tetap di layar dan tetap ada setelah aplikasi ditutup. Jika ternyata sudah tersimpan di server, salinan gagalnya hilang sendiri dan tidak dikirim lagi.
 - **Dua staf membalas bersamaan** **[usulan]**: karena semua staf diberi tahu, sebelum mengirim aplikasi mengecek balasan staf lain yang belum tampil. Jika ada: "Liza baru saja membalas. Tetap kirim?" Ini peringatan, bukan kunci.
 
 ### 5.4 Pengaturan
-- Notifikasi hidup/mati untuk HP ini, dan "Kirim notifikasi uji".
+- Notifikasi hidup/mati untuk HP ini, dan "Kirim notifikasi uji". Tanda silang pada baris notifikasi di daftar hanya menyembunyikan baris itu 7 hari di HP ini; notifikasi dimatikan dari sini.
 - Daftar perangkat sendiri dengan waktu terakhir dipakai, dan "Keluarkan".
 - "Keluar".
 - iPhone yang belum memasang aplikasi melihat langkah "Tambahkan ke Layar Utama", karena notifikasi hanya jalan setelah dipasang (iOS 16.4+).
@@ -95,12 +95,13 @@ EE  Erita Eka Anggraini        02-12
 - **Pemicu:** setiap pesan pasien di percakapan pribadi, lewat kedua jalur: `POST /inbox/start` dan `POST /rooms/:slug/messages`. Pesan staf dan Chat Komunitas tidak memicu.
 - **Isi:** judul = nama pasien, isi = "Pesan baru di Inbox Pasien". Isi pesan tidak pernah ikut.
 - Satu notifikasi per percakapan (tag = percakapan). Pesan berikutnya menggantinya dan berbunyi lagi.
-- Berlaku 24 jam di layanan push. Langganan yang dijawab 404/410 dihapus.
+- Berlaku 24 jam di layanan push. Langganan yang dijawab 404/410 dihapus. Gangguan sesaat (429, 5xx, tanpa jawaban) dicoba sekali lagi setelah 5 detik.
 - Kegagalan push tidak menunda dan tidak menggagalkan penyimpanan pesan. Log hanya memuat id pesan dan jumlah, tanpa nama atau isi.
 - Tidak ada jam tenang **[usulan]**: pasien hamil bisa menulis hal mendesak malam hari. Staf memakai mode Jangan Ganggu HP.
 - Staf yang perangkat Inbox-nya aktif tidak lagi menerima push DocBoard untuk kutipan atau sebutan *yang ditulis pasien* di percakapan pribadi, supaya tidak berbunyi dua kali. Untuk pesan yang ditulis staf, aplikasi ini tidak berbunyi, jadi push DocBoard tetap dikirim. Staf lain tetap menerimanya.
-- Setiap kali dibuka, aplikasi memeriksa langganan push-nya dan mendaftar ulang jika hilang. Jika izin HP dicabut, tampil "Notifikasi mati di HP ini."
-- Batas: jika staf lain sudah membalas, notifikasi di HP lain tidak hilang sendiri. Notifikasi hilang saat aplikasi atau percakapan itu dibuka.
+- Setiap kali dibuka, aplikasi memeriksa langganan push-nya dan mendaftar ulang jika hilang. Jika izin HP dicabut, tampil "Notifikasi mati di HP ini." Izin diperiksa lagi setiap kembali ke aplikasi.
+- **Pengingat:** dalam 3 hari terakhir sebelum sesi 30 hari habis, HP mendapat satu push per hari (09.00 WIB): "Buka Inbox Pasien supaya notifikasi tetap menyala." Ketukan membuka daftar. Membuka aplikasi memperpanjang sesi, jadi pengingat berhenti.
+- Batas: jika staf lain sudah membalas, notifikasi di HP lain tidak hilang sendiri. Membuka satu percakapan hanya menutup notifikasi pasien itu; membuka daftar menutup semuanya.
 
 ## 7. Pembaruan pesan dan memori
 
@@ -116,7 +117,7 @@ EE  Erita Eka Anggraini        02-12
 - Dengan "Ingat password", sesi berlaku 30 hari sejak terakhir dipakai dan diperpanjang tiap dipakai. Tanpa itu, paling lama 12 jam dan tidak diperpanjang (kolom `remember`).
 - Aplikasi menukar cookie dengan token staf berumur 15 menit yang hanya ada di memori halaman. Isi token sama dengan token login biasa, sehingga API chat dan pemeriksaan izin yang ada bekerja tanpa jalur khusus.
 - Tiap penukaran memeriksa: sesi tidak dicabut, belum kedaluwarsa, akun aktif, izin masih ada.
-- Sesi dicabut oleh: "Keluar", "Keluarkan" dari perangkat lain, "Keluarkan" oleh pengelola akses, dan setiap perubahan password staf. Push berhenti seketika; akses lewat aplikasi ini berhenti paling lambat 15 menit.
+- Sesi dicabut oleh: "Keluar", "Keluarkan" dari perangkat lain, "Keluarkan" oleh pengelola akses, penonaktifan akun di Kelola Akses, dan setiap perubahan password staf. Mengaktifkan akun lagi tidak menghidupkan sesi lama. Push berhenti seketika; akses lewat aplikasi ini berhenti paling lambat 15 menit.
 - **Batas:** ini tidak mengeluarkan login *panel staf* di HP yang sama. Login panel yang tersimpan tetap berlaku sampai 7 hari, seperti sekarang. Untuk HP hilang yang juga dipakai membuka panel, akunnya harus dinonaktifkan sementara di Kelola Akses, lalu passwordnya diganti, karena password juga bisa tersimpan di HP itu. Pencabutan login panel adalah pekerjaan terpisah.
 - **Panel → Kelola Akses**, pada akun terpilih: "Perangkat Inbox Pasien" dengan nama perangkat, terakhir dipakai, dan "Keluarkan" (`access.manage`, tercatat di audit akses).
 
@@ -140,7 +141,7 @@ EE  Erita Eka Anggraini        02-12
 Rute yang memakai cookie juga mewajibkan header `X-Staff-Inbox: 1`. Semua rute didaftarkan di `accessControlRegistry.js`; izin `community_chat.view` diperiksa oleh layanan sesinya sendiri. Alamat push hanya diterima dari FCM, Mozilla, dan Apple (`validateSubscription` di `AssistantDafPushService.js`).
 
 **Perubahan API chat yang ada** (tambahan; tanpa parameter baru, jawabannya tidak berubah):
-- `GET /rooms/:slug/messages` menerima `before=<id>` atau `after=<id>`.
+- `GET /rooms/:slug/messages` menerima `before=<id>` atau `after=<id>`. Dengan `own_ids=1`, pesan milik pemanggil sendiri membawa `client_message_id`; id milik orang lain tidak pernah dikirim.
 - `POST /rooms/:slug/messages` menerima `client_message_id` (UUID). Kiriman ulang dengan id yang sama mengembalikan pesan yang sudah tersimpan, tanpa pesan, notifikasi, atau push kedua.
 
 - `POST /rooms/:slug/read` cukup dengan `community_chat.view` (sekarang `write`), supaya staf yang hanya bisa membaca dapat menandai pesan sudah dibaca. Rute ini hanya mengubah tanda baca milik staf itu sendiri. Berlaku juga di panel dan Chat Komunitas.
