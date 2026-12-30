@@ -1570,11 +1570,11 @@ const cases = {
         await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Inbox Pasien' }));
         await until(() => page.evaluate(() => window.__told), 'shown again');
         await until(async () => (await shown()).map(item => item[2]).join() === 'chat-tuti', 'closed again');
-        // Three messages of one patient are three notifications; opening the conversation takes them all away.
+        // More messages of one patient: one notification with their number; opening the conversation takes it away.
         for (const message_id of [901, 902, 903]) await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', message_id, title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
-        await until(async () => (await shown()).length === 4, 'every message counts');
+        assert.deepEqual(await shown(), [['Tuti Contoh', '4 pesan baru di Inbox Pasien', 'chat-tuti']]);
         await page.evaluate(() => window.__tapNotification('chat-tuti'));
-        await until(async () => (await shown()).length === 0, 'all of that patient closed');
+        await until(async () => (await shown()).length === 0, 'closed for that patient');
         await page.evaluate(() => window.__tapNotification('chat-erna'));
         await until(async () => (await bubbles(page)).includes('Datang lewat push'), 'back with the other patient');
         await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));

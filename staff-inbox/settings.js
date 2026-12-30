@@ -204,9 +204,12 @@
             try {
                 const registration = await ownWorker();
                 const all = await registration.getNotifications();
-                const seen = all.filter(notification => !slug || notification.data?.slug === slug);
-                for (const notification of seen) notification.close();
-                await navigator.setAppBadge?.(all.length - seen.length); // Android counts by itself
+                let left = 0;
+                for (const notification of all) {
+                    if (!slug || notification.data?.slug === slug) notification.close();
+                    else left += notification.data?.count || 1;
+                }
+                await navigator.setAppBadge?.(left);
             } catch { /* no worker */ }
         }
 

@@ -156,7 +156,7 @@ function createStaffInboxPush({
         const counts = await ring(await onlyAllowed(await liveDevices()), {
             type: 'patient_message',
             slug: room.slug,
-            message_id: message.id, // one notification per message: the phone shows their number on the icon
+            message_id: message.id, // the phone counts the messages of a patient by it
             title: room.direct_patient_name || `Pasien ${room.direct_patient_id}`,
             body: 'Pesan baru di Inbox Pasien'
         });

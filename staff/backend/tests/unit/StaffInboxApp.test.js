@@ -180,27 +180,28 @@ describe('service worker', () => {
         }
     });
 
-    test('each message has its own notification; the same one twice has not', async () => {
+    test('one notification per patient that says how many messages; the same message twice counts once', async () => {
         const sw = start();
-        for (const message_id of [11, 12, 12]) await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', message_id, title: 'Ibu Contoh' }));
-        const shown = sw.registration.showNotification.mock.calls.map(([, options]) => options);
-        expect(shown.map(({ tag }) => tag)).toEqual(['room-1:11', 'room-1:12', 'room-1:12']);
-        expect(shown.every(({ data }) => data.slug === 'room-1')).toBe(true);
-    });
-
-    test('where the browser does not count by itself, the icon gets the number of notifications', async () => {
-        const sw = start();
+        const standing = new Map();
+        sw.registration.showNotification.mockImplementation(async (_title, options) => { standing.set(options.tag, options); });
+        sw.registration.getNotifications = jest.fn(async ({ tag } = {}) => [...standing.values()].filter(item => !tag || item.tag === tag));
         const setAppBadge = jest.fn(async () => {});
         sw.self.navigator = { setAppBadge };
-        sw.registration.getNotifications = jest.fn(async () => [{}, {}, {}]);
-        await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', message_id: 11 }));
-        expect(setAppBadge).toHaveBeenLastCalledWith(3);
-        sw.registration.getNotifications = jest.fn(async () => []);
+        const send = (slug, message_id) => sw.fire('push', push({ type: 'patient_message', slug, message_id, title: 'Ibu Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await Promise.all([send('room-1', 11), send('room-1', 12), send('room-1', 12), send('room-1', 13), send('room-2', 14)]);
+        expect([...standing.values()].map(({ tag, body }) => [tag, body])).toEqual([
+            ['room-1', '3 pesan baru di Inbox Pasien'], ['room-2', 'Pesan baru di Inbox Pasien']
+        ]);
+        expect(setAppBadge).toHaveBeenLastCalledWith(4);
+        // Taken away: the next one starts again.
+        standing.clear();
         await sw.fire('notificationclose', {});
         expect(setAppBadge).toHaveBeenLastCalledWith(0);
+        await send('room-1', 15);
+        expect(standing.get('room-1').body).toBe('Pesan baru di Inbox Pasien');
     });
 
-    test('a patient message without an id: one notification per conversation, then the open app is told', async () => {
+    test('a patient message: one notification per conversation that rings again, then the open app is told', async () => {
         const open = client();
         const sw = start({ clients: [open] });
         await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', title: 'Ibu Contoh', body: 'Pesan baru di Inbox Pasien' }));

@@ -1,7 +1,7 @@
 /* Inbox Pasien app: opens without a connection and shows notifications.
    VERSION must change with every release, here and in index.html (StaffInboxApp.test.js). */
 'use strict';
-const VERSION = '20261231inbox7';
+const VERSION = '20261231inbox8';
 const SCOPE = '/inbox-pasien/';
 const PREFIX = 'inbox-pasien-';
 const CACHE = PREFIX + VERSION;
@@ -61,24 +61,38 @@ self.addEventListener('push', event => {
     event.waitUntil(shown);
 });
 
-// The number on the icon = the notifications that still stand. Android counts them itself; iPhone and computers are told.
+// The number on the icon = the messages behind the standing notifications. iPhone and computers; Android has no such thing.
 async function countOnIcon() {
     if (!self.navigator?.setAppBadge) return;
     try {
-        await self.navigator.setAppBadge((await self.registration.getNotifications()).length);
+        const standing = await self.registration.getNotifications();
+        await self.navigator.setAppBadge(standing.reduce((sum, { data }) => sum + (data?.count || 1), 0));
     } catch { /* not installed */ }
+}
+
+// Messages of this patient since the notification was last taken away; one that is delivered twice counts once.
+async function countMessages(slug, id) {
+    if (!slug) return 1;
+    try {
+        const [standing] = await self.registration.getNotifications({ tag: slug });
+        if (!standing) return 1;
+        const { count = 1, last } = standing.data || {};
+        return id && id === last ? count : count + 1;
+    } catch {
+        return 1;
+    }
 }
 
 async function showPush(payload) {
     const slug = text(payload.slug, '');
     const reminder = payload.type === 'reminder'; // about this phone, not about a patient
-    const message = slug && payload.message_id ? `${slug}:${payload.message_id}` : slug; // each message counts; a repeat does not
+    const count = await countMessages(slug, payload.message_id);
     await self.registration.showNotification(text(payload.title, DEFAULT_TITLE), {
-        body: text(payload.body, DEFAULT_BODY),
-        tag: reminder ? 'inbox-pengingat' : message || 'inbox-pasien',
+        body: count > 1 ? `${count} pesan baru di Inbox Pasien` : text(payload.body, DEFAULT_BODY),
+        tag: reminder ? 'inbox-pengingat' : slug || 'inbox-pasien',
         renotify: true,
         icon: `${SCOPE}icon-192.png`,
-        data: { slug }
+        data: { slug, count, last: payload.message_id }
     });
     await countOnIcon();
     if (reminder) return;
