@@ -1267,7 +1267,7 @@ const cases = {
         await page.goBack();
         await setPermission('denied');
         await openSettings();
-        await see(page, 'Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi');
         assert.equal(p.phone.asked, 1, 'asked without a tap');
         await p.finish();
     },
@@ -1339,7 +1339,7 @@ const cases = {
         await until(() => p.world.problems.length === 2, 'told to the server');
         assert.deepEqual(p.world.problems, ['unset', 'silent'].map(step => ({ step, reason: '', installed: false })));
         await line.getByRole('button', { name: 'Cara menyalakan' }).click();
-        await see(page, 'Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi');
         await page.evaluate(() => window.__answer('granted'));
         await see(page, 'Notifikasi menyala di HP ini.');
         assert.equal(await page.locator('#android-steps').isVisible(), false);
@@ -1353,20 +1353,57 @@ const cases = {
         assert.equal(p.world.problems[0].step, 'denied');
         await p.finish();
     },
-    'notifications: refused without a question, then switched on in the phone': async browser => {
+    'notifications: refused because another app of this address is installed: install this one': async browser => {
         const p = await openPhone(browser, { signedInAs: STAFF.A });
         const page = await p.newPage();
         const line = page.locator('#notice');
-        await page.evaluate(() => {
-            window.__asked = 0;
-            window.__ask = Notification.requestPermission;
-            Notification.requestPermission = async () => { window.__asked += 1; return 'denied'; }; // permission stays "default"
+        const refuse = () => page.evaluate(() => {
+            window.__ask ||= Notification.requestPermission;
+            Notification.requestPermission = async () => 'denied'; // permission stays "default"
         });
+        await refuse();
+        await line.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await line.getByText('Pasang aplikasi ini supaya bisa menerima notifikasi.').waitFor();
+        await until(() => p.world.problems.at(-1)?.step === 'install', 'told');
+        // Chrome gives no install question: the steps.
+        await line.getByRole('button', { name: 'Pasang' }).click();
+        await see(page, 'Ketuk menu ⋮ di kanan atas Chrome.');
+        assert.equal(await page.locator('#push-toggle').isVisible(), false);
+        // It does give one: the button, and the notifications follow by themselves.
+        await page.evaluate(() => {
+            const event = new Event('beforeinstallprompt', { cancelable: true });
+            event.prompt = () => { window.__prompted = true; };
+            event.userChoice = Promise.resolve({ outcome: 'accepted' });
+            window.dispatchEvent(event);
+        });
+        await page.locator('#push-toggle').getByText('Pasang').click();
+        await until(() => page.evaluate(() => window.__prompted === true), 'asked to install');
+        assert.equal(await page.locator('#install-steps').isVisible(), true);
+        await page.evaluate(() => {
+            Notification.requestPermission = window.__ask;
+            window.dispatchEvent(new Event('appinstalled'));
+        });
+        await see(page, 'Notifikasi menyala di HP ini.');
+        await p.finish();
+    },
+    'notifications: refused inside the installed app, then switched on in the phone': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await page.addInitScript(() => {
+            const real = window.matchMedia.bind(window);
+            window.matchMedia = query => (query.includes('standalone') ? { matches: true } : real(query));
+        });
+        await page.reload();
+        await page.evaluate(() => {
+            window.__ask = Notification.requestPermission;
+            Notification.requestPermission = async () => 'denied';
+        });
+        const line = page.locator('#notice');
         await line.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
         await line.getByText('HP ini belum memberi izin notifikasi.').waitFor();
         await until(() => p.world.problems.at(-1)?.step === 'held', 'told');
         await line.getByRole('button', { name: 'Cara menyalakan' }).click();
-        await see(page, 'Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi');
         // Back from the settings of the phone: no tap needed.
         await page.evaluate(() => {
             Notification.requestPermission = window.__ask;

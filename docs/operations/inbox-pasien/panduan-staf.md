@@ -42,6 +42,7 @@ Ketuk **Pengaturan → Keluar** sebelum HP dipakai orang lain, supaya balasan ti
 ## Notifikasi tidak muncul
 
 1. Buka **Pengaturan** di aplikasi dan baca tulisannya di bagian Notifikasi.
-2. Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi, lalu nyalakan. Kalau Inbox Pasien sudah terpasang, nyalakan juga di sana.
-3. Di Xiaomi, Oppo, Vivo, dan Samsung, matikan penghemat baterai untuk Chrome.
-4. Kirim notifikasi uji lagi.
+2. Pastikan Inbox Pasien sudah **dipasang** di HP. Di Android, HP yang sudah memasang panel staf menolak notifikasi Inbox Pasien selama Inbox Pasien hanya dibuka di Chrome.
+3. Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi, lalu nyalakan. Lakukan juga untuk Chrome.
+4. Di Xiaomi, Oppo, Vivo, dan Samsung, matikan penghemat baterai untuk Chrome.
+5. Kirim notifikasi uji lagi.

@@ -2392,8 +2392,9 @@ Spec: `docs/superpowers/specs/2026-12-30-staff-inbox-pwa-design.md`. Plan: `docs
 - **Schema:** the validator requires `community_chat_messages.client_message_id`; run `20261231_staff_inbox_app.sql` BEFORE the code or the whole chat answers 503.
 - **Cache cleanup in the panel** (four places) must keep the worker under `/inbox-pasien/` and caches `inbox-pasien-*`, or "Perbarui Aplikasi" kills the notifications.
 - **Header `X-Staff-Inbox: 1`** on every request of the app: some Android browsers look like the old patient app and would get 410.
+- **Android: the app must be INSTALLED for notifications** when the staff panel is installed (same address). Chrome on Android 13+ then answers `requestPermission()` with `denied` at once, without a question, while `Notification.permission` stays `default` (`NotificationPermissionContext::DecidePermission`, `DoesOriginContainAnyInstalledWebApk`), whatever the phone settings say. The app then offers "Pasang". Each phone reports why its push is off: log line `Inbox Pasien push not on` (`install`, `held`, `silent`, `default`, `denied`, ...).
 - **App release:** change the version in all files of `staff-inbox/` together (`StaffInboxApp.test.js`), no staff version needed.
 - **ON since 31 Dec 2026 01:51 WIB (user decision, pilot on the owner's phone first):** backup `/root/backups/env-pre-inbox-app-on-20261231-015120`. A real phone, real push and iPhone were not tried yet at that time. The live Nginx block is a copy, `/etc/nginx/snippets/dokterdibya-staff-inbox.conf`: copy it again after a change.
 - **Gate:** `STAFF_INBOX_APP_LIVE=true`. Off = routes answer 404, no push, no reminder, no menu item "Pasang Inbox Pasien di HP"; Kelola Akses still lists and removes phones. Env + `pm2 reload ... --update-env`.
 - **QA:** `node scripts/verify-staff-inbox-isolated.js` (scratch DB on the VPS), `CHROME_PATH=<chrome> node tests/browser/staff-inbox.cjs` (from `staff/backend`).
-- **Versions:** app `20261231inbox5`, staff `v621`.
+- **Versions:** app `20261231inbox6`, staff `v621`.

@@ -15,10 +15,13 @@
         const pushSupported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
         const onIphone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
         const installed = Boolean(navigator.standalone) || window.matchMedia('(display-mode: standalone)').matches;
-        let pushState = 'unset'; // on | off | unset | busy | blocked | denied | failed | refused | iphone | unsupported
+        let pushState = 'unset'; // on | off | unset | busy | install | blocked | denied | failed | refused | iphone | unsupported
         let offline = false, reason = ''; // why it failed
         let permission; // as it was at the last sync
-        let held = false; // refused without a question: the notifications of the browser itself are off in the phone
+        // Refused without a question. Android 13+: Chrome does that for every page of an address that has an installed
+        // app (the staff panel), unless the page belongs to an installed app itself. So this one has to be installed.
+        let held = false;
+        let installPrompt = null; // Chrome's own install question, kept for the button
 
         // Steps never overlap: a late "register" must not come after the "unsubscribe" of the login screen.
         let pushWork = Promise.resolve();
@@ -94,7 +97,7 @@
         // Changed in the settings of the phone while the app stayed open.
         function checkPermission() {
             if (permission && permission !== Notification.permission) syncPush(false);
-            else if (held && pushState === 'blocked') turnOn(); // switched on in the phone: nobody has to tap again
+            else if (held && ['blocked', 'install'].includes(pushState)) turnOn(); // installed or switched on: nobody has to tap again
         }
 
         // The "no" of somebody else does not count for the person who signs in now.
@@ -115,13 +118,23 @@
             keep.set(WISH, 'on');
             setPushState('busy');
             const answer = await Promise.race([question, new Promise(resolve => { setTimeout(resolve, ASK_MS, 'silent'); })]);
-            // Chrome on Android says "denied" without asking when the phone blocks Chrome itself; the page stays "default".
             held = answer === 'denied' && Notification.permission === 'default';
-            if (held || answer === 'silent' || answer === 'default') {
+            if (held && !installed) setPushState('install');
+            else if (held || answer === 'silent' || answer === 'default') {
                 setPushState('blocked');
                 if (answer === 'silent') question.then(late => late !== 'default' && syncPush(false), () => {});
             } else await syncPush(false);
             if (pushState === 'blocked') tell(held ? 'held' : answer);
+        }
+
+        async function install() {
+            const prompt = installPrompt;
+            if (!prompt) return openSettings(); // the steps are there
+            installPrompt = null; // works once
+            prompt.prompt();
+            const { outcome } = await prompt.userChoice;
+            if (outcome === 'accepted') toast('Inbox Pasien sedang dipasang.');
+            return renderPushSettings();
         }
 
         function tryAgain() {
@@ -166,6 +179,7 @@
             const notice = {
                 unset: ['Nyalakan notifikasi supaya tahu saat pasien menulis.', 'Nyalakan notifikasi', turnOn],
                 busy: ['Sedang menyalakan notifikasi…'],
+                install: ['Pasang aplikasi ini supaya bisa menerima notifikasi.', 'Pasang', install],
                 blocked: ['HP ini belum memberi izin notifikasi.', 'Cara menyalakan', openSettings],
                 denied: ['Notifikasi mati di HP ini.', 'Cara menyalakan', openSettings],
                 failed: ['Notifikasi belum aktif di HP ini.', 'Coba lagi', tryAgain],
@@ -208,6 +222,7 @@
                 off: 'Notifikasi mati.',
                 unset: 'Notifikasi belum dinyalakan di HP ini.',
                 busy: 'Sedang menyalakan notifikasi…',
+                install: installPrompt ? 'Pasang Inbox Pasien supaya bisa menerima notifikasi.' : 'Pasang Inbox Pasien supaya bisa menerima notifikasi:',
                 blocked: 'HP ini belum memberi izin notifikasi. Kalau muncul pertanyaan, pilih Izinkan. Kalau tidak muncul:',
                 denied: 'Notifikasi mati di HP ini. Caranya:',
                 failed: `Notifikasi belum aktif di HP ini. ${offline ? 'Periksa koneksi, lalu coba lagi.' : 'Coba lagi.'}`,
@@ -216,9 +231,10 @@
                 unsupported: 'Browser di HP ini tidak mendukung notifikasi.'
             }[pushState];
             $('iphone-steps').hidden = pushState !== 'iphone';
+            $('install-steps').hidden = pushState !== 'install' || Boolean(installPrompt);
             $('android-steps').hidden = onIphone || !['blocked', 'denied'].includes(pushState);
-            $('push-toggle').hidden = ['busy', 'denied', 'refused', 'iphone', 'unsupported'].includes(pushState);
-            $('push-toggle').textContent = pushState === 'on' ? 'Matikan notifikasi' : 'Nyalakan notifikasi';
+            $('push-toggle').hidden = (pushState === 'install' && !installPrompt) || ['busy', 'denied', 'refused', 'iphone', 'unsupported'].includes(pushState);
+            $('push-toggle').textContent = { on: 'Matikan notifikasi', install: 'Pasang' }[pushState] || 'Nyalakan notifikasi';
             $('push-test').hidden = pushState !== 'on';
         }
 
@@ -255,8 +271,14 @@
         }
 
         $('notice-close').addEventListener('click', closeNotice);
-        $('push-toggle').addEventListener('click', once(() => (pushState === 'on' ? turnOff() : turnOn())));
+        $('push-toggle').addEventListener('click', once(() => ({ on: turnOff, install }[pushState] || turnOn)()));
         $('push-test').addEventListener('click', once(testPush));
+        window.addEventListener('beforeinstallprompt', event => {
+            event.preventDefault();
+            installPrompt = event;
+            renderPushSettings();
+        });
+        window.addEventListener('appinstalled', () => { if (held) turnOn(); });
         // Allowed in the settings of the phone while this screen is open.
         navigator.permissions?.query({ name: 'notifications' }).then(status => { status.onchange = checkPermission; }).catch(() => {});
 
