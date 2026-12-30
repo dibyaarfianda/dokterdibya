@@ -999,6 +999,25 @@ const cases = {
         await ringFor(page, 'chat-erna', 'chat-tuti');
         await page.evaluate(() => window.__screen(true));
         await until(async () => await ringing(page) === '', 'the list again');
+        // The list is behind a tap from outside the app: it was never looked at.
+        await page.evaluate(() => window.__screen(false));
+        await ringFor(page, 'chat-erna', 'chat-tuti');
+        await page.evaluate(() => { window.__screen(true); return window.__tapNotification('chat-erna'); });
+        await until(async () => await ringing(page) === 'chat-tuti', 'only the tapped one');
+        await pause(500);
+        assert.equal(await ringing(page), 'chat-tuti');
+        await page.goBack();
+        await until(async () => await ringing(page) === '', 'the list after the conversation');
+        // Without a connection the list cannot show who wrote.
+        await page.evaluate(() => window.__screen(false));
+        await ringFor(page, 'chat-tuti');
+        p.world.down = true;
+        await page.evaluate(() => window.__screen(true));
+        await pause(500);
+        assert.equal(await ringing(page), 'chat-tuti');
+        p.world.down = false;
+        await page.evaluate(() => { window.__screen(false); window.__screen(true); });
+        await until(async () => await ringing(page) === '', 'the connection is back');
         // The app was closed: the tap opens the conversation at once.
         await ringFor(page, 'chat-erna', 'chat-tuti');
         await page.close();
@@ -1277,6 +1296,7 @@ const cases = {
         p.world.pushReady = true;
         await reload();
         await until(() => p.world.sessions.get('c0').endpoint, 'registered');
+        assert.equal(await page.evaluate(() => localStorage.getItem('inbox:notice')), null, 'a later problem is told again');
         await p.finish();
     },
     'notifications: what went wrong is said as it is': async browser => {

@@ -213,7 +213,7 @@
         leaveRoom();
         if (at?.view === 'settings') return settings.showSettings();
         show('list');
-        if (!document.hidden) closeNotifications(); // the list shows them all; a conversation closes only its own
+        tidyFrom = listAsked + 1;
         renderNotice();
         renderList();
         maybeReload();
@@ -258,6 +258,9 @@
 
     // ---- List ----
     let listAsked = 0, listShown = 0; // an older answer never replaces a newer one
+    // The list closes all notifications, but only once it has shown who wrote: a tap on one of them may still be
+    // on its way to its conversation, which closes only its own.
+    let tidyFrom = Infinity;
     async function loadList() {
         const { search } = state;
         listAsked += 1;
@@ -270,6 +273,10 @@
             state.listError = null;
             if (state.room) renderHead();
             else connection(null);
+            if (mine >= tidyFrom && state.view === 'list' && !document.hidden) {
+                tidyFrom = Infinity;
+                closeNotifications();
+            }
         } catch (error) {
             if (error.ended || search !== state.search || mine < listShown) return;
             state.listError = error.message;
@@ -354,11 +361,11 @@
         if (state.view === 'wait') start();
         else if (state.user) {
             startTimers();
+            tidyFrom = listAsked + 1;
             loadList();
             if (state.room) loadNewest();
             if (settings.pushStatus() === 'failed') syncPush(false);
             else settings.checkPermission();
-            if (state.view === 'list') closeNotifications();
         }
     }
 

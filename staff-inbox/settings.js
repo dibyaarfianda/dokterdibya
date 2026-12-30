@@ -83,6 +83,7 @@
                 }
                 subscription ||= await subscribe();
                 await api.pushOn(subscription.toJSON());
+                keep.remove(LATER); // a later problem is told again
                 return 'on';
             });
         }

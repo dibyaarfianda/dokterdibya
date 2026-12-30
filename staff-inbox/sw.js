@@ -78,8 +78,8 @@ async function openApp(slug) {
     const [client] = await appWindows();
     try {
         if (client) {
+            client.postMessage({ type: 'open', slug }); // before the app is in front, or its list counts as looked at
             await client.focus();
-            client.postMessage({ type: 'open', slug });
             return;
         }
     } catch { /* cannot be brought to the front: open a new one */ }
