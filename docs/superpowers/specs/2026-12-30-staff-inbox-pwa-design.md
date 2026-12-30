@@ -137,7 +137,7 @@ EE  Erita Eka Anggraini        02-12
 | `GET /push/key` | cookie | kunci VAPID yang sudah dipakai |
 | `GET /devices`, `DELETE /devices/:id` | token staf | perangkat sendiri |
 
-Rute yang memakai cookie juga mewajibkan header `X-Staff-Inbox: 1`. Semua rute didaftarkan di `accessControlRegistry.js`. Alamat push hanya diterima dari FCM, Mozilla, dan Apple (`validateSubscription` di `AssistantDafPushService.js`).
+Rute yang memakai cookie juga mewajibkan header `X-Staff-Inbox: 1`. Semua rute didaftarkan di `accessControlRegistry.js`; izin `community_chat.view` diperiksa oleh layanan sesinya sendiri. Alamat push hanya diterima dari FCM, Mozilla, dan Apple (`validateSubscription` di `AssistantDafPushService.js`).
 
 **Perubahan API chat yang ada** (tambahan; tanpa parameter baru, jawabannya tidak berubah):
 - `GET /rooms/:slug/messages` menerima `before=<id>` atau `after=<id>`.
@@ -151,7 +151,7 @@ Rute yang memakai cookie juga mewajibkan header `X-Staff-Inbox: 1`. Semua rute d
 
 ## 10. Panel staf
 
-- Halaman Inbox Pasien mendapat tautan "Pasang di HP" ke aplikasi **[usulan]**.
+- Menu "Lainnya" di panel versi HP mendapat "Pasang Inbox Pasien di HP" **[usulan]**. Tidak ditaruh di halaman Inbox Pasien, karena halaman itu juga dipakai pasien.
 - Kelola Akses mendapat daftar perangkat (bagian 8).
 - Tiga tempat pembersihan service worker dan cache (bagian 2) dibatasi pada milik panel dan sisa lama di alamat utama, sehingga `/inbox-pasien/` tidak tersentuh. HP yang belum memuat versi panel baru masih bisa mematikan notifikasi sekali; aplikasi memulihkannya saat dibuka lagi.
 - Versi panel naik satu dan mengikuti aturan staging rilis staf.
