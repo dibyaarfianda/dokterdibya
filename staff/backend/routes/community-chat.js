@@ -12,6 +12,7 @@ const patientInbox = require('../services/PatientInbox').createPatientInbox({
     db,
     createPatientNotification: (...args) => require('./patient-notifications').createPatientNotification(...args)
 });
+const { staffInboxPush } = require('../services/StaffInboxPush');
 
 const router = express.Router();
 
@@ -528,6 +529,7 @@ router.post('/inbox/start', verifyToken, async (req, res) => {
         const message = attention.messageDto(rows[0]);
         if (ioRef) ioRef.to(`community:${room.slug}`).emit('community:message:new', { room: room.slug, message });
         emitRoomListChanged();
+        dispatchStaffInboxPush(room, message, identity);
         res.json({ success: true, room: { slug: room.slug }, message });
     } catch (error) {
         console.error('community inbox start error:', error);
@@ -540,6 +542,13 @@ function dispatchPatientInboxNotification(room, message, identity) {
     Promise.resolve()
         .then(() => patientInbox.notifyPatient(room, message, identity))
         .catch(() => console.warn('[CommunityChat] inbox notification failed', { message_id: message?.id }));
+}
+
+function dispatchStaffInboxPush(room, message, identity) {
+    // The phones of the staff ring on their own: the answer to the patient never waits for them.
+    Promise.resolve()
+        .then(() => staffInboxPush.notifyPatientMessage(room, message, identity))
+        .catch(() => console.warn('[CommunityChat] staff inbox push failed', { message_id: message?.id }));
 }
 
 router.get('/rooms', verifyToken, async (req, res) => {
@@ -933,6 +942,7 @@ router.post('/rooms/:slug/messages', verifyToken, async (req, res) => {
             console.warn('[CommunityChat] chat push dispatch failed', { message_id: message.id });
         });
         dispatchPatientInboxNotification(room, message, identity);
+        dispatchStaffInboxPush(room, message, identity);
 
         if (ioRef) {
             ioRef.to(`community:${room.slug}`).emit('community:message:new', {

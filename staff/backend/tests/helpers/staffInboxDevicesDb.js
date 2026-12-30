@@ -1,7 +1,7 @@
-// In-memory stand-in for the queries of services/StaffInboxDevices.js.
+// In-memory stand-in for the queries of services/StaffInboxDevices.js and services/StaffInboxPush.js.
 const PUSH_COLUMNS = ['push_endpoint', 'push_endpoint_hash', 'push_p256dh', 'push_auth'];
 
-function createDevicesDb(users) {
+function createDevicesDb(users, patients = []) {
     const devices = [];
     const same = (a, b) => Buffer.isBuffer(a) && Buffer.isBuffer(b) && a.equals(b);
     const live = (row, at) => !row.revoked_at && row.expires_at > at;
@@ -50,6 +50,41 @@ function createDevicesDb(users) {
             matches.forEach(row => {
                 row.revoked_at = at;
                 if (text.includes('push_enabled = 0')) row.push_enabled = 0;
+                PUSH_COLUMNS.forEach(name => { if (text.includes(`${name} = NULL`)) row[name] = null; });
+            });
+            return [{ affectedRows: matches.length }];
+        }
+        if (text === 'SELECT full_name FROM patients WHERE id = ?') {
+            return [patients.filter(row => row.id === params[0]).map(({ full_name }) => ({ full_name }))];
+        }
+        if (text.startsWith('SELECT') && text.includes('WHERE push_enabled = 1 AND revoked_at IS NULL AND expires_at > ?')) {
+            const [at, key] = params;
+            return [devices.filter(row => row.push_enabled === 1 && live(row, at)
+                && (!text.includes('AND staff_id IN (?)') || key.includes(row.staff_id))
+                && (!text.includes('AND id = ?') || row.id === key)).map(row => ({ ...row }))];
+        }
+        if (text.startsWith('UPDATE staff_inbox_devices SET push_enabled = 1')) {
+            const [push_endpoint, push_endpoint_hash, push_p256dh, push_auth, id, at] = params;
+            const row = devices.find(item => item.id === id && live(item, at));
+            if (!text.includes('WHERE id = ? AND revoked_at IS NULL AND expires_at > ?') || !row) return [{ affectedRows: 0 }];
+            // Unique key uq_sid_push_endpoint.
+            if (devices.some(item => item !== row && same(item.push_endpoint_hash, push_endpoint_hash))) {
+                throw Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' });
+            }
+            Object.assign(row, { push_enabled: 1, push_endpoint, push_endpoint_hash, push_p256dh, push_auth });
+            return [{ affectedRows: 1 }];
+        }
+        if (text.startsWith('UPDATE staff_inbox_devices SET push_enabled = 0')) {
+            const where = text.slice(text.indexOf('WHERE'));
+            const match = {
+                'WHERE push_endpoint_hash = ? AND id <> ?': row => same(row.push_endpoint_hash, params[0]) && row.id !== params[1],
+                'WHERE id = ? AND push_endpoint_hash = ?': row => row.id === params[0] && same(row.push_endpoint_hash, params[1]),
+                'WHERE id = ?': row => row.id === params[0]
+            }[where];
+            if (!match) throw new Error(`Unexpected query: ${text}`);
+            const matches = devices.filter(match);
+            matches.forEach(row => {
+                row.push_enabled = 0;
                 PUSH_COLUMNS.forEach(name => { if (text.includes(`${name} = NULL`)) row[name] = null; });
             });
             return [{ affectedRows: matches.length }];

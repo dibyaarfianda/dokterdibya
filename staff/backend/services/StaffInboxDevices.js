@@ -30,9 +30,17 @@ const USER_QUERY = `SELECT u.new_id, u.name, u.email, u.password_hash, u.role, u
     FROM users u
     LEFT JOIN roles r ON u.role_id = r.id`;
 
-const REVOKE = `UPDATE staff_inbox_devices
-    SET revoked_at = ?, push_enabled = 0, push_endpoint = NULL, push_endpoint_hash = NULL,
-        push_p256dh = NULL, push_auth = NULL`;
+const PUSH_OFF = 'push_enabled = 0, push_endpoint = NULL, push_endpoint_hash = NULL, push_p256dh = NULL, push_auth = NULL';
+const REVOKE = `UPDATE staff_inbox_devices SET revoked_at = ?, ${PUSH_OFF}`;
+
+function isInboxAppLive() {
+    return process.env.STAFF_INBOX_APP_LIVE === 'true';
+}
+
+// rights: the answer of AccessControlService.getEffectiveAccess.
+function mayInInbox(rights, permission) {
+    return rights.isDoctorProtected || rights.permissions.has(permission);
+}
 
 function failure(code) {
     const [status, message] = FAILURES[code];
@@ -59,9 +67,15 @@ function createStaffInboxDevices({
     // What the account may do in the inbox; refuses an account that may not read it.
     async function inboxRights(staffId) {
         const rights = await access.getEffectiveAccess(staffId);
-        const may = permission => rights.isDoctorProtected || rights.permissions.has(permission);
-        if (!may('community_chat.view')) throw failure('NO_INBOX_ACCESS');
-        return { canWrite: may('community_chat.write') };
+        if (!mayInInbox(rights, 'community_chat.view')) throw failure('NO_INBOX_ACCESS');
+        return { canWrite: mayInInbox(rights, 'community_chat.write') };
+    }
+
+    // The account behind a signed-in phone, as it is now; refuses one that may no longer use the inbox.
+    async function currentAccount(staffId) {
+        const [[user]] = await db.query(`${USER_QUERY} WHERE u.new_id = ?`, [staffId]);
+        if (!user || user.user_type !== 'staff' || Number(user.is_active) !== 1) throw failure('DEVICE_SESSION_ENDED');
+        return { user, rights: await inboxRights(user.new_id) };
     }
 
     function buildSession(user, rights, device) {
@@ -120,9 +134,7 @@ function createStaffInboxDevices({
     async function exchange(cookie) {
         const device = await deviceFor(cookie);
         if (!device) throw failure('DEVICE_SESSION_ENDED');
-        const [[user]] = await db.query(`${USER_QUERY} WHERE u.new_id = ?`, [device.staff_id]);
-        if (!user || user.user_type !== 'staff' || Number(user.is_active) !== 1) throw failure('DEVICE_SESSION_ENDED');
-        const rights = await inboxRights(user.new_id);
+        const { user, rights } = await currentAccount(device.staff_id);
 
         const at = now();
         // Without "Ingat password" the end stays where login put it.
@@ -175,7 +187,9 @@ function createStaffInboxDevices({
         }
     }
 
-    return { login, exchange, deviceFor, revokeByCookie, list, revoke, revokeAll, revokeAllAfterPasswordChange };
+    return { login, exchange, deviceFor, currentAccount, revokeByCookie, list, revoke, revokeAll, revokeAllAfterPasswordChange };
 }
 
-module.exports = { REMEMBER_MS, createStaffInboxDevices, staffInboxDevices: createStaffInboxDevices() };
+module.exports = {
+    PUSH_OFF, REMEMBER_MS, isInboxAppLive, mayInInbox, createStaffInboxDevices, staffInboxDevices: createStaffInboxDevices()
+};

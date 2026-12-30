@@ -12,6 +12,7 @@ const logger = require('../../utils/logger');
 const { accessControlService } = require('../../services/AccessControlService');
 const { AccessControlManagementService } = require('../../services/AccessControlManagementService');
 const { createStaffInboxDevices } = require('../../services/StaffInboxDevices');
+const { createStaffInboxPush } = require('../../services/StaffInboxPush');
 const { createStaffInboxRouter } = require('../../routes/staff-inbox');
 const { createRuntimeAccessResolver } = require('../../security/accountModeAccess');
 const { isPatientAllowedRoute } = require('../../security/patientRouteAccess');
@@ -21,9 +22,9 @@ const { createDevicesDb } = require('../helpers/staffInboxDevicesDb');
 const PASSWORD = 'Rahasia-123';
 const HASH = bcrypt.hashSync(PASSWORD, 4);
 const THIRTY_DAYS = 30 * 24 * 3600;
-const ROUTES = [
-    ['post', '/devices'], ['post', '/session'], ['delete', '/session'], ['get', '/devices'], ['delete', '/devices/1']
-];
+const PUSH_ROUTES = [['put', '/push'], ['delete', '/push'], ['post', '/push/test'], ['get', '/push/key']];
+const TOKEN_ROUTES = [['get', '/devices'], ['delete', '/devices/1']];
+const ROUTES = [['post', '/devices'], ['post', '/session'], ['delete', '/session'], ...PUSH_ROUTES, ...TOKEN_ROUTES];
 const staff = overrides => ({
     new_id: 'S01', name: 'Bidan Ani', email: 'ani@example.test', password_hash: HASH, role: ROLE_NAMES.BIDAN,
     role_id: ROLE_IDS.BIDAN, user_type: 'staff', is_superadmin: 0, is_active: 1, must_change_password: 0, ...overrides
@@ -35,6 +36,9 @@ let db;
 let grants;
 let devices;
 let activity;
+let sender;
+let vapidReady;
+let push;
 let app;
 
 function build(options = {}) {
@@ -42,7 +46,7 @@ function build(options = {}) {
     server.set('trust proxy', 1);
     server.use(express.json());
     server.use('/api/staff-inbox', createStaffInboxRouter({
-        devices, activityLogger: activity, limiter: (_req, _res, next) => next(), ...options
+        devices, push, activityLogger: activity, limiter: (_req, _res, next) => next(), ...options
     }));
     return server;
 }
@@ -55,6 +59,11 @@ beforeEach(() => {
     grants = { permissions: new Set(['community_chat.view', 'community_chat.write']), isDoctorProtected: false };
     devices = createStaffInboxDevices({ db, bcrypt, jwt, access: { getEffectiveAccess: async () => grants } });
     activity = { log: jest.fn().mockResolvedValue(null) };
+    sender = jest.fn().mockResolvedValue({ statusCode: 201 });
+    vapidReady = true;
+    push = createStaffInboxPush({
+        db, access: {}, sender, vapid: { isReady: () => vapidReady, getVapidPublicKey: () => 'KUNCI-UMUM' }
+    });
     jest.spyOn(accessControlService, 'getStaffAccountState').mockImplementation(async id => {
         const row = users.find(item => item.new_id === id);
         return row && { userType: row.user_type, isActive: row.is_active === 1, roleId: row.role_id, roleName: row.role };
@@ -109,7 +118,7 @@ describe('gate and shared rules', () => {
 
     test('patients: no route is open to them and the staff-token routes refuse by themselves', async () => {
         for (const [method, path] of ROUTES) expect(isPatientAllowedRoute(method, `/api/staff-inbox${path}`)).toBe(false);
-        for (const [method, path] of ROUTES.slice(3)) {
+        for (const [method, path] of TOKEN_ROUTES) {
             const response = await request(app)[method](`/api/staff-inbox${path}`).set('Authorization', bearer('P2', 'patient'));
             expect(response.status).toBe(403);
         }
@@ -262,6 +271,119 @@ describe('/session', () => {
         const response = await withCookie(request(app).delete('/api/staff-inbox/session'), cookie);
         expect(response.status).toBe(500);
         expect(cookieLine(response)).toBeUndefined();
+    });
+});
+
+describe('/push', () => {
+    const endpoint = 'https://fcm.googleapis.com/fcm/send/hp-ani';
+    const subscription = {
+        endpoint, keys: { p256dh: Buffer.alloc(65, 4).toString('base64url'), auth: Buffer.alloc(16, 5).toString('base64url') }
+    };
+    const call = (method, path, cookie) => withCookie(request(app)[method](`/api/staff-inbox${path}`), cookie);
+    const turnOn = cookie => call('put', '/push', cookie).send({ subscription });
+    const ended = { success: false, code: 'DEVICE_SESSION_ENDED', message: 'Sesi di HP ini sudah berakhir. Silakan masuk lagi.' };
+    let cookie;
+    beforeEach(async () => { cookie = cookieOf(await signIn()); });
+
+    test.each(PUSH_ROUTES)('%s %s needs the app header and a live phone', async (method, path) => {
+        const plain = await request(app)[method](`/api/staff-inbox${path}`).set('Cookie', cookie).send({ subscription });
+        expect(plain.status).toBe(400);
+        expect(plain.body.code).toBe('APP_HEADER_REQUIRED');
+        db.devices[0].revoked_at = new Date();
+        const response = await call(method, path, cookie).send({ subscription });
+        expect(response.status).toBe(401);
+        expect(response.body).toEqual(ended);
+        expect(db.devices[0].push_enabled).toBe(0);
+        expect(sender).not.toHaveBeenCalled();
+    });
+
+    test('on, test, off: this phone only', async () => {
+        await signIn({ label: 'Tablet' });
+        const on = await turnOn(cookie);
+        expect(on.status).toBe(200);
+        expect(on.body).toEqual({ success: true, data: { push_enabled: true } });
+        expect(db.devices.map(row => row.push_endpoint)).toEqual([endpoint, null]);
+        expect((await call('post', '/session', cookie)).body.data.device).toEqual({ id: 1, push_enabled: true });
+
+        const sent = await call('post', '/push/test', cookie);
+        expect(sent.status).toBe(200);
+        expect(sent.body).toEqual({ success: true, data: { sent: true } });
+        expect(sender.mock.calls.map(([target]) => target.endpoint)).toEqual([endpoint]);
+
+        const off = await call('delete', '/push', cookie);
+        expect(off.status).toBe(200);
+        expect(off.body).toEqual({ success: true, data: { push_enabled: false } });
+        expect(db.devices[0]).toMatchObject({ push_enabled: 0, push_endpoint: null });
+        expect((await call('post', '/push/test', cookie)).body).toEqual({ success: true, data: { sent: false } });
+    });
+
+    test('a subscription that ended answers sent false', async () => {
+        await turnOn(cookie);
+        sender.mockRejectedValueOnce(Object.assign(new Error('gone'), { statusCode: 410 }));
+        const response = await call('post', '/push/test', cookie);
+        expect(response.status).toBe(200);
+        expect(response.body.data).toEqual({ sent: false });
+        expect(db.devices[0].push_enabled).toBe(0);
+    });
+
+    test('GET /push/key gives the public key', async () => {
+        const response = await call('get', '/push/key', cookie);
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({ success: true, data: { public_key: 'KUNCI-UMUM' } });
+    });
+
+    test.each([undefined, {}, { subscription: null }, { subscription: { ...subscription, endpoint: 'https://127.0.0.1/x' } }])(
+        'an invalid subscription is 400: %j', async body => {
+            const response = await call('put', '/push', cookie).send(body);
+            expect(response.status).toBe(400);
+            expect(response.body).toEqual({ success: false, code: 'PUSH_INVALID', message: 'Langganan notifikasi tidak valid.' });
+        });
+
+    test('without VAPID keys only turning off works', async () => {
+        await turnOn(cookie);
+        vapidReady = false;
+        for (const response of [await turnOn(cookie), await call('post', '/push/test', cookie), await call('get', '/push/key', cookie)]) {
+            expect(response.status).toBe(503);
+            expect(response.body).toEqual({ success: false, code: 'PUSH_NOT_READY', message: 'Notifikasi belum tersedia di server.' });
+        }
+        expect((await call('delete', '/push', cookie)).status).toBe(200);
+    });
+
+    test('turning on and testing need an active account that may read the inbox; turning off does not', async () => {
+        await turnOn(cookie);
+        const attempts = async () => [await turnOn(cookie), await call('post', '/push/test', cookie)];
+        grants.permissions = new Set(['community_chat.write']);
+        for (const response of await attempts()) {
+            expect(response.status).toBe(403);
+            expect(response.body).toEqual({ success: false, code: 'NO_INBOX_ACCESS', message: 'Akun Anda belum punya akses Inbox Pasien.' });
+        }
+        users[0].is_active = 0;
+        for (const response of await attempts()) {
+            expect(response.status).toBe(401);
+            expect(response.body).toEqual(ended);
+        }
+        expect(sender).not.toHaveBeenCalled();
+        expect((await call('delete', '/push', cookie)).status).toBe(200);
+        expect(db.devices[0].push_enabled).toBe(0);
+    });
+
+    test('a phone signed out while it turns on gets no subscription', async () => {
+        const query = db.query.getMockImplementation();
+        db.query.mockImplementation(async (sql, params) => {
+            if (sql.includes('push_enabled = 1, push_endpoint')) await devices.revokeAll('S01');
+            return query(sql, params);
+        });
+        const response = await turnOn(cookie);
+        expect(response.status).toBe(401);
+        expect(response.body).toEqual(ended);
+        expect(db.devices[0]).toMatchObject({ push_enabled: 0, push_endpoint: null });
+    });
+
+    test('nothing logs the endpoint', async () => {
+        await turnOn(cookie);
+        db.query.mockRejectedValueOnce(Object.assign(new Error(endpoint), { code: 'ER_X' }));
+        expect((await turnOn(cookie)).status).toBe(500);
+        expect(JSON.stringify(Object.values(logger).flatMap(fn => fn.mock.calls))).not.toContain('fcm.googleapis');
     });
 });
 

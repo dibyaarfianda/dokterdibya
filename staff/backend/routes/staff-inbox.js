@@ -1,11 +1,13 @@
 'use strict';
 
-// Inbox Pasien app (staff phones): sign-in of a phone and the exchange of its cookie for a short staff token.
+// Inbox Pasien app (staff phones): sign-in of a phone, the exchange of its cookie for a short staff token,
+// and the notifications of that phone.
 const express = require('express');
 const defaultAuth = require('../middleware/auth');
 const { authLimiter } = require('../middleware/rateLimiter');
 const defaultActivityLogger = require('../services/activityLogger');
-const { REMEMBER_MS, staffInboxDevices } = require('../services/StaffInboxDevices');
+const { REMEMBER_MS, isInboxAppLive, staffInboxDevices } = require('../services/StaffInboxDevices');
+const { staffInboxPush } = require('../services/StaffInboxPush');
 const logger = require('../utils/logger');
 
 const COOKIE = 'staff_inbox_device';
@@ -26,8 +28,13 @@ function fail(res, status, code, message) {
     return res.status(status).json({ success: false, code, message });
 }
 
+function sessionEnded(res) {
+    return fail(res, 401, 'DEVICE_SESSION_ENDED', 'Sesi di HP ini sudah berakhir. Silakan masuk lagi.');
+}
+
 function createStaffInboxRouter({
     devices = staffInboxDevices,
+    push = staffInboxPush,
     auth = defaultAuth,
     limiter = authLimiter,
     activityLogger = defaultActivityLogger
@@ -47,7 +54,7 @@ function createStaffInboxRouter({
 
     router.use((_req, res, next) => {
         res.set('Cache-Control', 'no-store');
-        if (process.env.STAFF_INBOX_APP_LIVE !== 'true') return fail(res, 404, 'NOT_FOUND', 'Tidak ditemukan.');
+        if (!isInboxAppLive()) return fail(res, 404, 'NOT_FOUND', 'Tidak ditemukan.');
         return next();
     });
 
@@ -60,12 +67,20 @@ function createStaffInboxRouter({
     // Loads the phone of the cookie into req.staffInboxDevice.
     const requireDevice = handle(async (req, res, next) => {
         req.staffInboxDevice = await devices.deviceFor(readCookie(req));
-        if (!req.staffInboxDevice) {
-            return fail(res, 401, 'DEVICE_SESSION_ENDED', 'Sesi di HP ini sudah berakhir. Silakan masuk lagi.');
-        }
-        return next();
+        return req.staffInboxDevice ? next() : sessionEnded(res);
     });
     const cookieSession = [requireAppHeader, requireDevice];
+
+    function requirePushReady(_req, res, next) {
+        if (!push.publicKey()) return fail(res, 503, 'PUSH_NOT_READY', 'Notifikasi belum tersedia di server.');
+        return next();
+    }
+
+    // The cookie outlives a lost permission or a closed account.
+    const requireAccount = handle(async (req, _res, next) => {
+        await devices.currentAccount(req.staffInboxDevice.staff_id);
+        return next();
+    });
 
     router.post('/devices', limiter, handle(async (req, res) => {
         const { email, password, remember, label } = req.body || {};
@@ -96,6 +111,24 @@ function createStaffInboxRouter({
         await devices.revokeByCookie(readCookie(req));
         res.clearCookie(COOKIE, COOKIE_OPTIONS);
         return res.json({ success: true, data: null });
+    }));
+
+    router.get('/push/key', cookieSession, requirePushReady, handle(async (_req, res) => {
+        return res.json({ success: true, data: { public_key: push.publicKey() } });
+    }));
+
+    router.put('/push', cookieSession, requirePushReady, requireAccount, handle(async (req, res) => {
+        if (!await push.register(req.staffInboxDevice.id, req.body?.subscription)) return sessionEnded(res);
+        return res.json({ success: true, data: { push_enabled: true } });
+    }));
+
+    router.delete('/push', cookieSession, handle(async (req, res) => {
+        await push.disable(req.staffInboxDevice.id);
+        return res.json({ success: true, data: { push_enabled: false } });
+    }));
+
+    router.post('/push/test', cookieSession, requirePushReady, requireAccount, handle(async (req, res) => {
+        return res.json({ success: true, data: await push.test(req.staffInboxDevice.id) });
     }));
 
     router.get('/devices', auth.verifyStaffToken, auth.verifyActiveStaff, handle(async (req, res) => {

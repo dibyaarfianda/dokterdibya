@@ -94,7 +94,21 @@ function recipients(mentions, reply, sender) {
     return [...found.values()];
 }
 
+// Staff whose Inbox Pasien app already rings for this message: a second push would ring twice.
+// The app rings for patient messages in a private conversation only.
+async function ringingInInboxApp(room, message, sender, targets) {
+    const staffIds = targets.filter(target => target.user_type === 'staff').map(target => String(target.user_id));
+    if (Number(room.is_direct) !== 1 || sender.userType !== 'patient' || !staffIds.length) return new Set();
+    try {
+        return await require('./StaffInboxPush').staffInboxPush.staffWithPush(staffIds);
+    } catch (error) {
+        console.warn('[CommunityChat] inbox app devices not read', { message_id: message.id, code: error?.code || error?.name });
+        return new Set();
+    }
+}
+
 async function notify(room, message, sender, targets) {
+    const ringing = await ringingInInboxApp(room, message, sender, targets);
     const link = '/community-chat.html?room=' + encodeURIComponent(room.slug) + '&message=' + encodeURIComponent(message.id);
     for (const target of targets) {
         const title = target.reason === 'mention' ? 'Anda dipanggil di Chat Komunitas' : 'Pesan Anda di-quote';
@@ -111,8 +125,8 @@ async function notify(room, message, sender, targets) {
                     user_id: target.user_id, type: 'system', title, message: text, link: link + '&staffBridge=1',
                     icon: 'fas fa-comments', icon_color: 'text-success'
                 });
-                const push = await require('./DocBoardPushService').sendToUser(target.user_id, title, text, { url: link + '&staffBridge=1', type: 'community_chat' });
-                if (push.failed || !push.success) console.warn('[CommunityChat] staff push failed', { message_id: message.id, failed: push.failed });
+                const push = ringing.has(String(target.user_id)) ? null : await require('./DocBoardPushService').sendToUser(target.user_id, title, text, { url: link + '&staffBridge=1', type: 'community_chat' });
+                if (push && (push.failed || !push.success)) console.warn('[CommunityChat] staff push failed', { message_id: message.id, failed: push.failed });
             }
             if (!result.success) console.error('[CommunityChat] notification failed', { message_id: message.id });
         } catch (error) {
