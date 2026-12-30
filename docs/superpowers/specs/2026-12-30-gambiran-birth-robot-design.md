@@ -71,7 +71,8 @@ lahir mati, atau ektopik **bukan** kandidat.
 dipakai untuk kasus tertunda dan percobaan kedua tanpa membaca daftar lagi. Setelah kasus selesai, nomor RM dihapus; ID kasus
 tetap disimpan agar tidak pernah dibuka ulang.
 
-**Cocok pasti:** nomor RM Gambiran yang sudah dikenal, atau NIK, atau nama lengkap + tanggal lahir yang sama persis, dan
+**Cocok pasti:** nomor RM Gambiran yang sudah dikenal, atau NIK milik pasien sendiri + tanggal lahir yang sama (bukan "NIK ibu";
+lihat `2026-12-30-patient-nik-design.md`), atau nama lengkap + tanggal lahir yang sama persis, dan
 tepat satu kandidat. Hanya nama yang sama: kasusnya **tidak dibuka** dan data RS-nya tidak disimpan atau dikirim. Layar ONE
 hanya menyebut nama pasien klinik itu setelah jalan, supaya bisa diperiksa sendiri. Identitas apa saja yang ada di baris daftar
 perlu diuji. Jika baris tidak memuat NIK maupun tanggal lahir, hanya pasien dengan RM yang dikenal bisa cocok otomatis.
