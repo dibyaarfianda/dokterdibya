@@ -1630,7 +1630,9 @@ router.post('/complete-profile', verifyToken, async (req, res) => {
         }
 
         // NIK: checked before anything is written, saved just before the profile (null = not asked).
-        let identityValue;
+        // A database problem with the NIK never stops a registration: the booking asks for it again.
+        // Only error.code is logged, because a mysql2 error carries the whole statement, NIK included.
+        let identityValue = null;
         try {
             identityValue = await getPatientIdentity().checkRegistration(req.user.id, {
                 nik: req.body.nik,
@@ -1638,8 +1640,10 @@ router.post('/complete-profile', verifyToken, async (req, res) => {
                 no_nik_reason: req.body.no_nik_reason
             }, birth_date);
         } catch (error) {
-            if (!(error instanceof PatientIdentityError)) throw error;
-            return res.status(error.status).json({ message: error.message, code: error.code, field: error.field });
+            if (error instanceof PatientIdentityError) {
+                return res.status(error.status).json({ message: error.message, code: error.code, field: error.field });
+            }
+            console.error('Complete profile: NIK check skipped', error.code || error.name);
         }
 
         // Check if user is a Google Sign-In user (skip registration code for them)
@@ -1679,7 +1683,14 @@ router.post('/complete-profile', verifyToken, async (req, res) => {
             }
         }
 
-        await getPatientIdentity().saveAtRegistration(req.user.id, identityValue);
+        try {
+            await getPatientIdentity().saveAtRegistration(req.user.id, identityValue);
+        } catch (error) {
+            if (error instanceof PatientIdentityError) {
+                return res.status(error.status).json({ message: error.message, code: error.code, field: error.field });
+            }
+            console.error('Complete profile: NIK not saved', error.code || error.name);
+        }
 
         // Update patient data and mark profile as completed
         // Also set whatsapp = phone so both fields are populated

@@ -194,7 +194,7 @@ function createPatientIdentity({ db, env = process.env, clock = () => new Date()
         if (!value) return;
         await inTransaction(async (conn) => {
             const { row } = await load(patientId, conn, true);
-            await write(conn, patientId, row, value);
+            await write(conn, patientId, row, value, { limited: true });
         });
     }
 

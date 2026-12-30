@@ -194,7 +194,7 @@ app.use(express.static(path.join(root, 'public')));
         for (const [url, selector] of [['/complete-profile.html', '#nik-group'], ['/profil.html', '#nik-row'], ['/staff-fixture', '[data-identity-row]']]) {
             await page.goto(base + url);
             await page.waitForTimeout(500);
-            assert.equal(await page.$eval(selector, el => el.hidden), true, url);
+            assert.equal(await page.$eval(selector, el => el.getClientRects().length), 0, url);
         }
         await page.goto(`${base}/booking-klinik.html`);
         await page.waitForTimeout(500);

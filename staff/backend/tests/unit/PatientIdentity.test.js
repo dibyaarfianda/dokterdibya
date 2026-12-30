@@ -120,6 +120,8 @@ describe('registration', () => {
         await svc.saveAtRegistration('P1', value);
         expect(db.identities.P1.nik).toBe(NIK);
         await svc.saveAtRegistration('P1', null);
+        for (const nik of [OTHER, NIK, OTHER]) await svc.saveAtRegistration('P1', { nik, owner: 'self', no_nik_reason: null });
+        await expect(svc.saveAtRegistration('P1', value)).rejects.toMatchObject({ code: 'TOO_MANY_CHANGES' });
     });
 });
 

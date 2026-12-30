@@ -22,6 +22,14 @@ test('registration: the NIK is checked before the registration code and saved be
     expect([...order].sort((a, b) => a - b)).toEqual(order);
 });
 
+test('registration: a database failure of the NIK is logged by code only and does not stop the registration', () => {
+    const source = read('routes/patients-auth.js');
+    const route = source.slice(source.indexOf("router.post('/complete-profile',"), source.indexOf("router.post('/complete-profile-full'"));
+    for (const text of ['NIK check skipped', 'NIK not saved']) {
+        expect(route).toContain(`console.error('Complete profile: ${text}', error.code || error.name);`);
+    }
+});
+
 test('the old Android registration no longer stores a NIK in the intake form', () => {
     const source = read('routes/patients-auth.js');
     const start = source.indexOf("router.post('/complete-profile-full'");
