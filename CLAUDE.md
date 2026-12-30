@@ -2379,3 +2379,20 @@ User rule: always look from the patient's side, not the developer's. Never tell 
 - **Every patient release must change the version everywhere at once** (replace the old string in `public/` and the tests). The test fails when a page's tag differs from `CACHE_VERSION`: such a page would load itself again on every return.
 - **Limit:** a page that was already open before this release has no such script; it gets it at the patient's next change of page.
 - **QA:** `CHROME_PATH=<chrome> node tests/browser/portal-fresh.cjs` (from `staff/backend`). **Versions:** patient `20261230segar2`.
+
+### 103. Inbox Pasien App for Staff Phones (31 December 2026)
+
+Spec: `docs/superpowers/specs/2026-12-30-staff-inbox-pwa-design.md`. Plan: `docs/superpowers/plans/2026-12-30-staff-inbox-pwa.md`. Staff guide: `docs/operations/inbox-pasien/panduan-staf.md`.
+
+- **What:** a separate small PWA (`staff-inbox/`, no build step, under 100 KB) at `https://dokterdibya.com/inbox-pasien/`, only for reading and answering Inbox Pasien. Same tables and routes as the panel (`/api/community-chat`). Nginx block: `deployment/nginx/staff-inbox-location.conf`; it repeats HSTS because `add_header` lines in a location replace those of the server.
+- **Login:** HttpOnly cookie `staff_inbox_device` (only its SHA-256 is stored, table `staff_inbox_devices`), exchanged at `POST /api/staff-inbox/session` for a 15-minute staff token. "Ingat password" = 30 days from the last opening, else 12 hours. The password itself is never stored. Token contents come only from `services/StaffTokenClaims.js`, for the panel too.
+- **What signs phones out:** "Keluarkan" in Kelola Akses, a password change, deactivating the account. **Password scripts on the server (`reset-*-password*.js`) do not:** remove the phones by hand.
+- **Push** (`services/StaffInboxPush.js`): every active staff member with `community_chat.view` and a phone with push on, for each PATIENT message. The payload holds the patient's name, never the text. For such a message the DocBoard push is skipped for staff who have the app, so nobody is rung twice. One retry after 5 s. `services/StaffInboxReminderScheduler.js` (09:00 WIB) warns phones in their last 3 days.
+- **Sending:** each reply has a `client_message_id` (unique with room and author): a resend is answered with the saved message (`duplicate: true`). `own_ids=1` returns the caller's own ids only. A reply typed by one person never goes out under another person's login.
+- **Schema:** the validator requires `community_chat_messages.client_message_id`; run `20261231_staff_inbox_app.sql` BEFORE the code or the whole chat answers 503.
+- **Cache cleanup in the panel** (four places) must keep the worker under `/inbox-pasien/` and caches `inbox-pasien-*`, or "Perbarui Aplikasi" kills the notifications.
+- **Header `X-Staff-Inbox: 1`** on every request of the app: some Android browsers look like the old patient app and would get 410.
+- **App release:** change the version in all files of `staff-inbox/` together (`StaffInboxApp.test.js`), no staff version needed.
+- **Gate:** `STAFF_INBOX_APP_LIVE=true`. Off = routes answer 404, no push, no reminder, no menu item "Pasang Inbox Pasien di HP"; Kelola Akses still lists and removes phones. Env + `pm2 reload ... --update-env`.
+- **QA:** `node scripts/verify-staff-inbox-isolated.js` (scratch DB on the VPS), `CHROME_PATH=<chrome> node tests/browser/staff-inbox.cjs` (from `staff/backend`).
+- **Versions:** app `20261230inbox1`, staff `v621`.
