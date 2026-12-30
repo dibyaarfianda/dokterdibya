@@ -33,7 +33,7 @@
             timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
             hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
         }).formatToParts(date).map(part => [part.type, part.value]));
-        return { ms: date.getTime(), day: `${p.day}/${p.month}/${p.year}`, clock: `${p.hour}.${p.minute}` };
+        return { ms: date.getTime(), day: `${p.day}-${p.month}-${p.year}`, clock: `${p.hour}:${p.minute}` };
     }
 
     function clock(value) {

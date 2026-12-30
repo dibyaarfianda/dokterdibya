@@ -40,17 +40,17 @@ describe('WIB times', () => {
     const now = new Date('2026-12-30T10:00:00Z'); // 17.00 WIB
 
     test('clock reads ISO UTC and WIB database strings', () => {
-        expect(core.clock('2026-12-30T02:05:00.000Z')).toBe('09.05');
-        expect(core.clock('2026-12-30 09:05:00')).toBe('09.05');
-        expect(core.clock('2026-12-30T09:05:00+07:00')).toBe('09.05');
-        expect(core.clock('2026-12-29T17:00:00Z')).toBe('00.00');
+        expect(core.clock('2026-12-30T02:05:00.000Z')).toBe('09:05');
+        expect(core.clock('2026-12-30 09:05:00')).toBe('09:05');
+        expect(core.clock('2026-12-30T09:05:00+07:00')).toBe('09:05');
+        expect(core.clock('2026-12-29T17:00:00Z')).toBe('00:00');
     });
 
     test('listTime: today, yesterday, older', () => {
-        expect(core.listTime('2026-12-30 08:30:00', now)).toBe('08.30');
+        expect(core.listTime('2026-12-30 08:30:00', now)).toBe('08:30');
         expect(core.listTime('2026-12-29 23:59:00', now)).toBe('Kemarin');
-        expect(core.listTime('2026-12-28 23:59:00', now)).toBe('28/12/2026');
-        expect(core.listTime('2025-12-30T02:00:00Z', now.getTime())).toBe('30/12/2025');
+        expect(core.listTime('2026-12-28 23:59:00', now)).toBe('28-12-2026');
+        expect(core.listTime('2025-12-30T02:00:00Z', now.getTime())).toBe('30-12-2025');
     });
 
     test('dayLabel changes at WIB midnight, 17:00 UTC', () => {
@@ -59,7 +59,16 @@ describe('WIB times', () => {
         const value = '2026-12-29T17:00:00Z';
         expect(core.dayLabel(value, new Date('2026-12-30T16:59:00Z'))).toBe('Hari ini');
         expect(core.dayLabel(value, new Date('2026-12-30T17:00:00Z'))).toBe('Kemarin');
-        expect(core.dayLabel(value, new Date('2026-12-31T17:00:00Z'))).toBe('30/12/2026');
+        expect(core.dayLabel(value, new Date('2026-12-31T17:00:00Z'))).toBe('30-12-2026');
+    });
+
+    test('matches the shared formatter the staff panel uses', () => {
+        const display = require('../../../../public/scripts/date-time-format.js');
+        for (const value of ['2026-01-05T17:00:00.000Z', '2026-03-09 00:07:00', '2025-12-31T23:59:00+07:00']) {
+            expect(core.clock(value)).toBe(display.time(value));
+            expect(core.listTime(value, now)).toBe(display.date(value));
+            expect(core.dayLabel(value, now)).toBe(display.date(value));
+        }
     });
 
     test('unreadable values give an empty string', () => {
