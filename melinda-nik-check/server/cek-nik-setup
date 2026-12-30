@@ -1,0 +1,12 @@
+#!/bin/bash
+# Asks for the BPJS VClaim keys (shown as stars), tries them, saves them, and starts the service.
+set -e
+umask 077
+if ! NIK_CHECK_SETTINGS=/etc/cek-nik/settings.json /usr/bin/node /var/www/dokterdibya/melinda-nik-check/nik-check.js setup; then
+    exit 1
+fi
+systemctl enable --quiet cek-nik
+systemctl restart cek-nik
+echo 'Menunggu putaran pertama...'
+sleep 15
+journalctl -u cek-nik -n 4 --no-pager -o cat

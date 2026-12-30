@@ -1,9 +1,8 @@
-// Pencocokan NIK pasien Sisiwanita dengan BPJS, dijalankan di komputer RSIA Melinda.
-// Pemasangan: pasang.ps1 (lihat README.md).
+// Pencocokan NIK pasien Sisiwanita dengan BPJS, memakai akses BPJS RSIA Melinda.
+// Pemasangan: lihat README.md.
 //   node nik-check.js setup   mengisi key BPJS (sekali saja), lalu mengujinya
-//   node nik-check.js coba    satu putaran saja, key ditanya dan tidak disimpan
 //   node nik-check.js         menjalankan layanan
-// Key BPJS hanya ada di settings.json di komputer ini. Yang dikembalikan ke Sisiwanita hanya
+// Key BPJS hanya ada di settings.json. Yang dikembalikan ke Sisiwanita hanya
 // match / mismatch / not_found / error. NIK dan nama tidak pernah dicetak atau disimpan.
 'use strict';
 
@@ -63,7 +62,7 @@ async function runOnce(settings, state, { gapMs = GAP_MS } = {}) {
             if (keysRefused(found)) {
                 stopped = true;
                 state.pausedUntil = Date.now() + KEY_REFUSED_PAUSE_MS;
-                say('Key BPJS ditolak. Dicoba lagi satu jam lagi. Untuk mengisi ulang key: jalankan pasang.ps1');
+                say('Key BPJS ditolak. Dicoba lagi satu jam lagi. Bila key sudah diganti, isi ulang.');
             } else if (!found.code) stopped = true;
         }
         counts[outcome] = (counts[outcome] || 0) + 1;
@@ -89,33 +88,8 @@ async function setup() {
         quit(1);
     }
     fs.writeFileSync(FILE, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-    console.log('Key BPJS diterima dan disimpan di komputer ini.');
+    console.log('Key BPJS diterima dan disimpan.');
     quit(0);
-}
-
-async function tryOnce() {
-    const { ask, quit, startInput } = require('./prompt');
-    const settings = readSettings();
-    if (!settings.portalUrl || !settings.portalSecret) {
-        console.log('settings.json belum berisi alamat dan rahasia Sisiwanita.');
-        process.exit(1);
-    }
-    startInput();
-    settings.bpjs = {
-        consId: await ask('Cons ID (tampil bintang)', true),
-        secretKey: await ask('Secret Key (tampil bintang)', true),
-        userKey: await ask('User Key VClaim (tampil bintang)', true)
-    };
-    const words = { match: 'cocok', mismatch: 'data berbeda', not_found: 'tidak ditemukan di BPJS', error: 'gagal, dicoba lagi nanti' };
-    try {
-        const counts = await runOnce(settings, {});
-        const lines = Object.entries(counts).map(([outcome, count]) => `${count} NIK ${words[outcome]}`);
-        console.log(lines.length ? `Hasil: ${lines.join(', ')}. Sudah dikirim ke Sisiwanita.` : 'Antrean kosong. Centang dulu persetujuan BPJS di Profil, lalu ulangi.');
-        quit(0);
-    } catch (error) {
-        console.log(`Belum berhasil: ${error.message}`);
-        quit(1);
-    }
 }
 
 async function serve() {
@@ -141,5 +115,5 @@ async function serve() {
     }
 }
 
-if (require.main === module) ({ setup, coba: tryOnce }[process.argv[2]] || serve)();
+if (require.main === module) (process.argv[2] === 'setup' ? setup() : serve());
 module.exports = { DAILY_LIMIT, runOnce };

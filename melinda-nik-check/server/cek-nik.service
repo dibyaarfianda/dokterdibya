@@ -1,0 +1,25 @@
+# NIK check against BPJS, on the Sisiwanita server. Installed by server/install.sh.
+# The program runs as a throwaway account; only systemd (root) can read the keys and hands it a private copy.
+[Unit]
+Description=Cek NIK Sisiwanita ke BPJS
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+DynamicUser=yes
+LoadCredential=settings.json:/etc/cek-nik/settings.json
+Environment=NIK_CHECK_SETTINGS=%d/settings.json
+ExecStart=/usr/bin/node /var/www/dokterdibya/melinda-nik-check/nik-check.js
+Restart=always
+RestartSec=60
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/www/dokterdibya/staff/backend/.env
+
+[Install]
+WantedBy=multi-user.target
