@@ -145,7 +145,7 @@ app.use(express.static(path.join(root, 'public')));
         assert.ok(store.identities.P1.bpjs_consent_at);
 
         // 2b. The Profil window of Beranda and of the other pages: the same NIK, change and consent.
-        for (const [name, address] of [['beranda', '/patient-menu.html'], ['halaman-lain', '/saldo-saya.html']]) {
+        for (const [name, address] of [['beranda', '/patient-menu.html'], ['halaman-lain', '/contraction-timer.html']]) {
             const open = async () => {
                 await page.goto(base + address);
                 await page.waitForSelector('#user-avatar', { state: 'attached', timeout: 8000 });
