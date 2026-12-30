@@ -180,7 +180,27 @@ describe('service worker', () => {
         }
     });
 
-    test('a patient message: one notification per conversation that rings again, then the open app is told', async () => {
+    test('each message has its own notification; the same one twice has not', async () => {
+        const sw = start();
+        for (const message_id of [11, 12, 12]) await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', message_id, title: 'Ibu Contoh' }));
+        const shown = sw.registration.showNotification.mock.calls.map(([, options]) => options);
+        expect(shown.map(({ tag }) => tag)).toEqual(['room-1:11', 'room-1:12', 'room-1:12']);
+        expect(shown.every(({ data }) => data.slug === 'room-1')).toBe(true);
+    });
+
+    test('where the browser does not count by itself, the icon gets the number of notifications', async () => {
+        const sw = start();
+        const setAppBadge = jest.fn(async () => {});
+        sw.self.navigator = { setAppBadge };
+        sw.registration.getNotifications = jest.fn(async () => [{}, {}, {}]);
+        await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', message_id: 11 }));
+        expect(setAppBadge).toHaveBeenLastCalledWith(3);
+        sw.registration.getNotifications = jest.fn(async () => []);
+        await sw.fire('notificationclose', {});
+        expect(setAppBadge).toHaveBeenLastCalledWith(0);
+    });
+
+    test('a patient message without an id: one notification per conversation, then the open app is told', async () => {
         const open = client();
         const sw = start({ clients: [open] });
         await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', title: 'Ibu Contoh', body: 'Pesan baru di Inbox Pasien' }));

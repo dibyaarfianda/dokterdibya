@@ -1553,7 +1553,10 @@ const cases = {
         await client.send('ServiceWorker.enable');
         const registrationId = await versions;
         await until(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller)), 'worker');
-        const push = data => client.send('ServiceWorker.deliverPushMessage', { origin: new URL(p.base).origin, registrationId, data });
+        const push = async data => {
+            await client.send('ServiceWorker.deliverPushMessage', { origin: new URL(p.base).origin, registrationId, data });
+            await pause(500); // Chrome forgets a notification that is counted in the very moment it is shown
+        };
         const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(item => [item.title, item.body, item.tag]));
         await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
         await until(async () => (await shown()).length === 1, 'shown');
@@ -1567,6 +1570,14 @@ const cases = {
         await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Inbox Pasien' }));
         await until(() => page.evaluate(() => window.__told), 'shown again');
         await until(async () => (await shown()).map(item => item[2]).join() === 'chat-tuti', 'closed again');
+        // Three messages of one patient are three notifications; opening the conversation takes them all away.
+        for (const message_id of [901, 902, 903]) await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', message_id, title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await until(async () => (await shown()).length === 4, 'every message counts');
+        await page.evaluate(() => window.__tapNotification('chat-tuti'));
+        await until(async () => (await shown()).length === 0, 'all of that patient closed');
+        await page.evaluate(() => window.__tapNotification('chat-erna'));
+        await until(async () => (await bubbles(page)).includes('Datang lewat push'), 'back with the other patient');
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
         await push(JSON.stringify({ type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.' }));
         await until(async () => (await shown()).map(item => item[2]).sort().join() === 'chat-tuti,inbox-pengingat', 'the reminder replaces no patient');
         await page.goBack();

@@ -110,7 +110,7 @@ describe('a patient message', () => {
         const [target, payload, options] = sender.mock.calls[0];
         expect(target).toEqual(subscription('a'));
         expect(JSON.parse(payload)).toEqual({
-            type: 'patient_message', slug: room.slug, title: PATIENT, body: 'Pesan baru di Inbox Pasien'
+            type: 'patient_message', slug: room.slug, message_id: message.id, title: PATIENT, body: 'Pesan baru di Inbox Pasien'
         });
         expect(options).toEqual({ TTL: 86400, urgency: 'high', timeout: 10000 });
         expect(JSON.stringify(sender.mock.calls)).not.toContain(TEXT);

@@ -1,7 +1,7 @@
 /* Inbox Pasien app: opens without a connection and shows notifications.
    VERSION must change with every release, here and in index.html (StaffInboxApp.test.js). */
 'use strict';
-const VERSION = '20261231inbox6';
+const VERSION = '20261231inbox7';
 const SCOPE = '/inbox-pasien/';
 const PREFIX = 'inbox-pasien-';
 const CACHE = PREFIX + VERSION;
@@ -53,26 +53,44 @@ function readPush(data) {
 const appWindows = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
     .filter(client => new URL(client.url).pathname.startsWith(SCOPE));
 
-self.addEventListener('push', event => event.waitUntil(showPush(readPush(event.data))));
+// One after the other: Chrome forgets a notification that is being shown while another one is counted.
+let showing = Promise.resolve();
+self.addEventListener('push', event => {
+    const shown = showing.then(() => showPush(readPush(event.data)));
+    showing = shown.catch(() => {});
+    event.waitUntil(shown);
+});
+
+// The number on the icon = the notifications that still stand. Android counts them itself; iPhone and computers are told.
+async function countOnIcon() {
+    if (!self.navigator?.setAppBadge) return;
+    try {
+        await self.navigator.setAppBadge((await self.registration.getNotifications()).length);
+    } catch { /* not installed */ }
+}
 
 async function showPush(payload) {
     const slug = text(payload.slug, '');
     const reminder = payload.type === 'reminder'; // about this phone, not about a patient
+    const message = slug && payload.message_id ? `${slug}:${payload.message_id}` : slug; // each message counts; a repeat does not
     await self.registration.showNotification(text(payload.title, DEFAULT_TITLE), {
         body: text(payload.body, DEFAULT_BODY),
-        tag: reminder ? 'inbox-pengingat' : slug || 'inbox-pasien',
+        tag: reminder ? 'inbox-pengingat' : message || 'inbox-pasien',
         renotify: true,
         icon: `${SCOPE}icon-192.png`,
         data: { slug }
     });
+    await countOnIcon();
     if (reminder) return;
     for (const client of await appWindows()) client.postMessage({ type: 'refresh', slug });
 }
 
 self.addEventListener('notificationclick', event => {
     event.notification.close();
-    event.waitUntil(openApp(text(event.notification.data?.slug, '')));
+    event.waitUntil(Promise.all([openApp(text(event.notification.data?.slug, '')), countOnIcon()]));
 });
+
+self.addEventListener('notificationclose', event => event.waitUntil(countOnIcon()));
 
 async function openApp(slug) {
     const [client] = await appWindows();

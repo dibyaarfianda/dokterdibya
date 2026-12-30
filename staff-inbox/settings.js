@@ -203,7 +203,10 @@
         async function closeNotifications(slug) {
             try {
                 const registration = await ownWorker();
-                for (const notification of await registration.getNotifications(slug ? { tag: slug } : {})) notification.close();
+                const all = await registration.getNotifications();
+                const seen = all.filter(notification => !slug || notification.data?.slug === slug);
+                for (const notification of seen) notification.close();
+                await navigator.setAppBadge?.(all.length - seen.length); // Android counts by itself
             } catch { /* no worker */ }
         }
 
