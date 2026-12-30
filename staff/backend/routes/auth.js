@@ -25,6 +25,7 @@ const PatientPasswordResetService = require('../services/PatientPasswordResetSer
 const sharp = require('sharp');
 const { resolveStaffIdentity, decodeDataImageUrl } = require('../utils/staffIdentity');
 const { staffTokenClaims } = require('../services/StaffTokenClaims');
+const { staffInboxDevices } = require('../services/StaffInboxDevices');
 const { accessControlService } = require('../services/AccessControlService');
 const {
     BLOCKED_PATIENT_MESSAGE,
@@ -499,6 +500,7 @@ router.post('/api/auth/set-initial-password', verifyToken, asyncHandler(async (r
     const newPasswordHash = await bcrypt.hash(newPassword, 10);
     // The new password replaces any temporary one, so the forced change is done too.
     await db.query('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE new_id = ?', [newPasswordHash, userId]);
+    await staffInboxDevices.revokeAllAfterPasswordChange(userId);
 
     logger.info(`Initial password set for user ID: ${userId}`);
 
@@ -562,6 +564,8 @@ router.post('/api/auth/change-password', verifyToken, validatePasswordChange, as
         logger.error(`[PASSWORD CHANGE] No rows updated for user: ${userId}`);
         throw new AppError('Gagal mengubah password', HTTP_STATUS.INTERNAL_SERVER_ERROR);
     }
+
+    await staffInboxDevices.revokeAllAfterPasswordChange(userId);
 
     logger.info(`[PASSWORD CHANGE] Password changed successfully for user ID: ${userId}`);
     sendSuccess(res, null, SUCCESS_MESSAGES.PASSWORD_CHANGED);

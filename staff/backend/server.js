@@ -713,6 +713,7 @@ app.use('/api/drug-audit', require('./routes/drug-audit'));
 app.use('/api/staff-liabilities', require('./routes/staff-liabilities'));
 app.use('/api/stock-opname', require('./routes/stock-opname'));
 app.use('/api/whatsapp-inbox', require('./routes/whatsapp-inbox').createWhatsAppInboxRouter());
+app.use('/api/staff-inbox', require('./routes/staff-inbox').createStaffInboxRouter());
 app.use('/api/staff-prepay', require('./routes/staff-prepay'));
 
 // Obat Sales routes (medication sales for hospital patients)

@@ -413,6 +413,8 @@ function resolveRouteAccess(route) {
     if (route.sourceFile === 'staff-menu-badges') return { exemption: 'staff_identity', ruleId: 'staff-menu-badges-self' };
     // Own tanggungan only (read): the route takes the staff id from the token, never from the request.
     if (route.sourceFile === 'staff-liabilities') return { exemption: 'staff_identity', ruleId: 'staff-liabilities-self' };
+    // Inbox Pasien app: own phones only; its service checks community_chat.view itself.
+    if (route.sourceFile === 'staff-inbox') return { exemption: 'staff_identity', ruleId: 'staff-inbox-devices-self' };
     if (route.sourceFile === 'community-chat' && route.routePath === '/me/profile' && ['GET', 'PUT'].includes(route.method)) {
         return { exemption: 'staff_profile', ruleId: 'community-profile-self-service' };
     }

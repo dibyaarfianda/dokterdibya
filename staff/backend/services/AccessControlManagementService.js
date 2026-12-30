@@ -11,6 +11,7 @@ const {
     MENU_PERMISSION_MAP
 } = require('../config/accessControlRegistry');
 const { ROLE_IDS } = require('../constants/roles');
+const { staffInboxDevices } = require('./StaffInboxDevices');
 
 const INVITATION_TTL_HOURS = 24;
 const ACCESS_MANAGEMENT_PERMISSIONS = new Set([
@@ -1006,13 +1007,14 @@ class AccessControlManagementService {
                 afterState: { is_active: true, required_drd_permissions: assigned }
             });
             await connection.commit();
-            return { accepted: true };
         } catch (error) {
             await connection.rollback();
             throw error;
         } finally {
             connection.release();
         }
+        await staffInboxDevices.revokeAllAfterPasswordChange(target.user_id);
+        return { accepted: true };
     }
 }
 
