@@ -18,6 +18,7 @@
         let pushState = 'unset'; // on | off | unset | busy | blocked | denied | failed | refused | iphone | unsupported
         let offline = false, reason = ''; // why it failed
         let permission; // as it was at the last sync
+        let held = false; // refused without a question: the notifications of the browser itself are off in the phone
 
         // Steps never overlap: a late "register" must not come after the "unsubscribe" of the login screen.
         let pushWork = Promise.resolve();
@@ -93,6 +94,7 @@
         // Changed in the settings of the phone while the app stayed open.
         function checkPermission() {
             if (permission && permission !== Notification.permission) syncPush(false);
+            else if (held && pushState === 'blocked') turnOn(); // switched on in the phone: nobody has to tap again
         }
 
         // The "no" of somebody else does not count for the person who signs in now.
@@ -113,11 +115,13 @@
             keep.set(WISH, 'on');
             setPushState('busy');
             const answer = await Promise.race([question, new Promise(resolve => { setTimeout(resolve, ASK_MS, 'silent'); })]);
-            if (answer === 'silent' || answer === 'default') {
+            // Chrome on Android says "denied" without asking when the phone blocks Chrome itself; the page stays "default".
+            held = answer === 'denied' && Notification.permission === 'default';
+            if (held || answer === 'silent' || answer === 'default') {
                 setPushState('blocked');
                 if (answer === 'silent') question.then(late => late !== 'default' && syncPush(false), () => {});
             } else await syncPush(false);
-            if (pushState === 'blocked') tell(answer);
+            if (pushState === 'blocked') tell(held ? 'held' : answer);
         }
 
         function tryAgain() {

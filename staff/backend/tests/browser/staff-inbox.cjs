@@ -1267,7 +1267,7 @@ const cases = {
         await page.goBack();
         await setPermission('denied');
         await openSettings();
-        await see(page, 'Buka Pengaturan HP → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi');
         assert.equal(p.phone.asked, 1, 'asked without a tap');
         await p.finish();
     },
@@ -1339,7 +1339,7 @@ const cases = {
         await until(() => p.world.problems.length === 2, 'told to the server');
         assert.deepEqual(p.world.problems, ['unset', 'silent'].map(step => ({ step, reason: '', installed: false })));
         await line.getByRole('button', { name: 'Cara menyalakan' }).click();
-        await see(page, 'Buka Pengaturan HP → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi');
         await page.evaluate(() => window.__answer('granted'));
         await see(page, 'Notifikasi menyala di HP ini.');
         assert.equal(await page.locator('#android-steps').isVisible(), false);
@@ -1351,6 +1351,28 @@ const cases = {
         await page.locator('#notice').getByText('Notifikasi mati di HP ini.').waitFor();
         await until(() => p.world.problems.length === 1, 'told');
         assert.equal(p.world.problems[0].step, 'denied');
+        await p.finish();
+    },
+    'notifications: refused without a question, then switched on in the phone': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const line = page.locator('#notice');
+        await page.evaluate(() => {
+            window.__asked = 0;
+            window.__ask = Notification.requestPermission;
+            Notification.requestPermission = async () => { window.__asked += 1; return 'denied'; }; // permission stays "default"
+        });
+        await line.getByRole('button', { name: 'Nyalakan notifikasi' }).click();
+        await line.getByText('HP ini belum memberi izin notifikasi.').waitFor();
+        await until(() => p.world.problems.at(-1)?.step === 'held', 'told');
+        await line.getByRole('button', { name: 'Cara menyalakan' }).click();
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi');
+        // Back from the settings of the phone: no tap needed.
+        await page.evaluate(() => {
+            Notification.requestPermission = window.__ask;
+            document.dispatchEvent(new Event('visibilitychange'));
+        });
+        await see(page, 'Notifikasi menyala di HP ini.');
         await p.finish();
     },
     'notifications: the question is closed without an answer': async browser => {

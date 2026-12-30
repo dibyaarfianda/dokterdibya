@@ -42,6 +42,6 @@ Ketuk **Pengaturan → Keluar** sebelum HP dipakai orang lain, supaya balasan ti
 ## Notifikasi tidak muncul
 
 1. Buka **Pengaturan** di aplikasi dan baca tulisannya di bagian Notifikasi.
-2. Pastikan notifikasi untuk Inbox Pasien atau Chrome diizinkan di pengaturan HP.
+2. Buka Pengaturan HP → Aplikasi → Chrome → Notifikasi, lalu nyalakan. Kalau Inbox Pasien sudah terpasang, nyalakan juga di sana.
 3. Di Xiaomi, Oppo, Vivo, dan Samsung, matikan penghemat baterai untuk Chrome.
 4. Kirim notifikasi uji lagi.
