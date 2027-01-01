@@ -1390,6 +1390,49 @@ import { ROLE_IDS } from './role-constants.js';
     localStorage.setItem(LAST_READ_KEY, lastReadTimestamp);
   }
 
+  // The server keeps the newest message read on any device (this panel or the
+  // Inbox Pasien app), so that both show the same unread number.
+  let lastReadId = 0;
+  let serverReadId = null;
+
+  function applyServerRead(value) {
+    const id = getMessageId(value);
+    if (!id || id <= lastReadId) return;
+    lastReadId = id;
+    if (chatPanelOpen) return;
+    let unread = 0;
+    savedMessages.forEach((entry) => {
+      if (entry.type === 'received' && entry.id > lastReadId
+        && new Date(entry.timestamp).toISOString() > lastReadTimestamp) unread += 1;
+    });
+    chatBadge.textContent = String(unread);
+    chatBadge.style.display = unread ? 'block' : 'none';
+  }
+
+  async function reportRead() {
+    if (!chatPanelOpen || document.visibilityState === 'hidden' || !savedMessages.size) return;
+    const before = lastReadId;
+    const newest = Math.max(...savedMessages.keys());
+    if (newest <= before) return;
+    lastReadId = newest;
+    try {
+      const token = await getChatToken();
+      const response = await fetch(`${API_ORIGIN}/api/chat/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify({ message_id: newest })
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    } catch (error) {
+      lastReadId = before; // reported again with the next message
+      console.warn('[ChatPopup] Read position not saved:', error?.message || error);
+    }
+  }
+
+  function handleReadElsewhere(data) {
+    if (normalizeChatUserId(data && data.user_id) === normalizeChatUserId(user.id)) applyServerRead(data.message_id);
+  }
+
           function normalizeChatUserId(value) {
             return String(value == null ? '' : value).trim();
           }
@@ -1543,6 +1586,7 @@ import { ROLE_IDS } from './role-constants.js';
               boundSocket.off('user:connected', handleUserPresenceChange);
               boundSocket.off('user:disconnected', handleUserPresenceChange);
               boundSocket.off('chat:message', handleRealtimeChatMessage);
+              boundSocket.off('chat:read', handleReadElsewhere);
             }
 
             boundSocket = socket;
@@ -1554,6 +1598,7 @@ import { ROLE_IDS } from './role-constants.js';
             socket.on('user:connected', handleUserPresenceChange);
             socket.on('user:disconnected', handleUserPresenceChange);
             socket.on('chat:message', handleRealtimeChatMessage);
+            socket.on('chat:read', handleReadElsewhere);
             socket.emit('users:get-list');
           }
 
@@ -1612,6 +1657,7 @@ import { ROLE_IDS } from './role-constants.js';
         chatBadge.style.display = 'none';
         chatBadge.textContent = '0';
         markMessagesAsRead();
+        reportRead();
         chatReadingOlder = false;
         lastHistoryScrollTop = 0;
         recoverMissedMessages();
@@ -1746,6 +1792,7 @@ import { ROLE_IDS } from './role-constants.js';
       if (!result.success || !Array.isArray(result.data)) {
         throw new Error('Chat history response is invalid');
       }
+      serverReadId = result.last_read_id;
       return result.data.filter((msg) => msg && getMessageId(msg.id)).map(toChatEntry);
     }
 
@@ -1783,6 +1830,7 @@ import { ROLE_IDS } from './role-constants.js';
           historySyncedThroughId = Math.max(historySyncedThroughId, entries[entries.length - 1].id);
         }
         addChatEntries(entries, { silent: firstLoad, redraw });
+        applyServerRead(serverReadId);
       } finally {
         historySyncInFlight = false;
         if (firstLoad) {
@@ -1886,6 +1934,7 @@ import { ROLE_IDS } from './role-constants.js';
       }
 
       if (!silent) added.forEach(notifyChatEntry);
+      reportRead();
     }
 
     function renderChatEntry(entry) {
@@ -1947,7 +1996,7 @@ import { ROLE_IDS } from './role-constants.js';
       messagesContainer.insertAdjacentHTML('beforeend', messageHTML);
     }
 
-    function notifyChatEntry({ type, timestamp }) {
+    function notifyChatEntry({ id, type, timestamp }) {
       if (isHistoryLoading) return;
       scheduleChatScrollToLatest();
 
@@ -1955,7 +2004,7 @@ import { ROLE_IDS } from './role-constants.js';
       // Skip ALL badge updates during history loading
       if (!chatPanelOpen && type === 'received') {
         const msgTime = timestamp ? new Date(timestamp).toISOString() : new Date().toISOString();
-        const isUnread = msgTime > lastReadTimestamp;
+        const isUnread = msgTime > lastReadTimestamp && !(id && id <= lastReadId);
 
         if (isUnread) {
           const currentCount = parseInt(chatBadge.textContent) || 0;

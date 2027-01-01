@@ -9,11 +9,16 @@
     const messagesBox = $('messages');
 
     function createRoom({ api, state, outbox, drafts, show, back, loadList, maybeReload, closeNotifications }) {
+        const isTeam = slug => slug === Core.TEAM;
+        const mayWrite = slug => state.canWrite || isTeam(slug); // the staff chat is open to all staff
+
         function showRoom(slug) {
             if (state.room?.slug !== slug) {
                 state.room = { slug, name: '', patientId: '', messages: [], loaded: false, error: null, older: false, seen: 0, read: 0, below: false, polling: false, again: false };
                 state.atBottom = true;
                 reply.value = drafts.get(slug);
+                reply.placeholder = isTeam(slug) ? 'Tulis ke semua staf…' : 'Balas pasien…';
+                reply.maxLength = isTeam(slug) ? 1000 : 2000; // as the server takes them
             }
             show('room');
             connection(null);
@@ -37,6 +42,12 @@
 
         function renderHead() {
             const { room } = state;
+            if (isTeam(room.slug)) {
+                $('room-name').textContent = 'Chat Staf';
+                $('room-id').textContent = 'Semua staf';
+                $('room-phone').hidden = true;
+                return;
+            }
             const known = state.conversations?.find(item => item.slug === room.slug);
             const phone = String(known?.patient_phone || '').replace(/[^\d+]/g, '');
             $('room-name').textContent = known?.patient_name || room.name || 'Memuat…';
@@ -51,7 +62,9 @@
             const staff = message.sender_type === 'staff';
             const mine = staff && String(message.sender_id) === String(state.user.id);
             const quote = message.reply && make('q', '', '', make('b', '', message.reply.sender || ''), message.reply.text || '');
-            return make('div', `msg ${staff ? 'staff' : 'patient'}${mine ? ' mine' : ''}`, '',
+            // In the staff chat the others stand on the left.
+            const right = staff && (mine || !isTeam(state.room.slug));
+            return make('div', `msg ${right ? 'staff' : 'patient'}${mine ? ' mine' : ''}`, '',
                 staff && make('span', 'who', mine ? 'Anda' : message.sender_nickname || message.sender_name || 'Staf'),
                 make('div', 'bubble', '', quote, Core.stripQuote(message.message)),
                 make('span', 'time', Core.clock(message.created_at)));
@@ -62,7 +75,7 @@
             if (item.state === 'failed') {
                 if (item.reason) {
                     actions.push(make('span', 'error', item.reason));
-                    if (state.canWrite) actions.push(makeButton('text', 'Ubah', () => { takeBack(item); reply.focus(); }));
+                    if (mayWrite(item.slug)) actions.push(makeButton('text', 'Ubah', () => { takeBack(item); reply.focus(); }));
                 } else {
                     const again = makeButton('text resend', 'Gagal. Ketuk untuk kirim ulang.', () => resend(item));
                     again.disabled = !state.room.loaded; // first see what a colleague may have answered
@@ -240,8 +253,9 @@
 
         // ---- Writing and sending ----
         function syncComposer() {
-            $('composer').hidden = !state.canWrite;
-            $('read-only').hidden = state.canWrite;
+            const open = mayWrite(state.room?.slug);
+            $('composer').hidden = !open;
+            $('read-only').hidden = open;
             $('send').disabled = !reply.value.trim() || !state.room?.loaded;
             reply.style.height = 'auto';
             reply.style.height = `${Math.min(140, reply.scrollHeight + 2)}px`;
@@ -336,7 +350,8 @@
             if (!inCharge()) return;
             let colleague = null;
             try {
-                colleague = await colleagueSince(slug, Math.max(seen, agreed.get(slug) || 0));
+                // Two answers to one patient are a problem; in the staff chat everybody writes.
+                if (!isTeam(slug)) colleague = await colleagueSince(slug, Math.max(seen, agreed.get(slug) || 0));
             } catch (error) {
                 if (error.ended) return; // written by the person before: never sent with the next one's token
                 // Any other check that fails does not stop the reply.

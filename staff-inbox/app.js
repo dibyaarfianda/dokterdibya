@@ -21,7 +21,7 @@
 
     const state = {
         user: null, canWrite: false, view: 'wait', starting: false,
-        conversations: null, listError: null, search: '', filter: 'all', drawnList: '',
+        conversations: null, team: null, listError: null, search: '', filter: 'all', drawnList: '',
         room: null, atBottom: true, sending: 0,
         wanted: null, // conversation of a tapped notification that still has to open
         newVersion: false
@@ -88,7 +88,7 @@
             return ended && settings.pushStatus() === 'on' && syncPush(true);
         }
         leaveRoom();
-        state.conversations = null;
+        state.conversations = state.team = null;
         enter();
         return syncPush(ended);
     }
@@ -123,7 +123,7 @@
         closeAsk(false);
         stopSending();
         state.user = null;
-        state.conversations = null;
+        state.conversations = state.team = null;
         leaveRoom();
         state.search = $('search').value = '';
         $('list').replaceChildren();
@@ -267,9 +267,11 @@
         listAsked += 1;
         const mine = listAsked;
         try {
-            const conversations = await api.conversations(search);
+            // The patients are shown also when the staff chat cannot be read.
+            const [conversations, team] = await Promise.all([api.conversations(search), api.team().catch(() => state.team)]);
             if (search !== state.search || mine < listShown) return;
             listShown = mine;
+            state.team = team;
             state.conversations = conversations;
             state.listError = null;
             if (state.room) renderHead();
@@ -303,6 +305,21 @@
         };
     }
 
+    // Always the first row, so that it is found without looking.
+    function teamRow() {
+        const last = state.team?.last_message;
+        const mine = last && String(last.user_id) === String(state.user.id);
+        return {
+            slug: Core.TEAM,
+            name: 'Chat Staf',
+            time: last ? Core.listTime(last.created_at, Date.now()) : '',
+            preview: last ? `${mine ? 'Anda' : last.user_name}: ${last.message}` : 'Chat dengan semua staf',
+            waiting: null,
+            unread: state.team?.unread_count || 0,
+            failed: outbox.forRoom(Core.TEAM).some(entry => entry.state === 'failed')
+        };
+    }
+
     function renderList() {
         const { conversations, filter } = state;
         if (!conversations) {
@@ -315,11 +332,13 @@
         const rows = conversations
             .filter(item => (filter === 'wait' ? item.awaiting_reply : filter === 'unread' ? item.unread_count > 0 : true))
             .map(rowOf);
+        const team = teamRow();
+        const withTeam = !state.search && (filter === 'all' || (filter === 'unread' && team.unread > 0));
         // Unchanged rows are not drawn again: a finger may be on one of them.
-        const drawing = JSON.stringify([rows, filter, state.search]);
+        const drawing = JSON.stringify([rows, withTeam && team, filter, state.search]);
         if (drawing === state.drawnList) return;
         state.drawnList = drawing;
-        $('list').replaceChildren(...(rows.length ? rows.map(drawRow) : [make('div', 'empty',
+        $('list').replaceChildren(...(withTeam ? [drawRow(team)] : []), ...(rows.length ? rows.map(drawRow) : withTeam && filter !== 'all' ? [] : [make('div', 'empty',
             state.search || filter !== 'all' ? 'Tidak ada percakapan yang cocok.' : 'Belum ada percakapan pasien.')]));
     }
 
@@ -329,9 +348,10 @@
             row.waiting !== null && make('span', 'tag', 'Menunggu balasan'),
             row.waiting && make('span', '', `· ${row.waiting}`)
         ].filter(Boolean);
-        const button = makeButton('conv', '', () => openRoom(row.slug));
+        const team = row.slug === Core.TEAM;
+        const button = makeButton(team ? 'conv team' : 'conv', '', () => openRoom(row.slug));
         button.append(
-            make('span', 'avatar', initials(row.name)),
+            make('span', 'avatar', team ? 'Staf' : initials(row.name)),
             make('span', 'conv-main', '',
                 make('span', 'line', '', make('span', 'conv-name', row.name), make('span', 'conv-time', row.time)),
                 make('span', 'line', '', make('span', 'conv-preview', row.preview),

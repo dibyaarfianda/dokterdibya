@@ -1,5 +1,5 @@
 // Inbox Pasien app on a phone: the real files with the real response headers, an invented API and invented people.
-// CHROME_PATH=<chrome binary> node tests/browser/staff-inbox.cjs [screenshot dir] [part of a case name]
+// CHROME_PATH=<chrome binary> node tests/browser/staff-inbox.cjs [screenshot dir] [part of a case name, or 1/3 2/3 3/3 to run it in parts side by side]
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -36,7 +36,7 @@ function createWorld() {
         'chat-tuti': { patient: tuti, messages: [message(tuti, 'Terima kasih', 40 * DAY), message(STAFF.B, 'Sama-sama, Ibu.', 39 * DAY)] }
     };
     return {
-        rooms, message, live: true, down: false, canWrite: true, pushReady: true, sent: true,
+        team: { messages: [], read: {} }, rooms, message, live: true, down: false, canWrite: true, pushReady: true, sent: true,
         sessions: new Map(), tokens: new Map(), log: [], problems: [], subscription: null, bodies: [], stored: new Map(), before: null
     };
 }
@@ -169,6 +169,37 @@ function createServer(world) {
         return res.json({ success: true });
     });
     app.use('/api/community-chat', chat);
+
+    // The chat of the staff panel.
+    const team = express.Router();
+    team.use(signedIn);
+    const teamRow = (item, req) => ({ id: item.id, user_id: item.sender_id, user_name: item.sender_name, message: item.message, created_at: item.created_at,
+        client_message_id: item.sender_id === req.staff.id ? item.client_message_id || null : null });
+    team.get('/summary', (req, res) => {
+        if (world.teamDown) return res.status(500).json({ success: false, message: 'Gagal memuat chat staf.' });
+        const last = world.team.messages.at(-1);
+        return res.json({ success: true, data: {
+            last_message: last ? teamRow(last, req) : null,
+            unread_count: world.team.messages.filter(item => item.sender_id !== req.staff.id && item.id > (world.team.read[req.staff.id] || 0)).length
+        } });
+    });
+    team.get('/messages', (req, res) => {
+        const limit = Number(req.query.limit);
+        const { before_id: before, after_id: after } = req.query;
+        const all = world.team.messages;
+        const found = before ? all.filter(item => item.id < Number(before)).slice(-limit) : after ? all.filter(item => item.id > Number(after)).slice(0, limit) : all.slice(-limit);
+        res.json({ success: true, data: found.map(item => teamRow(item, req)) });
+    });
+    team.post('/send', (req, res) => {
+        world.bodies.push({ ...req.body, slug: 'team', by: req.staff.id });
+        const known = world.stored.get(req.body.client_message_id);
+        const saved = known || world.message(req.staff, req.body.message, 0, { client_message_id: req.body.client_message_id });
+        if (!known) { world.stored.set(req.body.client_message_id, saved); world.team.messages.push(saved); }
+        if (world.dropAnswer) return req.socket.destroy();
+        return res.json({ success: true, data: { ...teamRow(saved, req), client_message_id: undefined } });
+    });
+    team.post('/read', (req, res) => { world.team.read[req.staff.id] = Number(req.body.message_id); res.json({ success: true }); });
+    app.use('/api/chat', team);
 
     // Another page of the same site with its own worker for everything, as the patient portal has.
     app.get('/other', (_req, res) => res.type('html').send('<p>Lain'));
@@ -362,7 +393,7 @@ const cases = {
         const p = await openPhone(browser, { signedInAs: STAFF.A });
         const page = await p.newPage();
         await page.locator('.conv').first().waitFor();
-        const rows = await page.locator('.conv').allInnerTexts();
+        const rows = await page.locator('.conv:not(.team)').allInnerTexts();
         assert.match(rows[0], /Erna Contoh[\s\S]*Menunggu balasan[\s\S]*28 hari/);
         assert.match(rows[1], /Tuti Contoh/);
         assert.match(rows[1], /Bima Contoh: Sama-sama/);
@@ -1135,7 +1166,7 @@ const cases = {
         const onList = p.world.log.length;
         await page.clock.runFor(31000);
         await until(() => p.world.log.length > onList, 'the list refreshes');
-        assert.ok(p.world.log.slice(onList).every(line => line.endsWith('/inbox')), String(p.world.log.slice(onList)));
+        assert.ok(p.world.log.slice(onList).every(line => /\/(inbox|summary)$/.test(line)), String(p.world.log.slice(onList)));
         await p.finish();
     },
     'long conversation: older messages keep the place, new ones do not pull the reader down': async browser => {
@@ -1169,6 +1200,79 @@ const cases = {
         await page.getByRole('button', { name: 'Pesan sebelumnya' }).click();
         await until(async () => (await bubbles(page)).length === 77, 'all');
         assert.equal(await page.getByRole('button', { name: 'Pesan sebelumnya' }).count(), 0);
+        await p.finish();
+    },
+    'staff chat: the first row, read and written like a conversation, unread on both sides': async browser => {
+        const world = createWorld();
+        world.team.messages.push(world.message(STAFF.B, 'Besok saya datang jam 7', 50), world.message(STAFF.A, 'Baik', 40), world.message(STAFF.B, 'Tolong siapkan ruang USG', 5));
+        const p = await openPhone(browser, { world, signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const row = page.locator('#list > .conv').first();
+        await until(async () => (await row.textContent()).includes('Chat Staf'), 'first row');
+        assert.match(await row.textContent(), /Bima Contoh: Tolong siapkan ruang USG.*2/);
+        await noSideScroll(page, 'list with the staff chat');
+        await shoot(page, '20-list-staff-chat');
+        // Only what is asked for: no staff chat among the waiting patients or the search results.
+        await page.getByRole('button', { name: 'Menunggu balasan', exact: true }).click();
+        assert.equal(await page.locator('.conv.team').count(), 0);
+        await page.getByRole('button', { name: 'Belum dibaca', exact: true }).click();
+        assert.equal(await page.locator('.conv.team').count(), 1);
+        await page.getByRole('button', { name: 'Semua', exact: true }).click();
+        await page.getByLabel('Cari pasien').fill('tuti');
+        await until(async () => await page.locator('.conv').count() === 1 && await page.locator('.conv.team').count() === 0, 'search');
+        await page.getByLabel('Cari pasien').fill('');
+        await page.locator('.conv.team').click();
+        await until(async () => (await bubbles(page)).length === 3, 'messages');
+        assert.equal(await page.locator('#room-name').textContent(), 'Chat Staf');
+        assert.equal(await page.locator('#room-phone').isVisible(), false);
+        assert.deepEqual(await page.locator('#messages .who').allTextContents(), ['Bima Contoh', 'Anda', 'Bima Contoh']);
+        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#messages .msg')].map(node => node.getBoundingClientRect().left < 40)), [true, false, true]);
+        await until(() => world.team.read.S1 === world.team.messages.at(-1).id, 'read');
+        // A colleague wrote meanwhile: in this chat nobody is asked, both stand there.
+        world.team.messages.push(world.message(STAFF.B, 'Ada lagi?', 0));
+        await send(page, 'Siap, sudah');
+        await until(async () => (await bubbles(page)).at(-1) === 'Siap, sudah' && !await sending(page), 'sent');
+        assert.equal(await page.locator('#ask').isVisible(), false);
+        assert.equal(world.bodies.length, 1);
+        assert.match(world.bodies[0].client_message_id, /^[0-9a-f-]{36}$/);
+        await page.clock.runFor(10000);
+        await until(async () => (await bubbles(page)).slice(-2).join('|') === 'Ada lagi?|Siap, sudah', 'nothing is lost');
+        await shoot(page, '21-staff-chat');
+        await page.goBack();
+        await until(async () => /Anda: Siap, sudah/.test(await row.textContent()) && await row.locator('.unread').count() === 0, 'back in the list');
+        await p.finish();
+    },
+    'staff chat: a lost answer is stored once; read-only for patients may still write here': async browser => {
+        const world = createWorld();
+        world.canWrite = false;
+        world.team.messages.push(world.message(STAFF.B, 'Halo semua', 5));
+        const p = await openPhone(browser, { world, signedInAs: STAFF.A });
+        const page = await p.newPage();
+        await page.locator('.conv.team').click();
+        await until(async () => (await bubbles(page)).length === 1, 'messages');
+        world.dropAnswer = true;
+        await send(page, 'Hadir');
+        await until(async () => await failedOnes(page) === 1, 'marked');
+        world.dropAnswer = false;
+        await page.clock.runFor(10000);
+        await until(async () => await failedOnes(page) === 0 && (await bubbles(page)).join('|') === 'Halo semua|Hadir', 'found by its id');
+        assert.equal(world.team.messages.length, 2);
+        await page.goBack();
+        await openRoom(page);
+        assert.equal(await page.locator('#composer').isVisible(), false);
+        await p.finish();
+    },
+    'staff chat that cannot be read does not hide the patients; its notification opens it': async browser => {
+        const world = createWorld();
+        world.teamDown = true;
+        world.team.messages.push(world.message(STAFF.B, 'Halo semua', 5));
+        const p = await openPhone(browser, { world, signedInAs: STAFF.A });
+        const page = await p.newPage('?p=%40staf');
+        await until(async () => (await bubbles(page)).join() === 'Halo semua', 'opened by the notification');
+        await page.goBack();
+        await until(async () => await page.locator('.conv').count() === 3, 'patients and the row');
+        assert.match(await page.locator('.conv.team').textContent(), /Chat dengan semua staf/);
+        assert.equal(await page.locator('.strip:visible').count(), 0);
         await p.finish();
     },
     'an expired token is exchanged once for all requests': async browser => {
@@ -1575,6 +1679,11 @@ const cases = {
         assert.deepEqual(await shown(), [['Tuti Contoh', '4 pesan baru di Inbox Pasien', 'chat-tuti']]);
         await page.evaluate(() => window.__tapNotification('chat-tuti'));
         await until(async () => (await shown()).length === 0, 'closed for that patient');
+        // The staff chat counts by itself; the tap opens it.
+        for (const message_id of [951, 952]) await push(JSON.stringify({ type: 'staff_message', slug: '@staf', message_id, title: 'Chat Staf', body: 'Pesan baru dari Bima Contoh' }));
+        assert.deepEqual(await shown(), [['Chat Staf', '2 pesan baru di Chat Staf', '@staf']]);
+        await page.evaluate(() => window.__tapNotification('@staf'));
+        await until(async () => await page.locator('#room-name').textContent() === 'Chat Staf' && (await shown()).length === 0, 'the staff chat is open');
         await page.evaluate(() => window.__tapNotification('chat-erna'));
         await until(async () => (await bubbles(page)).includes('Datang lewat push'), 'back with the other patient');
         await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
@@ -1610,7 +1719,8 @@ const cases = {
 (async () => {
     if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
     const browser = await chromium.launch(launch);
-    const waiting = Object.entries(cases).filter(([name]) => !ONLY || name.includes(ONLY));
+    const part = /^(\d)\/(\d)$/.exec(ONLY || '');
+    const waiting = Object.entries(cases).filter(([name], i) => (part ? i % part[2] === part[1] - 1 : !ONLY || name.includes(ONLY)));
     let failed = 0;
     await Promise.all(Array.from({ length: 4 }, async () => {
         for (let next = waiting.shift(); next; next = waiting.shift()) {

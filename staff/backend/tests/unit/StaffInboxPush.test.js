@@ -278,6 +278,29 @@ describe('a patient message', () => {
     });
 });
 
+describe('a message in the staff chat', () => {
+    const chat = { id: 70, user_id: 'S01', user_name: 'Sari Contoh', message: TEXT };
+
+    test('rings on the phones of the others, with the name and never the text', async () => {
+        addDevice('S01', 'own');
+        addDevice('S02', 'colleague');
+        addDevice('S03', 'no-rights');
+        expect(await push.notifyStaffMessage(chat)).toEqual({ sent: 1, failed: 0 });
+        expect(sentTo()).toEqual(['colleague']);
+        expect(JSON.parse(sender.mock.calls[0][1])).toEqual({
+            type: 'staff_message', slug: '@staf', message_id: 70, title: 'Chat Staf', body: 'Pesan baru dari Sari Contoh'
+        });
+        expect(JSON.stringify([sender.mock.calls, logger.info.mock.calls])).not.toContain(TEXT);
+    });
+
+    test('nothing while the app is switched off', async () => {
+        addDevice('S02', 'colleague');
+        process.env.STAFF_INBOX_APP_LIVE = 'false';
+        expect(await push.notifyStaffMessage(chat)).toEqual(NONE);
+        expect(sender).not.toHaveBeenCalled();
+    });
+});
+
 describe('reminder before a phone is signed out', () => {
     const inDays = days => new Date(NOW.getTime() + days * DAY);
 

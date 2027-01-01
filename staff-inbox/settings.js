@@ -177,7 +177,7 @@
 
         function renderNotice() {
             const notice = {
-                unset: ['Nyalakan notifikasi supaya tahu saat pasien menulis.', 'Nyalakan notifikasi', turnOn],
+                unset: ['Nyalakan notifikasi supaya tahu saat ada pesan baru.', 'Nyalakan notifikasi', turnOn],
                 busy: ['Sedang menyalakan notifikasi…'],
                 install: ['Pasang aplikasi ini supaya bisa menerima notifikasi.', 'Pasang', install],
                 blocked: ['HP ini belum memberi izin notifikasi.', 'Cara menyalakan', openSettings],

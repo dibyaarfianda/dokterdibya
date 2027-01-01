@@ -1,7 +1,7 @@
 'use strict';
 
 // Phone notifications of the Inbox Pasien app: one for every patient message in a private
-// conversation. Spec: docs/superpowers/specs/2026-12-30-staff-inbox-pwa-design.md, section 6.
+// conversation and for every message of a colleague in the staff chat. Spec: docs/superpowers/specs/2026-12-30-staff-inbox-pwa-design.md, section 6.
 // The payload and the log never hold the message text.
 const crypto = require('crypto');
 const webpush = require('web-push');
@@ -13,6 +13,7 @@ const { PUSH_OFF, isInboxAppLive, mayInInbox } = require('./StaffInboxDevices');
 
 const OPTIONS = { TTL: 86400, urgency: 'high', timeout: 10000 };
 const RETRY_MS = 5000;
+const TEAM = '@staf'; // the staff chat in the app: staff-inbox/core.js and sw.js
 const REMIND_MS = 3 * 24 * 60 * 60 * 1000;
 const TURN_OFF = `UPDATE staff_inbox_devices SET ${PUSH_OFF}`;
 
@@ -164,6 +165,21 @@ function createStaffInboxPush({
         return counts;
     }
 
+    // The staff chat: every phone except those of the author.
+    async function notifyStaffMessage(message) {
+        if (!message || !isOpen()) return { sent: 0, failed: 0 };
+        const phones = (await liveDevices()).filter(device => String(device.staff_id) !== String(message.user_id));
+        const counts = await ring(await onlyAllowed(phones), {
+            type: 'staff_message',
+            slug: TEAM,
+            message_id: message.id,
+            title: 'Chat Staf',
+            body: `Pesan baru dari ${message.user_name || 'staf'}`
+        });
+        logger.info('Staff chat push', { message_id: message.id, ...counts });
+        return counts;
+    }
+
     // A phone whose 30 days run out stops ringing without a sign. Opening the app starts them again.
     async function remindEnding() {
         if (!isOpen()) return { sent: 0, failed: 0 };
@@ -182,7 +198,7 @@ function createStaffInboxPush({
         return new Set(devices.map(device => String(device.staff_id)));
     }
 
-    return { publicKey, register, disable, test, notifyPatientMessage, remindEnding, staffWithPush };
+    return { publicKey, register, disable, test, notifyPatientMessage, notifyStaffMessage, remindEnding, staffWithPush };
 }
 
 module.exports = { createStaffInboxPush, staffInboxPush: createStaffInboxPush() };

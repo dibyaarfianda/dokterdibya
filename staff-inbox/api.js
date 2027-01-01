@@ -4,6 +4,8 @@
     'use strict';
     const INBOX = '/api/staff-inbox';
     const CHAT = '/api/community-chat';
+    const TEAM_CHAT = '/api/chat'; // the same messages as the chat in the staff panel
+    const { TEAM } = window.InboxCore;
     const TIMEOUT_MS = 20000;
     const NO_CONNECTION = 'Tidak ada koneksi.';
     const TOO_MANY = 'Terlalu banyak permintaan. Coba lagi sebentar.';
@@ -131,6 +133,22 @@
             }
         });
 
+        // The staff chat in the form of a conversation.
+        const teamMessage = row => ({
+            id: row.id, sender_type: 'staff', sender_id: row.user_id, sender_name: row.user_name,
+            message: row.message, created_at: row.created_at, client_message_id: row.client_message_id
+        });
+        const teamChat = {
+            messages: async (limit, marker, timeout) => ({
+                room: { is_direct: true },
+                messages: (await asStaff(`${TEAM_CHAT}/messages?limit=${limit}&own_ids=1${marker.replace('=', '_id=')}`, { timeout })).data.map(teamMessage)
+            }),
+            send: async (id, text) => ({
+                message: teamMessage((await asStaff(`${TEAM_CHAT}/send`, { method: 'POST', body: { message: text, client_message_id: id } })).data)
+            }),
+            read: messageId => asStaff(`${TEAM_CHAT}/read`, { method: 'POST', body: { message_id: messageId } })
+        };
+
         const room = slug => `${CHAT}/rooms/${encodeURIComponent(slug)}`;
         return {
             start: exchange,
@@ -145,10 +163,13 @@
                 forget();
             },
             conversations: async search => (await asStaff(`${CHAT}/inbox${search ? `?q=${encodeURIComponent(search)}` : ''}`)).conversations,
+            team: async () => (await asStaff(`${TEAM_CHAT}/summary`)).data,
             // own_ids: the caller's own messages carry the id they were sent with.
-            messages: (slug, limit, marker = '', timeout) => asStaff(`${room(slug)}/messages?limit=${limit}&own_ids=1${marker}`, { timeout }),
-            send: (slug, id, text) => asStaff(`${room(slug)}/messages`, { method: 'POST', body: { message: text, client_message_id: id } }),
-            read: (slug, messageId) => asStaff(`${room(slug)}/read`, { method: 'POST', body: { message_id: messageId } }),
+            messages: (slug, limit, marker = '', timeout) => (slug === TEAM ? teamChat.messages(limit, marker, timeout) : asStaff(`${room(slug)}/messages?limit=${limit}&own_ids=1${marker}`, { timeout })),
+            send: (slug, id, text) => (slug === TEAM ? teamChat.send(id, text)
+                : asStaff(`${room(slug)}/messages`, { method: 'POST', body: { message: text, client_message_id: id } })),
+            read: (slug, messageId) => (slug === TEAM ? teamChat.read(messageId)
+                : asStaff(`${room(slug)}/read`, { method: 'POST', body: { message_id: messageId } })),
             devices: async () => (await asStaff(`${INBOX}/devices`)).data,
             removeDevice: id => asStaff(`${INBOX}/devices/${id}`, { method: 'DELETE' }),
             pushKey: async () => (await asPhone('/push/key')).public_key,

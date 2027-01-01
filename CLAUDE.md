@@ -2399,3 +2399,14 @@ Spec: `docs/superpowers/specs/2026-12-30-staff-inbox-pwa-design.md`. Plan: `docs
 - **Gate:** `STAFF_INBOX_APP_LIVE=true`. Off = routes answer 404, no push, no reminder, no menu item "Pasang Inbox Pasien di HP"; Kelola Akses still lists and removes phones. Env + `pm2 reload ... --update-env`.
 - **QA:** `node scripts/verify-staff-inbox-isolated.js` (scratch DB on the VPS), `CHROME_PATH=<chrome> node tests/browser/staff-inbox.cjs` (from `staff/backend`).
 - **Versions:** app `20261231inbox8`, staff `v621`.
+
+### 104. Chat Staf in the Inbox Pasien App (1 January 2027)
+
+- **User decision:** the staff chat of the panel is part of the separate Inbox Pasien app, and both stay one chat: same table `chat_messages`, same route `/api/chat/send`. It is the fixed first row "Chat Staf"; slug `@staf` (`TEAM` in `staff-inbox/core.js`, `sw.js` and `StaffInboxPush.js`, kept equal by a test).
+- **In the app** `api.js` turns staff chat rows into the form of a conversation, so `room.js` serves both. Differences: no "colleague already answered" question, 1000 characters, writing is open to an account that only reads the patient inbox.
+- **Read position** per staff member on the server: `staff_chat_reads.last_read_id` (only forwards). `POST /api/chat/read`, `GET /api/chat/summary` (first look = everything read), `last_read_id` in `GET /api/chat/messages`, socket event `chat:read` `{user_id, message_id}`. The panel popup reports what it shows while open and follows the phone; its badge now also counts unread messages right after loading.
+- **Push** `notifyStaffMessage`: every signed-in phone with push on except the author's; title "Chat Staf", body "Pesan baru dari <nama>", never the text.
+- **Resend:** `chat_messages.client_message_id`, unique with `user_id`; `own_ids=1` returns the caller's own ids only.
+- **Migration** `20270101_staff_chat_in_inbox_app.sql` BEFORE the code. Rollback needs no cleaning.
+- **QA:** `verify-staff-inbox-isolated.js` (section staff chat), `StaffChatInInboxApp.test.js`, `tests/browser/staff-inbox.cjs` (`"" 1/3`, `2/3`, `3/3` side by side).
+- **Versions:** app `20270101staf1`, staff `v622`.

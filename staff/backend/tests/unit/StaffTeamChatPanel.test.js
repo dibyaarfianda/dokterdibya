@@ -406,8 +406,12 @@ const row = (id, message = `m${id}`, extra = {}) => ({ id, message, created_at: 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => row(from + i));
 
 function chatServer(initial) {
-    const server = { rows: initial, urls: [], fail: false, sends: [] };
+    const server = { rows: initial, urls: [], fail: false, sends: [], reads: [], lastRead: undefined };
     server.fetch = async (url, options = {}) => {
+        if (url.endsWith('/api/chat/read')) {
+            server.reads.push(JSON.parse(options.body).message_id);
+            return { ok: true, json: async () => ({ success: true }) };
+        }
         if (options.method === 'POST') {
             return new Promise(resolve => server.sends.push(data => resolve({ ok: true, json: async () => ({ success: true, data }) })));
         }
@@ -416,14 +420,14 @@ function chatServer(initial) {
         const query = new URL(url, 'https://fixture.test').searchParams;
         const before = Number(query.get('before_id')) || Infinity;
         const data = server.rows.filter(item => item.id < before).slice(-100);
-        return { ok: true, json: async () => ({ success: true, data }) };
+        return { ok: true, json: async () => ({ success: true, data, last_read_id: server.lastRead }) };
     };
     return server;
 }
 
 function chatSocket() {
     const handlers = {};
-    return { connected: true, on(name, fn) { handlers[name] = fn; }, off() {}, emit() {}, receive(data) { handlers['chat:message'](data); } };
+    return { connected: true, on(name, fn) { handlers[name] = fn; }, off() {}, emit() {}, receive(data, name = 'chat:message') { handlers[name](data); } };
 }
 
 const flush = async () => { for (let i = 0; i < 80; i++) await Promise.resolve(); };
@@ -448,6 +452,28 @@ test('messages missed while disconnected appear after reconnecting, in order', a
     await flush();
     expect(shown(f)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
     expect(f.elements.get('chat-badge').textContent).toBe(3);
+});
+
+test('read on the phone: the badge of the panel follows, and the other way round', async () => {
+    const server = chatServer(range(1, 5));
+    server.lastRead = 3;
+    const { f, socket } = await openChat(server);
+    const badge = f.elements.get('chat-badge');
+    expect(String(badge.textContent)).toBe('2'); // unread since the phone looked last
+    socket.receive(row(6));
+    expect(String(badge.textContent)).toBe('3');
+    socket.receive({ user_id: 'colleague', message_id: 6 }, 'chat:read');
+    expect(String(badge.textContent)).toBe('3');
+    socket.receive({ user_id: 'fixture', message_id: 6 }, 'chat:read');
+    expect(badge.style.display).toBe('none');
+    expect(server.reads).toEqual([]); // nobody looked at the panel
+    socket.receive(row(7));
+    expect(String(badge.textContent)).toBe('1');
+    f.win.toggleChatPopup();
+    await flush();
+    socket.receive(row(8));
+    await flush();
+    expect(server.reads).toEqual([7, 8]);
 });
 
 test('a reconnect during another history request still runs its own check', async () => {

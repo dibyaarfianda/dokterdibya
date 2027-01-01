@@ -1,6 +1,6 @@
 # Inbox Pasien di HP: panduan staf
 
-Aplikasi kecil untuk membaca dan membalas Inbox Pasien. Isinya sama dengan menu Inbox Pasien di panel staf.
+Aplikasi kecil untuk Inbox Pasien dan Chat Staf. Isinya sama dengan menu Inbox Pasien dan chat staf di panel staf.
 
 ## Memasang di Android
 
@@ -26,6 +26,9 @@ Di iPhone, notifikasi hanya jalan dari aplikasi yang sudah dipasang.
 - Ketuk notifikasinya untuk langsung membuka percakapan.
 - Pilih **Menunggu balasan** untuk melihat pasien yang belum dijawab.
 - Kalau rekan sudah menjawab lebih dulu, aplikasi bertanya dulu sebelum balasan Anda dikirim.
+- **Chat Staf** ada di baris paling atas. Pesannya dibaca semua staf, dan langsung muncul juga di panel staf.
+- Tanda belum dibaca Chat Staf sama di HP dan di panel staf.
+- Pesan rekan di Chat Staf juga memunculkan notifikasi berisi namanya, tanpa isi pesan.
 - Kalau sinyal putus, balasan tersimpan di HP. Balasan yang bertuliskan **Gagal** belum sampai ke pasien: ketuk untuk mengirim ulang.
 - Buka aplikasi paling sedikit sebulan sekali. Setelah 30 hari tidak dibuka, HP keluar sendiri dan notifikasi berhenti. Tiga hari sebelumnya ada pengingat setiap hari.
 

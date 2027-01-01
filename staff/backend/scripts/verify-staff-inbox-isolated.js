@@ -27,7 +27,7 @@ const socketPath = '/run/mysqld/mysqld.sock';
 const TABLES = ['users', 'roles', 'permissions', 'user_permission_grants', 'user_access_policies', 'user_permission_audits',
     'patients', 'patient_portal_settings', 'patient_chat_notification_settings', 'community_chat_rooms',
     'community_chat_profiles', 'community_chat_messages', 'community_chat_room_members',
-    'community_chat_room_moderators', 'community_chat_attention_baseline'];
+    'community_chat_room_moderators', 'community_chat_attention_baseline', 'chat_messages'];
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = crypto.randomBytes(48).toString('hex'); // this process only, never printed
@@ -112,13 +112,16 @@ async function main() {
         const migration = fs.readFileSync(path.join(root, 'migrations', '20261231_staff_inbox_app.sql'), 'utf8');
         await admin.query(migration);
         await admin.query(migration);
+        const staffChat = fs.readFileSync(path.join(root, 'migrations', '20270101_staff_chat_in_inbox_app.sql'), 'utf8');
+        await admin.query(staffChat);
+        await admin.query(staffChat);
         check('migration runs twice' + (live.length ? ' (live already had the table)' : ''), true);
         const [indexes] = await admin.query(
             `SELECT DISTINCT TABLE_NAME AS t, INDEX_NAME AS i FROM information_schema.STATISTICS
              WHERE TABLE_SCHEMA = ? AND NON_UNIQUE = 0`, [qaName]);
         const unique = new Set(indexes.map(row => `${row.t}.${row.i}`));
         check('table and unique indexes exist', ['staff_inbox_devices.uq_sid_token', 'staff_inbox_devices.uq_sid_push_endpoint',
-            'community_chat_messages.uq_ccm_client'].every(name => unique.has(name)), [...unique].join());
+            'community_chat_messages.uq_ccm_client', 'chat_messages.uq_cm_client', 'staff_chat_reads.PRIMARY'].every(name => unique.has(name)), [...unique].join());
 
         // Invented people. Relaxed mode for the seed only: live tables have columns this check does not care about.
         const passwordHash = await bcrypt.hash(PASSWORD, 10);
@@ -432,6 +435,40 @@ async function main() {
             };
             check('own_ids: the caller sees only their own ids', await own(staff) === [once, twice].join() && await own(colleague) === theirs
                 && await own(patient) === '', `${await own(staff)} | ${await own(colleague)} | ${await own(patient)}`);
+        });
+
+        await section('staff chat', async () => {
+            await reset();
+            const { staffInboxPush } = require('../services/StaffInboxPush');
+            for (const [id, name] of [[A, 'team-a'], [B, 'team-b']]) await staffInboxPush.register((await signIn(id)).id, subscription(name));
+            const app = express();
+            app.use(express.json());
+            app.use(require('../routes/chat'));
+            const as = id => 'Bearer ' + jwt.sign({ id, name: 'Petugas', role: 'admin', role_id: 24, user_type: 'staff' }, process.env.JWT_SECRET, { expiresIn: 300 });
+            const get = async (id, url) => (await request(app).get('/api/chat' + url).set('Authorization', as(id))).body;
+            const post = async (id, url, body) => (await request(app).post('/api/chat' + url).set('Authorization', as(id)).send(body)).body;
+            const rows = async () => Number((await pool.query('SELECT COUNT(*) AS n FROM chat_messages'))[0][0].n);
+
+            await post(A, '/send', { message: 'Sebelum dilihat' });
+            check('first look: nothing is unread', (await get(B, '/summary')).data?.unread_count === 0);
+            pushed.length = 0;
+            const once = crypto.randomUUID();
+            const both = await Promise.all([1, 2].map(() => post(A, '/send', { message: SECRET_TEXT, client_message_id: once })));
+            const last = both[0].data?.id;
+            check('same send twice at once: one row', both.every(r => r.success) && last === both[1].data.id && await rows() === 2, String(await rows()));
+            await until(() => pushed.length > 0);
+            await new Promise(resolve => setTimeout(resolve, 200));
+            check('only the colleague rings, once, without the text', pushed.length === 1 && pushed[0].endpoint.endsWith('team-b')
+                && !pushed[0].payload.includes(SECRET_TEXT) && pushed[0].payload.includes('Petugas A'), JSON.stringify(pushed.map(p => p.endpoint.slice(-6))));
+            check('unread for the colleague, not for the author', (await get(B, '/summary')).data.unread_count === 1 && (await get(A, '/summary')).data.unread_count === 0);
+            const mine = (await get(A, '/messages?own_ids=1')).data, theirs = (await get(B, '/messages?own_ids=1')).data;
+            check('own_ids: only the author sees the id', mine.at(-1).client_message_id === once && !theirs.at(-1).client_message_id);
+            check('after_id gives what follows', (await get(B, `/messages?after_id=${mine[0].id}`)).data.map(m => m.id).join() === String(last));
+            await post(B, '/read', { message_id: last });
+            await post(B, '/read', { message_id: mine[0].id });
+            await post(B, '/read', { message_id: last + 500 });
+            check('read: kept, never backwards, only existing messages', (await get(B, '/messages')).last_read_id === last && (await get(B, '/summary')).data.unread_count === 0,
+                String((await get(B, '/messages')).last_read_id));
         });
     } finally {
         if (pool) await pool.end().catch(() => {});

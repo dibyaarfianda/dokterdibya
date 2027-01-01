@@ -8,6 +8,7 @@
     const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
     const OUTBOX_KEY = 'inbox:outbox';
     const DRAFT_PREFIX = 'inbox:draft:';
+    const TEAM = '@staf'; // the one conversation of all staff; no slug of a patient has an @
 
     function waitLabel(fromMs, nowMs) {
         const ago = nowMs - fromMs;
@@ -196,6 +197,7 @@
     }
 
     return Object.freeze({
+        TEAM,
         waitLabel, clock, listTime, dayLabel, mergeMessages, replaceNewest,
         createOutbox, createDrafts, newStaffReply, stripQuote
     });
