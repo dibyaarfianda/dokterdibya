@@ -1,4 +1,4 @@
-// Files of the Inbox Pasien app: weight, rules that protect patient data, and the service worker.
+// Files of the Surat Wanita app: weight, rules that protect patient data, and the service worker.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -80,7 +80,7 @@ describe('app files', () => {
 
     test('manifest and icons', () => {
         const manifest = JSON.parse(read('manifest.json'));
-        expect(manifest).toMatchObject({ id: '/inbox-pasien/', scope: '/inbox-pasien/', start_url: '/inbox-pasien/', display: 'standalone', name: 'Inbox Pasien' });
+        expect(manifest).toMatchObject({ id: '/inbox-pasien/', scope: '/inbox-pasien/', start_url: '/inbox-pasien/', display: 'standalone', name: 'Surat Wanita' });
         for (const icon of manifest.icons) expect(pngSize(icon.src).join('x')).toBe(icon.sizes);
         expect(manifest.icons.map(icon => icon.purpose || 'any').sort()).toEqual(['any', 'any', 'maskable']);
         expect(pngSize('icon-180.png')).toEqual([180, 180]);
@@ -187,10 +187,10 @@ describe('service worker', () => {
         sw.registration.getNotifications = jest.fn(async ({ tag } = {}) => [...standing.values()].filter(item => !tag || item.tag === tag));
         const setAppBadge = jest.fn(async () => {});
         sw.self.navigator = { setAppBadge };
-        const send = (slug, message_id) => sw.fire('push', push({ type: 'patient_message', slug, message_id, title: 'Ibu Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        const send = (slug, message_id) => sw.fire('push', push({ type: 'patient_message', slug, message_id, title: 'Ibu Contoh', body: 'Pesan baru di Surat Wanita' }));
         await Promise.all([send('room-1', 11), send('room-1', 12), send('room-1', 12), send('room-1', 13), send('room-2', 14)]);
         expect([...standing.values()].map(({ tag, body }) => [tag, body])).toEqual([
-            ['room-1', '3 pesan baru di Inbox Pasien'], ['room-2', 'Pesan baru di Inbox Pasien']
+            ['room-1', '3 pesan baru di Surat Wanita'], ['room-2', 'Pesan baru di Surat Wanita']
         ]);
         expect(setAppBadge).toHaveBeenLastCalledWith(4);
         // Taken away: the next one starts again.
@@ -198,16 +198,16 @@ describe('service worker', () => {
         await sw.fire('notificationclose', {});
         expect(setAppBadge).toHaveBeenLastCalledWith(0);
         await send('room-1', 15);
-        expect(standing.get('room-1').body).toBe('Pesan baru di Inbox Pasien');
+        expect(standing.get('room-1').body).toBe('Pesan baru di Surat Wanita');
     });
 
     test('a patient message: one notification per conversation that rings again, then the open app is told', async () => {
         const open = client();
         const sw = start({ clients: [open] });
-        await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', title: 'Ibu Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await sw.fire('push', push({ type: 'patient_message', slug: 'room-1', title: 'Ibu Contoh', body: 'Pesan baru di Surat Wanita' }));
         const [title, options] = sw.registration.showNotification.mock.calls[0];
         expect(title).toBe('Ibu Contoh');
-        expect(options).toMatchObject({ body: 'Pesan baru di Inbox Pasien', tag: 'room-1', renotify: true, data: { slug: 'room-1' } });
+        expect(options).toMatchObject({ body: 'Pesan baru di Surat Wanita', tag: 'room-1', renotify: true, data: { slug: 'room-1' } });
         expect(open.postMessage).toHaveBeenCalledWith({ type: 'refresh', slug: 'room-1' });
     });
 
@@ -216,24 +216,24 @@ describe('service worker', () => {
         const sw = start({ clients: [open] });
         await sw.fire('push', push('{broken')); // may be a patient message
         open.postMessage.mockClear();
-        await sw.fire('push', push({ type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.' }));
+        await sw.fire('push', push({ type: 'reminder', title: 'Surat Wanita', body: 'Buka Surat Wanita supaya notifikasi tetap menyala.' }));
         const [unknown, reminder] = sw.registration.showNotification.mock.calls.map(([, options]) => options);
-        expect(reminder).toMatchObject({ body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.', tag: 'inbox-pengingat', data: { slug: '' } });
+        expect(reminder).toMatchObject({ body: 'Buka Surat Wanita supaya notifikasi tetap menyala.', tag: 'inbox-pengingat', data: { slug: '' } });
         expect(reminder.tag).not.toBe(unknown.tag);
         expect(open.postMessage).not.toHaveBeenCalled();
     });
 
     test('the test notification', async () => {
         const sw = start();
-        await sw.fire('push', push({ type: 'test', title: 'Inbox Pasien', body: 'Notifikasi berfungsi.' }));
-        expect(sw.registration.showNotification).toHaveBeenCalledWith('Inbox Pasien', expect.objectContaining({ body: 'Notifikasi berfungsi.' }));
+        await sw.fire('push', push({ type: 'test', title: 'Surat Wanita', body: 'Notifikasi berfungsi.' }));
+        expect(sw.registration.showNotification).toHaveBeenCalledWith('Surat Wanita', expect.objectContaining({ body: 'Notifikasi berfungsi.' }));
         expect(sw.registration.showNotification.mock.calls[0][1].tag).toBeTruthy();
     });
 
     test.each([['no data', {}], ['no JSON', push('{broken')], ['null', push('null')], ['wrong types', push({ title: 5, slug: {}, body: [] })]])('an unreadable push (%s) still says something', async (_name, event) => {
         const sw = start();
         await sw.fire('push', event);
-        expect(sw.registration.showNotification).toHaveBeenCalledWith('Inbox Pasien', expect.objectContaining({ body: 'Pesan baru di Inbox Pasien' }));
+        expect(sw.registration.showNotification).toHaveBeenCalledWith('Surat Wanita', expect.objectContaining({ body: 'Pesan baru di Surat Wanita' }));
     });
 
     const tap = slug => ({ notification: { data: { slug }, close: jest.fn() } });

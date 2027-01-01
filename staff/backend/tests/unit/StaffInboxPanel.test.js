@@ -1,4 +1,4 @@
-// The staff panel next to the Inbox Pasien app: it leaves the app's worker and cache alone, offers the app in the
+// The staff panel next to the Surat Wanita app: it leaves the app's worker and cache alone, offers the app in the
 // menu of the phone, and lets the access manager remove a lost phone.
 const fs = require('fs');
 const path = require('path');
@@ -21,7 +21,7 @@ const shell = read('index-adminlte.html');
 const between = (from, to) => shell.slice(shell.indexOf(from), shell.indexOf(to));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-describe('cleaning up the panel leaves the Inbox Pasien app alone', () => {
+describe('cleaning up the panel leaves the Surat Wanita app alone', () => {
     const ORIGIN = 'https://dokterdibya.com';
     let kept;
     let window;
@@ -30,7 +30,7 @@ describe('cleaning up the panel leaves the Inbox Pasien app alone', () => {
     beforeEach(() => {
         kept = {
             scopes: ['/', '/staff/', '/inbox-pasien/', '/inbox-pasien/lain/', '/lain/inbox-pasien/', '/inbox-pasien-lama/'],
-            caches: ['dokterdibya-staff-v600', 'dokterdibya-patient-20260101', 'inbox-pasien-20270101staf3', 'lain-inbox-pasien-1']
+            caches: ['dokterdibya-staff-v600', 'dokterdibya-patient-20260101', 'inbox-pasien-20270101surat1', 'lain-inbox-pasien-1']
         };
         const registrations = kept.scopes.map(scope => ({
             scope: ORIGIN + scope,
@@ -49,7 +49,7 @@ describe('cleaning up the panel leaves the Inbox Pasien app alone', () => {
     });
 
     const SCOPES = ['/inbox-pasien/', '/inbox-pasien/lain/'];
-    const CACHES = ['inbox-pasien-20270101staf3'];
+    const CACHES = ['inbox-pasien-20270101surat1'];
 
     test('the native branch of the shell', async () => {
         vm.runInContext(between('// Service Worker registration - WEB ONLY', '// PWA Cache Control Functions'), context);
@@ -250,7 +250,7 @@ describe('in the browser', () => {
     beforeEach(async () => { page = await browser.newPage(); });
     afterEach(async () => { await page.close(); });
 
-    describe('Kelola Akses, "Perangkat Inbox Pasien"', () => {
+    describe('Kelola Akses, "Perangkat Surat Wanita"', () => {
         const BLOCK = '#access-inbox-devices';
         const LIST = '#access-inbox-device-list';
         const textOf = selector => page.$eval(selector, node => node.innerText.replace(/\s+/g, ' ').trim());
@@ -313,14 +313,14 @@ describe('in the browser', () => {
             await open();
             await waitForText(LIST, 'iPhone');
             const text = await textOf(BLOCK);
-            expect(text).toContain('Perangkat Inbox Pasien');
+            expect(text).toContain('Perangkat Surat Wanita');
             expect(text).toContain('<img src=x onerror="window.__hacked=1">HP');
             expect(text).toContain('Terakhir dipakai 30-12-2026 12:07');
             expect(text).toContain('Terakhir dipakai 30-12-2026 03:00');
             expect(await page.$$eval(`${LIST} button`, nodes => nodes.map(node => node.innerText.trim()))).toEqual(['Keluarkan', 'Keluarkan']);
             expect(await page.evaluate(() => [Boolean(window.__hacked), document.querySelectorAll('#access-inbox-devices img').length])).toEqual([false, 0]);
             expect(await page.evaluate(() => window.__calls.at(-1)[2])).toBe('Bearer token-staf');
-            expect(await textOf('#access-audit-history')).toContain('Perangkat Inbox Pasien dikeluarkan');
+            expect(await textOf('#access-audit-history')).toContain('Perangkat Surat Wanita dikeluarkan');
         });
 
         test('without a phone, and for a protected doctor', async () => {
@@ -396,7 +396,7 @@ describe('in the browser', () => {
     });
 
     describe('menu "Lainnya"', () => {
-        const TEXT = 'Pasang Inbox Pasien di HP';
+        const TEXT = 'Pasang Surat Wanita di HP';
         // status: the answer of the server; null = no connection.
         const openMenu = async ({ status = 200, quickMenu = true, permissions = ['community_chat.view'], hold = false } = {}) => {
             await page.setContent('<div id="mobile-action-bar"></div>');

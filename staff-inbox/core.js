@@ -1,4 +1,4 @@
-/* Inbox Pasien app: logic without a screen. */
+/* Surat Wanita app: logic without a screen. */
 (function (root, factory) {
     const api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;

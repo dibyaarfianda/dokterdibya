@@ -155,7 +155,7 @@ function renderAuditHistory() {
         account_invited: 'Akun dibuat dan diundang',
         invitation_resent: 'Undangan dikirim ulang',
         invitation_accepted: 'Undangan diterima',
-        inbox_device_revoked: 'Perangkat Inbox Pasien dikeluarkan'
+        inbox_device_revoked: 'Perangkat Surat Wanita dikeluarkan'
     };
     const audits = state.selected.audits || [];
     body.innerHTML = audits.length ? audits.map(item => `<tr>

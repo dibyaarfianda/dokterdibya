@@ -9,7 +9,7 @@ const { validateChatMessage } = require('../middleware/validation');
 const { verifyToken } = require('../middleware/auth');
 const { staffInboxPush } = require('../services/StaffInboxPush');
 const logger = require('../utils/logger');
-const { smallPhoto } = require('../utils/small-photo');
+const { phonePhoto } = require('../utils/phone-photo');
 
 const DEFAULT_HISTORY_LIMIT = 100;
 const MAX_HISTORY_LIMIT = 200;
@@ -265,28 +265,28 @@ router.setSocketIO = function(io) {
 
 // The stored photos are up to 1 MB and the standard picture is 1.5 MB: a phone gets a small copy.
 const STANDARD_PHOTO = path.join(__dirname, '../../public/images/avatarwanita.png');
-let standardPhoto = null;
+const standardPhotos = {};
 
-async function sendSmallPhoto(res, photoUrl) {
+async function sendPhonePhoto(res, photoUrl, size) {
     const base64 = /^data:image\/[a-zA-Z+]+;base64,(.+)$/.exec(photoUrl || '')?.[1];
-    let small = null;
+    let photo = null;
     if (base64) {
         try {
-            small = await smallPhoto(Buffer.from(base64, 'base64'));
+            photo = await phonePhoto(Buffer.from(base64, 'base64'), size);
         } catch (error) {
             logger.warn('Staff photo not readable', { code: error?.code || 'unknown' });
         }
     }
-    if (!small) {
-        standardPhoto ||= await smallPhoto(STANDARD_PHOTO);
-        small = standardPhoto;
+    if (!photo) {
+        standardPhotos[size] ||= await phonePhoto(STANDARD_PHOTO, size);
+        photo = standardPhotos[size];
     }
     res.set('Cache-Control', 'public, max-age=3600');
-    return res.type('image/webp').send(small);
+    return res.type('image/webp').send(photo);
 }
 
 // GET /api/users/:userId/photo - Serve staff profile photo (public, no auth needed for img src)
-// size=small: for the Inbox Pasien app
+// size=small or large: for the Inbox Pasien app
 router.get('/api/users/:userId/photo', async (req, res) => {
     try {
         const { userId } = req.params;
@@ -295,7 +295,7 @@ router.get('/api/users/:userId/photo', async (req, res) => {
             [userId]
         );
 
-        if (req.query.size === 'small') return await sendSmallPhoto(res, rows[0]?.photo_url);
+        if (['small', 'large'].includes(req.query.size)) return await sendPhonePhoto(res, rows[0]?.photo_url, req.query.size);
 
         if (!rows.length || !rows[0].photo_url) {
             return res.redirect('/staff/public/images/avatarwanita.png');

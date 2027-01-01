@@ -9,17 +9,23 @@ let picture;
 beforeAll(async () => { picture = await sharp({ create: { width: 400, height: 300, channels: 3, background: 'red' } }).jpeg().toBuffer(); });
 beforeEach(() => jest.clearAllMocks());
 
-function load(photo_url, { response = { ok: true, arrayBuffer: async () => picture } } = {}) {
+function load(photo_url, { size, response = { ok: true, arrayBuffer: async () => picture } } = {}) {
     const fetch = jest.fn(async () => { if (response instanceof Error) throw response; return response; });
     const getFileBuffer = jest.fn(async () => picture);
     const db = { query: jest.fn(async () => [photo_url === undefined ? [] : [{ photo_url }]]) };
-    return createPatientPhoto({ db, fetch, storage: () => ({ getFileBuffer }) }).load('P1').then(photo => ({ photo, fetch, getFileBuffer }));
+    return createPatientPhoto({ db, fetch, storage: () => ({ getFileBuffer }) }).load('P1', size).then(photo => ({ photo, fetch, getFileBuffer }));
 }
 
 test('the Google picture, small', async () => {
     const { photo, fetch } = await load('https://lh3.googleusercontent.com/a/abc=s96-c');
     expect(fetch).toHaveBeenCalledWith('https://lh3.googleusercontent.com/a/abc=s108-c', expect.objectContaining({ redirect: 'error' }));
     expect(await sharp(photo).metadata()).toMatchObject({ format: 'webp', width: 108, height: 108 });
+});
+
+test('the large one asks Google for a large one', async () => {
+    const { photo, fetch } = await load('https://lh3.googleusercontent.com/a/abc=s96-c', { size: 'large' });
+    expect(fetch.mock.calls[0][0]).toBe('https://lh3.googleusercontent.com/a/abc=s720-c');
+    expect(await sharp(photo).metadata()).toMatchObject({ width: 720, height: 720 });
 });
 
 test('an uploaded photo comes from our own storage', async () => {

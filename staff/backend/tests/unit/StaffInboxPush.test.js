@@ -110,7 +110,7 @@ describe('a patient message', () => {
         const [target, payload, options] = sender.mock.calls[0];
         expect(target).toEqual(subscription('a'));
         expect(JSON.parse(payload)).toEqual({
-            type: 'patient_message', slug: room.slug, message_id: message.id, title: PATIENT, body: 'Pesan baru di Inbox Pasien'
+            type: 'patient_message', slug: room.slug, message_id: message.id, title: PATIENT, body: 'Pesan baru di Surat Wanita'
         });
         expect(options).toEqual({ TTL: 86400, urgency: 'high', timeout: 10000 });
         expect(JSON.stringify(sender.mock.calls)).not.toContain(TEXT);
@@ -319,7 +319,7 @@ describe('reminder before a phone is signed out', () => {
         expect(await push.remindEnding()).toEqual({ sent: 2, failed: 0 });
         expect(sentTo()).toEqual(['ends-soon', 'ends-today']);
         expect(JSON.parse(sender.mock.calls[0][1])).toEqual({
-            type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.'
+            type: 'reminder', title: 'Surat Wanita', body: 'Buka Surat Wanita supaya notifikasi tetap menyala.'
         });
         expect(logger.info.mock.calls).toEqual([[expect.any(String), { sent: 2, failed: 0 }]]);
     });
@@ -419,7 +419,7 @@ describe('test notification', () => {
         addDevice('S01', 'b');
         expect(await push.test(a.id)).toEqual({ sent: true });
         expect(sentTo()).toEqual(['a']);
-        expect(JSON.parse(sender.mock.calls[0][1])).toEqual({ type: 'test', title: 'Inbox Pasien', body: 'Notifikasi berfungsi.' });
+        expect(JSON.parse(sender.mock.calls[0][1])).toEqual({ type: 'test', title: 'Surat Wanita', body: 'Notifikasi berfungsi.' });
     });
 
     test('404/410 clears the subscription, another failure keeps it; both answer sent false', async () => {

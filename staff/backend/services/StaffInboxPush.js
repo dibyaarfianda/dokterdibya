@@ -146,7 +146,7 @@ function createStaffInboxPush({
     async function test(deviceId) {
         const [device] = await liveDevices(' AND id = ?', [deviceId]);
         if (!device) return { sent: false };
-        const payload = JSON.stringify({ type: 'test', title: 'Inbox Pasien', body: 'Notifikasi berfungsi.' });
+        const payload = JSON.stringify({ type: 'test', title: 'Surat Wanita', body: 'Notifikasi berfungsi.' });
         return { sent: await deliver(device, payload) };
     }
 
@@ -159,7 +159,7 @@ function createStaffInboxPush({
             slug: room.slug,
             message_id: message.id, // the phone counts the messages of a patient by it
             title: room.direct_patient_name || `Pasien ${room.direct_patient_id}`,
-            body: 'Pesan baru di Inbox Pasien'
+            body: 'Pesan baru di Surat Wanita'
         });
         logger.info('Inbox Pasien push', { message_id: message.id, ...counts });
         return counts;
@@ -185,7 +185,7 @@ function createStaffInboxPush({
         if (!isOpen()) return { sent: 0, failed: 0 };
         const until = new Date(now().getTime() + REMIND_MS);
         const counts = await ring(await onlyAllowed(await liveDevices(' AND remember = 1 AND expires_at <= ?', [until])), {
-            type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.'
+            type: 'reminder', title: 'Surat Wanita', body: 'Buka Surat Wanita supaya notifikasi tetap menyala.'
         });
         logger.info('Inbox Pasien reminder', counts);
         return counts;

@@ -15,7 +15,7 @@ function logoutFallback() {
 }
 
 // The phone app for patient messages. Shown only when the server says it is switched on (200).
-var INBOX_APP_ITEM = { icon: 'fa-mobile-alt', text: 'Pasang Inbox Pasien di HP', color: '#0d6efd', permission: 'community_chat.view',
+var INBOX_APP_ITEM = { icon: 'fa-mobile-alt', text: 'Pasang Surat Wanita di HP', color: '#0d6efd', permission: 'community_chat.view',
     href: '/inbox-pasien/', askFirst: '/api/staff-inbox/devices' };
 
 function showWhenAvailable(link, url) {

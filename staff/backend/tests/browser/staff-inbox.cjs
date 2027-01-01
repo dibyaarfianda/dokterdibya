@@ -1,4 +1,4 @@
-// Inbox Pasien app on a phone: the real files with the real response headers, an invented API and invented people.
+// Surat Wanita app on a phone: the real files with the real response headers, an invented API and invented people.
 // CHROME_PATH=<chrome binary> node tests/browser/staff-inbox.cjs [screenshot dir] [part of a case name, or 1/3 2/3 3/3 to run it in parts side by side]
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -52,7 +52,7 @@ function createServer(world) {
     });
     // Pictures are asked for by the browser itself, without the header of the app.
     app.get('/api/users/:id/photo', (req, res) => {
-        assert.equal(req.query.size, 'small');
+        world.photos.push(req.originalUrl);
         if (req.params.id === 'S3') return res.status(500).end();
         return res.set('Cache-Control', 'public, max-age=3600').type('image/png').send(fs.readFileSync(path.join(root, 'icon-192.png')));
     });
@@ -427,7 +427,7 @@ const cases = {
         const page = await p.newPage();
         const look = where => page.locator(where).evaluateAll(nodes => nodes.map(node => (node.querySelector('img')?.naturalWidth ? 'photo' : node.querySelector('img') ? 'loading' : node.textContent)));
         await until(async () => (await look('.conv:not(.team) .avatar')).join() === 'photo,TC', 'list');
-        assert.deepEqual([...new Set(p.world.photos)].sort(), ['/api/staff-inbox/patient-photo/P1?v=abc123', '/api/staff-inbox/patient-photo/P2?v=def456']);
+        assert.deepEqual([...new Set(p.world.photos)].sort(), ['/api/staff-inbox/patient-photo/P1?v=abc123&size=small', '/api/staff-inbox/patient-photo/P2?v=def456&size=small']);
         await shoot(page, '22-list-photos');
         await openRoom(page);
         await until(async () => (await look('#room-photo .avatar')).join() === 'photo', 'head');
@@ -442,6 +442,49 @@ const cases = {
         await until(async () => (await look('#room-photo .avatar')).join() === 'TC', 'the other patient');
         await page.evaluate(() => window.__tapNotification('@staf'));
         await until(async () => await page.locator('#room-name').textContent() === 'Chat Staf' && /logo-sw/.test(await page.locator('#room-photo .avatar').evaluate(node => getComputedStyle(node).backgroundImage)), 'the logo');
+        await p.finish();
+    },
+    'a tapped photo stands large in the middle; the cross, a tap or the back button closes only it': async browser => {
+        const world = createWorld();
+        world.team.messages.push(world.message(STAFF.B, 'Halo semua', 5));
+        const p = await openPhone(browser, { world, signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const open = () => page.locator('#zoom').isVisible();
+        const row = page.locator('.conv', { hasText: 'Erna Contoh' });
+        await until(() => row.locator('img').evaluate(node => node.naturalWidth > 0), 'photo');
+        await row.locator('img').click();
+        assert.equal(await open(), true);
+        assert.equal(await page.locator('#view-list').isVisible(), true, 'the conversation stays closed');
+        await until(async () => (await page.locator('#zoom-photo').getAttribute('src')).endsWith('/patient-photo/P1?v=abc123&size=large'), 'the large one');
+        assert.equal(await page.locator('#zoom-name').textContent(), 'Erna Contoh');
+        const box = await page.locator('#zoom-photo').boundingBox();
+        assert.ok(box.width > 300 && Math.abs(box.x + box.width / 2 - 195) < 2 && Math.abs(box.y + box.height / 2 - 422) < 60, JSON.stringify(box));
+        await noSideScroll(page, 'zoom');
+        await shoot(page, '24-zoom');
+        await page.goBack();
+        await until(async () => !await open(), 'back closes it');
+        assert.equal(await page.locator('#view-list').isVisible(), true);
+        // The rest of the row, and a circle with initials, still open the conversation.
+        await openRoom(page);
+        await page.locator('#room-photo img').click();
+        await page.getByRole('button', { name: 'Tutup' }).click();
+        await until(async () => !await open(), 'the cross');
+        assert.equal(await page.locator('#room-name').textContent(), 'Erna Contoh');
+        assert.equal(await page.evaluate(() => document.querySelector('#views').inert), false);
+        // A notification tapped meanwhile: photo away, the other conversation, then back is the list.
+        await page.locator('#room-photo img').click();
+        await page.evaluate(() => window.__tapNotification('@staf'));
+        await until(async () => await page.locator('#room-name').textContent() === 'Chat Staf' && !await open(), 'the staff chat');
+        await until(() => page.locator('.photo img').evaluate(node => node.naturalWidth > 0), 'photo of a colleague');
+        await page.locator('.photo img').click();
+        await until(async () => (await page.locator('#zoom-photo').getAttribute('src')).endsWith('/api/users/S2/photo?size=large'), 'large colleague');
+        await page.keyboard.press('Escape');
+        await until(async () => !await open(), 'escape');
+        await page.goBack();
+        await page.locator('#view-list').waitFor();
+        await page.locator('.conv', { hasText: 'Tuti Contoh' }).locator('.avatar').click();
+        await until(async () => await page.locator('#room-name').textContent() === 'Tuti Contoh', 'initials open the conversation');
+        assert.equal(await open(), false);
         await p.finish();
     },
     'read and reply; back goes to the list': async browser => {
@@ -1200,7 +1243,8 @@ const cases = {
         const onList = p.world.log.length;
         await page.clock.runFor(31000);
         await until(() => p.world.log.length > onList, 'the list refreshes');
-        assert.ok(p.world.log.slice(onList).every(line => /\/(inbox|summary)$/.test(line)), String(p.world.log.slice(onList)));
+        const asked = p.world.log.slice(onList).filter(line => !/icon-192/.test(line)); // the browser fetches the icon of the tab when it likes
+        assert.ok(asked.every(line => /\/(inbox|summary)$/.test(line)), String(asked));
         await p.finish();
     },
     'long conversation: older messages keep the place, new ones do not pull the reader down': async browser => {
@@ -1420,7 +1464,7 @@ const cases = {
         await page.goBack();
         await setPermission('denied');
         await openSettings();
-        await see(page, 'Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Surat Wanita → Notifikasi');
         assert.equal(p.phone.asked, 1, 'asked without a tap');
         await p.finish();
     },
@@ -1492,7 +1536,7 @@ const cases = {
         await until(() => p.world.problems.length === 2, 'told to the server');
         assert.deepEqual(p.world.problems, ['unset', 'silent'].map(step => ({ step, reason: '', installed: false })));
         await line.getByRole('button', { name: 'Cara menyalakan' }).click();
-        await see(page, 'Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Surat Wanita → Notifikasi');
         await page.evaluate(() => window.__answer('granted'));
         await see(page, 'Notifikasi menyala di HP ini.');
         assert.equal(await page.locator('#android-steps').isVisible(), false);
@@ -1556,7 +1600,7 @@ const cases = {
         await line.getByText('HP ini belum memberi izin notifikasi.').waitFor();
         await until(() => p.world.problems.at(-1)?.step === 'held', 'told');
         await line.getByRole('button', { name: 'Cara menyalakan' }).click();
-        await see(page, 'Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi');
+        await see(page, 'Buka Pengaturan HP → Aplikasi → Surat Wanita → Notifikasi');
         // Back from the settings of the phone: no tap needed.
         await page.evaluate(() => {
             Notification.requestPermission = window.__ask;
@@ -1711,21 +1755,21 @@ const cases = {
             await pause(500); // Chrome forgets a notification that is counted in the very moment it is shown
         };
         const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(item => [item.title, item.body, item.tag]));
-        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Surat Wanita' }));
         await until(async () => (await shown()).length === 1, 'shown');
-        assert.deepEqual(await shown(), [['Tuti Contoh', 'Pesan baru di Inbox Pasien', 'chat-tuti']]);
+        assert.deepEqual(await shown(), [['Tuti Contoh', 'Pesan baru di Surat Wanita', 'chat-tuti']]);
         p.world.rooms['chat-erna'].messages.push(p.world.message({ id: 'P1', name: 'Erna Contoh' }, 'Datang lewat push', 0));
-        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Surat Wanita' }));
         await until(async () => (await bubbles(page)).includes('Datang lewat push'), 'refreshed without waiting');
         await until(async () => (await shown()).map(item => item[2]).join() === 'chat-tuti', 'the open conversation needs no notification');
         // The refresh was faster than the push: nothing new to load, still no notification for what is on the screen.
         await page.evaluate(() => navigator.serviceWorker.addEventListener('message', () => { window.__told = true; }));
-        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Inbox Pasien' }));
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-erna', title: 'Erna Contoh', body: 'Pesan baru di Surat Wanita' }));
         await until(() => page.evaluate(() => window.__told), 'shown again');
         await until(async () => (await shown()).map(item => item[2]).join() === 'chat-tuti', 'closed again');
         // More messages of one patient: one notification with their number; opening the conversation takes it away.
-        for (const message_id of [901, 902, 903]) await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', message_id, title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
-        assert.deepEqual(await shown(), [['Tuti Contoh', '4 pesan baru di Inbox Pasien', 'chat-tuti']]);
+        for (const message_id of [901, 902, 903]) await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', message_id, title: 'Tuti Contoh', body: 'Pesan baru di Surat Wanita' }));
+        assert.deepEqual(await shown(), [['Tuti Contoh', '4 pesan baru di Surat Wanita', 'chat-tuti']]);
         await page.evaluate(() => window.__tapNotification('chat-tuti'));
         await until(async () => (await shown()).length === 0, 'closed for that patient');
         // The staff chat counts by itself; the tap opens it.
@@ -1736,8 +1780,8 @@ const cases = {
         await until(async () => await page.locator('#room-name').textContent() === 'Chat Staf' && (await shown()).length === 0, 'the staff chat is open');
         await page.evaluate(() => window.__tapNotification('chat-erna'));
         await until(async () => (await bubbles(page)).includes('Datang lewat push'), 'back with the other patient');
-        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Inbox Pasien' }));
-        await push(JSON.stringify({ type: 'reminder', title: 'Inbox Pasien', body: 'Buka Inbox Pasien supaya notifikasi tetap menyala.' }));
+        await push(JSON.stringify({ type: 'patient_message', slug: 'chat-tuti', title: 'Tuti Contoh', body: 'Pesan baru di Surat Wanita' }));
+        await push(JSON.stringify({ type: 'reminder', title: 'Surat Wanita', body: 'Buka Surat Wanita supaya notifikasi tetap menyala.' }));
         await until(async () => (await shown()).map(item => item[2]).sort().join() === 'chat-tuti,inbox-pengingat', 'the reminder replaces no patient');
         await page.goBack();
         await until(async () => (await shown()).length === 0, 'closed in the list');

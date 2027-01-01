@@ -1,4 +1,4 @@
-/* Inbox Pasien app: storage and small screen helpers shared by app.js, room.js and settings.js. */
+/* Surat Wanita app: storage and small screen helpers. */
 (function () {
     'use strict';
     const $ = id => document.getElementById(id);
@@ -48,12 +48,55 @@
         photo.alt = '';
         photo.addEventListener('error', () => photo.remove());
         photo.src = address;
+        photo.addEventListener('click', event => {
+            event.stopPropagation(); // the rest of the row opens the conversation
+            openZoom(name, address);
+        });
         circle.append(photo);
         return circle;
     }
 
     const patientPhoto = item => item?.patient_photo
-        && `/api/staff-inbox/patient-photo/${encodeURIComponent(item.patient_id)}?v=${item.patient_photo}`;
+        && `/api/staff-inbox/patient-photo/${encodeURIComponent(item.patient_id)}?v=${item.patient_photo}&size=small`;
+
+    // ---- A tapped photo, large. It has its own step in the history: the phone's back button closes it ----
+    let zoomed = null;
+    function openZoom(name, address) {
+        if (zoomed) return;
+        const mine = zoomed = {};
+        const photo = $('zoom-photo');
+        photo.src = address; // the small one until the large one is there
+        photo.alt = `Foto ${name}`;
+        $('zoom-name').textContent = name;
+        $('zoom').hidden = false;
+        $('views').inert = true;
+        $('zoom-close').focus();
+        history.pushState({ ...history.state, zoom: true }, '');
+        const large = new Image();
+        large.addEventListener('load', () => { if (zoomed === mine) photo.src = large.src; });
+        large.src = address.replace('size=small', 'size=large');
+    }
+
+    // Without a step back: that one is already done, or the whole screen goes.
+    function hideZoom() {
+        if (!zoomed) return false;
+        $('zoom').hidden = true;
+        $('zoom-photo').removeAttribute('src');
+        $('views').inert = Boolean(answerAsk);
+        zoomed.done?.();
+        zoomed = null;
+        return true;
+    }
+
+    // Ends when it is gone: app.js hides it at the popstate.
+    function closeZoom() {
+        const mine = zoomed;
+        return mine && (mine.closed ||= new Promise(done => {
+            mine.done = done;
+            history.back();
+        }));
+    }
+    $('zoom').addEventListener('click', closeZoom);
 
     let toastTimer;
     function toast(text) {
@@ -91,5 +134,5 @@
         }
     }
 
-    window.InboxUi = { $, storage, keep, make, makeButton, avatar, patientPhoto, toast, ask, closeAsk, asking: () => Boolean(answerAsk), connection };
+    window.InboxUi = { $, storage, keep, make, makeButton, avatar, patientPhoto, toast, ask, closeAsk, asking: () => Boolean(answerAsk || zoomed), hideZoom, closeZoom, connection };
 })();

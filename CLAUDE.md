@@ -2407,9 +2407,11 @@ Spec: `docs/superpowers/specs/2026-12-30-staff-inbox-pwa-design.md`. Plan: `docs
 - **Read position** per staff member on the server: `staff_chat_reads.last_read_id` (only forwards). `POST /api/chat/read`, `GET /api/chat/summary` (first look = everything read), `last_read_id` in `GET /api/chat/messages`, socket event `chat:read` `{user_id, message_id}`. The panel popup reports what it shows while open and follows the phone; its badge now also counts unread messages right after loading.
 - **Push** `notifyStaffMessage`: every signed-in phone with push on except the author's; title "Chat Staf", body "Pesan baru dari <nama>", never the text.
 - **Resend:** `chat_messages.client_message_id`, unique with `user_id`; `own_ids=1` returns the caller's own ids only.
+- **The app is called "Surat Wanita"** (user, 1 January 2027): title, manifest, notifications, panel labels "Pasang Surat Wanita di HP" and "Perangkat Surat Wanita". The panel menu and the permission keep "Inbox Pasien"; address and code names stay.
 - **Patient photos** (user request): in the list and above the conversation, initials when there is none. `GET /api/staff-inbox/patient-photo/:id?v=<patient_photo>` (cookie of a signed-in phone, because `<img>` sends no token) gives a small WebP; `services/PatientPhoto.js` reads only `lh3.googleusercontent.com` and `profile-photos/`. `patient_photo` in the inbox answer is a version, never the address, and staff only.
+- **A tapped photo** opens large (720 px, `size=large`) in the middle (`openZoom` in `ui.js`), patients and colleagues; it has its own history step, so the phone's back button closes only the photo.
 - **Icon of the row and of its notification:** the coloured SW logo (`staff-inbox/logo-sw.png`, copy of `sw2v8-any-192x192.png`).
 - **Photos** (user request): round 36 px at the left, at the first message of a block, not at the own ones, as in the panel. `GET /api/users/:id/photo?size=small` gives a 108 px WebP (stored photos are up to 1 MB, the standard picture 1.5 MB); no photo = the panel's standard picture, a failed load = initials.
 - **Migration** `20270101_staff_chat_in_inbox_app.sql` BEFORE the code. Rollback needs no cleaning.
 - **QA:** `verify-staff-inbox-isolated.js` (section staff chat), `StaffChatInInboxApp.test.js`, `tests/browser/staff-inbox.cjs` (`"" 1/3`, `2/3`, `3/3` side by side).
-- **Versions:** app `20270101staf3`, staff `v622`.
+- **Versions:** app `20270101surat1`, staff `v623`.

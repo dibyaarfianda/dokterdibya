@@ -1,7 +1,7 @@
 {
     "id": "/inbox-pasien/",
-    "name": "Inbox Pasien",
-    "short_name": "Inbox Pasien",
+    "name": "Surat Wanita",
+    "short_name": "Surat Wanita",
     "lang": "id",
     "start_url": "/inbox-pasien/",
     "scope": "/inbox-pasien/",

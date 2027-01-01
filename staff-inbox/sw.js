@@ -1,15 +1,15 @@
-/* Inbox Pasien app: opens without a connection and shows notifications.
+/* Surat Wanita app: opens without a connection and shows notifications.
    VERSION must change with every release, here and in index.html (StaffInboxApp.test.js). */
 'use strict';
-const VERSION = '20270101staf3';
+const VERSION = '20270101surat1';
 const SCOPE = '/inbox-pasien/';
 const PREFIX = 'inbox-pasien-';
 const CACHE = PREFIX + VERSION;
 const SHELL = [SCOPE, `${SCOPE}logo-sw.png`, ...['app.css', 'core.js', 'api.js', 'ui.js', 'room.js', 'settings.js', 'app.js', 'manifest.json'].map(name => `${SCOPE}${name}?v=${VERSION}`)];
 const SLOW_MS = 4000;
 const TEAM = '@staf'; // as in core.js
-const DEFAULT_TITLE = 'Inbox Pasien';
-const DEFAULT_BODY = 'Pesan baru di Inbox Pasien';
+const DEFAULT_TITLE = 'Surat Wanita';
+const DEFAULT_BODY = 'Pesan baru di Surat Wanita';
 
 self.addEventListener('install', event => {
     event.waitUntil(caches.open(CACHE)
@@ -89,7 +89,7 @@ async function showPush(payload) {
     const reminder = payload.type === 'reminder'; // about this phone, not about a patient
     const count = await countMessages(slug, payload.message_id);
     await self.registration.showNotification(text(payload.title, DEFAULT_TITLE), {
-        body: count > 1 ? `${count} pesan baru di ${slug === TEAM ? 'Chat Staf' : 'Inbox Pasien'}` : text(payload.body, DEFAULT_BODY),
+        body: count > 1 ? `${count} pesan baru di ${slug === TEAM ? 'Chat Staf' : 'Surat Wanita'}` : text(payload.body, DEFAULT_BODY),
         tag: reminder ? 'inbox-pengingat' : slug || 'inbox-pasien',
         renotify: true,
         icon: `${SCOPE}${slug === TEAM ? 'logo-sw.png' : 'icon-192.png'}`,

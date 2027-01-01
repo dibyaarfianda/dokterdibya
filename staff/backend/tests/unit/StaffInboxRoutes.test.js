@@ -456,7 +456,10 @@ describe('GET /patient-photo', () => {
         grants = { permissions: new Set(), isDoctorProtected: false };
         expect((await get('P1')).status).toBe(403);
         expect((await request(app).get('/api/staff-inbox/patient-photo/P1').set('Authorization', bearer('S01'))).status).toBe(401);
-        expect(photos.load).toHaveBeenCalledTimes(2);
+        expect(photos.load.mock.calls).toEqual([['P1', 'small'], ['P9', 'small']]);
+        grants = { permissions: new Set(['community_chat.view']), isDoctorProtected: false };
+        await request(app).get('/api/staff-inbox/patient-photo/P1?v=1&size=large').set('Cookie', cookie);
+        expect(photos.load).toHaveBeenLastCalledWith('P1', 'large');
     });
 });
 

@@ -145,6 +145,7 @@ describe('small staff photo', () => {
         const response = await photo('?size=small');
         expect(response.headers).toMatchObject({ 'content-type': 'image/webp', 'cache-control': 'public, max-age=3600' });
         expect(await sharp(response.body).metadata()).toMatchObject({ width: 108, height: 108 });
+        expect(await sharp((await photo('?size=large')).body).metadata()).toMatchObject({ width: 720, height: 720 });
         expect((await photo('')).headers['content-type']).toBe('image/jpeg'); // the panel: unchanged
     });
 

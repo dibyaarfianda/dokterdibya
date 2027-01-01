@@ -1,4 +1,4 @@
-/* Inbox Pasien app: notifications and the settings screen. */
+/* Surat Wanita app: notifications and the settings screen. */
 (function () {
     'use strict';
     const Core = window.InboxCore;
@@ -133,7 +133,7 @@
             installPrompt = null; // works once
             prompt.prompt();
             const { outcome } = await prompt.userChoice;
-            if (outcome === 'accepted') toast('Inbox Pasien sedang dipasang.');
+            if (outcome === 'accepted') toast('Surat Wanita sedang dipasang.');
             return renderPushSettings();
         }
 
@@ -228,7 +228,7 @@
                 off: 'Notifikasi mati.',
                 unset: 'Notifikasi belum dinyalakan di HP ini.',
                 busy: 'Sedang menyalakan notifikasi…',
-                install: installPrompt ? 'Pasang Inbox Pasien supaya bisa menerima notifikasi.' : 'Pasang Inbox Pasien supaya bisa menerima notifikasi:',
+                install: installPrompt ? 'Pasang Surat Wanita supaya bisa menerima notifikasi.' : 'Pasang Surat Wanita supaya bisa menerima notifikasi:',
                 blocked: 'HP ini belum memberi izin notifikasi. Kalau muncul pertanyaan, pilih Izinkan. Kalau tidak muncul:',
                 denied: 'Notifikasi mati di HP ini. Caranya:',
                 failed: `Notifikasi belum aktif di HP ini. ${offline ? 'Periksa koneksi, lalu coba lagi.' : 'Coba lagi.'}`,
@@ -266,7 +266,7 @@
         }
 
         async function removeDevice(device) {
-            if (!await ask(`Keluarkan ${device.label} dari Inbox Pasien?`, 'Keluarkan')) return;
+            if (!await ask(`Keluarkan ${device.label} dari Surat Wanita?`, 'Keluarkan')) return;
             try {
                 await api.removeDevice(device.id);
             } catch (error) {

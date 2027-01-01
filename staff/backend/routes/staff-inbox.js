@@ -154,7 +154,7 @@ function createStaffInboxRouter({
 
     // For <img>: no header of the app and no token, only the cookie of a signed-in phone.
     router.get('/patient-photo/:patientId', requireDevice, requireAccount, handle(async (req, res) => {
-        const photo = await photos.load(req.params.patientId);
+        const photo = await photos.load(req.params.patientId, req.query.size === 'large' ? 'large' : 'small');
         if (!photo) return fail(res, 404, 'NO_PHOTO', 'Tidak ada foto.');
         // The address changes with the photo.
         res.set('Cache-Control', 'private, max-age=86400');

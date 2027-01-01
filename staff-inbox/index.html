@@ -8,18 +8,18 @@
     <meta name="format-detection" content="telephone=no">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-title" content="Inbox Pasien">
-    <title>Inbox Pasien</title>
-    <link rel="manifest" href="manifest.json?v=20270101staf3">
-    <link rel="icon" type="image/png" href="icon-192.png?v=20270101staf3">
-    <link rel="apple-touch-icon" href="icon-180.png?v=20270101staf3">
-    <link rel="stylesheet" href="app.css?v=20270101staf3">
-    <script defer src="core.js?v=20270101staf3"></script>
-    <script defer src="api.js?v=20270101staf3"></script>
-    <script defer src="ui.js?v=20270101staf3"></script>
-    <script defer src="room.js?v=20270101staf3"></script>
-    <script defer src="settings.js?v=20270101staf3"></script>
-    <script defer src="app.js?v=20270101staf3"></script>
+    <meta name="apple-mobile-web-app-title" content="Surat Wanita">
+    <title>Surat Wanita</title>
+    <link rel="manifest" href="manifest.json?v=20270101surat1">
+    <link rel="icon" type="image/png" href="icon-192.png?v=20270101surat1">
+    <link rel="apple-touch-icon" href="icon-180.png?v=20270101surat1">
+    <link rel="stylesheet" href="app.css?v=20270101surat1">
+    <script defer src="core.js?v=20270101surat1"></script>
+    <script defer src="api.js?v=20270101surat1"></script>
+    <script defer src="ui.js?v=20270101surat1"></script>
+    <script defer src="room.js?v=20270101surat1"></script>
+    <script defer src="settings.js?v=20270101surat1"></script>
+    <script defer src="app.js?v=20270101surat1"></script>
 </head>
 <body>
 <div id="app">
@@ -31,7 +31,7 @@
 
         <section id="view-login" class="view scroll" hidden>
             <form id="login" method="post" action="/inbox-pasien/">
-                <h1>Inbox Pasien</h1>
+                <h1>Surat Wanita</h1>
                 <p class="note">Masuk dengan akun staf Klinik Privat.</p>
                 <label for="email">Email</label>
                 <input id="email" name="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" required>
@@ -48,7 +48,7 @@
 
         <section id="view-list" class="view" hidden>
             <header class="bar">
-                <h1>Inbox Pasien</h1>
+                <h1>Surat Wanita</h1>
                 <button id="open-settings" class="icon" type="button" aria-label="Pengaturan">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
                 </button>
@@ -100,17 +100,17 @@
                 <ol id="iphone-steps" hidden>
                     <li>Buka halaman ini di Safari, lalu ketuk tombol Bagikan.</li>
                     <li>Pilih “Tambahkan ke Layar Utama”.</li>
-                    <li>Buka Inbox Pasien dari ikonnya, masuk, lalu nyalakan notifikasi.</li>
+                    <li>Buka Surat Wanita dari ikonnya, masuk, lalu nyalakan notifikasi.</li>
                 </ol>
                 <ol id="install-steps" hidden>
                     <li>Ketuk menu ⋮ di kanan atas Chrome.</li>
                     <li>Pilih “Tambahkan ke layar utama”, lalu “Instal”.</li>
-                    <li>Buka Inbox Pasien dari ikonnya, lalu nyalakan notifikasi.</li>
+                    <li>Buka Surat Wanita dari ikonnya, lalu nyalakan notifikasi.</li>
                 </ol>
                 <ol id="android-steps" hidden>
-                    <li>Buka Pengaturan HP → Aplikasi → Inbox Pasien → Notifikasi, lalu nyalakan. Lakukan juga untuk Chrome.</li>
+                    <li>Buka Pengaturan HP → Aplikasi → Surat Wanita → Notifikasi, lalu nyalakan. Lakukan juga untuk Chrome.</li>
                     <li>Kalau masih mati, buka halaman ini di Chrome, ketuk ikon di kiri alamat → Izin → Notifikasi → Izinkan.</li>
-                    <li>Kembali ke Inbox Pasien. Notifikasi menyala sendiri.</li>
+                    <li>Kembali ke Surat Wanita. Notifikasi menyala sendiri.</li>
                 </ol>
                 <div class="row">
                     <button id="push-toggle" type="button"></button>
@@ -131,6 +131,11 @@
             <button id="ask-no" type="button">Batal</button>
             <button id="ask-yes" class="primary" type="button"></button>
         </div>
+    </div>
+    <div id="zoom" class="zoom center" role="dialog" aria-modal="true" aria-labelledby="zoom-name" hidden>
+        <button id="zoom-close" class="icon" type="button" aria-label="Tutup"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <img id="zoom-photo" alt="">
+        <p id="zoom-name"></p>
     </div>
     <p id="toast" class="toast" role="status" hidden></p>
 </div>

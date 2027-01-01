@@ -1,4 +1,4 @@
-/* Inbox Pasien app: one conversation, writing and sending. */
+/* Surat Wanita app: one conversation, writing and sending. */
 (function () {
     'use strict';
     const Core = window.InboxCore;

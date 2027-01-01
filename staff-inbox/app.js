@@ -1,10 +1,10 @@
-/* Inbox Pasien app: session, navigation, list and refreshing. core.js = logic without a screen, api.js = requests,
+/* Surat Wanita app: session, navigation, list and refreshing. core.js = logic without a screen, api.js = requests,
    ui.js = helpers, room.js = conversation, settings.js = notifications and settings.
    Everything that comes from the server is put on the screen as text. */
 (function () {
     'use strict';
     const Core = window.InboxCore;
-    const { $, storage, keep, make, makeButton, avatar, patientPhoto, toast, ask, closeAsk, asking, connection } = window.InboxUi;
+    const { $, storage, keep, make, makeButton, avatar, patientPhoto, toast, ask, closeAsk, asking, hideZoom, closeZoom, connection } = window.InboxUi;
     const BASE = '/inbox-pasien/';
     const ROOM_MS = 10000;
     const LIST_MS = 30000;
@@ -120,6 +120,7 @@
 
     function signOutScreen() {
         stopTimers();
+        hideZoom();
         closeAsk(false);
         stopSending();
         state.user = null;
@@ -190,7 +191,7 @@
     }
 
     async function logout() {
-        if (!await ask('Keluar dari Inbox Pasien di HP ini? Ketikan dan pesan yang belum terkirim akan dihapus.', 'Keluar')) return;
+        if (!await ask('Keluar dari Surat Wanita di HP ini? Ketikan dan pesan yang belum terkirim akan dihapus.', 'Keluar')) return;
         try {
             await api.logout();
         } catch (error) {
@@ -238,7 +239,8 @@
         history.back();
     }
 
-    function openFromNotification(slug) {
+    async function openFromNotification(slug) {
+        await closeZoom();
         if (!slug) { // the reminder: the list
             back();
             return;
@@ -451,9 +453,13 @@
     $('logout').addEventListener('click', logout);
     $('ask-no').addEventListener('click', () => closeAsk(false));
     $('ask-yes').addEventListener('click', () => closeAsk(true));
-    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeAsk(false); });
+    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !closeZoom()) closeAsk(false); });
 
-    window.addEventListener('popstate', () => { goingBack = false; route(); });
+    window.addEventListener('popstate', () => {
+        goingBack = false;
+        if (hideZoom()) maybeReload();
+        else route();
+    });
     window.addEventListener('online', resume);
     // An app that is never left gets a new version too: nobody is asked to close it.
     setInterval(() => { if (!document.hidden) lookForNewVersion(); }, VERSION_MS);

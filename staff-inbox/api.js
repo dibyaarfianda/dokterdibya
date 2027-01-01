@@ -1,4 +1,4 @@
-/* Inbox Pasien app: talks to the server. The token lives only in this file's memory.
+/* Surat Wanita app: talks to the server. The token lives only in this file's memory.
    Rejections: { status, code, message }; status 0 = no connection; ended = the app already reacted. */
 (function () {
     'use strict';

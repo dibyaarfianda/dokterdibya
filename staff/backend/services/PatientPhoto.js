@@ -6,7 +6,7 @@ const crypto = require('crypto');
 const defaultDb = require('../db');
 const logger = require('../utils/logger');
 const { isKeyInFolders } = require('../utils/r2-file-scope');
-const { smallPhoto } = require('../utils/small-photo');
+const { EDGES, phonePhoto } = require('../utils/phone-photo');
 
 const UPLOAD = '/api/r2/';
 const TIMEOUT_MS = 8000;
@@ -17,35 +17,35 @@ function photoVersion(photoUrl) {
 }
 
 // Only these two sources: the server must not fetch whatever address stands in the column.
-function googlePhoto(photoUrl) {
+function googlePhoto(photoUrl, size) {
     try {
         const url = new URL(photoUrl);
         return url.protocol === 'https:' && !url.port && /^lh\d\.googleusercontent\.com$/.test(url.hostname)
-            ? url.href.replace(/=s\d+(-c)?$/, '=s108-c') : null;
+            ? url.href.replace(/=s\d+(-c)?$/, `=s${EDGES[size]}-c`) : null;
     } catch {
         return null;
     }
 }
 
 function createPatientPhoto({ db = defaultDb, fetch = globalThis.fetch, storage = () => require('./r2Storage') } = {}) {
-    async function original(photoUrl) {
+    async function original(photoUrl, size) {
         if (photoUrl.startsWith(UPLOAD)) {
             const key = photoUrl.slice(UPLOAD.length);
             return isKeyInFolders(key, ['profile-photos']) ? storage().getFileBuffer(key) : null;
         }
-        const address = googlePhoto(photoUrl);
+        const address = googlePhoto(photoUrl, size);
         if (!address) return null;
         const response = await fetch(address, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
         return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
     }
 
-    // A small WebP, or null when there is none or it cannot be read.
-    async function load(patientId) {
+    // A WebP (size: small | large), or null when there is none or it cannot be read.
+    async function load(patientId, size = 'small') {
         const [[patient]] = await db.query('SELECT photo_url FROM patients WHERE id = ?', [String(patientId)]);
         if (!patient?.photo_url) return null;
         try {
-            const photo = await original(patient.photo_url);
-            return photo && await smallPhoto(photo);
+            const photo = await original(patient.photo_url, size);
+            return photo && await phonePhoto(photo, size);
         } catch (error) {
             logger.warn('Patient photo not loaded', { code: error?.code || error?.name || 'unknown' });
             return null;
