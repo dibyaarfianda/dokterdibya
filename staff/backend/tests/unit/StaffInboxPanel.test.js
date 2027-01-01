@@ -30,7 +30,7 @@ describe('cleaning up the panel leaves the Inbox Pasien app alone', () => {
     beforeEach(() => {
         kept = {
             scopes: ['/', '/staff/', '/inbox-pasien/', '/inbox-pasien/lain/', '/lain/inbox-pasien/', '/inbox-pasien-lama/'],
-            caches: ['dokterdibya-staff-v600', 'dokterdibya-patient-20260101', 'inbox-pasien-20270101staf1', 'lain-inbox-pasien-1']
+            caches: ['dokterdibya-staff-v600', 'dokterdibya-patient-20260101', 'inbox-pasien-20270101staf2', 'lain-inbox-pasien-1']
         };
         const registrations = kept.scopes.map(scope => ({
             scope: ORIGIN + scope,
@@ -49,7 +49,7 @@ describe('cleaning up the panel leaves the Inbox Pasien app alone', () => {
     });
 
     const SCOPES = ['/inbox-pasien/', '/inbox-pasien/lain/'];
-    const CACHES = ['inbox-pasien-20270101staf1'];
+    const CACHES = ['inbox-pasien-20270101staf2'];
 
     test('the native branch of the shell', async () => {
         vm.runInContext(between('// Service Worker registration - WEB ONLY', '// PWA Cache Control Functions'), context);

@@ -4,7 +4,7 @@
 (function () {
     'use strict';
     const Core = window.InboxCore;
-    const { $, storage, keep, make, makeButton, toast, ask, closeAsk, asking, connection } = window.InboxUi;
+    const { $, storage, keep, make, makeButton, initials, toast, ask, closeAsk, asking, connection } = window.InboxUi;
     const BASE = '/inbox-pasien/';
     const ROOM_MS = 10000;
     const LIST_MS = 30000;
@@ -288,10 +288,6 @@
         if (state.view === 'list') renderList();
     }
 
-    function initials(name) {
-        return String(name || '?').trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
-    }
-
     function rowOf(item) {
         const now = Date.now();
         return {
@@ -351,7 +347,7 @@
         const team = row.slug === Core.TEAM;
         const button = makeButton(team ? 'conv team' : 'conv', '', () => openRoom(row.slug));
         button.append(
-            make('span', 'avatar', team ? 'Staf' : initials(row.name)),
+            make('span', 'avatar', team ? '' : initials(row.name)),
             make('span', 'conv-main', '',
                 make('span', 'line', '', make('span', 'conv-name', row.name), make('span', 'conv-time', row.time)),
                 make('span', 'line', '', make('span', 'conv-preview', row.preview),

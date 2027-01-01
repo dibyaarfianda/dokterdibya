@@ -36,6 +36,10 @@
         return button;
     }
 
+    function initials(name) {
+        return String(name || '?').trim().split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase();
+    }
+
     let toastTimer;
     function toast(text) {
         $('toast').textContent = text;
@@ -72,5 +76,5 @@
         }
     }
 
-    window.InboxUi = { $, storage, keep, make, makeButton, toast, ask, closeAsk, asking: () => Boolean(answerAsk), connection };
+    window.InboxUi = { $, storage, keep, make, makeButton, initials, toast, ask, closeAsk, asking: () => Boolean(answerAsk), connection };
 })();

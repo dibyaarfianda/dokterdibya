@@ -49,6 +49,12 @@ function createServer(world) {
         if (world.down) return req.socket.destroy();
         return next();
     });
+    // Pictures are asked for by the browser itself, without the header of the app.
+    app.get('/api/users/:id/photo', (req, res) => {
+        assert.equal(req.query.size, 'small');
+        if (req.params.id === 'S3') return res.status(500).end();
+        return res.set('Cache-Control', 'public, max-age=3600').type('image/png').send(fs.readFileSync(path.join(root, 'icon-192.png')));
+    });
     // server.js: some Android browsers look like the retired patient app, and only this header lets them through.
     app.use('/api', (req, res, next) => {
         if (req.get('X-Staff-Inbox') !== '1') return problem(res, 410, 'LEGACY_PATIENT_APP_DISABLED', 'Aplikasi lama sudah tidak dipakai.');
@@ -1211,6 +1217,13 @@ const cases = {
         await until(async () => (await row.textContent()).includes('Chat Staf'), 'first row');
         assert.match(await row.textContent(), /Bima Contoh: Tolong siapkan ruang USG.*2/);
         await noSideScroll(page, 'list with the staff chat');
+        assert.ok(await page.evaluate(async () => {
+            const address = /url\("(.+)"\)/.exec(getComputedStyle(document.querySelector('.conv.team .avatar')).backgroundImage)[1];
+            const logo = new Image();
+            logo.src = address;
+            await logo.decode();
+            return address.endsWith('/inbox-pasien/logo-sw.png') && logo.naturalWidth > 100;
+        }), 'the SW logo');
         await shoot(page, '20-list-staff-chat');
         // Only what is asked for: no staff chat among the waiting patients or the search results.
         await page.getByRole('button', { name: 'Menunggu balasan', exact: true }).click();
@@ -1237,9 +1250,17 @@ const cases = {
         assert.match(world.bodies[0].client_message_id, /^[0-9a-f-]{36}$/);
         await page.clock.runFor(10000);
         await until(async () => (await bubbles(page)).slice(-2).join('|') === 'Ada lagi?|Siap, sudah', 'nothing is lost');
+        // Photos as in the panel: round, left, once per block, not at the own messages; initials when it cannot be loaded.
+        world.team.messages.push(world.message({ id: 'S3', name: 'Citra Contoh' }, 'Saya bantu', 0), world.message({ id: 'S3', name: 'Citra Contoh' }, 'Jam berapa?', 0));
+        await page.clock.runFor(10000);
+        await until(async () => (await bubbles(page)).at(-1) === 'Jam berapa?' && await page.locator('.photo').last().textContent() === 'CC', 'initials');
+        assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#messages .msg')].map(node => (node.querySelector('.photo img')?.naturalWidth ? 'photo' : node.querySelector('.photo')?.textContent ?? ''))),
+            ['photo', '', 'photo', '', '', 'CC', '']);
+        assert.deepEqual(await page.evaluate(() => { const style = getComputedStyle(document.querySelector('.photo')); return [style.width, style.height, style.borderRadius]; }), ['36px', '36px', '50%']);
+        await noSideScroll(page, 'staff chat');
         await shoot(page, '21-staff-chat');
         await page.goBack();
-        await until(async () => /Anda: Siap, sudah/.test(await row.textContent()) && await row.locator('.unread').count() === 0, 'back in the list');
+        await until(async () => /Citra Contoh: Jam berapa\?/.test(await row.textContent()) && await row.locator('.unread').count() === 0, 'back in the list');
         await p.finish();
     },
     'staff chat: a lost answer is stored once; read-only for patients may still write here': async browser => {
@@ -1682,6 +1703,7 @@ const cases = {
         // The staff chat counts by itself; the tap opens it.
         for (const message_id of [951, 952]) await push(JSON.stringify({ type: 'staff_message', slug: '@staf', message_id, title: 'Chat Staf', body: 'Pesan baru dari Bima Contoh' }));
         assert.deepEqual(await shown(), [['Chat Staf', '2 pesan baru di Chat Staf', '@staf']]);
+        assert.match(await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications())[0].icon), /logo-sw\.png$/);
         await page.evaluate(() => window.__tapNotification('@staf'));
         await until(async () => await page.locator('#room-name').textContent() === 'Chat Staf' && (await shown()).length === 0, 'the staff chat is open');
         await page.evaluate(() => window.__tapNotification('chat-erna'));

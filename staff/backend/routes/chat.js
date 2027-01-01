@@ -1,6 +1,7 @@
 // Chat API Routes with Socket.io real-time support
 // Save as /var/www/dokterdibya/staff/backend/routes/chat.js
 
+const path = require('path');
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
@@ -261,7 +262,31 @@ router.setSocketIO = function(io) {
     router.io = io;
 };
 
+// The stored photos are up to 1 MB and the standard picture is 1.5 MB: a phone gets a small copy.
+const STANDARD_PHOTO = path.join(__dirname, '../../public/images/avatarwanita.png');
+const shrinkPhoto = input => require('sharp')(input).rotate().resize(108, 108, { fit: 'cover' }).webp({ quality: 80 }).toBuffer();
+let standardPhoto = null;
+
+async function sendSmallPhoto(res, photoUrl) {
+    const base64 = /^data:image\/[a-zA-Z+]+;base64,(.+)$/.exec(photoUrl || '')?.[1];
+    let small = null;
+    if (base64) {
+        try {
+            small = await shrinkPhoto(Buffer.from(base64, 'base64'));
+        } catch (error) {
+            logger.warn('Staff photo not readable', { code: error?.code || 'unknown' });
+        }
+    }
+    if (!small) {
+        standardPhoto ||= await shrinkPhoto(STANDARD_PHOTO);
+        small = standardPhoto;
+    }
+    res.set('Cache-Control', 'public, max-age=3600');
+    return res.type('image/webp').send(small);
+}
+
 // GET /api/users/:userId/photo - Serve staff profile photo (public, no auth needed for img src)
+// size=small: for the Inbox Pasien app
 router.get('/api/users/:userId/photo', async (req, res) => {
     try {
         const { userId } = req.params;
@@ -269,6 +294,8 @@ router.get('/api/users/:userId/photo', async (req, res) => {
             'SELECT photo_url FROM users WHERE new_id = ? LIMIT 1',
             [userId]
         );
+
+        if (req.query.size === 'small') return await sendSmallPhoto(res, rows[0]?.photo_url);
 
         if (!rows.length || !rows[0].photo_url) {
             return res.redirect('/staff/public/images/avatarwanita.png');

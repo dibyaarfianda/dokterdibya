@@ -2,7 +2,7 @@
 (function () {
     'use strict';
     const Core = window.InboxCore;
-    const { $, make, makeButton, toast, ask, closeAsk, connection } = window.InboxUi;
+    const { $, make, makeButton, initials, toast, ask, closeAsk, connection } = window.InboxUi;
     const PAGE = 30;
     const CHECK_MS = 6000;
     const reply = $('reply');
@@ -58,14 +58,26 @@
             $('room-phone').href = `tel:${phone.startsWith('62') ? '+' : ''}${phone}`;
         }
 
-        function drawMessage(message) {
+        // As in the staff panel: round, and only at the first of several messages in a row.
+        function photoOf(message) {
+            const photo = make('img');
+            const circle = make('span', 'photo', '', photo);
+            photo.alt = '';
+            photo.addEventListener('error', () => { circle.textContent = initials(message.sender_name); });
+            photo.src = `/api/users/${encodeURIComponent(message.sender_id)}/photo?size=small`;
+            return circle;
+        }
+
+        function drawMessage(message, follows) {
             const staff = message.sender_type === 'staff';
             const mine = staff && String(message.sender_id) === String(state.user.id);
             const quote = message.reply && make('q', '', '', make('b', '', message.reply.sender || ''), message.reply.text || '');
             // In the staff chat the others stand on the left.
             const right = staff && (mine || !isTeam(state.room.slug));
-            return make('div', `msg ${right ? 'staff' : 'patient'}${mine ? ' mine' : ''}`, '',
-                staff && make('span', 'who', mine ? 'Anda' : message.sender_nickname || message.sender_name || 'Staf'),
+            const team = isTeam(state.room.slug);
+            return make('div', `msg ${right ? 'staff' : 'patient'}${mine ? ' mine' : ''}${team ? ' team' : ''}`, '',
+                team && !mine && !follows && photoOf(message),
+                staff && !(team && follows) && make('span', 'who', mine ? 'Anda' : message.sender_nickname || message.sender_name || 'Staf'),
                 make('div', 'bubble', '', quote, Core.stripQuote(message.message)),
                 make('span', 'time', Core.clock(message.created_at)));
         }
@@ -100,12 +112,16 @@
                     : make('div', 'empty', 'Memuat…'));
             }
             if (room.older) nodes.push(makeButton('small older', 'Pesan sebelumnya', loadOlder));
-            let day = '';
+            let day = '', before = null;
             for (const message of room.messages) {
                 const label = Core.dayLabel(message.created_at, Date.now());
-                if (label && label !== day) nodes.push(make('div', 'day', label));
+                if (label && label !== day) {
+                    nodes.push(make('div', 'day', label));
+                    before = null;
+                }
                 day = label || day;
-                nodes.push(drawMessage(message));
+                nodes.push(drawMessage(message, before === String(message.sender_id)));
+                before = String(message.sender_id);
             }
             nodes.push(...outbox.forRoom(room.slug).map(drawUnsent));
             if (!nodes.length) nodes.push(make('div', 'empty', 'Belum ada pesan di percakapan ini.'));

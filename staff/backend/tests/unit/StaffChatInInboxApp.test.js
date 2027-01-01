@@ -132,6 +132,31 @@ describe('POST /send', () => {
     });
 });
 
+describe('small staff photo', () => {
+    const sharp = require('sharp');
+    const photo = url => request(app).get(`/api/users/S2/photo${url}`).buffer(true).parse((res, done) => {
+        const parts = [];
+        res.on('data', part => parts.push(part)).on('end', () => done(null, Buffer.concat(parts)));
+    });
+
+    test('the own photo as a small square', async () => {
+        const big = await sharp({ create: { width: 900, height: 600, channels: 3, background: 'red' } }).jpeg().toBuffer();
+        answer(['photo_url', [{ photo_url: `data:image/jpeg;base64,${big.toString('base64')}` }]]);
+        const response = await photo('?size=small');
+        expect(response.headers).toMatchObject({ 'content-type': 'image/webp', 'cache-control': 'public, max-age=3600' });
+        expect(await sharp(response.body).metadata()).toMatchObject({ width: 108, height: 108 });
+        expect((await photo('')).headers['content-type']).toBe('image/jpeg'); // the panel: unchanged
+    });
+
+    test.each([['none', null], ['a broken one', 'data:image/png;base64,AAAA']])('%s: the standard picture of the panel, small', async (_name, photo_url) => {
+        answer(['photo_url', [{ photo_url }]]);
+        const response = await photo('?size=small');
+        expect(response.headers['content-type']).toBe('image/webp');
+        expect(response.body.length).toBeGreaterThan(300);
+        expect(response.body.length).toBeLessThan(10000);
+    });
+});
+
 test('migration: additive, re-runnable, before the code', () => {
     const text = fs.readFileSync(path.join(__dirname, '../../migrations/20270101_staff_chat_in_inbox_app.sql'), 'utf8');
     expect(text).toMatch(/Run BEFORE the code/);

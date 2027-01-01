@@ -1,11 +1,11 @@
 /* Inbox Pasien app: opens without a connection and shows notifications.
    VERSION must change with every release, here and in index.html (StaffInboxApp.test.js). */
 'use strict';
-const VERSION = '20270101staf1';
+const VERSION = '20270101staf2';
 const SCOPE = '/inbox-pasien/';
 const PREFIX = 'inbox-pasien-';
 const CACHE = PREFIX + VERSION;
-const SHELL = [SCOPE, ...['app.css', 'core.js', 'api.js', 'ui.js', 'room.js', 'settings.js', 'app.js', 'manifest.json'].map(name => `${SCOPE}${name}?v=${VERSION}`)];
+const SHELL = [SCOPE, `${SCOPE}logo-sw.png`, ...['app.css', 'core.js', 'api.js', 'ui.js', 'room.js', 'settings.js', 'app.js', 'manifest.json'].map(name => `${SCOPE}${name}?v=${VERSION}`)];
 const SLOW_MS = 4000;
 const TEAM = '@staf'; // as in core.js
 const DEFAULT_TITLE = 'Inbox Pasien';
@@ -92,7 +92,7 @@ async function showPush(payload) {
         body: count > 1 ? `${count} pesan baru di ${slug === TEAM ? 'Chat Staf' : 'Inbox Pasien'}` : text(payload.body, DEFAULT_BODY),
         tag: reminder ? 'inbox-pengingat' : slug || 'inbox-pasien',
         renotify: true,
-        icon: `${SCOPE}icon-192.png`,
+        icon: `${SCOPE}${slug === TEAM ? 'logo-sw.png' : 'icon-192.png'}`,
         data: { slug, count, last: payload.message_id }
     });
     await countOnIcon();
