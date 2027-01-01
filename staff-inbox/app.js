@@ -4,7 +4,7 @@
 (function () {
     'use strict';
     const Core = window.InboxCore;
-    const { $, storage, keep, make, makeButton, initials, toast, ask, closeAsk, asking, connection } = window.InboxUi;
+    const { $, storage, keep, make, makeButton, avatar, patientPhoto, toast, ask, closeAsk, asking, connection } = window.InboxUi;
     const BASE = '/inbox-pasien/';
     const ROOM_MS = 10000;
     const LIST_MS = 30000;
@@ -293,6 +293,7 @@
         return {
             slug: item.slug,
             name: item.patient_name,
+            photo: patientPhoto(item),
             time: Core.listTime(item.last_message_at, now),
             preview: (item.last_sender_type === 'staff' ? `${item.last_sender_name}: ` : '') + (item.last_message || 'Belum ada pesan'),
             waiting: item.awaiting_reply ? Core.waitLabel(Date.parse(item.last_message_at), now) : null,
@@ -347,7 +348,7 @@
         const team = row.slug === Core.TEAM;
         const button = makeButton(team ? 'conv team' : 'conv', '', () => openRoom(row.slug));
         button.append(
-            make('span', 'avatar', team ? '' : initials(row.name)),
+            team ? make('span', 'avatar') : avatar('avatar', row.name, row.photo),
             make('span', 'conv-main', '',
                 make('span', 'line', '', make('span', 'conv-name', row.name), make('span', 'conv-time', row.time)),
                 make('span', 'line', '', make('span', 'conv-preview', row.preview),

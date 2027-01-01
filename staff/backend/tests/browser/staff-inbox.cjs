@@ -29,15 +29,15 @@ function createWorld() {
         id: ++nextId, room_id: 1, sender_id: who.id, sender_type: who.id.startsWith('S') ? 'staff' : 'patient',
         sender_name: who.name, sender_nickname: who.name, message: text, mentions: [], reply: null, created_at: ago(minutes), ...extra
     });
-    const erna = { id: 'P1', name: 'Erna Contoh', phone: '6281200000001' };
-    const tuti = { id: 'P2', name: 'Tuti Contoh', phone: null };
+    const erna = { id: 'P1', name: 'Erna Contoh', phone: '6281200000001', photo: 'abc123' };
+    const tuti = { id: 'P2', name: 'Tuti Contoh', phone: null, photo: 'def456' };
     const rooms = {
         'chat-erna': { patient: erna, messages: [message(STAFF.B, 'Selamat siang, ada yang bisa dibantu?', 28 * DAY + 90), message(erna, 'Dokter, kapan saya kontrol lagi?', 28 * DAY)] },
         'chat-tuti': { patient: tuti, messages: [message(tuti, 'Terima kasih', 40 * DAY), message(STAFF.B, 'Sama-sama, Ibu.', 39 * DAY)] }
     };
     return {
         team: { messages: [], read: {} }, rooms, message, live: true, down: false, canWrite: true, pushReady: true, sent: true,
-        sessions: new Map(), tokens: new Map(), log: [], problems: [], subscription: null, bodies: [], stored: new Map(), before: null
+        sessions: new Map(), tokens: new Map(), log: [], photos: [], problems: [], subscription: null, bodies: [], stored: new Map(), before: null
     };
 }
 
@@ -45,7 +45,8 @@ function createServer(world) {
     const app = express();
     const problem = (res, status, code, message) => res.status(status).json({ success: false, code, message });
     app.use((req, res, next) => {
-        world.log.push(`${req.method} ${req.originalUrl}`);
+        const picture = /photo/.test(req.path) && req.method === 'GET'; // asked for by the browser, not by the app
+        if (!picture) world.log.push(`${req.method} ${req.originalUrl}`);
         if (world.down) return req.socket.destroy();
         return next();
     });
@@ -57,12 +58,17 @@ function createServer(world) {
     });
     // server.js: some Android browsers look like the retired patient app, and only this header lets them through.
     app.use('/api', (req, res, next) => {
-        if (req.get('X-Staff-Inbox') !== '1') return problem(res, 410, 'LEGACY_PATIENT_APP_DISABLED', 'Aplikasi lama sudah tidak dipakai.');
+        if (req.get('X-Staff-Inbox') !== '1' && !/^\/staff-inbox\/patient-photo\//.test(req.path)) return problem(res, 410, 'LEGACY_PATIENT_APP_DISABLED', 'Aplikasi lama sudah tidak dipakai.');
         return world.busy ? res.status(429).json({ success: false, message: 'Terlalu banyak request. Coba lagi nanti.' }) : next();
     });
     app.use(express.json());
 
     const inbox = express.Router();
+    inbox.get('/patient-photo/:id', (req, res) => {
+        world.photos.push(req.originalUrl);
+        if (!world.sessions.has(/staff_inbox_device=(\w+)/.exec(req.headers.cookie || '')?.[1]) || req.params.id === 'P2') return problem(res, 404, 'NO_PHOTO', 'Tidak ada foto.');
+        return res.set('Cache-Control', 'private, max-age=86400').type('image/png').send(fs.readFileSync(path.join(root, 'icon-192.png')));
+    });
     inbox.use((req, res, next) => {
         if (!world.live) return problem(res, 404, 'NOT_FOUND', 'Tidak ditemukan.');
         req.cookie = /staff_inbox_device=(\w+)/.exec(req.headers.cookie || '')?.[1];
@@ -124,7 +130,7 @@ function createServer(world) {
             && (!req.query.q || room.patient.name.toLowerCase().includes(String(req.query.q).toLowerCase()))).map(([slug, room]) => {
             const last = room.messages.at(-1);
             return {
-                slug, patient_id: room.patient.id, patient_name: room.patient.name, patient_phone: room.patient.phone,
+                slug, patient_id: room.patient.id, patient_name: room.patient.name, patient_phone: room.patient.phone, patient_photo: room.patient.photo || null,
                 last_message: last ? last.message.replace(/^\[\[q:[^\]]+\]\]\s*/, '').slice(0, 120) : '', last_sender_type: last?.sender_type || null,
                 last_sender_name: last?.sender_type === 'staff' ? last.sender_name : null, last_message_at: last?.created_at || ago(DAY),
                 unread_count: room.messages.filter(item => item.sender_type === 'patient' && item.id > (room.read?.[req.staff.id] || 0)).length,
@@ -414,6 +420,28 @@ const cases = {
         assert.ok(p.world.log.some(line => line.endsWith('/inbox?q=tuti')));
         await page.getByPlaceholder('Cari nama, ID, atau no. HP').fill('zzz');
         await see(page, 'Tidak ada percakapan yang cocok.');
+        await p.finish();
+    },
+    'photo of the patient in the list and above the conversation; the initials when there is none': async browser => {
+        const p = await openPhone(browser, { signedInAs: STAFF.A });
+        const page = await p.newPage();
+        const look = where => page.locator(where).evaluateAll(nodes => nodes.map(node => (node.querySelector('img')?.naturalWidth ? 'photo' : node.querySelector('img') ? 'loading' : node.textContent)));
+        await until(async () => (await look('.conv:not(.team) .avatar')).join() === 'photo,TC', 'list');
+        assert.deepEqual([...new Set(p.world.photos)].sort(), ['/api/staff-inbox/patient-photo/P1?v=abc123', '/api/staff-inbox/patient-photo/P2?v=def456']);
+        await shoot(page, '22-list-photos');
+        await openRoom(page);
+        await until(async () => (await look('#room-photo .avatar')).join() === 'photo', 'head');
+        await noSideScroll(page, 'head with a photo');
+        await shoot(page, '23-room-photo');
+        // A refresh leaves the picture that stands there alone.
+        await page.evaluate(() => { document.querySelector('#room-photo img').dataset.same = '1'; });
+        await page.evaluate(() => { window.__screen(false); window.__screen(true); });
+        await pause(300);
+        assert.equal(await page.locator('#room-photo img[data-same]').count(), 1);
+        await page.evaluate(() => window.__tapNotification('chat-tuti'));
+        await until(async () => (await look('#room-photo .avatar')).join() === 'TC', 'the other patient');
+        await page.evaluate(() => window.__tapNotification('@staf'));
+        await until(async () => await page.locator('#room-name').textContent() === 'Chat Staf' && /logo-sw/.test(await page.locator('#room-photo .avatar').evaluate(node => getComputedStyle(node).backgroundImage)), 'the logo');
         await p.finish();
     },
     'read and reply; back goes to the list': async browser => {

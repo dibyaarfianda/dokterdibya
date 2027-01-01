@@ -1,7 +1,7 @@
 /* Inbox Pasien app: opens without a connection and shows notifications.
    VERSION must change with every release, here and in index.html (StaffInboxApp.test.js). */
 'use strict';
-const VERSION = '20270101staf2';
+const VERSION = '20270101staf3';
 const SCOPE = '/inbox-pasien/';
 const PREFIX = 'inbox-pasien-';
 const CACHE = PREFIX + VERSION;

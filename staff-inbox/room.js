@@ -2,7 +2,7 @@
 (function () {
     'use strict';
     const Core = window.InboxCore;
-    const { $, make, makeButton, initials, toast, ask, closeAsk, connection } = window.InboxUi;
+    const { $, make, makeButton, avatar, patientPhoto, toast, ask, closeAsk, connection } = window.InboxUi;
     const PAGE = 30;
     const CHECK_MS = 6000;
     const reply = $('reply');
@@ -40,18 +40,29 @@
             back();
         }
 
+        let headPhoto = ''; // what stands there, so that a refresh does not load it again
+        function renderHeadPhoto(name, address) {
+            const drawing = `${name}|${address || ''}`;
+            if (drawing === headPhoto) return;
+            headPhoto = drawing;
+            $('room-photo').replaceChildren(name ? avatar('avatar', name, address) : make('span', 'avatar'));
+        }
+
         function renderHead() {
             const { room } = state;
+            $('view-room').classList.toggle('team', isTeam(room.slug));
             if (isTeam(room.slug)) {
                 $('room-name').textContent = 'Chat Staf';
                 $('room-id').textContent = 'Semua staf';
                 $('room-phone').hidden = true;
+                renderHeadPhoto('');
                 return;
             }
             const known = state.conversations?.find(item => item.slug === room.slug);
             const phone = String(known?.patient_phone || '').replace(/[^\d+]/g, '');
             $('room-name').textContent = known?.patient_name || room.name || 'Memuat…';
             $('room-id').textContent = known?.patient_id || room.patientId || '';
+            renderHeadPhoto(known?.patient_name || room.name || '?', patientPhoto(known));
             $('room-phone').textContent = phone ? known.patient_phone : '';
             $('room-phone').hidden = !phone;
             // Numbers are kept as 62812… or 0812…
@@ -59,14 +70,7 @@
         }
 
         // As in the staff panel: round, and only at the first of several messages in a row.
-        function photoOf(message) {
-            const photo = make('img');
-            const circle = make('span', 'photo', '', photo);
-            photo.alt = '';
-            photo.addEventListener('error', () => { circle.textContent = initials(message.sender_name); });
-            photo.src = `/api/users/${encodeURIComponent(message.sender_id)}/photo?size=small`;
-            return circle;
-        }
+        const photoOf = message => avatar('photo', message.sender_name, `/api/users/${encodeURIComponent(message.sender_id)}/photo?size=small`);
 
         function drawMessage(message, follows) {
             const staff = message.sender_type === 'staff';

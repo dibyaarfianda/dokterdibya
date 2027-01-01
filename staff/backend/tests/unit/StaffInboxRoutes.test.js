@@ -25,7 +25,7 @@ const HASH = bcrypt.hashSync(PASSWORD, 4);
 const THIRTY_DAYS = 30 * 24 * 3600;
 const PUSH_ROUTES = [['put', '/push'], ['delete', '/push'], ['post', '/push/test'], ['get', '/push/key'], ['post', '/push/problem']];
 const TOKEN_ROUTES = [['get', '/devices'], ['delete', '/devices/1']];
-const ROUTES = [['post', '/devices'], ['post', '/session'], ['delete', '/session'], ...PUSH_ROUTES, ...TOKEN_ROUTES];
+const ROUTES = [['get', '/patient-photo/P1'], ['post', '/devices'], ['post', '/session'], ['delete', '/session'], ...PUSH_ROUTES, ...TOKEN_ROUTES];
 const staff = overrides => ({
     new_id: 'S01', name: 'Bidan Ani', email: 'ani@example.test', password_hash: HASH, role: ROLE_NAMES.BIDAN,
     role_id: ROLE_IDS.BIDAN, user_type: 'staff', is_superadmin: 0, is_active: 1, must_change_password: 0, ...overrides
@@ -438,6 +438,25 @@ describe('/push', () => {
         db.query.mockRejectedValueOnce(Object.assign(new Error(endpoint), { code: 'ER_X' }));
         expect((await turnOn(cookie)).status).toBe(500);
         expect(JSON.stringify(Object.values(logger).flatMap(fn => fn.mock.calls))).not.toContain('fcm.googleapis');
+    });
+});
+
+describe('GET /patient-photo', () => {
+    test('a picture for a signed-in phone, kept by that phone only; 404 without one', async () => {
+        const photos = { load: jest.fn(async id => (id === 'P1' ? Buffer.from('webp') : null)) };
+        app = build({ photos });
+        const cookie = cookieOf(await signIn());
+        const get = id => request(app).get(`/api/staff-inbox/patient-photo/${id}?v=1`).set('Cookie', cookie);
+        const response = await get('P1');
+        expect(response.status).toBe(200);
+        expect(response.headers).toMatchObject({ 'content-type': 'image/webp', 'cache-control': 'private, max-age=86400' });
+        const none = await get('P9');
+        expect(none.status).toBe(404);
+        expect(none.headers['cache-control']).toContain('no-store');
+        grants = { permissions: new Set(), isDoctorProtected: false };
+        expect((await get('P1')).status).toBe(403);
+        expect((await request(app).get('/api/staff-inbox/patient-photo/P1').set('Authorization', bearer('S01'))).status).toBe(401);
+        expect(photos.load).toHaveBeenCalledTimes(2);
     });
 });
 

@@ -9,6 +9,7 @@ const { validateChatMessage } = require('../middleware/validation');
 const { verifyToken } = require('../middleware/auth');
 const { staffInboxPush } = require('../services/StaffInboxPush');
 const logger = require('../utils/logger');
+const { smallPhoto } = require('../utils/small-photo');
 
 const DEFAULT_HISTORY_LIMIT = 100;
 const MAX_HISTORY_LIMIT = 200;
@@ -264,7 +265,6 @@ router.setSocketIO = function(io) {
 
 // The stored photos are up to 1 MB and the standard picture is 1.5 MB: a phone gets a small copy.
 const STANDARD_PHOTO = path.join(__dirname, '../../public/images/avatarwanita.png');
-const shrinkPhoto = input => require('sharp')(input).rotate().resize(108, 108, { fit: 'cover' }).webp({ quality: 80 }).toBuffer();
 let standardPhoto = null;
 
 async function sendSmallPhoto(res, photoUrl) {
@@ -272,13 +272,13 @@ async function sendSmallPhoto(res, photoUrl) {
     let small = null;
     if (base64) {
         try {
-            small = await shrinkPhoto(Buffer.from(base64, 'base64'));
+            small = await smallPhoto(Buffer.from(base64, 'base64'));
         } catch (error) {
             logger.warn('Staff photo not readable', { code: error?.code || 'unknown' });
         }
     }
     if (!small) {
-        standardPhoto ||= await shrinkPhoto(STANDARD_PHOTO);
+        standardPhoto ||= await smallPhoto(STANDARD_PHOTO);
         small = standardPhoto;
     }
     res.set('Cache-Control', 'public, max-age=3600');

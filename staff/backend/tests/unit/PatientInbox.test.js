@@ -21,6 +21,7 @@ test('patients are scoped to their own direct room and never receive identity fi
     expect(result.conversations[0]).toMatchObject({ last_sender_name: 'Bidan Ani', unread_count: 2, awaiting_reply: false });
     expect(result.conversations[0].patient_name).toBeUndefined();
     expect(result.conversations[0].patient_id).toBeUndefined();
+    expect(result.conversations[0].patient_photo).toBeUndefined();
 });
 
 test('staff see every direct room, can search, and get awaiting-reply flags', async () => {
@@ -31,6 +32,20 @@ test('staff see every direct room, can search, and get awaiting-reply flags', as
     expect(params).toEqual(['staff', 'S1', 'staff', '%Ibu%', '%Ibu%', '%Ibu%']);
     expect(result.conversations[0]).toMatchObject({ patient_name: 'Ibu Contoh', last_message: 'Kapan kontrol?', awaiting_reply: true, last_sender_name: null });
     expect(result).toMatchObject({ unread_total: 2, awaiting_reply: 1 });
+});
+
+test('staff learn that there is a photo and when it changed, never its address', async () => {
+    const at = async patient_photo_url => {
+        const db = { query: jest.fn().mockResolvedValue([[row({ patient_photo_url })]]) };
+        const result = await createPatientInbox({ db }).listConversations(staff, isPatientUser);
+        expect(JSON.stringify(result)).not.toContain('https://');
+        return result.conversations[0].patient_photo;
+    };
+    const first = await at('https://lh3.googleusercontent.com/a/one=s96-c');
+    expect(first).toMatch(/^[0-9a-f]{12}$/);
+    expect(await at('https://lh3.googleusercontent.com/a/two=s96-c')).not.toBe(first);
+    expect(await at(null)).toBeNull();
+    expect(await at('')).toBeNull();
 });
 
 test('counts: staff badge is shared awaiting-reply, patient badge is own unread staff messages', async () => {

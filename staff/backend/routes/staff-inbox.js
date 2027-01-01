@@ -8,6 +8,7 @@ const { authLimiter } = require('../middleware/rateLimiter');
 const defaultActivityLogger = require('../services/activityLogger');
 const { isInboxAppLive, staffInboxDevices } = require('../services/StaffInboxDevices');
 const { staffInboxPush } = require('../services/StaffInboxPush');
+const { patientPhoto } = require('../services/PatientPhoto');
 const logger = require('../utils/logger');
 
 const PUSH_STEPS = ['held', 'install', 'silent', 'default', 'denied', 'failed', 'refused', 'unset', 'off', 'iphone', 'unsupported'];
@@ -36,6 +37,7 @@ function sessionEnded(res) {
 function createStaffInboxRouter({
     devices = staffInboxDevices,
     push = staffInboxPush,
+    photos = patientPhoto,
     auth = defaultAuth,
     limiter = authLimiter,
     activityLogger = defaultActivityLogger
@@ -148,6 +150,15 @@ function createStaffInboxRouter({
 
     router.post('/push/test', cookieSession, requirePushReady, requireAccount, handle(async (req, res) => {
         return res.json({ success: true, data: await push.test(req.staffInboxDevice.id) });
+    }));
+
+    // For <img>: no header of the app and no token, only the cookie of a signed-in phone.
+    router.get('/patient-photo/:patientId', requireDevice, requireAccount, handle(async (req, res) => {
+        const photo = await photos.load(req.params.patientId);
+        if (!photo) return fail(res, 404, 'NO_PHOTO', 'Tidak ada foto.');
+        // The address changes with the photo.
+        res.set('Cache-Control', 'private, max-age=86400');
+        return res.type('image/webp').send(photo);
     }));
 
     router.get('/devices', auth.verifyStaffToken, auth.verifyActiveStaff, handle(async (req, res) => {

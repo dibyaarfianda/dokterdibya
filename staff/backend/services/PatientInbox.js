@@ -1,6 +1,7 @@
 'use strict';
 
 const { previewText } = require('./CommunityChatNotifications');
+const { photoVersion } = require('./PatientPhoto');
 
 // Patient inbox = active direct community chat rooms (one per patient).
 // Patients only ever see their own room; every staff member sees all rooms.
@@ -25,7 +26,7 @@ function createPatientInbox({ db, createPatientNotification }) {
 
         const [rows] = await db.query(
             `SELECT r.slug, r.direct_patient_id, r.created_at,
-                    p.full_name AS patient_name, p.phone AS patient_phone,
+                    p.full_name AS patient_name, p.phone AS patient_phone, p.photo_url AS patient_photo_url,
                     lm.id AS last_message_id, lm.message AS last_message,
                     lm.sender_type AS last_sender_type, lm.sender_name AS last_sender_name,
                     lm.created_at AS last_message_at,
@@ -51,6 +52,7 @@ function createPatientInbox({ db, createPatientNotification }) {
             patient_id: me.type === 'staff' ? row.direct_patient_id : undefined,
             patient_name: me.type === 'staff' ? (row.patient_name || `Pasien ${row.direct_patient_id}`) : undefined,
             patient_phone: me.type === 'staff' ? (row.patient_phone || null) : undefined,
+            patient_photo: me.type === 'staff' ? photoVersion(row.patient_photo_url) : undefined,
             last_message: row.last_message_id ? previewText(row.last_message) : '',
             last_sender_type: row.last_sender_type || null,
             last_sender_name: row.last_sender_type === 'staff' ? (row.last_sender_name || 'Staf') : null,
